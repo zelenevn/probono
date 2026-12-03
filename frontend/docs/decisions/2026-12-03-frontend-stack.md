@@ -51,6 +51,11 @@ Each site is a Cloudflare Worker with static assets. The platform Worker sets `n
 
 ## ENS
 
+> **Superseded in part, December 3, 2026.** The team architecture specifies one parent name and one operator-held resolver. Agent names are records on that resolver, with no sub-registries and no subname tokens. Only the operator writes records, and the auditor holds the `status` key role. The platform follows that design. It finds the resolver through the Universal Resolver from the name at runtime, with no stored registry or resolver addresses, which the ENS prize requires. It reads `status` (`active` or `delisted`) for every provider. The sub-registries deployed below stay on chain but are not used. Still open with Nikolay:
+> - how the directory recovers readable names from the resolver's events (`TextChanged` carries only the node);
+> - whether to use per-name text roles. `PermissionedResolver.authorizeTextRoles(name, key, …)` scopes a role to one name and one key, which the architecture assumed was impossible.
+
+
 ENSv2 is live on Sepolia, and the Universal Resolver at `0xeEeE…EeEe` resolves through it. viem's built-in `sepolia` chain uses that address, so we never hardcode it. [ENS deployments](https://docs.ens.domains/learn/deployments)
 
 We registered the namespace on December 3, 2026. The admin wallet `0xA166AB3eA874981B6758D110F7640aDa73974824` owns `probono.eth`. Its key stays on the admin's machine and never reaches a Worker, the browser bundle or git.
