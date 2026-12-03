@@ -1,0 +1,35 @@
+{
+  "name": "probono-spike-x402",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "step1:survey": "tsx src/01-survey.ts",
+    "setup:payee": "tsx src/00-setup-payee.ts",
+    "step2:hbar": "tsx src/02-pay-hbar.ts",
+    "step3:usdc": "tsx src/03-pay-usdc.ts",
+    "step4:threshold": "tsx src/04-create-threshold-account.ts",
+    "step5:two-sig": "tsx src/05-two-signature-payment.ts",
+    "step5:two-sig-server": "tsx src/05b-two-signature-via-server.ts",
+    "step6:inspect": "tsx src/06-inspect.ts",
+    "step7:negative": "tsx src/07-negative-lab-only.ts",
+    "facilitator:local": "tsx src/local-facilitator.ts",
+    "fallback:spend": "tsx src/08-fallback-spend-account.ts",
+    "step6:tamper": "tsx src/06b-tampered-copy.ts",
+    "step9:policy-first": "tsx src/09-policy-builds-lab-countersigns.ts",
+    "test:lab-refusals": "tsx src/09b-lab-refusals.ts"
+  },
+  "dependencies": {
+    "@hiero-ledger/proto": "2.32.0",
+    "@hiero-ledger/sdk": "2.90.1",
+    "@x402/core": "2.33.0",
+    "@x402/hedera": "2.33.0",
+    "dotenv": "18.0.10",
+    "long": "5.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}
