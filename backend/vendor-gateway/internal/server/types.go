@@ -50,25 +50,25 @@ type completionTokensDetails struct {
 	ReasoningTokens int64 `json:"reasoning_tokens"`
 }
 
-// toVendor validates the request and maps it to a vendor request. Leading
-// system messages become the system prompt.
-func (r chatRequest) toVendor(models map[string]string, maxTokens int64) (upstream.Request, error) {
+// toUpstream validates the request, picks its route and maps it to an upstream
+// request. Leading system messages become the system prompt.
+func (r chatRequest) toUpstream(routes map[string]Route, maxTokens int64) (Route, upstream.Request, error) {
 	if r.Stream {
-		return upstream.Request{}, errors.New("stream is not supported")
+		return Route{}, upstream.Request{}, errors.New("stream is not supported")
 	}
-	target, ok := models[r.Model]
+	route, ok := routes[r.Model]
 	if !ok {
-		return upstream.Request{}, fmt.Errorf("model %q is not available", r.Model)
+		return Route{}, upstream.Request{}, fmt.Errorf("model %q is not available", r.Model)
 	}
 	if r.MaxTokens == nil {
-		return upstream.Request{}, errors.New("max_tokens is required")
+		return Route{}, upstream.Request{}, errors.New("max_tokens is required")
 	}
 	if *r.MaxTokens < 1 || *r.MaxTokens > maxTokens {
-		return upstream.Request{}, fmt.Errorf("max_tokens must be between 1 and %d", maxTokens)
+		return Route{}, upstream.Request{}, fmt.Errorf("max_tokens must be between 1 and %d", maxTokens)
 	}
 
 	req := upstream.Request{
-		Model:       target,
+		Model:       route.Model,
 		MaxTokens:   *r.MaxTokens,
 		Seed:        r.Seed,
 		Temperature: r.Temperature,
@@ -76,12 +76,12 @@ func (r chatRequest) toVendor(models map[string]string, maxTokens int64) (upstre
 	var system []string
 	for i, m := range r.Messages {
 		if strings.TrimSpace(m.Content) == "" {
-			return upstream.Request{}, fmt.Errorf("messages[%d].content must not be empty", i)
+			return Route{}, upstream.Request{}, fmt.Errorf("messages[%d].content must not be empty", i)
 		}
 		switch m.Role {
 		case "system":
 			if len(req.Messages) > 0 {
-				return upstream.Request{}, fmt.Errorf("messages[%d]: system messages must come before all others", i)
+				return Route{}, upstream.Request{}, fmt.Errorf("messages[%d]: system messages must come before all others", i)
 			}
 			system = append(system, m.Content)
 		case "user":
@@ -89,12 +89,12 @@ func (r chatRequest) toVendor(models map[string]string, maxTokens int64) (upstre
 		case "assistant":
 			req.Messages = append(req.Messages, upstream.Message{Role: upstream.RoleAssistant, Content: m.Content})
 		default:
-			return upstream.Request{}, fmt.Errorf("messages[%d]: unsupported role %q", i, m.Role)
+			return Route{}, upstream.Request{}, fmt.Errorf("messages[%d]: unsupported role %q", i, m.Role)
 		}
 	}
 	if len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Role != upstream.RoleUser {
-		return upstream.Request{}, errors.New("the last message must have role user")
+		return Route{}, upstream.Request{}, errors.New("the last message must have role user")
 	}
 	req.System = strings.Join(system, "\n\n")
-	return req, nil
+	return route, req, nil
 }

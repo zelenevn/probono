@@ -17,9 +17,15 @@ import (
 	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream"
 )
 
+// Route is the vendor and vendor model behind a model name callers may request.
+type Route struct {
+	Vendor string
+	Model  string
+}
+
 type Config struct {
 	Secret       string
-	Models       map[string]string
+	Models       map[string]Route
 	MaxTokens    int64
 	MaxBodyBytes int64
 	Timeout      time.Duration
@@ -27,20 +33,26 @@ type Config struct {
 
 type Server struct {
 	cfg        Config
-	upstream   upstream.Client
+	upstreams  map[string]upstream.Client
 	log        *slog.Logger
 	secretHash [sha256.Size]byte
 	now        func() time.Time
 }
 
-func New(cfg Config, u upstream.Client, log *slog.Logger) *Server {
+// New needs a client in upstreams, keyed by vendor, for every vendor in cfg.Models.
+func New(cfg Config, upstreams map[string]upstream.Client, log *slog.Logger) (*Server, error) {
+	for name, route := range cfg.Models {
+		if upstreams[route.Vendor] == nil {
+			return nil, fmt.Errorf("model %q: no client for vendor %q", name, route.Vendor)
+		}
+	}
 	return &Server{
 		cfg:        cfg,
-		upstream:   u,
+		upstreams:  upstreams,
 		log:        log,
 		secretHash: sha256.Sum256([]byte(cfg.Secret)),
 		now:        time.Now,
-	}
+	}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -68,7 +80,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, "invalid_request", err.Error())
 		return
 	}
-	vreq, err := req.toVendor(s.cfg.Models, s.cfg.MaxTokens)
+	route, vreq, err := req.toUpstream(s.cfg.Models, s.cfg.MaxTokens)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -76,18 +88,18 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
 	defer cancel()
-	resp, err := s.upstream.Complete(ctx, vreq)
+	resp, err := s.upstreams[route.Vendor].Complete(ctx, vreq)
 	if err != nil {
 		status, code, msg := vendorFailure(err)
 		s.log.Error("vendor call failed",
-			"model", req.Model, "vendor_model", vreq.Model, "status", status,
+			"model", req.Model, "vendor", route.Vendor, "vendor_model", vreq.Model, "status", status,
 			"duration_ms", s.now().Sub(start).Milliseconds(), "err", err)
 		writeError(w, status, code, msg)
 		return
 	}
 
 	s.log.Info("completion",
-		"model", req.Model, "vendor_model", resp.Model, "id", resp.ID,
+		"model", req.Model, "vendor", route.Vendor, "vendor_model", resp.Model, "id", resp.ID,
 		"finish_reason", resp.FinishReason,
 		"prompt_tokens", resp.Usage.PromptTokens, "completion_tokens", resp.Usage.CompletionTokens,
 		"duration_ms", s.now().Sub(start).Milliseconds())

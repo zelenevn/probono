@@ -1,5 +1,5 @@
 // Command vendor-gateway is the internal upstream that serves vendor models
-// (Anthropic) to the provider node over an OpenAI-compatible endpoint.
+// (Anthropic, OpenAI) to the provider node over an OpenAI-compatible endpoint.
 package main
 
 import (
@@ -12,11 +12,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
+	openaioption "github.com/openai/openai-go/v3/option"
 
 	"github.com/zelenevn/probono/backend/vendor-gateway/internal/config"
 	"github.com/zelenevn/probono/backend/vendor-gateway/internal/server"
+	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream"
 	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream/anthropic"
+	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream/openai"
 )
 
 func main() {
@@ -33,9 +36,13 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	handler, err := newHandler(cfg, log, vendorOptions{})
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           newHandler(cfg, log),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      cfg.Timeout + 30*time.Second,
@@ -47,7 +54,8 @@ func run(log *slog.Logger) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", cfg.Addr, "models", cfg.Models, "effort", cfg.Effort)
+		log.Info("listening", "addr", cfg.Addr, "models", cfg.Models,
+			"anthropic_effort", cfg.AnthropicEffort, "openai_effort", cfg.OpenAIEffort)
 		errc <- srv.ListenAndServe()
 	}()
 
@@ -69,13 +77,39 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
-func newHandler(cfg config.Config, log *slog.Logger, opts ...option.RequestOption) http.Handler {
-	client := anthropic.New(cfg.AnthropicKey, cfg.Effort, opts...)
-	return server.New(server.Config{
+// vendorOptions lets tests point the vendor clients at fake servers.
+type vendorOptions struct {
+	anthropic []anthropicoption.RequestOption
+	openai    []openaioption.RequestOption
+}
+
+// newHandler builds a client only for the vendors that cfg.Models uses.
+func newHandler(cfg config.Config, log *slog.Logger, opts vendorOptions) (http.Handler, error) {
+	upstreams := make(map[string]upstream.Client)
+	if cfg.Uses(config.Anthropic) {
+		upstreams[config.Anthropic] = anthropic.New(cfg.AnthropicKey, cfg.AnthropicEffort, opts.anthropic...)
+	}
+	if cfg.Uses(config.OpenAI) {
+		effort := cfg.OpenAIEffort
+		if effort == config.OmitEffort {
+			effort = ""
+		}
+		upstreams[config.OpenAI] = openai.New(cfg.OpenAIKey, effort, opts.openai...)
+	}
+
+	routes := make(map[string]server.Route, len(cfg.Models))
+	for name, m := range cfg.Models {
+		routes[name] = server.Route{Vendor: m.Vendor, Model: m.ID}
+	}
+	s, err := server.New(server.Config{
 		Secret:       cfg.Secret,
-		Models:       cfg.Models,
+		Models:       routes,
 		MaxTokens:    cfg.MaxTokens,
 		MaxBodyBytes: cfg.MaxBodyBytes,
 		Timeout:      cfg.Timeout,
-	}, client, log).Handler()
+	}, upstreams, log)
+	if err != nil {
+		return nil, err
+	}
+	return s.Handler(), nil
 }

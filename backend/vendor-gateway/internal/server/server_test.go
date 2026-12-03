@@ -29,16 +29,55 @@ func (f *fakeVendor) Complete(_ context.Context, req upstream.Request) (upstream
 	return f.resp, f.err
 }
 
-func newTestServer(v upstream.Client) http.Handler {
-	s := New(Config{
-		Secret:       testSecret,
-		Models:       map[string]string{"claude-opus-5-5": "claude-opus-5-5", "cheap": "claude-haiku-5-5"},
-		MaxTokens:    1000,
-		MaxBodyBytes: 4096,
-		Timeout:      time.Minute,
-	}, v, slog.New(slog.NewTextHandler(io.Discard, nil)))
+var testConfig = Config{
+	Secret: testSecret,
+	Models: map[string]Route{
+		"claude-opus-5-5": {Vendor: "anthropic", Model: "claude-opus-5-5"},
+		"cheap":           {Vendor: "anthropic", Model: "claude-haiku-5-5"},
+		"gpt":             {Vendor: "openai", Model: "gpt-5.6-terra"},
+	},
+	MaxTokens:    1000,
+	MaxBodyBytes: 4096,
+	Timeout:      time.Minute,
+}
+
+func newServer(t *testing.T, upstreams map[string]upstream.Client) http.Handler {
+	t.Helper()
+	s, err := New(testConfig, upstreams, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.now = func() time.Time { return time.Unix(1764800000, 0) }
 	return s.Handler()
+}
+
+// newTestServer serves every vendor through v.
+func newTestServer(t *testing.T, v upstream.Client) http.Handler {
+	return newServer(t, map[string]upstream.Client{"anthropic": v, "openai": v})
+}
+
+func TestNewNeedsEveryVendor(t *testing.T) {
+	_, err := New(testConfig, map[string]upstream.Client{"anthropic": &fakeVendor{}}, slog.Default())
+	if err == nil || !strings.Contains(err.Error(), `no client for vendor "openai"`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRouting(t *testing.T) {
+	anthropic, openai := &fakeVendor{}, &fakeVendor{}
+	h := newServer(t, map[string]upstream.Client{"anthropic": anthropic, "openai": openai})
+	for _, model := range []string{"gpt", "cheap", "gpt"} {
+		rec := post(t, h, "Bearer "+testSecret, `{"model":"`+model+`","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, body = %s", model, rec.Code, rec.Body)
+		}
+	}
+	if len(openai.calls) != 2 || openai.calls[0].Model != "gpt-5.6-terra" {
+		t.Errorf("openai calls = %+v", openai.calls)
+	}
+	if len(anthropic.calls) != 1 || anthropic.calls[0].Model != "claude-haiku-5-5" {
+		t.Errorf("anthropic calls = %+v", anthropic.calls)
+	}
 }
 
 func post(t *testing.T, h http.Handler, auth, body string) *httptest.ResponseRecorder {
@@ -65,7 +104,7 @@ const validBody = `{"model":"claude-opus-5-5","max_tokens":100,"messages":[{"rol
 
 func TestHealthz(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newTestServer(&fakeVendor{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	newTestServer(t, &fakeVendor{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -74,7 +113,7 @@ func TestHealthz(t *testing.T) {
 func TestUnauthorized(t *testing.T) {
 	for _, auth := range []string{"", "Bearer ", "Bearer wrong", testSecret, "Basic " + testSecret, "Bearer " + testSecret + "x"} {
 		v := &fakeVendor{}
-		rec := post(t, newTestServer(v), auth, validBody)
+		rec := post(t, newTestServer(t, v), auth, validBody)
 		if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "unauthorized" {
 			t.Errorf("auth %q: status = %d, body = %s", auth, rec.Code, rec.Body)
 		}
@@ -113,7 +152,7 @@ func TestInvalidRequests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			v := &fakeVendor{}
-			rec := post(t, newTestServer(v), "Bearer "+testSecret, tt.body)
+			rec := post(t, newTestServer(t, v), "Bearer "+testSecret, tt.body)
 			if rec.Code != tt.status {
 				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tt.status, rec.Body)
 			}
@@ -143,7 +182,7 @@ func TestCompletion(t *testing.T) {
 		{"role":"user","content":"hi"},
 		{"role":"assistant","content":"hello"},
 		{"role":"user","content":"again"}]}`
-	rec := post(t, newTestServer(v), "Bearer "+testSecret, body)
+	rec := post(t, newTestServer(t, v), "Bearer "+testSecret, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
@@ -189,7 +228,7 @@ func TestVendorErrors(t *testing.T) {
 		{errors.New("unclassified"), 502, "upstream_unavailable"},
 	}
 	for _, tt := range tests {
-		rec := post(t, newTestServer(&fakeVendor{err: tt.err}), "Bearer "+testSecret, validBody)
+		rec := post(t, newTestServer(t, &fakeVendor{err: tt.err}), "Bearer "+testSecret, validBody)
 		if rec.Code != tt.status || errorCode(t, rec) != tt.code {
 			t.Errorf("%v: status = %d, body = %s", tt.err, rec.Code, rec.Body)
 		}

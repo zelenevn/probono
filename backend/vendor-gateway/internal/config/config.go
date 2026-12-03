@@ -14,19 +14,41 @@ import (
 // without streaming (it refuses calls expected to run over 10 minutes).
 const MaxNonStreamingTokens = 21000
 
+const (
+	Anthropic = "anthropic"
+	OpenAI    = "openai"
+)
+
+// OmitEffort leaves reasoning_effort out of OpenAI requests, for models that
+// do not take it.
+const OmitEffort = "omit"
+
 const minSecretLen = 32
 
-var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+var (
+	vendors          = []string{Anthropic, OpenAI}
+	anthropicEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+	openAIEfforts    = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", OmitEffort}
+)
+
+// Model is the vendor model behind a model name callers may request.
+type Model struct {
+	Vendor string
+	ID     string
+}
 
 type Config struct {
 	Addr         string
 	Secret       string
 	AnthropicKey string
-	// Models maps the model name a caller may request to the vendor model ID.
-	Models       map[string]string
+	OpenAIKey    string
+	Models       map[string]Model
 	MaxTokens    int64
 	MaxBodyBytes int64
-	Effort       string
+	// AnthropicEffort is sent as output_config.effort.
+	AnthropicEffort string
+	// OpenAIEffort is sent as reasoning_effort, unless it is OmitEffort.
+	OpenAIEffort string
 	Timeout      time.Duration
 }
 
@@ -41,24 +63,29 @@ func Load(getenv func(string) string) (Config, error) {
 
 	var errs []error
 	cfg := Config{
-		Addr:         get("VENDOR_GATEWAY_ADDR", "127.0.0.1:8085"),
-		Secret:       get("VENDOR_GATEWAY_SECRET", ""),
-		AnthropicKey: get("ANTHROPIC_API_KEY", ""),
-		Effort:       get("VENDOR_GATEWAY_EFFORT", "low"),
+		Addr:            get("VENDOR_GATEWAY_ADDR", "127.0.0.1:8085"),
+		Secret:          get("VENDOR_GATEWAY_SECRET", ""),
+		AnthropicKey:    get("ANTHROPIC_API_KEY", ""),
+		OpenAIKey:       get("OPENAI_API_KEY", ""),
+		AnthropicEffort: get("VENDOR_GATEWAY_ANTHROPIC_EFFORT", "low"),
+		OpenAIEffort:    get("VENDOR_GATEWAY_OPENAI_REASONING_EFFORT", "low"),
 	}
 
 	if len(cfg.Secret) < minSecretLen {
 		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_SECRET must be at least %d characters", minSecretLen))
 	}
-	if cfg.AnthropicKey == "" {
-		errs = append(errs, errors.New("ANTHROPIC_API_KEY is required"))
-	}
 
-	models, err := parseModels(get("VENDOR_GATEWAY_MODELS", "claude-opus-5-5"))
+	models, err := parseModels(get("VENDOR_GATEWAY_MODELS", "anthropic:claude-opus-5-5"))
 	if err != nil {
 		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_MODELS: %w", err))
 	}
 	cfg.Models = models
+	if cfg.Uses(Anthropic) && cfg.AnthropicKey == "" {
+		errs = append(errs, errors.New("ANTHROPIC_API_KEY is required for the anthropic models in VENDOR_GATEWAY_MODELS"))
+	}
+	if cfg.Uses(OpenAI) && cfg.OpenAIKey == "" {
+		errs = append(errs, errors.New("OPENAI_API_KEY is required for the openai models in VENDOR_GATEWAY_MODELS"))
+	}
 
 	cfg.MaxTokens, err = parseInt(get("VENDOR_GATEWAY_MAX_TOKENS", "8192"), 1, MaxNonStreamingTokens)
 	if err != nil {
@@ -69,8 +96,11 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_MAX_BODY_BYTES: %w", err))
 	}
 
-	if !slices.Contains(efforts, cfg.Effort) {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_EFFORT must be one of %s", strings.Join(efforts, ", ")))
+	if !slices.Contains(anthropicEfforts, cfg.AnthropicEffort) {
+		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_ANTHROPIC_EFFORT must be one of %s", strings.Join(anthropicEfforts, ", ")))
+	}
+	if !slices.Contains(openAIEfforts, cfg.OpenAIEffort) {
+		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_OPENAI_REASONING_EFFORT must be one of %s", strings.Join(openAIEfforts, ", ")))
 	}
 
 	cfg.Timeout, err = time.ParseDuration(get("VENDOR_GATEWAY_TIMEOUT", "3m"))
@@ -84,26 +114,45 @@ func Load(getenv func(string) string) (Config, error) {
 	return cfg, errors.Join(errs...)
 }
 
-// parseModels reads a comma-separated list of "name" or "name=vendor-model".
-func parseModels(s string) (map[string]string, error) {
-	models := make(map[string]string)
+// Uses reports whether any listed model is served by vendor.
+func (c Config) Uses(vendor string) bool {
+	for _, m := range c.Models {
+		if m.Vendor == vendor {
+			return true
+		}
+	}
+	return false
+}
+
+// parseModels reads a comma-separated list of "vendor:model" or
+// "name=vendor:model". Without a name, callers request the model by its ID.
+func parseModels(s string) (map[string]Model, error) {
+	models := make(map[string]Model)
 	for entry := range strings.SplitSeq(s, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
-		name, target, found := strings.Cut(entry, "=")
-		name, target = strings.TrimSpace(name), strings.TrimSpace(target)
-		if !found {
-			target = name
+		name, target, named := strings.Cut(entry, "=")
+		if !named {
+			target = entry
 		}
-		if name == "" || target == "" {
-			return nil, fmt.Errorf("bad entry %q", entry)
+		vendor, id, _ := strings.Cut(target, ":")
+		m := Model{Vendor: strings.TrimSpace(vendor), ID: strings.TrimSpace(id)}
+		name = strings.TrimSpace(name)
+		if !named {
+			name = m.ID
+		}
+		if name == "" || m.ID == "" {
+			return nil, fmt.Errorf("bad entry %q, want vendor:model or name=vendor:model", entry)
+		}
+		if !slices.Contains(vendors, m.Vendor) {
+			return nil, fmt.Errorf("entry %q: vendor must be one of %s", entry, strings.Join(vendors, ", "))
 		}
 		if _, dup := models[name]; dup {
 			return nil, fmt.Errorf("model %q listed twice", name)
 		}
-		models[name] = target
+		models[name] = m
 	}
 	if len(models) == 0 {
 		return nil, errors.New("no models listed")
