@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, normalizePath, type Plugin } from 'vite'
 
 // Static landing page: plain HTML and CSS, no JavaScript.
 // %VITE_PLATFORM_URL% in index.html is replaced at build time.
@@ -7,12 +7,13 @@ import { defineConfig, type Plugin } from 'vite'
 // the browser but sit outside this Vite root. Serve them from frontend/ through /@fs/.
 // Production builds resolve these paths without help.
 const frontendDir = fileURLToPath(new URL('..', import.meta.url))
+// Forward slashes with one leading slash, so Windows paths (C:\\…) work too.
+const fsBase = `/@fs/${normalizePath(frontendDir).replace(/^\//, '')}`
 const sharedAssets: Plugin = {
   name: 'probono-shared-assets',
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
-      if (req.url && /^\/(styles|docs)\//.test(req.url))
-        req.url = `/@fs${frontendDir}${req.url.slice(1)}`
+      if (req.url && /^\/(styles|docs)\//.test(req.url)) req.url = `${fsBase}${req.url.slice(1)}`
       next()
     })
   },

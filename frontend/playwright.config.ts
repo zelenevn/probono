@@ -19,7 +19,9 @@ export default defineConfig({
     ? [
         { command: 'npm run dev:landing', url: landingURL, reuseExistingServer: true },
         {
-          command: 'VITE_MOCKS=1 npm run dev:platform',
+          // env instead of a VAR=1 prefix, which cmd.exe on Windows does not understand.
+          command: 'npm run dev:platform',
+          env: { VITE_MOCKS: '1' },
           url: platformURL,
           reuseExistingServer: true,
         },
