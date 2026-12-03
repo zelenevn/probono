@@ -87,3 +87,19 @@ VENDOR_GATEWAY_SECRET=$(openssl rand -hex 32) ANTHROPIC_API_KEY=sk-ant-... go ru
 ```
 
 Tests use fake vendors and never call the Anthropic or OpenAI API.
+
+## Docker
+
+```sh
+cd backend/vendor-gateway
+docker build -t vendor-gateway .
+docker run --rm -p 127.0.0.1:8085:8085 \
+  --env-file ../../.env -e VENDOR_GATEWAY_ADDR=0.0.0.0:8085 \
+  vendor-gateway
+```
+
+- Inside the container the gateway must listen on `0.0.0.0:8085`, which the image sets. The root `.env` has `127.0.0.1:8085`, so pass `-e VENDOR_GATEWAY_ADDR=0.0.0.0:8085` after `--env-file`; `-e` wins. Keep the gateway private through the published port: `127.0.0.1` or an internal network only.
+- The image is distroless static (Debian 13, nonroot) with CA certificates, about 8 MB, and runs as uid 65532. Base images are pinned by digest.
+- `.dockerignore` sends only the Go module and sources; `.env`, `*.pem`, `*.key` and `keys/` stay out even inside `internal/`.
+- The compiler needs about 2.5 GB of memory for each vendor SDK, and compiles both at once by default. On a small builder add `--build-arg GOFLAGS=-p=1` and give it at least 4 GB; a 2 GB Colima VM cannot build the image (`colima start --memory 4`).
+- No `HEALTHCHECK`: the image has no shell or curl. Point the orchestrator's HTTP probe at `/healthz`.
