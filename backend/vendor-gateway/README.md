@@ -10,6 +10,8 @@ An internal upstream that serves vendor models to the provider node. **Demo only
 
 Vendors: Anthropic (Messages API) and OpenAI (Chat Completions). A client is built only for the vendors the allow-list uses.
 
+Each model is called only through its maker's own API, never through a reseller or cloud such as Bedrock, Vertex or Azure OpenAI. Model and vendor are one to one, so the model name identifies the vendor. See [the decision record](../../docs/decisions/2026-12-03-vendor-gateway-internal-upstream.md).
+
 ## API
 
 `POST /v1/chat/completions` with `Authorization: Bearer $VENDOR_GATEWAY_SECRET`.
