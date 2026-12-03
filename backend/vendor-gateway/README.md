@@ -88,6 +88,8 @@ VENDOR_GATEWAY_SECRET=$(openssl rand -hex 32) ANTHROPIC_API_KEY=sk-ant-... go ru
 
 Tests use fake vendors and never call the Anthropic or OpenAI API.
 
+CI ([`.github/workflows/vendor-gateway.yml`](../../.github/workflows/vendor-gateway.yml)) runs on pull requests and pushes to `main` that touch this folder. It checks `gofmt` and `go mod tidy`, then runs `go vet` and `go test -race`.
+
 ## Docker
 
 ```sh
