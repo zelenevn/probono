@@ -96,6 +96,22 @@ CI ([`.github/workflows/vendor-gateway.yml`](../../.github/workflows/vendor-gate
 
 ## Docker
 
+From this folder, with a filled-in `.env`:
+
+```sh
+make run     # rebuild the image, replace the container, wait for /healthz
+make logs    # follow the logs
+make stop    # remove the container
+```
+
+- `make run` publishes the gateway on `127.0.0.1:8085` (`PORT=...` to change it).
+- It stops early if `.env` is missing, and prints the container's last log lines if the gateway exits at startup, for example on an empty secret.
+- With Colima, pass the context: `make run DOCKER_CONTEXT=colima`, or export `DOCKER_CONTEXT` once.
+- The build runs one compile job at a time (`BUILD_ARGS=--build-arg GOFLAGS=-p=1`). On a large builder, `BUILD_ARGS=` is faster.
+- Docker's layer cache still applies; `BUILD_ARGS="--no-cache --build-arg GOFLAGS=-p=1"` forces a clean build.
+
+The same by hand:
+
 ```sh
 cd backend/vendor-gateway
 docker build -t vendor-gateway .
