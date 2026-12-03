@@ -1,5 +1,6 @@
 import { createPublicClient, fallback, http, parseAbiItem } from 'viem'
 import { sepolia } from 'viem/chains'
+import { normalize } from 'viem/ens'
 import { env } from './env'
 
 // ENSv2 namespace on Sepolia. See docs/decisions/2026-12-03-frontend-stack.md#ens.
@@ -24,7 +25,9 @@ const rpc = (url: string) => http(url, { timeout: 10_000, retryCount: 1 })
 
 export const sepoliaClient = createPublicClient({
   chain: sepolia,
-  batch: { multicall: true },
+  // getEnsText calls made in the same tick are merged into one multicall. The batch size fits
+  // one provider's eight Universal Resolver reads (about 500 bytes each) into a single call.
+  batch: { multicall: { batchSize: 8_192 } },
   // Origin-restricted key first, keyless public RPC as the fallback.
   transport: fallback(
     env.sepoliaRpcUrl
@@ -49,24 +52,119 @@ export async function listLabels(registry: keyof typeof ENS_REGISTRIES): Promise
   return [...new Set(labels.values())].sort()
 }
 
+/**
+ * Provider names to show in the directory.
+ *
+ * OPEN ITEM (decision doc, ENS, "Still open with Nikolay"): under the single-resolver design,
+ * provider names are records on one operator-held resolver, and its `TextChanged` events carry
+ * only the node, not a readable name. Until the team settles how the directory recovers names,
+ * this keeps the earlier discovery from `LabelRegistered` events in the `providers` subregistry.
+ * Swap only this function when that is decided; the record reads below stay the same.
+ */
+export async function discoverProviderNames(): Promise<string[]> {
+  const labels = await listLabels('providers')
+  return labels.map((label) => `${label}.providers.${ENS_PARENT}`)
+}
+
+/** ENSIP-26 endpoint keys, most specific first. The first one set wins. */
+export const ENDPOINT_KEYS = [
+  'agent-endpoint[openai]',
+  'agent-endpoint[http]',
+  'agent-endpoint',
+] as const
+
+/** Text records the directory reads for every provider. */
+const PROVIDER_KEYS = [
+  ...ENDPOINT_KEYS,
+  'models',
+  'hedera.account',
+  'status',
+  'status.reason',
+  'agent-context',
+] as const
+
+export type ProviderStatus = 'active' | 'delisted' | 'unknown'
+
 export type ProviderRecords = {
   name: string
-  hederaAccount: string | null
+  /** Endpoint URL and the protocol from its key (`openai`, `http`), or null for the plain key. */
+  endpoint: { url: string; protocol: string | null } | null
+  /** Model list or a link to the provider's model manifest, as published. */
   models: string | null
+  hederaAccount: string | null
+  /** `unknown` when `status` is missing or holds another value. */
+  status: ProviderStatus
+  statusReason: string | null
   context: string | null
 }
 
-export async function readProvider(name: string): Promise<ProviderRecords> {
-  const text = (key: string) => sepoliaClient.getEnsText({ name, key }).catch(() => null)
-  const [hederaAccount, models, context] = await Promise.all([
-    text('hedera.account'),
-    text('models'),
-    text('agent-context'),
-  ])
-  return { name, hederaAccount, models, context }
+const NO_RECORDS: ProviderRecords = {
+  name: '',
+  endpoint: null,
+  models: null,
+  hederaAccount: null,
+  status: 'unknown',
+  statusReason: null,
+  context: null,
 }
 
-export async function listProviders(): Promise<ProviderRecords[]> {
-  const labels = await listLabels('providers')
-  return Promise.all(labels.map((label) => readProvider(`${label}.providers.${ENS_PARENT}`)))
+const clean = (value: string | null | undefined) => {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : null
+}
+
+const parseStatus = (value: string | null): ProviderStatus => {
+  const v = value?.toLowerCase()
+  return v === 'active' || v === 'delisted' ? v : 'unknown'
+}
+
+/**
+ * Current records of one provider, read through the Universal Resolver. The eight reads are
+ * issued in one tick, so the client sends them as one multicall. A record that is missing or
+ * fails to resolve reads as null; the caller still sees the name.
+ */
+export async function readProvider(name: string): Promise<ProviderRecords> {
+  let normalized: string
+  try {
+    normalized = normalize(name)
+  } catch {
+    // A label that fails ENS normalisation cannot resolve; show the name with no records.
+    return { ...NO_RECORDS, name }
+  }
+  const values = await Promise.all(
+    PROVIDER_KEYS.map((key) =>
+      sepoliaClient
+        .getEnsText({ name: normalized, key })
+        .then(clean)
+        .catch(() => null),
+    ),
+  )
+  const record = Object.fromEntries(PROVIDER_KEYS.map((key, i) => [key, values[i] ?? null]))
+  const endpointKey = ENDPOINT_KEYS.find((key) => record[key])
+  const protocol = endpointKey?.match(/\[(.+)\]$/)?.[1] ?? null
+  return {
+    name,
+    endpoint: endpointKey ? { url: record[endpointKey] as string, protocol } : null,
+    models: record.models ?? null,
+    hederaAccount: record['hedera.account'] ?? null,
+    status: parseStatus(record.status ?? null),
+    statusReason: record['status.reason'] ?? null,
+    context: record['agent-context'] ?? null,
+  }
+}
+
+export type ProviderDirectory = {
+  providers: ProviderRecords[]
+  /** Sepolia block the directory was read at, or null for sample data. */
+  blockNumber: bigint | null
+}
+
+/** Every discovered provider with its current records, sorted by name. */
+export async function listProviders(): Promise<ProviderDirectory> {
+  const [names, blockNumber] = await Promise.all([
+    discoverProviderNames(),
+    sepoliaClient.getBlockNumber(),
+  ])
+  const providers = await Promise.all(names.map(readProvider))
+  return { providers: providers.sort((a, b) => a.name.localeCompare(b.name)), blockNumber }
 }

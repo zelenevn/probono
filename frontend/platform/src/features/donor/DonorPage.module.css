@@ -1,0 +1,261 @@
+/* Layout from the Donor board (helmet styles), in tokens. */
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: var(--weight-regular);
+  font-size: var(--text-3xl);
+  line-height: 1.1;
+  letter-spacing: var(--tracking-display);
+  text-wrap: balance;
+}
+
+.lede {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.metaItem {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-14, 3.5rem);
+  align-items: flex-start;
+}
+
+/* base.css caps li at the reading measure; these lists span their column. */
+.cols li {
+  max-width: none;
+}
+
+.main {
+  flex: 999 1 35rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14, 3.5rem);
+}
+
+.side {
+  flex: 1 1 20rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.h2 {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.01em;
+}
+
+.muted {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.body {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+/* Mandate form */
+
+.mandate {
+  gap: var(--space-6);
+}
+
+.stackTight {
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.intro {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--color-text-muted);
+}
+
+.fieldset {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  padding: 0;
+  margin-bottom: var(--space-3);
+}
+
+.choiceRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.fieldGrid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.75rem), 1fr));
+}
+
+.verified {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+  padding-block: var(--space-2);
+}
+
+.preview summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-link);
+}
+
+.json {
+  margin: var(--space-3) 0 0;
+  padding: var(--space-4);
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--color-hash-text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  align-items: center;
+}
+
+.actions .muted {
+  flex: 1 1 16rem;
+}
+
+/* Donor lookup */
+
+.lookup {
+  max-width: var(--container-sm);
+  gap: var(--space-4);
+}
+
+/* Requests */
+
+.requests {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.merit {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  max-width: var(--measure);
+}
+
+.requests li {
+  scroll-margin-top: var(--space-20);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+}
+
+/* Side cards */
+
+.decisions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kv {
+  margin: 0;
+}
+
+.kv > div,
+.decisions > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv > div:last-child,
+.decisions > li:last-child {
+  border-bottom: 0;
+}
+
+.kv dt {
+  color: var(--color-text-muted);
+}
+
+.kv dd {
+  margin: 0;
+  text-align: right;
+}
+
+.decisions > li > span:first-child {
+  color: var(--color-text-muted);
+}
+
+.decisions a {
+  color: var(--color-link);
+}
+
+.sideLink {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}

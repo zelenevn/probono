@@ -11,15 +11,20 @@ describe('parseAmount', () => {
 })
 
 describe('formatAmount', () => {
+  it('groups thousands and pads to two decimals', () => {
+    expect(formatAmount({ value: 1_240_500_000n, decimals: 6, symbol: 'USDC' })).toBe(
+      '1,240.50 USDC',
+    )
+  })
   it('formats USDC with 6 decimals', () => {
     expect(formatAmount({ value: 12_345_678n, decimals: 6, symbol: 'USDC' })).toBe('12.345678 USDC')
   })
   it('formats HBAR with 8 decimals', () => {
-    expect(formatAmount({ value: 150_000_000n, decimals: 8, symbol: 'HBAR' })).toBe('1.5 HBAR')
+    expect(formatAmount({ value: 150_000_000n, decimals: 8, symbol: 'HBAR' })).toBe('1.50 HBAR')
   })
   it('keeps precision beyond Number.MAX_SAFE_INTEGER', () => {
     expect(formatAmount({ value: 9_007_199_254_740_993n, decimals: 6, symbol: 'USDC' })).toBe(
-      '9007199254.740993 USDC',
+      '9,007,199,254.740993 USDC',
     )
   })
 })

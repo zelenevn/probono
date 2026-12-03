@@ -1,24 +1,8 @@
-import { HttpResponse, http } from 'msw'
-import { env } from '../integrations/env'
-import { sampleGrant } from './fixtures'
+import { handlers as decisions } from '../features/decisions/mocks'
+import { handlers as donor } from '../features/donor/mocks'
+import { handlers as grants } from '../features/grants/mocks'
+import { handlers as labs } from '../features/labs/mocks'
+import { handlers as providers } from '../features/providers/mocks'
 
-const api = (path: string) => `${env.indexerUrl}${path}`
-const {
-  task,
-  grantAccount,
-  refunded,
-  fundingDeadline,
-  spendingDeadline,
-  payments,
-  report,
-  ...summary
-} = sampleGrant
-
-export const handlers = [
-  http.get(api('/grants'), () => HttpResponse.json([summary])),
-  http.get(api('/grants/:grantId'), ({ params }) =>
-    params.grantId === sampleGrant.id
-      ? HttpResponse.json(sampleGrant)
-      : HttpResponse.json({ error: 'not_found' }, { status: 404 }),
-  ),
-]
+// Each feature owns its sample responses in features/<name>/mocks.ts.
+export const handlers = [...grants, ...providers, ...labs, ...donor, ...decisions]

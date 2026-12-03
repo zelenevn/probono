@@ -87,6 +87,7 @@
   --color-accent-subtle: light-dark(var(--pb-violet-50), #26213a);
   --color-accent-border: light-dark(var(--pb-violet-200), #463c6e);
   --color-on-accent: light-dark(#ffffff, var(--pb-warm-d-950));
+  --color-accent-glow: light-dark(rgb(87 30 241 / 0.16), rgb(110 64 245 / 0.34)); /* Loader only: the soft halo behind the planet */
 
   /* Links */
   --color-link: light-dark(var(--pb-violet-600), #b9a3fb);

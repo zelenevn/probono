@@ -5,8 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Probono platform</title>
     <link rel="icon" href="../docs/design/assets/icon.png" />
+    <link rel="stylesheet" href="../styles/tokens.css" />
+    <link rel="stylesheet" href="../styles/base.css" />
+    <link rel="stylesheet" href="../styles/components.css" />
   </head>
   <body>
+    <!-- Loader from the "Platform · loader" board: shows before the app's JavaScript runs.
+         main.tsx unfolds it into "probono" and fades it out once the app has mounted. -->
+    <div class="pb-loader" id="pb-loader" role="status" data-folded="">
+      <span class="pb-wordmark" aria-hidden="true">
+        <span class="pb-lockup">
+          <span class="pb-lockup__part pb-lockup__part--start"><span>pr</span></span>
+          <img class="pb-lockup__planet" src="../docs/design/assets/icon.png" alt="" />
+          <span class="pb-lockup__part pb-lockup__part--end"><span>bono</span></span>
+        </span>
+        <span class="pb-wordmark__tag">for science</span>
+      </span>
+      <span class="pb-visually-hidden">Loading Probono</span>
+    </div>
     <div id="root"></div>
     <noscript>The Probono platform needs JavaScript. The landing page works without it.</noscript>
     <script type="module" src="./src/main.tsx"></script>

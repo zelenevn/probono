@@ -1,5 +1,3 @@
-import '../../styles/tokens.css'
-import '../../styles/base.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
@@ -13,6 +11,16 @@ async function enableMocks() {
   await worker.start({ onUnhandledFrame: 'bypass' })
 }
 
+/** Unfold the loader into "probono", then let CSS fade it out and remove it. */
+function dismissLoader() {
+  const loader = document.getElementById('pb-loader')
+  if (!loader) return
+  loader.removeAttribute('data-folded')
+  requestAnimationFrame(() => loader.setAttribute('data-state', 'ready'))
+  loader.addEventListener('transitionend', () => loader.remove(), { once: true })
+  setTimeout(() => loader.remove(), 3000)
+}
+
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root')
 
@@ -22,4 +30,5 @@ enableMocks().then(() => {
       <App />
     </StrictMode>,
   )
+  dismissLoader()
 })
