@@ -15,7 +15,7 @@ func env(vars map[string]string) func(string) string {
 
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"VENDOR_GATEWAY_SECRET": testSecret,
+		"VENDOR_ADAPTER_SECRET": testSecret,
 		"ANTHROPIC_API_KEY":     "sk-ant-test",
 	}))
 	if err != nil {
@@ -40,10 +40,10 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadModels(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"VENDOR_GATEWAY_SECRET": testSecret,
+		"VENDOR_ADAPTER_SECRET": testSecret,
 		"ANTHROPIC_API_KEY":     "sk-ant-test",
 		"OPENAI_API_KEY":        "sk-proj-test",
-		"VENDOR_GATEWAY_MODELS": " anthropic:claude-opus-5-5 , cheap = anthropic:claude-haiku-5-5 ,openai:gpt-5.5, tuned=openai:ft:gpt-5.4-mini:org::abc",
+		"VENDOR_ADAPTER_MODELS": " anthropic:claude-opus-5-5 , cheap = anthropic:claude-haiku-5-5 ,openai:gpt-5.5, tuned=openai:ft:gpt-5.4-mini:org::abc",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -61,10 +61,10 @@ func TestLoadModels(t *testing.T) {
 
 func TestLoadOnlyOpenAI(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"VENDOR_GATEWAY_SECRET":                  testSecret,
+		"VENDOR_ADAPTER_SECRET":                  testSecret,
 		"OPENAI_API_KEY":                         "sk-proj-test",
-		"VENDOR_GATEWAY_MODELS":                  "openai:gpt-5.5",
-		"VENDOR_GATEWAY_OPENAI_REASONING_EFFORT": "omit",
+		"VENDOR_ADAPTER_MODELS":                  "openai:gpt-5.5",
+		"VENDOR_ADAPTER_OPENAI_REASONING_EFFORT": "omit",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -80,23 +80,23 @@ func TestLoadErrors(t *testing.T) {
 		vars map[string]string
 		want string
 	}{
-		{"missing secret", map[string]string{}, "VENDOR_GATEWAY_SECRET"},
-		{"short secret", map[string]string{"VENDOR_GATEWAY_SECRET": "short"}, "VENDOR_GATEWAY_SECRET"},
+		{"missing secret", map[string]string{}, "VENDOR_ADAPTER_SECRET"},
+		{"short secret", map[string]string{"VENDOR_ADAPTER_SECRET": "short"}, "VENDOR_ADAPTER_SECRET"},
 		{"missing anthropic key", map[string]string{}, "ANTHROPIC_API_KEY"},
-		{"missing openai key", map[string]string{"VENDOR_GATEWAY_MODELS": "openai:gpt-5.5"}, "OPENAI_API_KEY"},
-		{"no vendor", map[string]string{"VENDOR_GATEWAY_MODELS": "claude-opus-5-5"}, "want vendor:model"},
-		{"unknown vendor", map[string]string{"VENDOR_GATEWAY_MODELS": "google:gemini"}, "vendor must be one of"},
-		{"no model id", map[string]string{"VENDOR_GATEWAY_MODELS": "a=openai:"}, "bad entry"},
-		{"no name", map[string]string{"VENDOR_GATEWAY_MODELS": "=openai:gpt-5.5"}, "bad entry"},
-		{"duplicate model", map[string]string{"VENDOR_GATEWAY_MODELS": "openai:a,a=anthropic:b"}, "listed twice"},
-		{"no models", map[string]string{"VENDOR_GATEWAY_MODELS": " , "}, "no models listed"},
-		{"max tokens too large", map[string]string{"VENDOR_GATEWAY_MAX_TOKENS": "64000"}, "VENDOR_GATEWAY_MAX_TOKENS"},
-		{"max tokens not a number", map[string]string{"VENDOR_GATEWAY_MAX_TOKENS": "lots"}, "VENDOR_GATEWAY_MAX_TOKENS"},
-		{"body limit too small", map[string]string{"VENDOR_GATEWAY_MAX_BODY_BYTES": "10"}, "VENDOR_GATEWAY_MAX_BODY_BYTES"},
-		{"bad anthropic effort", map[string]string{"VENDOR_GATEWAY_ANTHROPIC_EFFORT": "minimal"}, "VENDOR_GATEWAY_ANTHROPIC_EFFORT"},
-		{"bad openai effort", map[string]string{"VENDOR_GATEWAY_OPENAI_REASONING_EFFORT": "extreme"}, "VENDOR_GATEWAY_OPENAI_REASONING_EFFORT"},
-		{"bad timeout", map[string]string{"VENDOR_GATEWAY_TIMEOUT": "soon"}, "VENDOR_GATEWAY_TIMEOUT"},
-		{"negative timeout", map[string]string{"VENDOR_GATEWAY_TIMEOUT": "-1s"}, "VENDOR_GATEWAY_TIMEOUT"},
+		{"missing openai key", map[string]string{"VENDOR_ADAPTER_MODELS": "openai:gpt-5.5"}, "OPENAI_API_KEY"},
+		{"no vendor", map[string]string{"VENDOR_ADAPTER_MODELS": "claude-opus-5-5"}, "want vendor:model"},
+		{"unknown vendor", map[string]string{"VENDOR_ADAPTER_MODELS": "google:gemini"}, "vendor must be one of"},
+		{"no model id", map[string]string{"VENDOR_ADAPTER_MODELS": "a=openai:"}, "bad entry"},
+		{"no name", map[string]string{"VENDOR_ADAPTER_MODELS": "=openai:gpt-5.5"}, "bad entry"},
+		{"duplicate model", map[string]string{"VENDOR_ADAPTER_MODELS": "openai:a,a=anthropic:b"}, "listed twice"},
+		{"no models", map[string]string{"VENDOR_ADAPTER_MODELS": " , "}, "no models listed"},
+		{"max tokens too large", map[string]string{"VENDOR_ADAPTER_MAX_TOKENS": "64000"}, "VENDOR_ADAPTER_MAX_TOKENS"},
+		{"max tokens not a number", map[string]string{"VENDOR_ADAPTER_MAX_TOKENS": "lots"}, "VENDOR_ADAPTER_MAX_TOKENS"},
+		{"body limit too small", map[string]string{"VENDOR_ADAPTER_MAX_BODY_BYTES": "10"}, "VENDOR_ADAPTER_MAX_BODY_BYTES"},
+		{"bad anthropic effort", map[string]string{"VENDOR_ADAPTER_ANTHROPIC_EFFORT": "minimal"}, "VENDOR_ADAPTER_ANTHROPIC_EFFORT"},
+		{"bad openai effort", map[string]string{"VENDOR_ADAPTER_OPENAI_REASONING_EFFORT": "extreme"}, "VENDOR_ADAPTER_OPENAI_REASONING_EFFORT"},
+		{"bad timeout", map[string]string{"VENDOR_ADAPTER_TIMEOUT": "soon"}, "VENDOR_ADAPTER_TIMEOUT"},
+		{"negative timeout", map[string]string{"VENDOR_ADAPTER_TIMEOUT": "-1s"}, "VENDOR_ADAPTER_TIMEOUT"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream"
+	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream"
 )
 
 const testSecret = "0123456789abcdef0123456789abcdef"

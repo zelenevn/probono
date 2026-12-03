@@ -1,4 +1,4 @@
-// Package config reads the gateway settings from the environment.
+// Package config reads the adapter settings from the environment.
 package config
 
 import (
@@ -63,52 +63,52 @@ func Load(getenv func(string) string) (Config, error) {
 
 	var errs []error
 	cfg := Config{
-		Addr:            get("VENDOR_GATEWAY_ADDR", "127.0.0.1:8085"),
-		Secret:          get("VENDOR_GATEWAY_SECRET", ""),
+		Addr:            get("VENDOR_ADAPTER_ADDR", "127.0.0.1:8085"),
+		Secret:          get("VENDOR_ADAPTER_SECRET", ""),
 		AnthropicKey:    get("ANTHROPIC_API_KEY", ""),
 		OpenAIKey:       get("OPENAI_API_KEY", ""),
-		AnthropicEffort: get("VENDOR_GATEWAY_ANTHROPIC_EFFORT", "low"),
-		OpenAIEffort:    get("VENDOR_GATEWAY_OPENAI_REASONING_EFFORT", "low"),
+		AnthropicEffort: get("VENDOR_ADAPTER_ANTHROPIC_EFFORT", "low"),
+		OpenAIEffort:    get("VENDOR_ADAPTER_OPENAI_REASONING_EFFORT", "low"),
 	}
 
 	if len(cfg.Secret) < minSecretLen {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_SECRET must be at least %d characters", minSecretLen))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_SECRET must be at least %d characters", minSecretLen))
 	}
 
-	models, err := parseModels(get("VENDOR_GATEWAY_MODELS", "anthropic:claude-opus-5-5"))
+	models, err := parseModels(get("VENDOR_ADAPTER_MODELS", "anthropic:claude-opus-5-5"))
 	if err != nil {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_MODELS: %w", err))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_MODELS: %w", err))
 	}
 	cfg.Models = models
 	if cfg.Uses(Anthropic) && cfg.AnthropicKey == "" {
-		errs = append(errs, errors.New("ANTHROPIC_API_KEY is required for the anthropic models in VENDOR_GATEWAY_MODELS"))
+		errs = append(errs, errors.New("ANTHROPIC_API_KEY is required for the anthropic models in VENDOR_ADAPTER_MODELS"))
 	}
 	if cfg.Uses(OpenAI) && cfg.OpenAIKey == "" {
-		errs = append(errs, errors.New("OPENAI_API_KEY is required for the openai models in VENDOR_GATEWAY_MODELS"))
+		errs = append(errs, errors.New("OPENAI_API_KEY is required for the openai models in VENDOR_ADAPTER_MODELS"))
 	}
 
-	cfg.MaxTokens, err = parseInt(get("VENDOR_GATEWAY_MAX_TOKENS", "8192"), 1, MaxNonStreamingTokens)
+	cfg.MaxTokens, err = parseInt(get("VENDOR_ADAPTER_MAX_TOKENS", "8192"), 1, MaxNonStreamingTokens)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_MAX_TOKENS: %w", err))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_MAX_TOKENS: %w", err))
 	}
-	cfg.MaxBodyBytes, err = parseInt(get("VENDOR_GATEWAY_MAX_BODY_BYTES", "65536"), 1024, 16<<20)
+	cfg.MaxBodyBytes, err = parseInt(get("VENDOR_ADAPTER_MAX_BODY_BYTES", "65536"), 1024, 16<<20)
 	if err != nil {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_MAX_BODY_BYTES: %w", err))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_MAX_BODY_BYTES: %w", err))
 	}
 
 	if !slices.Contains(anthropicEfforts, cfg.AnthropicEffort) {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_ANTHROPIC_EFFORT must be one of %s", strings.Join(anthropicEfforts, ", ")))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_ANTHROPIC_EFFORT must be one of %s", strings.Join(anthropicEfforts, ", ")))
 	}
 	if !slices.Contains(openAIEfforts, cfg.OpenAIEffort) {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_OPENAI_REASONING_EFFORT must be one of %s", strings.Join(openAIEfforts, ", ")))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_OPENAI_REASONING_EFFORT must be one of %s", strings.Join(openAIEfforts, ", ")))
 	}
 
-	cfg.Timeout, err = time.ParseDuration(get("VENDOR_GATEWAY_TIMEOUT", "3m"))
+	cfg.Timeout, err = time.ParseDuration(get("VENDOR_ADAPTER_TIMEOUT", "3m"))
 	if err == nil && cfg.Timeout <= 0 {
 		err = errors.New("must be positive")
 	}
 	if err != nil {
-		errs = append(errs, fmt.Errorf("VENDOR_GATEWAY_TIMEOUT: %w", err))
+		errs = append(errs, fmt.Errorf("VENDOR_ADAPTER_TIMEOUT: %w", err))
 	}
 
 	return cfg, errors.Join(errs...)

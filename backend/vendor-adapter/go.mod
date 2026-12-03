@@ -1,4 +1,4 @@
-module github.com/zelenevn/probono/backend/vendor-gateway
+module github.com/zelenevn/probono/backend/vendor-adapter
 
 go 1.26.5
 

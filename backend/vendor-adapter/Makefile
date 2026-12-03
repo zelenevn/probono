@@ -1,7 +1,7 @@
-# Local Docker workflow for the vendor gateway. Run from this folder.
+# Local Docker workflow for the vendor adapter. Run from this folder.
 
-IMAGE ?= vendor-gateway:dev
-NAME ?= vendor-gateway
+IMAGE ?= vendor-adapter:dev
+NAME ?= vendor-adapter
 PORT ?= 8085
 
 # Unless DOCKER_CONTEXT is given, use Colima's default profile (context
@@ -24,12 +24,12 @@ run: .env build
 	$(DOCKER) run -d --name $(NAME) -p 127.0.0.1:$(PORT):8085 --env-file .env $(IMAGE)
 	@for i in $$(seq 1 30); do \
 	  if curl -fsS -o /dev/null http://127.0.0.1:$(PORT)/healthz 2>/dev/null; then \
-	    echo "Gateway is up: http://localhost:$(PORT)/docs"; exit 0; \
+	    echo "Adapter is up: http://localhost:$(PORT)/docs"; exit 0; \
 	  fi; \
 	  [ "$$($(DOCKER) inspect -f "{{.State.Running}}" $(NAME) 2>/dev/null)" = true ] || break; \
 	  sleep 0.5; \
 	done; \
-	echo "The gateway did not start:" >&2; $(DOCKER) logs --tail 20 $(NAME) >&2; exit 1
+	echo "The adapter did not start:" >&2; $(DOCKER) logs --tail 20 $(NAME) >&2; exit 1
 
 build:
 	$(DOCKER) build $(BUILD_ARGS) -t $(IMAGE) .

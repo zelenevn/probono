@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream"
+	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream"
 )
 
 // openAPISpec describes the endpoints below; docsPage renders it with Swagger UI.

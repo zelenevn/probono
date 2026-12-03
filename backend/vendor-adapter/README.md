@@ -1,20 +1,22 @@
-# Vendor gateway
+# Vendor adapter
 
 An internal upstream that serves vendor models to the provider node. **Demo only.**
 
-- The provider node takes the x402 payment, then calls the gateway as its model upstream (`MODEL_UPSTREAM_URL`). The gateway has no payment logic, prices or receipts.
+A provider node is a provider gateway (payment, receipts, manifest) plus an upstream (inference). This service is the upstream for closed vendor models; the other upstream type is a model server with open weights. A provider node with this adapter behind it is what the architecture doc calls the vendor gateway. See [the vocabulary](../../docs/decisions/2026-12-04-provider-node-vocabulary.md).
+
+- The provider gateway takes the x402 payment, then calls the adapter as its upstream (`MODEL_UPSTREAM_URL`). The adapter has no payment logic, prices or receipts.
 - Holds the vendor API keys; the provider node and labs never see them.
 - Token counts come from the vendor's API response.
-- Vendor models are not reproducible: no weights hash, no seed. The auditor must skip calls served through the gateway.
+- Vendor models are not reproducible: no weights hash, no seed. The auditor must skip calls served through the adapter.
 - Production needs written vendor approval (resale terms). See the architecture doc.
 
 Vendors: Anthropic (Messages API) and OpenAI (Chat Completions). A client is built only for the vendors the allow-list uses.
 
-Each model is called only through its maker's own API, never through a reseller or cloud such as Bedrock, Vertex or Azure OpenAI. Model and vendor are one to one, so the model name identifies the vendor. See [the decision record](../../docs/decisions/2026-12-03-vendor-gateway-internal-upstream.md).
+Each model is called only through its maker's own API, never through a reseller or cloud such as Bedrock, Vertex or Azure OpenAI. Model and vendor are one to one, so the model name identifies the vendor. See [the decision record](../../docs/decisions/2026-12-03-vendor-adapter-internal-upstream.md).
 
 ## API
 
-`POST /v1/chat/completions` with `Authorization: Bearer $VENDOR_GATEWAY_SECRET`.
+`POST /v1/chat/completions` with `Authorization: Bearer $VENDOR_ADAPTER_SECRET`.
 
 ```json
 {
@@ -40,11 +42,11 @@ Errors are `{"error": {"message", "code"}}`:
 | --- | --- | --- |
 | 400 | `invalid_request` | Bad JSON, unknown field, model not in the allow-list, `max_tokens` out of range |
 | 401 | `unauthorized` | Missing or wrong secret; the vendor is not called |
-| 413 | `invalid_request` | Body over `VENDOR_GATEWAY_MAX_BODY_BYTES` |
+| 413 | `invalid_request` | Body over `VENDOR_ADAPTER_MAX_BODY_BYTES` |
 | 400 | `upstream_rejected` | The vendor rejected the request |
 | 429 | `upstream_rate_limited` | The vendor is rate limiting |
 | 502 | `upstream_unavailable` | Vendor down, bad key, unknown vendor model, OpenAI credit or spend limit reached |
-| 504 | `upstream_timeout` | No answer within `VENDOR_GATEWAY_TIMEOUT` |
+| 504 | `upstream_timeout` | No answer within `VENDOR_ADAPTER_TIMEOUT` |
 
 The vendor's own error is logged, never returned.
 
@@ -53,7 +55,7 @@ The vendor's own error is logged, never returned.
 ## API docs
 
 - `GET /openapi.json`: the OpenAPI 3.1 description, from [`internal/server/openapi.json`](./internal/server/openapi.json).
-- `GET /docs`: Swagger UI for it. "Authorize" takes the gateway secret, and "Try it out" makes real, billed vendor calls.
+- `GET /docs`: Swagger UI for it. "Authorize" takes the adapter secret, and "Try it out" makes real, billed vendor calls.
 
 Neither needs the secret. Swagger UI 5.35.0 loads from jsDelivr with integrity hashes, so the browser needs internet access. Tests check that the spec's paths, error codes and schema fields match the code; update `openapi.json` along with the request or response types.
 
@@ -61,40 +63,40 @@ Neither needs the secret. Swagger UI 5.35.0 loads from jsDelivr with integrity h
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VENDOR_GATEWAY_ADDR` | `127.0.0.1:8085` | Listen address. Keep it off the public host. |
-| `VENDOR_GATEWAY_SECRET` | required | Shared with the provider node, 32+ characters |
-| `VENDOR_GATEWAY_MODELS` | `anthropic:claude-opus-5-5` | Allow-list, comma-separated: `vendor:model` (requested by the model ID) or `name=vendor:model`. Vendors: `anthropic`, `openai`. |
+| `VENDOR_ADAPTER_ADDR` | `127.0.0.1:8085` | Listen address. Keep it off the public host. |
+| `VENDOR_ADAPTER_SECRET` | required | Shared with the provider node, 32+ characters |
+| `VENDOR_ADAPTER_MODELS` | `anthropic:claude-opus-5-5` | Allow-list, comma-separated: `vendor:model` (requested by the model ID) or `name=vendor:model`. Vendors: `anthropic`, `openai`. |
 | `ANTHROPIC_API_KEY` | required if an `anthropic` model is listed | Vendor key |
 | `OPENAI_API_KEY` | required if an `openai` model is listed | Vendor key |
-| `VENDOR_GATEWAY_MAX_TOKENS` | `8192` | Highest `max_tokens` a caller may ask for (at most 21000 without streaming) |
-| `VENDOR_GATEWAY_MAX_BODY_BYTES` | `65536` | Request body cap; bounds the input the vendor bills |
-| `VENDOR_GATEWAY_ANTHROPIC_EFFORT` | `low` | Anthropic `output_config.effort`: `low`, `medium`, `high`, `xhigh`, `max` |
-| `VENDOR_GATEWAY_OPENAI_REASONING_EFFORT` | `low` | OpenAI `reasoning_effort`: `none` to `max`, or `omit` to leave it out for models that do not take it |
-| `VENDOR_GATEWAY_TIMEOUT` | `3m` | Deadline for one vendor call |
+| `VENDOR_ADAPTER_MAX_TOKENS` | `8192` | Highest `max_tokens` a caller may ask for (at most 21000 without streaming) |
+| `VENDOR_ADAPTER_MAX_BODY_BYTES` | `65536` | Request body cap; bounds the input the vendor bills |
+| `VENDOR_ADAPTER_ANTHROPIC_EFFORT` | `low` | Anthropic `output_config.effort`: `low`, `medium`, `high`, `xhigh`, `max` |
+| `VENDOR_ADAPTER_OPENAI_REASONING_EFFORT` | `low` | OpenAI `reasoning_effort`: `none` to `max`, or `omit` to leave it out for models that do not take it |
+| `VENDOR_ADAPTER_TIMEOUT` | `3m` | Deadline for one vendor call |
 
 Reasoning tokens count against `max_tokens` with both vendors. Not every model takes every effort value; a value the model rejects makes every call fail with `upstream_rejected`.
 
 Example with both vendors:
 
 ```sh
-VENDOR_GATEWAY_MODELS=anthropic:claude-opus-5-5,gpt=openai:gpt-5.6-terra
+VENDOR_ADAPTER_MODELS=anthropic:claude-opus-5-5,gpt=openai:gpt-5.6-terra
 ```
 
 ## Run and test
 
 ```sh
-cd backend/vendor-gateway
+cd backend/vendor-adapter
 go test ./...
 cp .env.example .env   # then fill in the secret and the keys
 set -a; . ./.env; set +a
 go run .
 ```
 
-[`.env.example`](./.env.example) in this folder has only the gateway's settings; the root `.env.example` has them too, for running the whole stack.
+[`.env.example`](./.env.example) in this folder has only the adapter's settings; the root `.env.example` has them too, for running the whole stack.
 
 Tests use fake vendors and never call the Anthropic or OpenAI API.
 
-CI ([`.github/workflows/vendor-gateway.yml`](../../.github/workflows/vendor-gateway.yml)) runs on pull requests and pushes to `main` that touch this folder. It checks `gofmt` and `go mod tidy`, then runs `go vet` and `go test -race`.
+CI ([`.github/workflows/vendor-adapter.yml`](../../.github/workflows/vendor-adapter.yml)) runs on pull requests and pushes to `main` that touch this folder. It checks `gofmt` and `go mod tidy`, then runs `go vet` and `go test -race`.
 
 ## Docker
 
@@ -106,8 +108,8 @@ make logs    # follow the logs
 make stop    # remove the container
 ```
 
-- `make run` publishes the gateway on `127.0.0.1:8085` (`PORT=...` to change it).
-- It stops early if `.env` is missing, and prints the container's last log lines if the gateway exits at startup, for example on an empty secret.
+- `make run` publishes the adapter on `127.0.0.1:8085` (`PORT=...` to change it).
+- It stops early if `.env` is missing, and prints the container's last log lines if the adapter exits at startup, for example on an empty secret.
 - Docker context: if Colima's default profile (context `colima`) is running, `make` uses it, since the build needs its memory. Otherwise it uses the current context. `DOCKER_CONTEXT=...` overrides both.
 - The build runs one compile job at a time (`BUILD_ARGS=--build-arg GOFLAGS=-p=1`). On a large builder, `BUILD_ARGS=` is faster.
 - Docker's layer cache still applies; `BUILD_ARGS="--no-cache --build-arg GOFLAGS=-p=1"` forces a clean build.
@@ -115,12 +117,12 @@ make stop    # remove the container
 The same by hand:
 
 ```sh
-cd backend/vendor-gateway
-docker build -t vendor-gateway .
-docker run --rm -p 127.0.0.1:8085:8085 --env-file .env vendor-gateway
+cd backend/vendor-adapter
+docker build -t vendor-adapter .
+docker run --rm -p 127.0.0.1:8085:8085 --env-file .env vendor-adapter
 ```
 
-- Inside the container the gateway must listen on `0.0.0.0:8085`, which the image sets; this folder's `.env.example` leaves `VENDOR_GATEWAY_ADDR` unset for that reason. With the root `.env`, which sets `127.0.0.1:8085`, add `-e VENDOR_GATEWAY_ADDR=0.0.0.0:8085` after `--env-file`; `-e` wins. Keep the gateway private through the published port: `127.0.0.1` or an internal network only.
+- Inside the container the adapter must listen on `0.0.0.0:8085`, which the image sets; this folder's `.env.example` leaves `VENDOR_ADAPTER_ADDR` unset for that reason. With the root `.env`, which sets `127.0.0.1:8085`, add `-e VENDOR_ADAPTER_ADDR=0.0.0.0:8085` after `--env-file`; `-e` wins. Keep the adapter private through the published port: `127.0.0.1` or an internal network only.
 - The image is distroless static (Debian 13, nonroot) with CA certificates, about 8 MB, and runs as uid 65532. Base images are pinned by digest.
 - `.dockerignore` sends only the Go module and sources; `.env`, `*.pem`, `*.key` and `keys/` stay out even inside `internal/`.
 - The compiler needs about 2.5 GB of memory for each vendor SDK, and compiles both at once by default. On a small builder add `--build-arg GOFLAGS=-p=1` and give it at least 4 GB; a 2 GB Colima VM cannot build the image (`colima start --memory 4`).

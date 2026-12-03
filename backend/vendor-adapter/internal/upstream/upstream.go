@@ -1,4 +1,4 @@
-// Package vendor defines what the gateway needs from a model vendor.
+// Package upstream defines what the adapter needs from a model vendor.
 package upstream
 
 import "context"

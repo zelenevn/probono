@@ -1,4 +1,4 @@
-name: vendor-gateway
+name: vendor-adapter
 
 # The repository only allows actions owned by zelenevn, so this workflow uses
 # plain shell steps: git for the checkout and GOTOOLCHAIN for the Go version.
@@ -7,18 +7,18 @@ on:
   push:
     branches: [main]
     paths:
-      - backend/vendor-gateway/**
-      - .github/workflows/vendor-gateway.yml
+      - backend/vendor-adapter/**
+      - .github/workflows/vendor-adapter.yml
   pull_request:
     paths:
-      - backend/vendor-gateway/**
-      - .github/workflows/vendor-gateway.yml
+      - backend/vendor-adapter/**
+      - .github/workflows/vendor-adapter.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: vendor-gateway-${{ github.ref }}
+  group: vendor-adapter-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
       GOTOOLCHAIN: go1.26.11
     defaults:
       run:
-        working-directory: backend/vendor-gateway
+        working-directory: backend/vendor-adapter
     steps:
       - name: Check out
         working-directory: .

@@ -10,7 +10,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
-	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream"
+	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream"
 )
 
 type Client struct {

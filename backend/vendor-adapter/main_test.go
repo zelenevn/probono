@@ -13,13 +13,13 @@ import (
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	openaioption "github.com/openai/openai-go/v3/option"
 
-	"github.com/zelenevn/probono/backend/vendor-gateway/internal/config"
+	"github.com/zelenevn/probono/backend/vendor-adapter/internal/config"
 )
 
 const (
 	anthropicKey = "sk-ant-api03-very-secret-test-key"
 	openAIKey    = "sk-proj-very-secret-test-key"
-	testSecret   = "gateway-secret-0123456789abcdef0123"
+	testSecret   = "adapter-secret-0123456789abcdef0123"
 )
 
 // fakeVendor answers with status and body, and checks the key it was sent.
@@ -38,7 +38,7 @@ func fakeVendor(t *testing.T, key string, status int, body string, called *bool)
 }
 
 // TestSecretsStayPrivate runs the real handler and adapters against fake
-// vendor APIs and checks that neither vendor key nor the gateway secret shows
+// vendor APIs and checks that neither vendor key nor the adapter secret shows
 // up in a response or a log line, on success and on failure.
 func TestSecretsStayPrivate(t *testing.T) {
 	anthropicOK := `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5",
@@ -66,8 +66,8 @@ func TestSecretsStayPrivate(t *testing.T) {
 			"openai rejects the key", "gpt", "Bearer " + testSecret, 401,
 			`{"error":{"message":"Incorrect API key provided: ` + openAIKey + `","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}`, 502,
 		},
-		{"wrong gateway secret, anthropic model", "claude-opus-5-5", "Bearer " + testSecret[:len(testSecret)-1], 200, anthropicOK, 401},
-		{"wrong gateway secret, openai model", "gpt", "Bearer " + testSecret[:len(testSecret)-1], 200, openAIOK, 401},
+		{"wrong adapter secret, anthropic model", "claude-opus-5-5", "Bearer " + testSecret[:len(testSecret)-1], 200, anthropicOK, 401},
+		{"wrong adapter secret, openai model", "gpt", "Bearer " + testSecret[:len(testSecret)-1], 200, openAIOK, 401},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestSecretsStayPrivate(t *testing.T) {
 				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tt.wantStatus, rec.Body)
 			}
 			if tt.wantStatus == http.StatusUnauthorized && (anthropicCalled || openAICalled) {
-				t.Error("a vendor was called without a valid gateway secret")
+				t.Error("a vendor was called without a valid adapter secret")
 			}
 
 			var headers strings.Builder
@@ -122,7 +122,7 @@ func TestSecretsStayPrivate(t *testing.T) {
 				for name, secret := range map[string]string{
 					"anthropic key":  anthropicKey,
 					"openai key":     openAIKey,
-					"gateway secret": testSecret,
+					"adapter secret": testSecret,
 				} {
 					if strings.Contains(text, secret) {
 						t.Errorf("%s leaked into %s:\n%s", name, where, text)

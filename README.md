@@ -29,7 +29,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 8. Auditor and rating (`backend/auditor`)
 9. Provider agent (`agents/`)
 10. Closing: result, refund, `grant.closed`
-11. Vendor gateway (`backend/vendor-gateway`), only if time allows
+11. Vendor gateway: a provider node with the vendor adapter as its upstream (`backend/vendor-adapter`), only if time allows
 
 The demo needs steps 1 to 7.
 
