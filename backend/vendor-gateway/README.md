@@ -48,6 +48,13 @@ The vendor's own error is logged, never returned.
 
 `GET /healthz` answers `ok` without a secret.
 
+## API docs
+
+- `GET /openapi.json`: the OpenAPI 3.1 description, from [`internal/server/openapi.json`](./internal/server/openapi.json).
+- `GET /docs`: Swagger UI for it. "Authorize" takes the gateway secret, and "Try it out" makes real, billed vendor calls.
+
+Neither needs the secret. Swagger UI 5.35.0 loads from jsDelivr with integrity hashes, so the browser needs internet access. Tests check that the spec's paths, error codes and schema fields match the code; update `openapi.json` along with the request or response types.
+
 ## Config
 
 | Variable | Default | Meaning |

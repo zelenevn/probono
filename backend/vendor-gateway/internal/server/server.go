@@ -1,10 +1,12 @@
-// Package server serves the OpenAI-compatible chat completions endpoint.
+// Package server serves the OpenAI-compatible chat completions endpoint and
+// its OpenAPI description.
 package server
 
 import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,24 @@ import (
 	"time"
 
 	"github.com/zelenevn/probono/backend/vendor-gateway/internal/upstream"
+)
+
+// openAPISpec describes the endpoints below; docsPage renders it with Swagger UI.
+var (
+	//go:embed openapi.json
+	openAPISpec []byte
+	//go:embed docs.html
+	docsPage []byte
+)
+
+// Error codes in error responses. openapi.json lists the same set.
+const (
+	codeInvalidRequest      = "invalid_request"
+	codeUnauthorized        = "unauthorized"
+	codeUpstreamRejected    = "upstream_rejected"
+	codeUpstreamRateLimited = "upstream_rate_limited"
+	codeUpstreamTimeout     = "upstream_timeout"
+	codeUpstreamUnavailable = "upstream_unavailable"
 )
 
 // Route is the vendor and vendor model behind a model name callers may request.
@@ -59,6 +79,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("GET /openapi.json", serveStatic("application/json", openAPISpec))
+	mux.HandleFunc("GET /docs", serveStatic("text/html; charset=utf-8", docsPage))
 	return mux
 }
 
@@ -67,22 +89,29 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	io.WriteString(w, "ok\n")
 }
 
+func serveStatic(contentType string, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Write(body)
+	}
+}
+
 func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	start := s.now()
 	if !s.authorized(r) {
 		s.log.Warn("unauthorized request", "remote", r.RemoteAddr)
-		writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid bearer token")
+		writeError(w, http.StatusUnauthorized, codeUnauthorized, "missing or invalid bearer token")
 		return
 	}
 
 	var req chatRequest
 	if status, err := decode(w, r, s.cfg.MaxBodyBytes, &req); err != nil {
-		writeError(w, status, "invalid_request", err.Error())
+		writeError(w, status, codeInvalidRequest, err.Error())
 		return
 	}
 	route, vreq, err := req.toUpstream(s.cfg.Models, s.cfg.MaxTokens)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
 		return
 	}
 
@@ -157,13 +186,13 @@ func vendorFailure(err error) (status int, code, msg string) {
 	}
 	switch kind {
 	case upstream.KindBadRequest:
-		return http.StatusBadRequest, "upstream_rejected", "the vendor rejected the request"
+		return http.StatusBadRequest, codeUpstreamRejected, "the vendor rejected the request"
 	case upstream.KindRateLimited:
-		return http.StatusTooManyRequests, "upstream_rate_limited", "the vendor is rate limiting requests, retry later"
+		return http.StatusTooManyRequests, codeUpstreamRateLimited, "the vendor is rate limiting requests, retry later"
 	case upstream.KindTimeout:
-		return http.StatusGatewayTimeout, "upstream_timeout", "the vendor did not answer in time"
+		return http.StatusGatewayTimeout, codeUpstreamTimeout, "the vendor did not answer in time"
 	default:
-		return http.StatusBadGateway, "upstream_unavailable", "the vendor is unavailable"
+		return http.StatusBadGateway, codeUpstreamUnavailable, "the vendor is unavailable"
 	}
 }
 

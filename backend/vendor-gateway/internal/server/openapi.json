@@ -1,0 +1,311 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Vendor gateway",
+    "version": "0.1.0",
+    "description": "Internal upstream that serves vendor models (Anthropic, OpenAI) to the provider node over an OpenAI-compatible endpoint. It has no payment logic: the provider node takes the x402 payment before calling it.\n\nVendor models are not reproducible: Anthropic has no seed, and OpenAI's seed is best effort only."
+  },
+  "servers": [
+    { "url": "/" }
+  ],
+  "paths": {
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "createChatCompletion",
+        "summary": "Run one chat completion on a vendor model",
+        "description": "Accepts only the canonical request fields; any other field is a 400. The model name must be in the gateway's allow-list (`VENDOR_GATEWAY_MODELS`). Streaming is not supported.",
+        "security": [
+          { "gatewaySecret": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ChatRequest" },
+              "examples": {
+                "basic": {
+                  "value": {
+                    "model": "claude-opus-5-5",
+                    "max_tokens": 1024,
+                    "seed": 42,
+                    "temperature": 0,
+                    "messages": [
+                      { "role": "system", "content": "Be brief." },
+                      { "role": "user", "content": "Hello" }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The completion, with token counts taken from the vendor's response.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ChatCompletion" },
+                "examples": {
+                  "basic": {
+                    "value": {
+                      "id": "msg_01AbCd",
+                      "object": "chat.completion",
+                      "created": 1764800000,
+                      "model": "claude-opus-5-5",
+                      "choices": [
+                        {
+                          "index": 0,
+                          "message": { "role": "assistant", "content": "Hello! How can I help?" },
+                          "finish_reason": "stop"
+                        }
+                      ],
+                      "usage": {
+                        "prompt_tokens": 14,
+                        "completion_tokens": 25,
+                        "total_tokens": 39,
+                        "completion_tokens_details": { "reasoning_tokens": 12 }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: bad JSON, an unknown field, a model outside the allow-list, `max_tokens` out of range or a bad message list. `upstream_rejected`: the vendor rejected the request.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: missing or wrong gateway secret. The vendor is not called.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "413": {
+            "description": "`invalid_request`: the body is larger than `VENDOR_GATEWAY_MAX_BODY_BYTES`.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "429": {
+            "description": "`upstream_rate_limited`: the vendor is rate limiting; retry later.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "502": {
+            "description": "`upstream_unavailable`: the vendor is down, the vendor key or model is wrong, or OpenAI credit or spend limits are reached.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "504": {
+            "description": "`upstream_timeout`: the vendor did not answer within `VENDOR_GATEWAY_TIMEOUT`.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "summary": "Liveness check",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The gateway is up.",
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string", "examples": ["ok\n"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "gatewaySecret": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The shared secret from `VENDOR_GATEWAY_SECRET`."
+      }
+    },
+    "schemas": {
+      "ChatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "messages", "max_tokens"],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "A model name from the allow-list.",
+            "examples": ["claude-opus-5-5"]
+          },
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "description": "System messages may only come first. The last message must have role `user`.",
+            "items": { "$ref": "#/components/schemas/Message" }
+          },
+          "max_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Caps everything the model generates, reasoning included. The upper bound is `VENDOR_GATEWAY_MAX_TOKENS` (8192 by default)."
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sent to OpenAI, which honours it on a best-effort basis. Ignored for Anthropic."
+          },
+          "temperature": {
+            "type": "number",
+            "description": "Accepted for compatibility and never sent to a vendor."
+          },
+          "stream": {
+            "type": "boolean",
+            "enum": [false],
+            "default": false,
+            "description": "Streaming is not supported."
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "content"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": ["system", "user", "assistant"]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Plain text; content parts are not supported. Must not be blank."
+          }
+        }
+      },
+      "ChatCompletion": {
+        "type": "object",
+        "required": ["id", "object", "created", "model", "choices", "usage"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The vendor's ID for the response."
+          },
+          "object": {
+            "type": "string",
+            "const": "chat.completion"
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time when the gateway received the request."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model the vendor reports it ran, which may be a dated snapshot."
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": { "$ref": "#/components/schemas/Choice" }
+          },
+          "usage": { "$ref": "#/components/schemas/Usage" }
+        }
+      },
+      "Choice": {
+        "type": "object",
+        "required": ["index", "message", "finish_reason"],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "object",
+            "required": ["role", "content"],
+            "properties": {
+              "role": { "type": "string", "const": "assistant" },
+              "content": {
+                "type": "string",
+                "description": "May be empty, for example when reasoning used up `max_tokens`."
+              }
+            }
+          },
+          "finish_reason": {
+            "type": "string",
+            "enum": ["stop", "length", "content_filter"],
+            "description": "`length`: `max_tokens` or the context window ran out. `content_filter`: the model refused."
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "required": ["prompt_tokens", "completion_tokens", "total_tokens", "completion_tokens_details"],
+        "properties": {
+          "prompt_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens, cached ones included."
+          },
+          "completion_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output tokens, reasoning included."
+          },
+          "total_tokens": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "completion_tokens_details": {
+            "type": "object",
+            "required": ["reasoning_tokens"],
+            "properties": {
+              "reasoning_tokens": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The part of `completion_tokens` spent on reasoning."
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["message", "code"],
+            "properties": {
+              "message": {
+                "type": "string",
+                "description": "Human-readable. The vendor's own error is never included."
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_request",
+                  "unauthorized",
+                  "upstream_rejected",
+                  "upstream_rate_limited",
+                  "upstream_timeout",
+                  "upstream_unavailable"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
