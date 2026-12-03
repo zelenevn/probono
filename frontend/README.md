@@ -61,6 +61,23 @@ docs/design/                Brand guide, logo assets and token preview
 - **Lab access.** A lab's access is its ENS name under `labs.probono.eth`, holding its agent's Hedera account. The platform never grants tokens or holds keys. The lab owner signs in with a Hedera wallet and applies. An admin approves with `scripts/approve-lab`, which issues the name. The platform then shows non-secret plugin settings.
 - **Agent handoff.** Until the agent owners agree on a direct integration, let users copy a task or mandate into the plugin. They can look up the resulting grant or decision by ID. Show "Published" only after the source confirms publication. Key custody and transaction signing stay with their owners.
 
+## Run locally
+
+```bash
+cd frontend
+nvm use                                  # Node 22
+npm ci
+npm approve-scripts esbuild workerd      # if npm blocks their install scripts
+npx playwright install chromium          # once, for the smoke suite
+cp .env.example .env.local
+
+npm run dev:landing                      # http://localhost:5173
+VITE_MOCKS=1 npm run dev:platform        # http://localhost:5174 with sample data
+npm run preview:platform                 # built platform behind the Worker (wrangler dev)
+npm run check                            # typecheck, Biome, Vitest and both builds
+npm run e2e                              # Playwright smoke suite, desktop and mobile
+```
+
 ## First integration
 
 Agree on HTTP endpoints and response formats with each service owner, using one real example.

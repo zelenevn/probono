@@ -1,0 +1,17 @@
+.header {
+  display: grid;
+  gap: var(--space-4);
+  max-width: var(--measure);
+  margin-bottom: var(--space-10);
+}
+
+.title {
+  font-family: var(--font-display);
+  font-size: var(--text-3xl);
+  line-height: var(--leading-tight);
+}
+
+.lede {
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}

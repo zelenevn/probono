@@ -1,0 +1,22 @@
+/**
+ * Hedera transaction IDs come in two spellings:
+ *   SDK / wallets:  0.0.1234@1700000000.000000001
+ *   Mirror Node:    0.0.1234-1700000000-000000001
+ * The indexer uses the Mirror Node form; people read the SDK form.
+ */
+const SDK_FORM = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/
+const MIRROR_FORM = /^(\d+\.\d+\.\d+)-(\d+)-(\d{1,9})$/
+
+export function toMirrorTxId(id: string): string {
+  if (MIRROR_FORM.test(id)) return id
+  const m = SDK_FORM.exec(id)
+  if (!m) throw new Error(`Invalid Hedera transaction ID: ${id}`)
+  return `${m[1]}-${m[2]}-${(m[3] ?? '').padStart(9, '0')}`
+}
+
+export function toDisplayTxId(id: string): string {
+  if (SDK_FORM.test(id)) return id
+  const m = MIRROR_FORM.exec(id)
+  if (!m) throw new Error(`Invalid Hedera transaction ID: ${id}`)
+  return `${m[1]}@${m[2]}.${(m[3] ?? '').padStart(9, '0')}`
+}

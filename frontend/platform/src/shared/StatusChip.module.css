@@ -1,0 +1,72 @@
+.chip {
+  --fg: var(--tone-neutral-fg);
+  --bg: var(--tone-neutral-bg);
+  --border: var(--tone-neutral-border);
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-0-5) var(--space-2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.chip[data-status="authorised"] {
+  --fg: var(--status-authorised-fg);
+  --bg: var(--status-authorised-bg);
+  --border: var(--status-authorised-border);
+}
+.chip[data-status="settled"] {
+  --fg: var(--status-settled-fg);
+  --bg: var(--status-settled-bg);
+  --border: var(--status-settled-border);
+}
+.chip[data-status="matched"] {
+  --fg: var(--status-matched-fg);
+  --bg: var(--status-matched-bg);
+  --border: var(--status-matched-border);
+}
+.chip[data-status="unmatched"] {
+  --fg: var(--status-unmatched-fg);
+  --bg: var(--status-unmatched-bg);
+  --border: var(--status-unmatched-border);
+}
+.chip[data-status="expired"] {
+  --fg: var(--status-expired-fg);
+  --bg: var(--status-expired-bg);
+  --border: var(--status-expired-border);
+}
+.chip[data-status="submitted"] {
+  --fg: var(--status-submitted-fg);
+  --bg: var(--status-submitted-bg);
+  --border: var(--status-submitted-border);
+}
+.chip[data-status="approved"] {
+  --fg: var(--status-approved-fg);
+  --bg: var(--status-approved-bg);
+  --border: var(--status-approved-border);
+}
+.chip[data-status="name-issued"] {
+  --fg: var(--status-name-issued-fg);
+  --bg: var(--status-name-issued-bg);
+  --border: var(--status-name-issued-border);
+}
+.chip[data-status="rejected"] {
+  --fg: var(--status-rejected-fg);
+  --bg: var(--status-rejected-bg);
+  --border: var(--status-rejected-border);
+}
+.chip[data-status="pass"] {
+  --fg: var(--status-pass-fg);
+  --bg: var(--status-pass-bg);
+  --border: var(--status-pass-border);
+}
+.chip[data-status="fail"] {
+  --fg: var(--status-fail-fg);
+  --bg: var(--status-fail-bg);
+  --border: var(--status-fail-border);
+}

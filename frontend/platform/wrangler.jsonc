@@ -1,0 +1,16 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "probono-platform",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-11-15",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Direct links such as /grants/:grantId serve index.html after a reload.
+    "not_found_handling": "single-page-application",
+    // Only /api/* reaches the Worker; everything else is served as static assets.
+    "run_worker_first": ["/api/*"]
+  }
+  // Milestone 4: sign-in sessions and lab applications.
+  // "d1_databases": [{ "binding": "DB", "database_name": "probono-platform", "database_id": "<id>" }]
+}
