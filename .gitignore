@@ -1,0 +1,27 @@
+# deps / build
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+coverage/
+
+# go
+/services/bin/
+*.test
+*.out
+
+# env & keys — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+keys/
+
+# tooling
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.serena/
+.claude/settings.local.json
