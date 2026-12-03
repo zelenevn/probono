@@ -1,0 +1,11 @@
+# Keep the private architecture brief and its numbered exports out of the frontend.
+Agentic research grant market system architecture*.pdf
+Agentic research grant market system architecture*.md
+
+node_modules/
+dist/
+.wrangler/
+.env.local
+.env.*.local
+test-results/
+playwright-report/

@@ -1,0 +1,55 @@
+{
+  "name": "probono-frontend",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:landing": "vite --config landing/vite.config.ts",
+    "dev:platform": "vite --config platform/vite.config.ts",
+    "build:landing": "vite build --config landing/vite.config.ts",
+    "build:platform": "vite build --config platform/vite.config.ts",
+    "build": "npm run build:landing && npm run build:platform",
+    "preview:platform": "npm run build:platform && wrangler dev -c platform/wrangler.jsonc",
+    "deploy:landing": "npm run build:landing && wrangler deploy -c landing/wrangler.jsonc",
+    "deploy:platform": "npm run build:platform && wrangler deploy -c platform/wrangler.jsonc",
+    "typecheck": "tsc -p tsconfig.json && tsc -p platform/worker/tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.3",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@cloudflare/workers-types": "5.20261202.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "msw": "3.0.8",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "wrangler": "4.171.0"
+  },
+  "msw": {
+    "workerDirectory": [
+      "platform/public"
+    ]
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261201.1": true
+  }
+}

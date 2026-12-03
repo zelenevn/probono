@@ -1,0 +1,30 @@
+import { defineConfig, devices } from '@playwright/test'
+
+// Smoke suite: landing → grant, a direct grant URL after reload, the report link.
+// Runs against preview URLs when LANDING_URL and PLATFORM_URL are set,
+// otherwise against local dev servers with sample data.
+const landingURL = process.env.LANDING_URL ?? 'http://localhost:5173'
+const platformURL = process.env.PLATFORM_URL ?? 'http://localhost:5174'
+const local = !process.env.PLATFORM_URL
+
+export default defineConfig({
+  testDir: 'e2e',
+  use: { trace: 'retain-on-failure' },
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
+    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+  ],
+  metadata: { landingURL, platformURL },
+  webServer: local
+    ? [
+        { command: 'npm run dev:landing', url: landingURL, reuseExistingServer: true },
+        {
+          // env instead of a VAR=1 prefix, which cmd.exe on Windows does not understand.
+          command: 'npm run dev:platform',
+          env: { VITE_MOCKS: '1' },
+          url: platformURL,
+          reuseExistingServer: true,
+        },
+      ]
+    : undefined,
+})

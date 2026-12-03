@@ -1,0 +1,89 @@
+/* Grants board: 40px between blocks instead of the 56px page default. */
+main.page {
+  gap: var(--space-10);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-10);
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.lede {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--text-md);
+  color: var(--color-text-muted);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-6);
+  padding-bottom: var(--space-6);
+  border-bottom: var(--border-width, 1px) solid var(--color-border);
+}
+
+.statuses {
+  flex: 1 1 auto;
+}
+
+.field {
+  flex: 0 1 200px;
+}
+
+.search {
+  flex: 0 1 260px;
+}
+
+@media (max-width: 40rem) {
+  .field,
+  .search {
+    flex: 1 1 100%;
+  }
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.status,
+.empty {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.linkButton:hover {
+  color: var(--color-link-hover);
+}
+
+.linkButton:disabled {
+  color: var(--color-text-subtle);
+  cursor: progress;
+}
+
+.more {
+  align-self: center;
+}

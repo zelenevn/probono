@@ -1,0 +1,10 @@
+.page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14, 56px);
+  width: 100%;
+  max-width: calc(var(--container-lg) + 2 * var(--gutter));
+  margin: 0 auto;
+  padding: var(--space-12) var(--gutter) var(--space-24);
+}

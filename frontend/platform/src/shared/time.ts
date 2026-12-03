@@ -1,0 +1,30 @@
+// Every time on the platform is shown in UTC and labelled as such.
+
+/** An ISO 8601 string or epoch milliseconds, such as Query's `dataUpdatedAt`. */
+type Instant = string | number
+
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const time = new Intl.DateTimeFormat('en-GB', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  timeZone: 'UTC',
+})
+const timeSec = new Intl.DateTimeFormat('en-GB', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+  timeZone: 'UTC',
+})
+
+/** "5 Dec". */
+export const formatDay = (at: Instant) => day.format(new Date(at))
+
+/** "18:02 UTC", or "16:19:24 UTC" with seconds. */
+export const formatTime = (at: Instant, seconds = false) =>
+  `${(seconds ? timeSec : time).format(new Date(at))} UTC`
+
+/** "5 Dec, 18:00 UTC", or "5 Dec, 18:00:52 UTC" with seconds. */
+export const formatDayTime = (at: Instant, seconds = false) =>
+  `${formatDay(at)}, ${formatTime(at, seconds)}`

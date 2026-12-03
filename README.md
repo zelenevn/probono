@@ -8,7 +8,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 
 | Folder | What lives here | Stack | Owner |
 | --- | --- | --- | --- |
-| [`frontend/`](./frontend) | Web app: donor view, lab view, grant page | TBD | Frontend engineer |
+| [`frontend/`](./frontend) | Landing page and platform: grant page, provider directory, lab sign-in and applications, donor view | Vite, React, TypeScript, Cloudflare Workers | Frontend engineer |
 | [`backend/`](./backend) | Policy signer, auditor, provider node, vendor gateway, indexer | Go | Go engineer |
 | [`contracts/`](./contracts) | Hedera on-ledger setup: grant accounts, HCS topics, USDC association | Hedera | Nikolay |
 | [`ens/`](./ens) | ENSv2 namespace on Sepolia: labs, donors, providers | ENS | Frontend engineer |
