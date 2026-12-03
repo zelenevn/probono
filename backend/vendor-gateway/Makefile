@@ -1,11 +1,16 @@
 # Local Docker workflow for the vendor gateway. Run from this folder.
-# With a non-default Docker context (Colima): make run DOCKER_CONTEXT=colima,
-# or export DOCKER_CONTEXT once.
 
 IMAGE ?= vendor-gateway:dev
 NAME ?= vendor-gateway
 PORT ?= 8085
-DOCKER_CONTEXT ?=
+
+# Unless DOCKER_CONTEXT is given, use Colima's default profile (context
+# "colima") when it is running, since the build needs its memory; otherwise
+# the current Docker context.
+ifeq ($(origin DOCKER_CONTEXT),undefined)
+DOCKER_CONTEXT := $(shell docker --context colima info >/dev/null 2>&1 && echo colima)
+endif
+
 # The vendor SDKs need about 2.5 GB of compiler memory each; build one at a time.
 BUILD_ARGS ?= --build-arg GOFLAGS=-p=1
 

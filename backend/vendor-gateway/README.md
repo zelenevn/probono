@@ -106,7 +106,7 @@ make stop    # remove the container
 
 - `make run` publishes the gateway on `127.0.0.1:8085` (`PORT=...` to change it).
 - It stops early if `.env` is missing, and prints the container's last log lines if the gateway exits at startup, for example on an empty secret.
-- With Colima, pass the context: `make run DOCKER_CONTEXT=colima`, or export `DOCKER_CONTEXT` once.
+- Docker context: if Colima's default profile (context `colima`) is running, `make` uses it, since the build needs its memory. Otherwise it uses the current context. `DOCKER_CONTEXT=...` overrides both.
 - The build runs one compile job at a time (`BUILD_ARGS=--build-arg GOFLAGS=-p=1`). On a large builder, `BUILD_ARGS=` is faster.
 - Docker's layer cache still applies; `BUILD_ARGS="--no-cache --build-arg GOFLAGS=-p=1"` forces a clean build.
 
