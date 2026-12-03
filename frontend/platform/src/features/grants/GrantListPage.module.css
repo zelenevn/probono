@@ -17,16 +17,6 @@ main.page {
   gap: var(--space-4);
 }
 
-.title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-weight: var(--weight-regular);
-  font-size: var(--text-3xl);
-  line-height: 1.1;
-  letter-spacing: var(--tracking-display);
-  text-wrap: balance;
-}
-
 .lede {
   margin: 0;
   max-width: 60ch;

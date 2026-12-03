@@ -1,8 +1,8 @@
 import { useId } from 'react'
+import { formatDayTime } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import type { LabApplication } from './api'
-import { formatDayTime } from './format'
 import s from './Lab.module.css'
 
 type StepState = 'done' | 'pending' | 'failed'
@@ -86,7 +86,7 @@ export function ApplicationStatusCard({ application }: { application: LabApplica
   return (
     <section className="pb-card" aria-labelledby={headingId}>
       <div className="pb-card__header">
-        <h2 id={headingId} className={s.h2}>
+        <h2 id={headingId} className="pb-card__title">
           Application status
         </h2>
         <Chip status={application.status} />

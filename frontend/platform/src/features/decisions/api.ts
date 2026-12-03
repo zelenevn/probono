@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { amount, get } from '../../integrations/indexer'
+import {
+  amount,
+  ensName,
+  get,
+  hederaAccountId,
+  hederaTxId,
+  isoDate,
+} from '../../integrations/indexer'
 
 // Draft contract for one HCS `treasury.decision` record and its `treasury.swap` result.
 // The indexer owner must confirm field names, the action and verdict values, and the
@@ -19,10 +26,10 @@ const ruleResult = z.object({
   reason: z.string().nullable(),
 })
 
-export const decision = z.object({
+const decisionRecord = z.object({
   decisionId: z.string(),
-  donor: z.string(),
-  proposedAt: z.iso.datetime(),
+  donor: ensName,
+  proposedAt: isoDate,
   policyHash: z.string(),
   inputsHash: z.string(),
   /** The grant request this swap would pay for, if any. */
@@ -31,7 +38,7 @@ export const decision = z.object({
     usdcPerHbar: decimal,
     expectedOut: amount,
     venue: z.string(),
-    quotedAt: z.iso.datetime(),
+    quotedAt: isoDate,
   }),
   slippageLimitBps: z.number().int().min(0).max(10_000),
   action: decisionAction,
@@ -41,22 +48,49 @@ export const decision = z.object({
   failedRule: z.string().nullable(),
   rules: z.array(ruleResult),
   /** Where the decision record sits on HCS. */
-  record: z.object({ topicId: z.string(), sequence: z.number().int().min(1) }),
+  record: z.object({ topicId: hederaAccountId, sequence: z.number().int().min(1) }),
   /** The `treasury.swap` result, present only once the swap executed. */
   swap: z
     .object({
       hbarIn: amount,
       usdcOut: amount,
       minOut: amount,
-      txId: z.string(),
-      executedAt: z.iso.datetime(),
+      txId: hederaTxId,
+      executedAt: isoDate,
     })
     .nullable(),
 })
 
+/**
+ * A decision record whose verdict, failed rule and swap agree. Contradictory records are
+ * rejected at ingestion so a screen never shows both a rejection and an executed swap.
+ */
+export const decision = decisionRecord.superRefine((d, ctx) => {
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: 'custom', path, message })
+
+  if (d.verdict === 'approved' && d.failedRule !== null) {
+    issue(['failedRule'], 'An approved decision cannot name a failed rule.')
+  }
+  if (d.verdict === 'rejected') {
+    if (d.failedRule === null) {
+      issue(['failedRule'], 'A rejected decision must name the rule that failed.')
+    } else if (!d.rules.some((r) => r.rule === d.failedRule && r.result === 'fail')) {
+      issue(['failedRule'], 'The failed rule must be listed among the rules as failed.')
+    }
+  }
+  if (d.swap === null) return
+  if (d.verdict !== 'approved') issue(['swap'], 'Only an approved decision can execute a swap.')
+  const { usdcOut, minOut } = d.swap
+  if (usdcOut.symbol !== minOut.symbol || usdcOut.decimals !== minOut.decimals) {
+    issue(['swap', 'minOut'], 'The minimum out must be in the same asset as the output.')
+  } else if (usdcOut.value < minOut.value) {
+    issue(['swap', 'usdcOut'], 'The swap returned less than its minimum out.')
+  }
+})
+
 export type Decision = z.infer<typeof decision>
 export type DecisionAction = z.infer<typeof decisionAction>
-export type RuleResult = z.infer<typeof ruleResult>
 
 export const fetchDecision = (decisionId: string, signal?: AbortSignal) =>
   get(`/decisions/${encodeURIComponent(decisionId)}`, decision, signal)

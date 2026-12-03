@@ -1,4 +1,4 @@
-// Sample responses in the draft indexer format (see integrations/indexer.ts).
+// Sample responses in the draft indexer format (see ./api.ts).
 // Replace with an agreed real example once the indexer owner confirms the contract.
 // Amounts are integer strings in USDC's smallest unit (6 decimals).
 
@@ -28,10 +28,23 @@ const labs = {
   sleep: { ensName: 'sleep-lab.labs.probono.eth', account: '0.0.4823688' },
   epi: { ensName: 'epi-lab.labs.probono.eth', account: '0.0.4823745' },
   cryo: { ensName: 'cryo-lab.labs.probono.eth', account: '0.0.4823019' },
+  structure: { ensName: 'structure-lab.labs.probono.eth', account: '0.0.4846120' },
 }
 
 const RECEIPT_TOPIC = '0.0.4790500'
 const REPORT_TOPIC = '0.0.4790501'
+
+/**
+ * Every sample report points at one small PDF served by the platform itself
+ * (platform/public/samples), so the report link works in previews. The hash and
+ * size are those of that file: `sha256sum platform/public/samples/report-0142.pdf`.
+ */
+const SAMPLE_REPORT = {
+  url: '/samples/report-0142.pdf',
+  sha256: '291214e38cb3251d95dc54433f77343e547968a05634298a509e671eb0ac7d8d',
+  mediaType: 'application/pdf',
+  sizeBytes: 692,
+}
 
 type Provider = keyof typeof providers
 const unitPrices: Record<Provider, { model: string; price: string }> = {
@@ -229,10 +242,7 @@ export const kidneyGrant = {
     sentAt: '2025-12-05T18:04:00Z',
   },
   report: {
-    url: 'https://reports.probono.example/0142/variant-effects.pdf',
-    sha256: '9f2c41d07be35a6c8e1f20b94d7a6c35e8b1f0a27d94c6e3b5a8f1d20c7e41a9',
-    mediaType: 'application/pdf',
-    sizeBytes: 2_400_000,
+    ...SAMPLE_REPORT,
     title: 'Predicted functional effects for 1,200 variants in PKD1, PKD2 and COL4A5',
     abstract:
       'Models agreed on 1,034 variants. 166 disagreements are listed for wet-lab follow-up. Agreement with published assays: 81% on the 214 reference variants.',
@@ -409,7 +419,28 @@ export const sodiumGrant = {
   report: null,
 }
 
-/** Detail for grants that only need to open without errors in previews. */
+/**
+ * Minimal detail derived from a grant's summary fields, for grants without a hand-written
+ * response. A grant with matched payments gets its latest few rows, so the page shows a
+ * partial list against `paymentCounts.total`, as the indexer pages long lists.
+ */
+const BRIEF_ROWS = 3
+
+/** Up to three matched payments an hour apart after funding closed, newest first. */
+const latestMatched = (payer: string, fundedAt: string, matched: number) =>
+  Array.from({ length: Math.min(BRIEF_ROWS, matched) }, (_, i) =>
+    payment(
+      payer,
+      'inference',
+      60,
+      '2.10',
+      'matched',
+      new Date(Date.parse(fundedAt) + (i + 1) * 3_600_000).toISOString().replace('.000Z', 'Z'),
+      String(100_000_000 + i).padStart(9, '0'),
+      matched - Math.min(BRIEF_ROWS, matched) + 1 + i,
+    ),
+  ).reverse()
+
 const brief = (
   base: {
     id: string
@@ -429,7 +460,7 @@ const brief = (
     spending: string
     closedAt: string | null
   },
-  report: { sizeBytes: number; title: string; abstract: string } | null,
+  report: { title: string; abstract: string } | null,
 ) => ({
   id: base.id,
   title: base.title,
@@ -457,16 +488,14 @@ const brief = (
   remaining: usdc('0'),
   indexedAt: '2025-12-05T18:20:00Z',
   paymentCounts: counts({ matched: base.matched }),
-  payments: [],
+  payments: latestMatched(base.lab.account, base.funding, base.matched),
   contributions: [],
   refund:
     base.status === 'closed'
       ? { state: 'sent', amount: usdc(base.refunded), txId: null, sentAt: base.closedAt }
       : null,
   report: report && {
-    url: `https://reports.probono.example/${base.id}/report.pdf`,
-    sha256: 'c41e0a7f9b3d52e8a6f1c09d47b2e85a3f6d1c0b9e27a48f5d3c6b1e0a9f72d4',
-    mediaType: 'application/pdf',
+    ...SAMPLE_REPORT,
     publishedAt: base.closedAt ?? '2025-11-28T12:00:00Z',
     hcs: { topicId: REPORT_TOPIC, sequence: 51 },
     ...report,
@@ -474,6 +503,50 @@ const brief = (
 })
 
 export const otherGrants = [
+  brief(
+    {
+      id: '0163',
+      title: 'Literature review of cystic kidney models',
+      summary:
+        'Summarise 900 papers on cell and animal models of polycystic kidney disease and map which variants each model covers.',
+      field: 'Genomics',
+      lab: labs.genomics,
+      status: 'open',
+      grantAccount: '0.0.4853512',
+      budget: '250.00',
+      raised: '120.00',
+      spent: '0',
+      refunded: '0',
+      donors: 4,
+      matched: 0,
+      funding: '2025-12-08T18:00:00Z',
+      spending: '2025-12-15T18:00:00Z',
+      closedAt: null,
+    },
+    null,
+  ),
+  brief(
+    {
+      id: '0148',
+      title: 'Protein structure screening for antibiotic targets',
+      summary:
+        'Predict structures for 1,500 essential bacterial proteins and rank binding pockets that no approved antibiotic targets.',
+      field: 'Structural biology',
+      lab: labs.structure,
+      status: 'open',
+      grantAccount: '0.0.4853390',
+      budget: '400.00',
+      raised: '260.00',
+      spent: '0',
+      refunded: '0',
+      donors: 6,
+      matched: 0,
+      funding: '2025-12-09T18:00:00Z',
+      spending: '2025-12-16T18:00:00Z',
+      closedAt: null,
+    },
+    null,
+  ),
   brief(
     {
       id: '0153',
@@ -539,7 +612,6 @@ export const otherGrants = [
       closedAt: '2025-11-28T18:00:00Z',
     },
     {
-      sizeBytes: 6_100_000,
       title: 'Glacier outlines in the Pamir, 2024 against 2019',
       abstract: 'Traced 2,140 outlines. Total glacier area fell 3.1% since the 2019 inventory.',
     },
@@ -587,12 +659,21 @@ export const otherGrants = [
       closedAt: '2025-11-23T18:00:00Z',
     },
     {
-      sizeBytes: 1_800_000,
       title: 'Humidity stability of 860 perovskite compositions',
       abstract: 'The 40 most stable compositions share a mixed-cation A site.',
     },
   ),
 ]
 
-/** Board order: newest activity first. */
+/**
+ * The canonical sample list: every grant the previews know about, newest activity first.
+ * Other features take grant IDs, titles, labs and statuses from here so cross-links agree,
+ * and GET /grants/:id answers for every entry (see ./mocks.ts).
+ */
 export const sampleGrants = [sahelGrant, sodiumGrant, kidneyGrant, ...otherGrants]
+
+export type SampleGrant = (typeof sampleGrants)[number]
+
+/** The GET /grants/:id response for a sample grant, or undefined for an unknown ID. */
+export const sampleGrantDetail = (id: string): SampleGrant | undefined =>
+  sampleGrants.find((g) => g.id === id)

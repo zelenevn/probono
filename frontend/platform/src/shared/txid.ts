@@ -20,3 +20,5 @@ export function toDisplayTxId(id: string): string {
   if (!m) throw new Error(`Invalid Hedera transaction ID: ${id}`)
   return `${m[1]}@${m[2]}.${(m[3] ?? '').padStart(9, '0')}`
 }
+
+export const isHederaTxId = (id: string): boolean => SDK_FORM.test(id) || MIRROR_FORM.test(id)

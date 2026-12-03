@@ -43,6 +43,8 @@ The platform has no wallet for signing transactions, so there is no wagmi or Wal
 | Platform components | `platform/src/**/X.module.css` next to `X.tsx` | Scoped by CSS Modules. Use only `var(--…)`, never raw colors or sizes. |
 | Landing | `landing/landing.css` | Plain CSS, no modules, same tokens. |
 
+Page titles use `.pb-title`; feature modules must not redefine title, eyebrow or key/value row styles that exist in components.css.
+
 The visual direction is recorded in [Visual direction](2026-12-03-visual-direction.md).
 
 ## Hosting and routing

@@ -1,9 +1,16 @@
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import { Link } from 'react-router'
 import { CopyIcon, DoneIcon } from '../../shared/ui/icons'
+import { useCopy } from '../../shared/ui/useCopy'
 import type { LabApplication, PluginNetwork } from './api'
 import { envText, pluginEnvLines } from './format'
 import s from './Lab.module.css'
+
+const ANNOUNCEMENT = {
+  idle: '',
+  copied: 'Plugin settings copied',
+  failed: 'Copy blocked, select the text instead',
+}
 
 /** Copyable .env block for the Probono plugin. Non-secret values only; never a key. */
 export function PluginSettings({
@@ -16,32 +23,22 @@ export function PluginSettings({
   indexerUrl: string
 }) {
   const headingId = useId()
-  const [copied, setCopied] = useState(false)
+  const { state, copy } = useCopy()
   const lines = pluginEnvLines(application, network, indexerUrl)
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(envText(lines))
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // Clipboard can be blocked; the block stays selectable.
-    }
-  }
 
   return (
     <section className="pb-card" aria-labelledby={headingId}>
       <div className="pb-card__header">
-        <h2 id={headingId} className={s.h2}>
+        <h2 id={headingId} className="pb-card__title">
           Plugin settings
         </h2>
         <button
           type="button"
           className={`pb-btn pb-btn--secondary pb-btn--sm ${s.copy}`}
-          onClick={copy}
+          onClick={() => copy(envText(lines))}
         >
-          {copied ? <DoneIcon /> : <CopyIcon />}
-          {copied ? 'Copied' : 'Copy .env'}
+          {state === 'copied' ? <DoneIcon /> : <CopyIcon />}
+          {state === 'copied' ? 'Copied' : 'Copy .env'}
         </button>
       </div>
       <p className={s.small}>
@@ -57,9 +54,9 @@ export function PluginSettings({
           </span>
         ))}
       </pre>
-      <span className="pb-visually-hidden" role="status">
-        {copied ? 'Plugin settings copied' : ''}
-      </span>
+      <p className={state === 'failed' ? 'pb-error' : 'pb-visually-hidden'} aria-live="polite">
+        {ANNOUNCEMENT[state]}
+      </p>
       <p className={s.small}>
         Next: write your first task and publish a grant from the plugin. Your usage appears on{' '}
         <Link to={`/labs/${application.ensName}`}>your public lab page</Link>.

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { formatAmount, parseAmount } from './amount'
+import { amount } from '../integrations/indexer'
+import { formatAmount } from './amount'
 
-describe('parseAmount', () => {
+describe('amount wire schema', () => {
+  const wire = (value: string) => ({ value, decimals: 6, symbol: 'USDC' })
   it('parses integer strings into bigint', () => {
-    expect(parseAmount('12345678901234567890')).toBe(12345678901234567890n)
+    expect(amount.parse(wire('12345678901234567890')).value).toBe(12345678901234567890n)
   })
   it.each(['', '1.5', '-1', '1e6', ' 1'])('rejects %j', (raw) => {
-    expect(() => parseAmount(raw)).toThrow()
+    expect(amount.safeParse(wire(raw)).success).toBe(false)
   })
 })
 

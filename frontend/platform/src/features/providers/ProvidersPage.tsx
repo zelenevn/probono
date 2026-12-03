@@ -1,8 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
-import { ENS_PARENT, type ProviderRecords } from '../../integrations/ens'
+import {
+  ENS_PARENT,
+  type ProviderDirectory,
+  type ProviderEntry,
+  type ProviderRecords,
+  type ProviderUnresolved,
+} from '../../integrations/ens'
 import { ensExplorerName, hashscanAccount } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { formatTime } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
@@ -13,6 +20,17 @@ import { providersQuery } from './queries'
 
 const PROTOCOLS: Record<string, string> = { openai: 'OpenAI-compatible', http: 'HTTP' }
 const isUrl = (value: string) => /^https?:\/\//i.test(value)
+const PROVIDERS_NAME = `providers.${ENS_PARENT}`
+const ENS_APP_PROVIDERS = `https://sepolia.app.ens.domains/${PROVIDERS_NAME}`
+
+function readAtLabel(data: ProviderDirectory, updatedAt: number) {
+  if (data.blockNumber === null) return 'Sample data, not read from Sepolia.'
+  const block = data.blockNumber.toLocaleString('en-US')
+  const at = formatTime(updatedAt)
+  return data.readAt === 'block'
+    ? `Read at Sepolia block ${block}, ${at}.`
+    : `Read from the Sepolia chain head at block ${block}, ${at}.`
+}
 
 export function ProvidersPage() {
   const query = useQuery(providersQuery)
@@ -33,15 +51,17 @@ export function ProvidersPage() {
 
   const all = query.data?.providers ?? []
   const count = (st: StatusFilter) =>
-    query.data ? ` (${st === 'all' ? all.length : all.filter((p) => p.status === st).length})` : ''
+    query.data
+      ? ` (${st === 'all' ? all.length : all.filter((p) => p.resolved && p.status === st).length})`
+      : ''
 
   return (
     <Page className={s.page}>
       <div className={s.intro}>
         <h1 className="pb-title">Providers</h1>
         <p className={s.lede}>
-          Labs can only pay providers listed here. Each row is read live from the provider's ENS
-          records on Sepolia.
+          Labs pay providers approved under <span className="mono">{PROVIDERS_NAME}</span>. Each row
+          is read live from the provider's ENS records on Sepolia.
         </p>
       </div>
 
@@ -76,9 +96,7 @@ export function ProvidersPage() {
         </div>
         {query.data && (
           <p className={s.readAt}>
-            {query.data.blockNumber === null
-              ? 'Sample data, not read from Sepolia.'
-              : `Read from Sepolia block ${query.data.blockNumber.toLocaleString('en-US')} at ${utcTime(query.dataUpdatedAt)} UTC.`}{' '}
+            {readAtLabel(query.data, query.dataUpdatedAt)}{' '}
             <button
               type="button"
               className={s.linkButton}
@@ -102,7 +120,7 @@ export function ProvidersPage() {
               </p>
               {shown.length === 0 ? (
                 <div className={s.empty}>
-                  <h2 className={s.emptyTitle}>No providers match these filters</h2>
+                  <h2 className="pb-card__title">No providers match these filters</h2>
                   <p className={s.muted}>Try another name or model, or show every status.</p>
                   <button
                     type="button"
@@ -128,26 +146,22 @@ export function ProvidersPage() {
   )
 }
 
-const utcTime = (ms: number) =>
-  new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
-
+/** Live mode with no names: discovery is moving, so this must not read as "no providers". */
 function EmptyDirectory() {
   return (
     <div className={s.empty}>
-      <h2 className={s.emptyTitle}>No providers are listed yet</h2>
+      <h2 className="pb-card__title">Provider names aren't listed here yet</h2>
       <p className={s.muted}>
-        A provider appears here as soon as its name is published under{' '}
-        <span className="mono">providers.{ENS_PARENT}</span> on Sepolia, with no redeploy. Until
-        then, grants cannot pay any provider.
+        Provider discovery is moving to the operator resolver for{' '}
+        <span className="mono">{PROVIDERS_NAME}</span>, and this page can't list provider names
+        until that is finished. Providers published there still resolve on Sepolia.
       </p>
-      <ExtLink href={ensExplorerName(`providers.${ENS_PARENT}`)}>
-        View providers.{ENS_PARENT} in the ENS explorer
-      </ExtLink>
+      <ExtLink href={ENS_APP_PROVIDERS}>View {PROVIDERS_NAME} in the ENS app</ExtLink>
     </div>
   )
 }
 
-function ProviderTable({ providers }: { providers: ProviderRecords[] }) {
+function ProviderTable({ providers }: { providers: ProviderEntry[] }) {
   return (
     <div className={s.tableBox}>
       <table className={s.table}>
@@ -164,9 +178,13 @@ function ProviderTable({ providers }: { providers: ProviderRecords[] }) {
           </tr>
         </thead>
         <tbody>
-          {providers.map((p) => (
-            <ProviderRow key={p.name} provider={p} />
-          ))}
+          {providers.map((p) =>
+            p.resolved ? (
+              <ProviderRow key={p.name} provider={p} />
+            ) : (
+              <UnresolvedRow key={p.name} provider={p} />
+            ),
+          )}
         </tbody>
       </table>
     </div>
@@ -175,19 +193,42 @@ function ProviderTable({ providers }: { providers: ProviderRecords[] }) {
 
 const NotSet = () => <span className={s.muted}>Not set</span>
 
+function NameCell({ name, context, unresolved }: NameCellProps) {
+  return (
+    <th scope="row">
+      <div className={s.nameCell}>
+        <EnsName name={name} unresolved={unresolved} />
+        {context && <span className={s.context}>{context}</span>}
+        <ExtLink className={s.small} href={ensExplorerName(name)}>
+          ENS records
+        </ExtLink>
+      </div>
+    </th>
+  )
+}
+
+type NameCellProps = { name: string; context?: string | null; unresolved: boolean }
+
+/** One name failed to resolve; the rest of the directory still shows. */
+function UnresolvedRow({ provider: p }: { provider: ProviderUnresolved }) {
+  return (
+    <tr data-status="error">
+      <NameCell name={p.name} unresolved />
+      <td data-label="Records" colSpan={4}>
+        <span className={s.stack}>
+          <Chip tone="warning">Couldn't resolve</Chip>
+          <span className={s.small}>{p.error}</span>
+        </span>
+      </td>
+    </tr>
+  )
+}
+
 function ProviderRow({ provider: p }: { provider: ProviderRecords }) {
   const delisted = p.status === 'delisted'
   return (
     <tr data-status={p.status}>
-      <th scope="row">
-        <div className={s.nameCell}>
-          <EnsName name={p.name} unresolved={delisted} />
-          {p.context && <span className={s.context}>{p.context}</span>}
-          <ExtLink className={s.small} href={ensExplorerName(p.name)}>
-            ENS records
-          </ExtLink>
-        </div>
-      </th>
+      <NameCell name={p.name} context={p.context} unresolved={delisted} />
       <td data-label="Endpoint">
         {p.endpoint ? (
           <span className={s.stack}>

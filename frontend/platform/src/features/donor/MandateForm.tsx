@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react'
+import { useCopy } from '../../shared/ui/useCopy'
 import type { Mandate } from './api'
 import s from './DonorPage.module.css'
 import {
@@ -41,9 +42,20 @@ const LIMITS: { field: TextField; label: string; affix: string; numeric: 'decima
     { field: 'maxQuoteAgeSec', label: 'Oldest quote', affix: 'sec', numeric: 'numeric' },
   ]
 
+const sameDraft = (a: MandateDraft, b: MandateDraft) => JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * The donor's mandate as an editable draft. Until the donor types, the draft follows the
+ * latest saved mandate, so a refresh never leaves stale limits to copy. Once they edit, the
+ * draft is theirs; if the saved mandate changes meanwhile, they can reset to it.
+ */
 export function MandateForm({ donor, mandate }: { donor: string; mandate: Mandate }) {
-  const [draft, setDraft] = useState<MandateDraft>(() => draftFromMandate(mandate))
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const current = useMemo(() => draftFromMandate(mandate), [mandate])
+  // `from` is the saved mandate the edits started from.
+  const [edit, setEdit] = useState<{ draft: MandateDraft; from: MandateDraft } | null>(null)
+  const draft = edit?.draft ?? current
+  const savedChanged = edit !== null && !sameDraft(edit.from, current)
+  const { state: copyState, copy, reset: resetCopy } = useCopy({ resetAfterMs: null })
   const errors = useMemo(() => validateDraft(draft), [draft])
   const valid = Object.keys(errors).length === 0
   const json = useMemo(() => mandateJson(donor, draft), [donor, draft])
@@ -51,13 +63,24 @@ export function MandateForm({ donor, mandate }: { donor: string; mandate: Mandat
   const id = (f: string) => `${uid}-${f}`
 
   const fieldOptions = [
-    ...Object.keys(RESEARCH_FIELDS),
-    ...mandate.researchFields.filter((f) => !(f in RESEARCH_FIELDS)),
+    ...new Set([
+      ...Object.keys(RESEARCH_FIELDS),
+      ...current.researchFields,
+      ...draft.researchFields,
+    ]),
   ]
 
   const set = <K extends DraftField>(field: K, value: MandateDraft[K]) => {
-    setDraft((d) => ({ ...d, [field]: value }))
-    setCopyState('idle')
+    setEdit((e) => ({
+      draft: { ...(e?.draft ?? current), [field]: value },
+      from: e?.from ?? current,
+    }))
+    resetCopy()
+  }
+
+  const resetToCurrent = () => {
+    setEdit(null)
+    resetCopy()
   }
 
   const toggleField = (f: string, on: boolean) =>
@@ -65,15 +88,6 @@ export function MandateForm({ donor, mandate }: { donor: string; mandate: Mandat
       'researchFields',
       on ? [...draft.researchFields, f] : draft.researchFields.filter((x) => x !== f),
     )
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(json)
-      setCopyState('copied')
-    } catch {
-      setCopyState('failed')
-    }
-  }
 
   const input = (field: TextField, label: string, affix: string, mode: 'decimal' | 'numeric') => {
     const err = errors[field]
@@ -108,7 +122,7 @@ export function MandateForm({ donor, mandate }: { donor: string; mandate: Mandat
   return (
     <section className={`pb-card pb-card--boxed ${s.mandate}`} aria-labelledby={id('title')}>
       <div className={s.stackTight}>
-        <h2 id={id('title')} className={s.h2}>
+        <h2 id={id('title')} className="pb-card__title">
           Your mandate
         </h2>
         <p className={s.intro}>
@@ -116,6 +130,19 @@ export function MandateForm({ donor, mandate }: { donor: string; mandate: Mandat
           mandate into the plugin.
         </p>
       </div>
+
+      {savedChanged && (
+        <div className={`pb-notice ${s.changed}`} role="status">
+          <p>The saved mandate changed since you started editing.</p>
+          <button
+            type="button"
+            className="pb-btn pb-btn--secondary pb-btn--sm"
+            onClick={resetToCurrent}
+          >
+            Reset to current
+          </button>
+        </div>
+      )}
 
       <fieldset
         className={`pb-choices ${s.fieldset}`}
@@ -181,7 +208,7 @@ export function MandateForm({ donor, mandate }: { donor: string; mandate: Mandat
         <button
           type="button"
           className="pb-btn pb-btn--primary"
-          onClick={copy}
+          onClick={() => copy(json)}
           disabled={!valid}
           aria-describedby={id('copy-note')}
         >

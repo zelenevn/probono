@@ -1,11 +1,10 @@
 import type { ReactNode } from 'react'
 
-export type CheckItem = {
-  key: string
-  title: ReactNode
+/** One recorded check: a donor agent's grant check or a treasury policy rule. */
+export type CheckResult = {
   result: 'pass' | 'fail'
   detail: string
-  reason?: string | null
+  reason: string | null
 }
 
 const PassIcon = () => (
@@ -27,17 +26,30 @@ const FailIcon = () => (
   </svg>
 )
 
-/** pb-checks: each result is spelled out ("Passed"/"Failed"), not shown by color alone. */
-export function CheckList({ items, label }: { items: CheckItem[]; label?: string }) {
+/**
+ * pb-checks: each result is spelled out ("Passed"/"Failed"), not shown by color alone.
+ * Renders the records as they arrive; `keyOf` and `title` name each one.
+ */
+export function CheckList<T extends CheckResult>({
+  checks,
+  keyOf,
+  title,
+  label,
+}: {
+  checks: readonly T[]
+  keyOf: (check: T) => string
+  title: (check: T) => ReactNode
+  label: string
+}) {
   return (
     <ol className="pb-checks" aria-label={label}>
-      {items.map((c) => (
-        <li key={c.key} className="pb-check" data-result={c.result}>
+      {checks.map((c) => (
+        <li key={keyOf(c)} className="pb-check" data-result={c.result}>
           <span className="pb-check__icon" aria-hidden="true">
             {c.result === 'pass' ? <PassIcon /> : <FailIcon />}
           </span>
           <p className="pb-check__title">
-            {c.title}{' '}
+            {title(c)}{' '}
             <span className="pb-check__result">{c.result === 'pass' ? 'Passed' : 'Failed'}</span>
           </p>
           <p className="pb-check__detail">{c.detail}</p>

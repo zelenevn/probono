@@ -1,8 +1,8 @@
 import { Link, useParams } from 'react-router'
-import { IndexerError } from '../../integrations/indexer'
 import { type Amount, formatAmount } from '../../shared/amount'
 import { hashscanTopic, hashscanTransaction } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { formatDayTime, formatTime } from '../../shared/time'
 import { toDisplayTxId } from '../../shared/txid'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
@@ -12,15 +12,9 @@ import { Page } from '../../shared/ui/Page'
 import type { Decision } from './api'
 import { CheckList } from './CheckList'
 import s from './DecisionPage.module.css'
-import {
-  ACTION_LABELS,
-  formatBps,
-  formatDayTime,
-  formatTime,
-  ruleLabel,
-  shortfallPercent,
-} from './format'
-import { useDecision } from './queries'
+import { ACTION_LABELS, formatBps, ruleLabel, shortfallPercent } from './format'
+import l from './layout.module.css'
+import { isNotFound, useDecision } from './queries'
 
 const donorLink = (ensName: string) => `/donor?donor=${encodeURIComponent(ensName)}`
 
@@ -46,13 +40,14 @@ function StatusChip({ d }: { d: Decision }) {
 export function DecisionPage() {
   const { decisionId = '' } = useParams()
   const query = useDecision(decisionId)
-  const notFound = query.error instanceof IndexerError && query.error.status === 404
+  // Only an initial miss replaces the page; a failed refresh keeps the record on screen.
+  const notFound = isNotFound(query.error) && query.data === undefined
 
   return (
     <Page className={s.page}>
       {notFound ? (
         <header className={s.header}>
-          <h1 className={s.title}>Decision not found</h1>
+          <h1 className="pb-title">Decision not found</h1>
           <p className={s.meta}>
             The indexer has no treasury decision with the ID{' '}
             <span className="pb-hash">{decisionId}</span>.
@@ -82,7 +77,7 @@ function DecisionView({ d }: { d: Decision }) {
             </li>
           </ol>
         </nav>
-        <h1 className={s.title}>{title(d)}</h1>
+        <h1 className="pb-title">{title(d)}</h1>
         <div className={s.meta}>
           <StatusChip d={d} />
           <span>Proposed {formatDayTime(d.proposedAt)} by the agent of</span>
@@ -90,13 +85,13 @@ function DecisionView({ d }: { d: Decision }) {
         </div>
       </header>
 
-      <div className={s.cols}>
-        <div className={s.main}>
+      <div className={l.cols}>
+        <div className={l.main}>
           <section className="pb-card" aria-labelledby="proposal">
-            <h2 id="proposal" className={s.h2}>
+            <h2 id="proposal" className="pb-card__title">
               Proposal
             </h2>
-            <dl className={s.kv}>
+            <dl className={l.rows}>
               <div>
                 <dt>Action</dt>
                 <dd>{ACTION_LABELS[d.action]}</dd>
@@ -110,7 +105,7 @@ function DecisionView({ d }: { d: Decision }) {
                 <dd>
                   1 HBAR = {d.quote.usdcPerHbar} USDC
                   <span className={s.sub}>
-                    {d.quote.venue}, {formatTime(d.quote.quotedAt)}
+                    {d.quote.venue}, {formatTime(d.quote.quotedAt, true)}
                   </span>
                 </dd>
               </div>
@@ -131,7 +126,7 @@ function DecisionView({ d }: { d: Decision }) {
           </section>
 
           <section className="pb-card" aria-labelledby="reason">
-            <h2 id="reason" className={s.h2}>
+            <h2 id="reason" className="pb-card__title">
               Reason
             </h2>
             <p className={s.reason}>{d.reason}</p>
@@ -144,7 +139,7 @@ function DecisionView({ d }: { d: Decision }) {
 
           <section className="pb-card" aria-labelledby="verdict">
             <div className="pb-card__header">
-              <h2 id="verdict" className={s.h2}>
+              <h2 id="verdict" className="pb-card__title">
                 Verdict
               </h2>
               <Chip status={d.verdict} />
@@ -158,26 +153,22 @@ function DecisionView({ d }: { d: Decision }) {
             )}
             <CheckList
               label="Policy rules"
-              items={d.rules.map((r) => ({
-                key: r.rule,
-                title: (
-                  <>
-                    {ruleLabel(r.rule)} <span className={s.ruleKey}>{r.rule}</span>
-                  </>
-                ),
-                result: r.result,
-                detail: r.detail,
-                reason: r.reason,
-              }))}
+              checks={d.rules}
+              keyOf={(r) => r.rule}
+              title={(r) => (
+                <>
+                  {ruleLabel(r.rule)} <span className={s.ruleKey}>{r.rule}</span>
+                </>
+              )}
             />
           </section>
 
           <section className="pb-card" aria-labelledby="result">
-            <h2 id="result" className={s.h2}>
+            <h2 id="result" className="pb-card__title">
               Result
             </h2>
             {d.swap ? (
-              <dl className={s.kv}>
+              <dl className={l.rows}>
                 <div>
                   <dt>Sent</dt>
                   <dd>{formatAmount(d.swap.hbarIn)}</dd>
@@ -227,9 +218,9 @@ function DecisionView({ d }: { d: Decision }) {
           </section>
         </div>
 
-        <aside className={s.side} aria-label="Record details">
+        <aside className={l.side} aria-label="Record details">
           <section className="pb-card" aria-labelledby="inputs">
-            <h2 id="inputs" className={s.h2}>
+            <h2 id="inputs" className="pb-card__title">
               Record inputs
             </h2>
             <p className={`${s.note} ${s.muted}`}>

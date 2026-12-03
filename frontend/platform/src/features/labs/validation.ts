@@ -65,13 +65,3 @@ export function validateApplication(form: ApplicationForm): FieldErrors {
 
   return errors
 }
-
-/** "612.4 USDC" from formatAmount → { value: "612.40", symbol: "USDC" }: at least two decimals for tables. */
-export function splitAmount(formatted: string): { value: string; symbol: string } {
-  const space = formatted.lastIndexOf(' ')
-  const number = space === -1 ? formatted : formatted.slice(0, space)
-  const symbol = space === -1 ? '' : formatted.slice(space + 1)
-  const [whole = '0', fraction = ''] = number.split('.')
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return { value: `${grouped}.${fraction.padEnd(2, '0')}`, symbol }
-}

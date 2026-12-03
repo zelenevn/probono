@@ -22,3 +22,20 @@ test('the grant page shows the report section', async ({ page }) => {
   await page.goto(`${platform}/grants/${grantId}`)
   await expect(page.getByRole('heading', { name: 'Report' })).toBeVisible()
 })
+
+test('the landing report link opens a grant whose report downloads', async ({ page }) => {
+  await page.goto(landing)
+  await page
+    .locator('article.pb-grant[data-state="closed"]')
+    .getByRole('link', { name: 'Read the report' })
+    .click()
+  await expect(page).toHaveURL(/\/grants\/[^/]+#report$/)
+  const report = page.locator('#report')
+  await expect(report).toBeVisible()
+  const link = report.getByRole('link', { name: /^Open report/ })
+  const href = await link.getAttribute('href')
+  expect(href).toBeTruthy()
+  const res = await page.request.get(new URL(href ?? '', page.url()).href)
+  expect(res.status()).toBe(200)
+  expect(res.headers()['content-type']).toMatch(/^application\/pdf/)
+})

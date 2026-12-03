@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { GrantSummary } from '../../integrations/indexer'
+import { formatAmount, formatMoney } from '../../shared/amount'
 import { hashscanAccount } from '../../shared/explorer'
+import { formatDay } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ArrowRight, ArrowUpRight, Download } from '../../shared/ui/icons'
-import { formatCount, formatDay, formatFile, money, moneyWithSymbol, percent } from './format'
+import type { GrantSummary } from './api'
+import { formatCount, formatFile, percent } from './format'
 
 export const grantPath = (id: string) => `/grants/${encodeURIComponent(id)}`
 export const labPath = (ensName: string) => `/labs/${encodeURIComponent(ensName)}`
@@ -28,21 +30,21 @@ function progress(g: GrantSummary): { fill: number; label: string; detail: strin
     const donors = `${g.donors} ${g.donors === 1 ? 'donor' : 'donors'}`
     return {
       fill: percent(g.raised.value, g.budget.value),
-      label: `${moneyWithSymbol(g.raised)} raised`,
-      detail: `of ${money(g.budget)} · ${donors}`,
+      label: `${formatAmount(g.raised)} raised`,
+      detail: `of ${formatMoney(g.budget)} · ${donors}`,
     }
   }
   if (g.status === 'active') {
     return {
       fill: percent(g.spent.value, g.budget.value),
-      label: `${moneyWithSymbol(g.spent)} spent`,
-      detail: `of ${money(g.budget)}`,
+      label: `${formatAmount(g.spent)} spent`,
+      detail: `of ${formatMoney(g.budget)}`,
     }
   }
   return {
     fill: percent(g.spent.value, g.raised.value),
-    label: `${moneyWithSymbol(g.spent)} spent`,
-    detail: `${money(g.refunded)} refunded`,
+    label: `${formatAmount(g.spent)} spent`,
+    detail: `${formatMoney(g.refunded)} refunded`,
   }
 }
 

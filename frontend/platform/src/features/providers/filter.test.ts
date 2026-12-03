@@ -24,4 +24,8 @@ describe('filterProviders', () => {
     expect(names('', 'active')).toHaveLength(3)
     expect(names('', 'bogus')).toHaveLength(providers.length)
   })
+  it('keeps unresolved names under all and matches them by name only', () => {
+    expect(names('gpu-batch')).toEqual(['gpu-batch'])
+    expect(names('gpu-batch', 'active')).toEqual([])
+  })
 })

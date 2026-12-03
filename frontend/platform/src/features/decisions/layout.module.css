@@ -1,0 +1,61 @@
+/* Two-column record layout shared by the decision and donor pages: the main column
+   with the record, a narrower side column that wraps below it on phones. */
+
+.cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-14, 3.5rem);
+  align-items: flex-start;
+}
+
+/* base.css caps li at the reading measure; these lists span their column. */
+.cols li {
+  max-width: none;
+}
+
+.main {
+  flex: 999 1 35rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14, 3.5rem);
+}
+
+.side {
+  flex: 1 1 20rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+/* Label/value rows in a card: a <dl> of <div>s, or a <ul> of <li>s. */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > * {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width) solid var(--color-border);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.rows > *:last-child {
+  border-bottom: 0;
+}
+
+.rows dt {
+  color: var(--color-text-muted);
+}
+
+.rows dd {
+  margin: 0;
+  text-align: right;
+}

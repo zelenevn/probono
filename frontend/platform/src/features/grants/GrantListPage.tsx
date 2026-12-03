@@ -1,10 +1,10 @@
 import { useId, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import type { GrantSummary } from '../../integrations/indexer'
 import { QueryState } from '../../shared/QueryState'
+import { formatTime } from '../../shared/time'
 import { ArrowRight } from '../../shared/ui/icons'
 import { Page } from '../../shared/ui/Page'
-import { formatTime } from './format'
+import type { GrantSummary } from './api'
 import { GrantCard } from './GrantCard'
 import s from './GrantListPage.module.css'
 import { useGrants } from './queries'
@@ -71,7 +71,7 @@ export function GrantListPage() {
     <Page className={s.page}>
       <div className={s.head}>
         <div className={s.intro}>
-          <h1 className={s.title}>Grants</h1>
+          <h1 className="pb-title">Grants</h1>
           <p className={s.lede}>
             Every grant on Probono, from first donation to final report. Budgets and spending are in
             USDC, and every payment links to HashScan.

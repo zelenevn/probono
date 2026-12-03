@@ -6,7 +6,6 @@ import {
   isValidLabel,
   isValidWebsite,
   labEnsName,
-  splitAmount,
   validateApplication,
 } from './validation'
 
@@ -56,14 +55,6 @@ describe('lab application validation', () => {
 
   it('builds the ENS name under labs.probono.eth', () => {
     expect(labEnsName('genomics-lab')).toBe('genomics-lab.labs.probono.eth')
-  })
-})
-
-describe('splitAmount', () => {
-  it('pads to two decimals and groups thousands', () => {
-    expect(splitAmount('612.4 USDC')).toEqual({ value: '612.40', symbol: 'USDC' })
-    expect(splitAmount('0 USDC')).toEqual({ value: '0.00', symbol: 'USDC' })
-    expect(splitAmount('1234.567 USDC')).toEqual({ value: '1,234.567', symbol: 'USDC' })
   })
 })
 

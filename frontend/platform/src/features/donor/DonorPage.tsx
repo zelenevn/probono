@@ -1,11 +1,10 @@
 import { type FormEvent, useEffect, useId } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
-import { formatUnits } from 'viem'
 import { env } from '../../integrations/env'
-import { IndexerError } from '../../integrations/indexer'
-import { type Amount, formatAmount } from '../../shared/amount'
+import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
 import { hashscanAccount, hashscanTransaction } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { formatDayTime, formatTime } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
@@ -13,7 +12,9 @@ import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import { CheckList } from '../decisions/CheckList'
 import { SAMPLE_DONOR } from '../decisions/fixtures'
-import { formatDayTime, formatTime } from '../decisions/format'
+import { percentOf } from '../decisions/format'
+import l from '../decisions/layout.module.css'
+import { isNotFound } from '../decisions/queries'
 import type { CheckedRequest, CheckId, Donor } from './api'
 import s from './DonorPage.module.css'
 import { MandateForm } from './MandateForm'
@@ -34,12 +35,14 @@ export function DonorPage() {
   const [params, setParams] = useSearchParams()
   const ensName = params.get('donor')?.trim() || (env.mocks ? SAMPLE_DONOR : '')
   const query = useDonor(ensName)
-  const notFound = query.error instanceof IndexerError && query.error.status === 404
+  // Only an initial miss shows the lookup again. A failed refresh keeps the page and the
+  // mandate form (with any edits) and lets QueryState show the stale-data notice.
+  const notFound = isNotFound(query.error) && query.data === undefined
 
   return (
     <Page>
       <header className={s.header}>
-        <h1 className={s.title}>For donors</h1>
+        <h1 className="pb-title">For donors</h1>
         <p className={s.lede}>
           Set your mandate, fund your agent with HBAR, and review the five checks it runs before it
           funds a request.
@@ -119,7 +122,7 @@ function DonorLookup({
 function amountParts(a: Amount) {
   return (
     <>
-      {formatUnits(a.value, a.decimals)} <small>{a.symbol}</small>
+      {formatMoney(a)} <small>{a.symbol}</small>
     </>
   )
 }
@@ -130,9 +133,6 @@ function OutcomeChip({ outcome }: { outcome: CheckedRequest['outcome'] }) {
   return <Chip tone="info">Waiting for swap</Chip>
 }
 
-const percent = (part: bigint, whole: bigint) =>
-  whole > 0n ? Number((part * 1000n) / whole) / 10 : 0
-
 function DonorView({ donor }: { donor: Donor }) {
   const { hash } = useLocation()
   const funded = donor.requests.filter((r) => r.outcome === 'funded')
@@ -141,7 +141,7 @@ function DonorView({ donor }: { donor: Donor }) {
     null,
   )
   const budget = donor.mandate.totalBudget
-  const givenPct = Math.min(100, percent(donor.given.value, budget.value))
+  const givenPct = Math.min(100, percentOf(donor.given.value, budget.value))
 
   // Decision pages link to #grant-<id>: scroll to it once the data is in.
   useEffect(() => {
@@ -149,13 +149,13 @@ function DonorView({ donor }: { donor: Donor }) {
   }, [hash])
 
   return (
-    <div className={s.cols}>
-      <div className={s.main}>
+    <div className={l.cols}>
+      <div className={l.main}>
         <MandateForm key={donor.ensName} donor={donor.ensName} mandate={donor.mandate} />
 
         <section className={s.requests} aria-labelledby="requests">
           <div className={s.sectionHead}>
-            <h2 id="requests" className={s.h2}>
+            <h2 id="requests" className="pb-card__title">
               Requests your agent checked
             </h2>
             <span className={s.muted}>
@@ -201,13 +201,9 @@ function DonorView({ donor }: { donor: Donor }) {
                     <div className="pb-payment__body">
                       <CheckList
                         label={`Checks for grant ${r.grantId}`}
-                        items={r.checks.map((c) => ({
-                          key: c.id,
-                          title: CHECK_TITLES[c.id],
-                          result: c.result,
-                          detail: c.detail,
-                          reason: c.reason,
-                        }))}
+                        checks={r.checks}
+                        keyOf={(c) => c.id}
+                        title={(c) => CHECK_TITLES[c.id]}
                       />
                       <p className="pb-checks__note">{MERIT_NOTE}</p>
                       <p className={s.links}>
@@ -234,9 +230,9 @@ function DonorView({ donor }: { donor: Donor }) {
         </section>
       </div>
 
-      <aside className={s.side} aria-label="Agent account and budget">
+      <aside className={l.side} aria-label="Agent account and budget">
         <section className="pb-card" aria-labelledby="agent">
-          <h2 id="agent" className={s.h2}>
+          <h2 id="agent" className="pb-card__title">
             Fund your agent
           </h2>
           <p className={s.body}>
@@ -246,7 +242,7 @@ function DonorView({ donor }: { donor: Donor }) {
           <div>
             <HashId value={donor.agentAccount} label="agent account ID" />
           </div>
-          <dl className={s.kv}>
+          <dl className={l.rows}>
             <div>
               <dt>HBAR balance</dt>
               <dd>{formatAmount(donor.balances.hbar)}</dd>
@@ -257,7 +253,7 @@ function DonorView({ donor }: { donor: Donor }) {
             </div>
             <div>
               <dt>Checked</dt>
-              <dd>{formatTime(donor.balances.checkedAt)}</dd>
+              <dd>{formatTime(donor.balances.checkedAt, true)}</dd>
             </div>
           </dl>
           <ExtLink href={hashscanAccount(donor.agentAccount)} className={s.sideLink}>
@@ -266,7 +262,7 @@ function DonorView({ donor }: { donor: Donor }) {
         </section>
 
         <section className="pb-card" aria-labelledby="budget">
-          <h2 id="budget" className={s.h2}>
+          <h2 id="budget" className="pb-card__title">
             Budget
           </h2>
           <div className="pb-progress">
@@ -282,10 +278,10 @@ function DonorView({ donor }: { donor: Donor }) {
             </div>
             <div className="pb-progress__labels">
               <strong>{formatAmount(donor.given)} given</strong>
-              <span>of {formatUnits(budget.value, budget.decimals)}</span>
+              <span>of {formatAmount(budget)}</span>
             </div>
           </div>
-          <dl className={s.kv}>
+          <dl className={l.rows}>
             <div>
               <dt>Grants funded</dt>
               <dd>{funded.length}</dd>
@@ -302,13 +298,13 @@ function DonorView({ donor }: { donor: Donor }) {
         </section>
 
         <section className="pb-card" aria-labelledby="swaps">
-          <h2 id="swaps" className={s.h2}>
+          <h2 id="swaps" className="pb-card__title">
             Swap decisions
           </h2>
           {donor.decisions.length === 0 ? (
             <p className={s.muted}>No swap proposals yet.</p>
           ) : (
-            <ul className={s.decisions}>
+            <ul className={`${l.rows} ${s.decisions}`}>
               {donor.decisions.map((d) => (
                 <li key={d.decisionId}>
                   <span>

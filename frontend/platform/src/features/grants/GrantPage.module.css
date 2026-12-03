@@ -12,16 +12,6 @@
   color: var(--color-text-muted);
 }
 
-.title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-weight: var(--weight-regular);
-  font-size: var(--text-3xl);
-  line-height: 1.1;
-  letter-spacing: var(--tracking-display);
-  text-wrap: balance;
-}
-
 .metaRow {
   display: flex;
   flex-wrap: wrap;
@@ -64,15 +54,6 @@
   flex-direction: column;
   gap: var(--space-12);
   min-width: 0;
-}
-
-.h3 {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  line-height: var(--leading-snug);
-  letter-spacing: -0.01em;
 }
 
 .note {
@@ -265,4 +246,13 @@
 .extStrong {
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+}
+
+.hcs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
 }

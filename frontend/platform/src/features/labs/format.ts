@@ -1,33 +1,5 @@
 import type { LabApplication, PluginNetwork } from './api'
 
-const dayMonth = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  timeZone: 'UTC',
-})
-const dayMonthYear = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'UTC',
-})
-const time = new Intl.DateTimeFormat('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-  timeZone: 'UTC',
-})
-
-/** "8 Dec" */
-export const formatDay = (iso: string) => dayMonth.format(new Date(iso))
-/** "28 Nov 2026" */
-export const formatDate = (iso: string) => dayMonthYear.format(new Date(iso))
-/** "27 Nov, 09:12 UTC" */
-export const formatDayTime = (iso: string) => {
-  const d = new Date(iso)
-  return `${dayMonth.format(d)}, ${time.format(d)} UTC`
-}
-
 export type EnvLine = { text: string; comment?: boolean }
 
 /** Non-secret plugin settings in .env format. Never add a key here. */

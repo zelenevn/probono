@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { amount, get } from '../../integrations/indexer'
+import {
+  amount,
+  ensName,
+  get,
+  hederaAccountId,
+  hederaTxId,
+  isoDate,
+} from '../../integrations/indexer'
 import { decisionVerdict } from '../decisions/api'
 
 // Draft contract for GET /donors/:ensName. The indexer owner and the agent owners must
@@ -16,20 +23,36 @@ const check = z.object({
   reason: z.string().nullable(),
 })
 
+/** Each of the five check IDs exactly once, so no check is missing or recorded twice. */
+const fiveChecks = z.array(check).superRefine((checks, ctx) => {
+  for (const id of checkId.options) {
+    const count = checks.filter((c) => c.id === id).length
+    if (count !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          count === 0
+            ? `The ${id} check is missing.`
+            : `The ${id} check is recorded ${count} times.`,
+      })
+    }
+  }
+})
+
 export const requestOutcome = z.enum(['funded', 'declined', 'waiting'])
 
 const checkedRequest = z.object({
   grantId: z.string(),
   title: z.string(),
-  lab: z.object({ ensName: z.string(), account: z.string() }),
-  checkedAt: z.iso.datetime(),
+  lab: z.object({ ensName, account: hederaAccountId }),
+  checkedAt: isoDate,
   amount,
   outcome: requestOutcome,
-  checks: z.array(check),
+  checks: fiveChecks,
   /** Swap decision that paid for this request, if one was needed. */
   decisionId: z.string().nullable(),
-  /** Mirror Node transaction ID of the transfer to the grant account. */
-  fundingTxId: z.string().nullable(),
+  /** Transaction ID of the transfer to the grant account, normalised to the Mirror Node form. */
+  fundingTxId: hederaTxId.nullable(),
 })
 
 /** Treasury limits the agent applies to every HBAR-to-USDC swap. */
@@ -51,22 +74,27 @@ export const mandate = z.object({
 })
 
 export const donor = z.object({
-  ensName: z.string(),
-  agentAccount: z.string(),
+  ensName,
+  agentAccount: hederaAccountId,
   mandate,
-  balances: z.object({ hbar: amount, usdc: amount, checkedAt: z.iso.datetime() }),
+  balances: z.object({ hbar: amount, usdc: amount, checkedAt: isoDate }),
   given: amount,
   refunded: amount,
   requests: z.array(checkedRequest),
   decisions: z.array(
-    z.object({
-      decisionId: z.string(),
-      amount,
-      verdict: decisionVerdict,
-      executed: z.boolean(),
-    }),
+    z
+      .object({
+        decisionId: z.string(),
+        amount,
+        verdict: decisionVerdict,
+        executed: z.boolean(),
+      })
+      .refine((d) => !(d.executed && d.verdict === 'rejected'), {
+        message: 'A rejected decision cannot have executed a swap.',
+        path: ['executed'],
+      }),
   ),
-  updatedAt: z.iso.datetime(),
+  updatedAt: isoDate,
 })
 
 export type Donor = z.infer<typeof donor>

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { amount, get, grantStatus } from '../../integrations/indexer'
+import { amount, ensName, get, hederaAccountId, isoDate } from '../../integrations/indexer'
+import { grantStatus } from '../grants/api'
 
 // ---------------------------------------------------------------------------
 // Lab application (Worker /api/applications). STRETCH: the Worker answers 501
@@ -16,26 +17,25 @@ export const labApplication = z.object({
   labName: z.string(),
   website: z.url(),
   label: z.string(),
-  ensName: z.string(),
-  agentAccount: z.string().regex(/^\d+\.\d+\.\d+$/),
-  ownerAccount: z.string().regex(/^\d+\.\d+\.\d+$/),
+  ensName,
+  agentAccount: hederaAccountId,
+  ownerAccount: hederaAccountId,
   description: z.string(),
-  submittedAt: z.iso.datetime(),
-  approvedAt: z.iso.datetime().nullable(),
-  nameIssuedAt: z.iso.datetime().nullable(),
-  rejectedAt: z.iso.datetime().nullable(),
+  submittedAt: isoDate,
+  approvedAt: isoDate.nullable(),
+  nameIssuedAt: isoDate.nullable(),
+  rejectedAt: isoDate.nullable(),
   rejectionReason: z.string().nullable(),
 })
 
 export type LabApplication = z.infer<typeof labApplication>
-export type ApplicationStatus = z.infer<typeof applicationStatus>
 
 /** Non-secret network settings the plugin needs. Topic IDs come from the agent owners. */
 export const pluginNetwork = z.object({
   hederaNetwork: z.literal('testnet'),
-  requestFeedTopicId: z.string().regex(/^\d+\.\d+\.\d+$/),
-  receiptLogTopicId: z.string().regex(/^\d+\.\d+\.\d+$/),
-  ensParentName: z.string(),
+  requestFeedTopicId: hederaAccountId,
+  receiptLogTopicId: hederaAccountId,
+  ensParentName: ensName,
 })
 
 export type PluginNetwork = z.infer<typeof pluginNetwork>
@@ -47,8 +47,6 @@ export type PluginNetwork = z.infer<typeof pluginNetwork>
 // from the indexer; the platform does not add up payments itself.
 // ---------------------------------------------------------------------------
 
-const account = z.string().regex(/^\d+\.\d+\.\d+$/)
-
 const labUsageGrant = z.object({
   id: z.string(),
   title: z.string(),
@@ -58,13 +56,13 @@ const labUsageGrant = z.object({
   reserved: amount,
   spent: amount,
   refunded: amount,
-  fundingDeadline: z.iso.datetime(),
-  spendingDeadline: z.iso.datetime(),
-  reportPublishedAt: z.iso.datetime().nullable(),
+  fundingDeadline: isoDate,
+  spendingDeadline: isoDate,
+  reportPublishedAt: isoDate.nullable(),
 })
 
 const labUsageCalls = z.object({
-  provider: z.object({ ensName: z.string(), account }),
+  provider: z.object({ ensName, account: hederaAccountId }),
   model: z.string(),
   calls: z.number().int().min(0),
   spent: amount,
@@ -72,12 +70,12 @@ const labUsageCalls = z.object({
 
 export const labUsage = z.object({
   lab: z.object({
-    ensName: z.string(),
+    ensName,
     name: z.string(),
-    account,
+    account: hederaAccountId,
     website: z.url().nullable(),
     description: z.string().nullable(),
-    nameIssuedAt: z.iso.datetime().nullable(),
+    nameIssuedAt: isoDate.nullable(),
   }),
   totals: z.object({ reserved: amount, spent: amount, refunded: amount }),
   grants: z.array(labUsageGrant),

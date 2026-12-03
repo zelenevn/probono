@@ -1,20 +1,18 @@
 import { Link, useParams } from 'react-router'
 import type { Amount } from '../../shared/amount'
-import { formatAmount } from '../../shared/amount'
+import { formatMoney } from '../../shared/amount'
 import { hashscanAccount } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { formatDay } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import type { LabUsage, LabUsageCalls, LabUsageGrant } from './api'
-import { formatDate, formatDay } from './format'
 import s from './LabUsage.module.css'
 import { isNotFound, useLabUsage } from './queries'
-import { splitAmount } from './validation'
 
-const num = (a: Amount) => splitAmount(formatAmount(a)).value
 const STATUS_ORDER = ['open', 'active', 'closed', 'refunded'] as const
 
 export function LabUsagePage() {
@@ -37,7 +35,7 @@ function LabNotFound({ ensName }: { ensName: string }) {
         <span className={s.ens}>
           <EnsName name={ensName} unresolved />
         </span>
-        <h1 className={s.title}>No lab with this name yet</h1>
+        <h1 className="pb-title">No lab with this name yet</h1>
         <p className={s.lede}>
           We couldn't find usage for <span className="mono">{ensName}</span>. The name may not be
           issued yet, or the indexer hasn't seen a grant from this lab.
@@ -71,7 +69,7 @@ function Usage({ usage }: { usage: LabUsage }) {
         <span className={s.ens}>
           <EnsName name={lab.ensName} />
         </span>
-        <h1 className={s.title}>{lab.name}</h1>
+        <h1 className="pb-title">{lab.name}</h1>
         {lab.description && <p className={s.lede}>{lab.description}</p>}
         <div className={s.meta}>
           <span className={s.metaItem}>
@@ -81,13 +79,13 @@ function Usage({ usage }: { usage: LabUsage }) {
             </ExtLink>
           </span>
           {lab.website && <ExtLink href={lab.website}>{host(lab.website)}</ExtLink>}
-          {lab.nameIssuedAt && <span>Name issued {formatDate(lab.nameIssuedAt)}</span>}
+          {lab.nameIssuedAt && <span>Name issued {formatDay(lab.nameIssuedAt)}</span>}
         </div>
       </header>
 
       <dl className={s.stats}>
         <div className={s.stat}>
-          <dt>Grants</dt>
+          <dt className="pb-eyebrow">Grants</dt>
           <dd>
             {grants.length}{' '}
             {counts.length > 0 && (
@@ -107,12 +105,11 @@ function Usage({ usage }: { usage: LabUsage }) {
 }
 
 function Stat({ label, amount }: { label: string; amount: Amount }) {
-  const { value, symbol } = splitAmount(formatAmount(amount))
   return (
     <div className={s.stat}>
-      <dt>{label}</dt>
+      <dt className="pb-eyebrow">{label}</dt>
       <dd>
-        {value} <small>{symbol}</small>
+        {formatMoney(amount)} <small>{amount.symbol}</small>
       </dd>
     </div>
   )
@@ -121,7 +118,7 @@ function Stat({ label, amount }: { label: string; amount: Amount }) {
 function grantNote(g: LabUsageGrant) {
   switch (g.status) {
     case 'open':
-      return `${num(g.raised)} of ${num(g.budget)} ${g.budget.symbol} raised, funding closes ${formatDay(g.fundingDeadline)}`
+      return `${formatMoney(g.raised)} of ${formatMoney(g.budget)} ${g.budget.symbol} raised, funding closes ${formatDay(g.fundingDeadline)}`
     case 'active':
       return `Spending closes ${formatDay(g.spendingDeadline)}`
     case 'closed':
@@ -135,7 +132,7 @@ function GrantsTable({ grants }: { grants: LabUsageGrant[] }) {
   const symbol = grants[0]?.budget.symbol ?? 'USDC'
   return (
     <section className="pb-card" aria-labelledby="lab-grants">
-      <h2 id="lab-grants" className={s.h2}>
+      <h2 id="lab-grants" className="pb-card__title">
         Grants
       </h2>
       {grants.length === 0 ? (
@@ -176,10 +173,10 @@ function GrantsTable({ grants }: { grants: LabUsageGrant[] }) {
                   <td>
                     <Chip status={g.status} />
                   </td>
-                  <td className={s.r}>{num(g.budget)}</td>
-                  <td className={s.r}>{num(g.reserved)}</td>
-                  <td className={s.r}>{num(g.spent)}</td>
-                  <td className={s.r}>{num(g.refunded)}</td>
+                  <td className={s.r}>{formatMoney(g.budget)}</td>
+                  <td className={s.r}>{formatMoney(g.reserved)}</td>
+                  <td className={s.r}>{formatMoney(g.spent)}</td>
+                  <td className={s.r}>{formatMoney(g.refunded)}</td>
                 </tr>
               ))}
             </tbody>
@@ -207,7 +204,7 @@ function CallsCard({
   return (
     <section className="pb-card" aria-labelledby="lab-calls">
       <div className={`pb-card__header ${s.wrapHeader}`}>
-        <h2 id="lab-calls" className={s.h2}>
+        <h2 id="lab-calls" className="pb-card__title">
           Calls by provider and model
         </h2>
         {calls.length > 0 && <span className={s.muted}>All grants · bar length is spend</span>}
@@ -223,7 +220,7 @@ function CallsCard({
                   <strong>{c.provider.ensName}</strong> · {c.model}
                 </span>
                 <span>
-                  {c.calls.toLocaleString('en-US')} calls · {num(c.spent)} {c.spent.symbol}
+                  {c.calls.toLocaleString('en-US')} calls · {formatMoney(c.spent)} {c.spent.symbol}
                 </span>
               </div>
               <div className={s.bar} aria-hidden="true">
@@ -236,7 +233,7 @@ function CallsCard({
       <p className={s.muted}>
         Totals come from settled payments.
         {reserved.value > 0n &&
-          ` ${num(reserved)} ${reserved.symbol} reserved for grant ${reservedIn.join(', ')} is not counted until it settles.`}
+          ` ${formatMoney(reserved)} ${reserved.symbol} reserved for grant ${reservedIn.join(', ')} is not counted until it settles.`}
       </p>
     </section>
   )

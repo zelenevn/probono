@@ -1,6 +1,7 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import s from './QueryState.module.css'
+import { formatTime } from './time'
 
 /** Loading, error with retry and last update time, then the content. */
 export function QueryState<T>({
@@ -27,7 +28,7 @@ export function QueryState<T>({
     <>
       {query.isError && (
         <p className={s.stale} role="status">
-          Refresh failed. Showing data from {new Date(query.dataUpdatedAt).toLocaleTimeString()}.{' '}
+          Refresh failed. Showing data from {formatTime(query.dataUpdatedAt)}.{' '}
           <button type="button" onClick={() => query.refetch()}>
             Retry
           </button>

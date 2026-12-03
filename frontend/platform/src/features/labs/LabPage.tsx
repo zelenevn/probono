@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { type ChangeEvent, type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { env } from '../../integrations/env'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
@@ -77,6 +77,46 @@ const ErrorIcon = () => (
   </svg>
 )
 
+const describedBy = (controlId: string, error: string | undefined, hinted: boolean) =>
+  [hinted ? `${controlId}-hint` : null, error ? `${controlId}-error` : null]
+    .filter(Boolean)
+    .join(' ') || undefined
+
+/** Label, hint and error around one native control whose id is `id`. */
+function Field({
+  id,
+  label,
+  hint,
+  error,
+  children,
+}: {
+  id: string
+  label: string
+  hint?: ReactNode
+  error: string | undefined
+  children: ReactNode
+}) {
+  return (
+    <div className="pb-field">
+      <label className="pb-label" htmlFor={id}>
+        {label}
+      </label>
+      {children}
+      {hint && (
+        <p className="pb-hint" id={`${id}-hint`}>
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p className="pb-error" id={`${id}-error`}>
+          <ErrorIcon />
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function LabPage() {
   const [account, setAccount] = useState<string | null>(null)
   const [form, setForm] = useState<ApplicationForm>(EMPTY)
@@ -93,8 +133,15 @@ export function LabPage() {
   const canConnect = env.mocks && !account
   const canSubmit = env.mocks && account !== null && application === null
 
-  const update = (name: keyof ApplicationForm) => (value: string) =>
-    setForm((f) => ({ ...f, [name]: value }))
+  /** Props for a native control: id, value, change handler and ARIA state. `hinted` when its Field has a hint. */
+  const control = (name: keyof ApplicationForm, hinted = false) => ({
+    id: id(name),
+    value: form[name],
+    'aria-invalid': Boolean(shown(name)),
+    'aria-describedby': describedBy(id(name), shown(name), hinted),
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setForm((f) => ({ ...f, [name]: e.target.value })),
+  })
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -118,52 +165,6 @@ export function LabPage() {
     })
   }
 
-  const field = (
-    name: keyof ApplicationForm,
-    label: string,
-    hint: string | null,
-    render: (props: {
-      id: string
-      value: string
-      'aria-invalid': boolean
-      'aria-describedby': string | undefined
-      onChange: (e: { target: { value: string } }) => void
-    }) => ReactNode,
-    extra?: ReactNode,
-  ) => {
-    const error = shown(name)
-    const describedBy =
-      [hint || extra ? id(`${name}-hint`) : null, error ? id(`${name}-error`) : null]
-        .filter(Boolean)
-        .join(' ') || undefined
-    return (
-      <div className="pb-field">
-        <label className="pb-label" htmlFor={id(name)}>
-          {label}
-        </label>
-        {render({
-          id: id(name),
-          value: form[name],
-          'aria-invalid': Boolean(error),
-          'aria-describedby': describedBy,
-          onChange: (e) => update(name)(e.target.value),
-        })}
-        {(hint || extra) && (
-          <p className="pb-hint" id={id(`${name}-hint`)}>
-            {hint}
-            {extra}
-          </p>
-        )}
-        {error && (
-          <p className="pb-error" id={id(`${name}-error`)}>
-            <ErrorIcon />
-            {error}
-          </p>
-        )}
-      </div>
-    )
-  }
-
   const shownApplication = application ?? sampleApplication
   const submitNote = !env.mocks
     ? SOON
@@ -176,7 +177,7 @@ export function LabPage() {
   return (
     <Page className={s.page}>
       <header className={s.intro}>
-        <h1 className={s.title}>Apply as a lab</h1>
+        <h1 className="pb-title">Apply as a lab</h1>
         <p className={s.lede}>
           Get a name under {LAB_PARENT} so donors can fund your compute. Your application and its
           review are public.
@@ -185,14 +186,14 @@ export function LabPage() {
 
       <div className={s.cols}>
         <div className={s.main}>
-          <p className={s.state}>{application ? 'Your application' : 'Before submitting'}</p>
+          <p className="pb-eyebrow">{application ? 'Your application' : 'Before submitting'}</p>
 
           <section className="pb-card" aria-labelledby={id('wallet')}>
             <div className={s.stepHead}>
               <span className={s.step} aria-hidden="true">
                 1
               </span>
-              <h2 id={id('wallet')} className={s.h2}>
+              <h2 id={id('wallet')} className="pb-card__title">
                 Connect your Hedera wallet
               </h2>
             </div>
@@ -238,7 +239,7 @@ export function LabPage() {
               <span className={s.step} aria-hidden="true">
                 2
               </span>
-              <h2 id={id('apply')} className={s.h2}>
+              <h2 id={id('apply')} className="pb-card__title">
                 Tell us about your lab
               </h2>
             </div>
@@ -246,85 +247,86 @@ export function LabPage() {
               <fieldset className={s.fieldset} disabled={application !== null}>
                 <legend className="pb-visually-hidden">Lab application</legend>
                 <div className={s.grid2}>
-                  {field('labName', 'Lab name', null, (p) => (
+                  <Field id={id('labName')} label="Lab name" error={shown('labName')}>
                     <input
                       className="pb-input"
                       autoComplete="organization"
                       placeholder="Halvorsen Genomics Lab"
-                      {...p}
+                      {...control('labName')}
                     />
-                  ))}
-                  {field('website', 'Website', null, (p) => (
+                  </Field>
+                  <Field id={id('website')} label="Website" error={shown('website')}>
                     <input
                       className="pb-input"
                       type="url"
                       inputMode="url"
                       autoComplete="url"
                       placeholder="https://your-lab.org"
-                      {...p}
+                      {...control('website')}
                     />
-                  ))}
+                  </Field>
                 </div>
-                {field(
-                  'email',
-                  'Contact email',
-                  'Only reviewers see this. We write to you about your application.',
-                  (p) => (
-                    <input
-                      className="pb-input"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="compute@your-lab.org"
-                      {...p}
-                    />
-                  ),
-                )}
-                {field(
-                  'label',
-                  'Requested name',
-                  'Lowercase letters, digits and hyphens, 3 to 32 characters. ',
-                  (p) => (
-                    <div className="pb-input-group">
-                      <input
-                        className="pb-input pb-input--mono"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        placeholder="genomics-lab"
-                        {...p}
-                      />
-                      <span className="pb-input-affix">.{LAB_PARENT}</span>
-                    </div>
-                  ),
-                  <>
-                    Your name:{' '}
-                    <span className="mono">
-                      {labEnsName(isValidLabel(form.label) ? form.label : 'your-label')}
-                    </span>
-                  </>,
-                )}
-                {field(
-                  'agentAccount',
-                  'Agent account ID',
-                  'The Hedera account your research agent pays providers from. Format 0.0.123456.',
-                  (p) => (
+                <Field
+                  id={id('email')}
+                  label="Contact email"
+                  hint="Only reviewers see this. We write to you about your application."
+                  error={shown('email')}
+                >
+                  <input
+                    className="pb-input"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="compute@your-lab.org"
+                    {...control('email', true)}
+                  />
+                </Field>
+                <Field
+                  id={id('label')}
+                  label="Requested name"
+                  hint={
+                    <>
+                      Lowercase letters, digits and hyphens, 3 to 32 characters. Your name:{' '}
+                      <span className="mono">
+                        {labEnsName(isValidLabel(form.label) ? form.label : 'your-label')}
+                      </span>
+                    </>
+                  }
+                  error={shown('label')}
+                >
+                  <div className="pb-input-group">
                     <input
                       className="pb-input pb-input--mono"
-                      inputMode="decimal"
+                      autoCapitalize="none"
+                      autoCorrect="off"
                       spellCheck={false}
-                      placeholder="0.0.4823117"
-                      {...p}
+                      placeholder="genomics-lab"
+                      {...control('label', true)}
                     />
-                  ),
-                )}
-                {field(
-                  'description',
-                  'Research description',
-                  `Shown on your public lab page. ${DESCRIPTION_MAX} characters at most (${form.description.trim().length} used).`,
-                  (p) => (
-                    <textarea className="pb-input" rows={5} {...p} />
-                  ),
-                )}
+                    <span className="pb-input-affix">.{LAB_PARENT}</span>
+                  </div>
+                </Field>
+                <Field
+                  id={id('agentAccount')}
+                  label="Agent account ID"
+                  hint="The Hedera account your research agent pays providers from. Format 0.0.123456."
+                  error={shown('agentAccount')}
+                >
+                  <input
+                    className="pb-input pb-input--mono"
+                    inputMode="decimal"
+                    spellCheck={false}
+                    placeholder="0.0.4823117"
+                    {...control('agentAccount', true)}
+                  />
+                </Field>
+                <Field
+                  id={id('description')}
+                  label="Research description"
+                  hint={`Shown on your public lab page. ${DESCRIPTION_MAX} characters at most (${form.description.trim().length} used).`}
+                  error={shown('description')}
+                >
+                  <textarea className="pb-input" rows={5} {...control('description', true)} />
+                </Field>
               </fieldset>
               <div className={s.actions}>
                 <button
@@ -345,19 +347,40 @@ export function LabPage() {
           </section>
         </div>
 
-        <aside className={s.side} aria-label={application ? 'Your application' : 'Example'}>
-          <p className={s.state}>
-            {application ? 'After the name is issued' : 'Example: after the name is issued'}
-          </p>
-          <ApplicationStatusCard application={shownApplication} />
-          {shownApplication.status === 'name_issued' && (
-            <PluginSettings
-              application={shownApplication}
-              network={samplePluginNetwork}
-              indexerUrl={env.indexerUrl}
-            />
-          )}
-        </aside>
+        {env.mocks ? (
+          <aside className={s.side} aria-label={application ? 'Your application' : 'Example'}>
+            <p className={`pb-eyebrow ${s.sideHead}`}>
+              {application ? 'After the name is issued' : 'Example: after the name is issued'}
+              <span className="pb-sample">Sample data</span>
+            </p>
+            <ApplicationStatusCard application={shownApplication} />
+            {shownApplication.status === 'name_issued' && (
+              <PluginSettings
+                application={shownApplication}
+                network={samplePluginNetwork}
+                indexerUrl={env.indexerUrl}
+              />
+            )}
+          </aside>
+        ) : (
+          <aside className={s.side} aria-labelledby={id('after')}>
+            <p className="pb-eyebrow">After the name is issued</p>
+            <section className="pb-card">
+              <h2 id={id('after')} className="pb-card__title">
+                What your lab receives
+              </h2>
+              <p className={s.small}>
+                A reviewer checks your application and issues your name under {LAB_PARENT}. The name
+                points to your agent's Hedera account.
+              </p>
+              <p className={s.small}>
+                This page then shows the plugin settings for your agent: your lab name, your agent
+                account, the Hedera network and topic IDs, and the indexer address. They contain no
+                keys. Your agent key stays on your machine.
+              </p>
+            </section>
+          </aside>
+        )}
       </div>
     </Page>
   )
