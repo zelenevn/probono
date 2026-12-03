@@ -25,3 +25,4 @@ keys/
 !.vscode/extensions.json
 .serena/
 .claude/settings.local.json
+.playwright-mcp/

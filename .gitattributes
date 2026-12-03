@@ -1,0 +1,6 @@
+# Keep LF everywhere so Biome's format check passes on Windows checkouts (core.autocrlf=true).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.woff2 binary

@@ -1,0 +1,610 @@
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router'
+import { formatAmount, formatMoney } from '../../shared/amount'
+import { hashscanTopic, hashscanTransaction } from '../../shared/explorer'
+import { QueryState } from '../../shared/QueryState'
+import { formatDay, formatDayTime, formatTime } from '../../shared/time'
+import { toDisplayTxId } from '../../shared/txid'
+import { Chip } from '../../shared/ui/Chip'
+import { EnsName } from '../../shared/ui/EnsName'
+import { ExtLink } from '../../shared/ui/ExtLink'
+import { HashId } from '../../shared/ui/HashId'
+import { Page } from '../../shared/ui/Page'
+import type { GrantDetail, Payment } from './api'
+import { formatCount, formatFile, formatUnitPrice, percent, sum } from './format'
+import { labPath } from './GrantCard'
+import s from './GrantPage.module.css'
+import { isNotFound, useGrant } from './queries'
+
+const PAYMENTS_SHOWN = 5
+const DONORS_SHOWN = 5
+
+export function GrantPage() {
+  const { grantId = '' } = useParams()
+  const query = useGrant(grantId)
+  useScrollToHash(query.data !== undefined)
+
+  // Not found only on an initial miss; a failed refresh keeps the last grant on screen.
+  if (query.data === undefined && isNotFound(query.error)) {
+    return (
+      <Page>
+        <GrantNotFound grantId={grantId} />
+      </Page>
+    )
+  }
+
+  return (
+    <Page>
+      <QueryState query={query}>{(grant) => <Grant grant={grant} />}</QueryState>
+    </Page>
+  )
+}
+
+function GrantNotFound({ grantId }: { grantId: string }) {
+  return (
+    <div className={s.head}>
+      <nav aria-label="Breadcrumb" className={s.crumbs}>
+        <Link to="/">Grants</Link> / <span aria-current="page">{grantId}</span>
+      </nav>
+      <h1 className="pb-title">Grant not found</h1>
+      <p className={s.body}>
+        The indexer has no grant with ID {grantId}. Check the link, or{' '}
+        <Link to="/">browse all grants</Link>.
+      </p>
+    </div>
+  )
+}
+
+/** List cards link to #plan, #payments and #report; scroll there once the data has rendered. */
+function useScrollToHash(ready: boolean) {
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (!ready || !hash) return
+    document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView()
+  }, [ready, hash])
+}
+
+function Grant({ grant: g }: { grant: GrantDetail }) {
+  return (
+    <>
+      <Header grant={g} />
+      <div className={s.cols}>
+        <div className={s.main}>
+          <Task grant={g} />
+          <Plan grant={g} />
+          <Payments grant={g} />
+          <Report grant={g} />
+        </div>
+        <aside className={s.side} aria-label="Money and deadlines">
+          <Budget grant={g} />
+          <Deadlines grant={g} />
+          {g.refund && <Refund grant={g} refund={g.refund} />}
+          <Contributions grant={g} />
+        </aside>
+      </div>
+    </>
+  )
+}
+
+function Header({ grant: g }: { grant: GrantDetail }) {
+  const finished = g.status === 'closed' || g.status === 'refunded'
+  const steps: [string, string][] = [['Open', g.openedAt]]
+  if (g.activatedAt) steps.push(['Active', g.activatedAt])
+  if (finished && g.closedAt)
+    steps.push([g.status === 'closed' ? 'Closed' : 'Refunded', g.closedAt])
+
+  return (
+    <div className={s.head}>
+      <nav aria-label="Breadcrumb" className={s.crumbs}>
+        <Link to="/">Grants</Link> / <span aria-current="page">{g.id}</span>
+      </nav>
+      <h1 className="pb-title">{g.title}</h1>
+      <div className={s.metaRow}>
+        <Chip status={g.status} />
+        <span>
+          {steps.map(([label, at], i) => (
+            <span key={label}>
+              {i > 0 && ' → '}
+              {label} {i === steps.length - 1 ? formatDayTime(at) : formatDay(at)}
+            </span>
+          ))}
+        </span>
+      </div>
+      <div className={`${s.metaRow} ${s.metaRowWide}`}>
+        <span className={s.labelled}>
+          Lab <EnsName name={g.lab.ensName} to={labPath(g.lab.ensName)} />
+        </span>
+        <span className={s.labelled}>
+          Grant account <HashId value={g.grantAccount} label="grant account ID" />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function Task({ grant: g }: { grant: GrantDetail }) {
+  return (
+    <section className="pb-card" aria-labelledby="task">
+      <h2 id="task" className="pb-card__title">
+        Task
+      </h2>
+      <p className={s.taskText}>{g.task}</p>
+      {g.inputs.length > 0 && (
+        <p className={s.note}>
+          Inputs:{' '}
+          {g.inputs.map((input, i) => (
+            <span key={input.name}>
+              {i > 0 && (i === g.inputs.length - 1 ? ' and ' : ', ')}
+              <span className={s.file}>{input.name}</span> ({formatCount(input.rows)} rows)
+            </span>
+          ))}
+          {g.inputs.length === 1
+            ? ', public in the grant record.'
+            : `, ${g.inputs.length === 2 ? 'both' : 'all'} public in the grant record.`}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function Plan({ grant: g }: { grant: GrantDetail }) {
+  const { plan } = g
+  return (
+    <section className="pb-card" aria-labelledby="plan">
+      <div className="pb-card__header">
+        <h2 id="plan" className="pb-card__title">
+          Plan
+        </h2>
+        <span className={s.note}>Published {formatDayTime(plan.publishedAt)}</span>
+      </div>
+      {plan.lines.length === 0 ? (
+        <p className={s.note}>The lab's agent hasn't broken the budget down by provider yet.</p>
+      ) : (
+        <div className={s.tblBox}>
+          <table className={s.tbl}>
+            <thead>
+              <tr>
+                <th scope="col">Provider</th>
+                <th scope="col">Model</th>
+                <th scope="col" className={s.r}>
+                  Unit price
+                </th>
+                <th scope="col" className={s.r}>
+                  Calls
+                </th>
+                <th scope="col" className={s.r}>
+                  Subtotal
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.lines.map((line) => (
+                <tr key={`${line.provider.ensName}/${line.model}`}>
+                  <td className={s.provider}>{line.provider.ensName}</td>
+                  <td>{line.model}</td>
+                  <td className={s.r}>{formatUnitPrice(line.unitPrice)}</td>
+                  <td className={s.r}>{formatCount(line.calls)}</td>
+                  <td className={s.r}>{formatMoney(line.subtotal)}</td>
+                </tr>
+              ))}
+              <tr>
+                <th scope="row" colSpan={4} className={s.rowMuted}>
+                  Reserve for price changes
+                </th>
+                <td className={s.r}>{formatMoney(plan.reserve)}</td>
+              </tr>
+              <tr className={s.total}>
+                <th scope="row" colSpan={4}>
+                  Budget
+                </th>
+                <td className={s.r}>{formatAmount(g.budget)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Payments({ grant: g }: { grant: GrantDetail }) {
+  const [showAll, setShowAll] = useState(false)
+  const c = g.paymentCounts
+  const visible = showAll ? g.payments : g.payments.slice(0, PAYMENTS_SHOWN)
+  const hidden = g.payments.length - visible.length
+  const tally = [
+    `${formatCount(c.total)} ${c.total === 1 ? 'payment' : 'payments'}`,
+    c.matched && `${formatCount(c.matched)} matched`,
+    c.settled && `${formatCount(c.settled)} settled`,
+    c.authorised && `${formatCount(c.authorised)} reserved`,
+    c.unmatched && `${formatCount(c.unmatched)} unmatched`,
+    c.expired && `${formatCount(c.expired)} expired`,
+    `updated ${formatDayTime(g.indexedAt)}`,
+  ].filter(Boolean)
+
+  return (
+    <section className={s.stack} aria-labelledby="payments">
+      <div className={s.sectionHead}>
+        <h2 id="payments" className="pb-card__title">
+          Payments
+        </h2>
+        <span className={s.note}>{tally.join(' · ')}</span>
+      </div>
+      {c.total === 0 ? (
+        <p className={s.note}>
+          {g.status === 'open'
+            ? 'Spending starts once the grant is fully funded. Every payment will appear here with its HashScan link.'
+            : 'No payments yet.'}
+        </p>
+      ) : (
+        visible.length > 0 && (
+          <ul className={`pb-payments ${s.payments}`}>
+            {visible.map((p, i) => (
+              // Keyed by transaction ID so polling updates the same row.
+              <li key={p.txId}>
+                <PaymentRow payment={p} open={i === 0} />
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+      {hidden > 0 && (
+        <button
+          type="button"
+          className={`pb-btn pb-btn--ghost ${s.startButton}`}
+          onClick={() => setShowAll(true)}
+        >
+          Show {hidden} more {hidden === 1 ? 'payment' : 'payments'}
+        </button>
+      )}
+      {visible.length < c.total && (
+        <p className={s.note}>
+          Showing {visible.length === 0 ? '' : 'the latest '}
+          {formatCount(visible.length)} of {formatCount(c.total)} payments.
+        </p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * An HCS message: the exact topic and sequence number, and a link to the topic on HashScan.
+ * HashScan has no verified per-message permalink yet, so the link says what it opens.
+ */
+function HcsRecord({ message }: { message: { topicId: string; sequence: number } }) {
+  return (
+    <>
+      <span className="pb-hash">
+        topic {message.topicId} · #{message.sequence}
+      </span>
+      <ExtLink href={hashscanTopic(message.topicId)}>View topic</ExtLink>
+    </>
+  )
+}
+
+const shortHash = (h: string) => (h.length > 20 ? `${h.slice(0, 8)}…${h.slice(-8)}` : h)
+
+function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) {
+  const reservedOnly = p.status === 'authorised' || p.status === 'expired'
+  const displayTx = toDisplayTxId(p.txId)
+  return (
+    <details className="pb-payment" open={open}>
+      <summary>
+        <span className="pb-payment__who">{p.provider.ensName}</span>
+        <span className="pb-payment__meta">
+          {p.model} · {formatCount(p.calls)} {p.calls === 1 ? 'call' : 'calls'} ·{' '}
+          {reservedOnly ? 'reserved ' : ''}
+          {formatDayTime(p.createdAt)}
+        </span>
+        <span className="pb-payment__amount">
+          {formatMoney(p.amount)} <small>{p.amount.symbol}</small>
+        </span>
+        <span className="pb-payment__status">
+          <Chip status={p.status} />
+        </span>
+        <svg className="pb-payment__chevron" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M4 6l4 4 4-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </summary>
+      <div className="pb-payment__body">
+        <dl className="pb-facts">
+          <div className="pb-facts__wide">
+            <dt>Transaction ID</dt>
+            <dd>
+              <HashId value={displayTx} label="transaction ID" />
+              <ExtLink href={hashscanTransaction(p.txId)}>View on HashScan</ExtLink>
+            </dd>
+          </div>
+          <div>
+            <dt>Provider at payment time</dt>
+            <dd>{p.provider.ensName}</dd>
+          </div>
+          <div>
+            <dt>Hedera account</dt>
+            <dd>
+              <span className="pb-hash">{p.provider.account}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Unit price</dt>
+            <dd className="pb-numeric">
+              {formatUnitPrice(p.unitPrice)} {p.unitPrice.symbol} per call
+            </dd>
+          </div>
+          <div>
+            <dt>ENS block</dt>
+            <dd className="pb-numeric">{formatCount(p.provider.ensBlock)}</dd>
+          </div>
+          <div className="pb-facts__wide">
+            <dt>Receipt</dt>
+            <dd>
+              {p.receipt.state === 'recorded' ? (
+                <>
+                  {p.receipt.sha256 && (
+                    <span className="pb-hash" title={p.receipt.sha256}>
+                      sha256:{shortHash(p.receipt.sha256)}
+                    </span>
+                  )}
+                  {p.receipt.hcs && <HcsRecord message={p.receipt.hcs} />}
+                </>
+              ) : p.receipt.state === 'pending' ? (
+                "Waiting for the provider's receipt"
+              ) : (
+                'No receipt recorded'
+              )}
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </details>
+  )
+}
+
+function Report({ grant: g }: { grant: GrantDetail }) {
+  const r = g.report
+  return (
+    <section id="report" className={`pb-card ${s.report}`} aria-labelledby="report-title">
+      <div className="pb-card__header">
+        <h2 id="report-title" className="pb-card__title">
+          Final report
+        </h2>
+        {r && <span className={s.note}>Published {formatDayTime(r.publishedAt)}</span>}
+      </div>
+      {r ? (
+        <>
+          <p className={s.reportTitle}>{r.title}</p>
+          <p className={s.abstract}>{r.abstract}</p>
+          <div className={s.hashBlock}>
+            <p className="pb-eyebrow">SHA-256 of the report file</p>
+            <HashId value={r.sha256} label="report hash" wrap />
+          </div>
+          <div className={s.actions}>
+            <a className="pb-btn pb-btn--primary" href={r.url} target="_blank" rel="noreferrer">
+              Open report ({formatFile(r.mediaType, r.sizeBytes)})
+            </a>
+            {r.hcs && (
+              <span className={s.hcs}>
+                Published on HCS <HcsRecord message={r.hcs} />
+              </span>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className={s.note}>
+          The lab hasn't published a report yet. It appears here with its SHA-256 hash once the
+          lab's agent records it.
+        </p>
+      )}
+    </section>
+  )
+}
+
+function Budget({ grant: g }: { grant: GrantDetail }) {
+  const base = g.raised.value > 0n ? g.raised.value : g.budget.value
+  const raisedDetail =
+    g.status === 'open'
+      ? `of ${formatMoney(g.budget)} · ${g.donors} ${g.donors === 1 ? 'donor' : 'donors'}`
+      : `${g.donors} ${g.donors === 1 ? 'donor' : 'donors'}`
+  const spentDetail =
+    g.refunded.value > 0n
+      ? `${formatMoney(g.refunded)} refunded`
+      : g.reserved.value > 0n
+        ? `${formatMoney(g.reserved)} reserved`
+        : `of ${formatMoney(g.raised)}`
+  return (
+    <section className="pb-card" aria-labelledby="budget">
+      <h2 id="budget" className="pb-card__title">
+        Budget
+      </h2>
+      <div className="pb-progress">
+        <div className="pb-progress__track" aria-hidden="true">
+          <div
+            className="pb-progress__fill"
+            style={{ width: `${percent(g.raised.value, g.budget.value)}%` }}
+          />
+        </div>
+        <div className="pb-progress__labels">
+          <strong>{formatAmount(g.raised)} raised</strong>
+          <span>{raisedDetail}</span>
+        </div>
+      </div>
+      <div className="pb-progress">
+        <div className="pb-progress__track" aria-hidden="true">
+          <div
+            className="pb-progress__fill pb-progress__fill--spent"
+            style={{ width: `${percent(g.spent.value, base)}%` }}
+          />
+          <div
+            className="pb-progress__fill pb-progress__fill--reserved"
+            style={{ width: `${percent(g.reserved.value, base)}%` }}
+          />
+        </div>
+        <div className="pb-progress__labels">
+          <strong>{formatMoney(g.spent)} spent</strong>
+          <span>{spentDetail}</span>
+        </div>
+      </div>
+      <dl className={s.kvs}>
+        <div className={s.kv}>
+          <dt>Reserved now</dt>
+          <dd>{formatAmount(g.reserved)}</dd>
+        </div>
+        <div className={s.kv}>
+          <dt>Confirmed spending</dt>
+          <dd>{formatAmount(g.spent)}</dd>
+        </div>
+        <div className={s.kv}>
+          <dt>Refunded</dt>
+          <dd>{formatAmount(g.refunded)}</dd>
+        </div>
+        <div className={s.kv}>
+          <dt>Remaining balance</dt>
+          <dd className={s.strong}>{formatAmount(g.remaining)}</dd>
+        </div>
+      </dl>
+    </section>
+  )
+}
+
+function Deadlines({ grant: g }: { grant: GrantDetail }) {
+  const spendingDone = (g.status === 'closed' || g.status === 'refunded') && g.closedAt
+  return (
+    <section className="pb-card" aria-labelledby="deadlines">
+      <h2 id="deadlines" className="pb-card__title">
+        Deadlines
+      </h2>
+      <dl className={s.kvs}>
+        <div className={s.kv}>
+          <dt>{g.fundingClosedAt ? 'Funding closed' : 'Funding closes'}</dt>
+          <dd>{formatDayTime(g.fundingClosedAt ?? g.fundingDeadline)}</dd>
+        </div>
+        <div className={s.kv}>
+          <dt>{spendingDone ? 'Spending closed' : 'Spending closes'}</dt>
+          <dd>{formatDayTime(spendingDone || g.spendingDeadline)}</dd>
+        </div>
+      </dl>
+    </section>
+  )
+}
+
+function Refund({
+  grant: g,
+  refund,
+}: {
+  grant: GrantDetail
+  refund: NonNullable<GrantDetail['refund']>
+}) {
+  const sent = refund.state === 'sent'
+  return (
+    <section className="pb-card" aria-labelledby="refund">
+      <div className="pb-card__header">
+        <h2 id="refund" className="pb-card__title">
+          Refund
+        </h2>
+        <Chip tone={sent ? 'success' : 'warning'}>{sent ? 'Sent' : 'Pending'}</Chip>
+      </div>
+      <p className={s.body}>
+        {formatAmount(refund.amount)} {sent ? 'went back' : 'is going back'} to all {g.donors}{' '}
+        donors in proportion to what they gave
+        {refund.sentAt ? `, ${formatDay(refund.sentAt)} at ${formatTime(refund.sentAt)}` : ''}.
+      </p>
+      {refund.txId && (
+        <>
+          <span className={s.startSelf}>
+            <HashId value={toDisplayTxId(refund.txId)} label="refund transaction ID" />
+          </span>
+          <ExtLink href={hashscanTransaction(refund.txId)} className={s.extStrong}>
+            View refund on HashScan
+          </ExtLink>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Contributions({ grant: g }: { grant: GrantDetail }) {
+  const sorted = [...g.contributions].sort((a, b) =>
+    a.amount.value === b.amount.value ? 0 : a.amount.value > b.amount.value ? -1 : 1,
+  )
+  const top = sorted.slice(0, DONORS_SHOWN)
+  const rest = sorted.slice(DONORS_SHOWN)
+  const withRefunds = g.contributions.some((c) => c.refund !== null)
+  const first = g.contributions[0]
+
+  return (
+    <section className="pb-card" aria-labelledby="contrib">
+      <div className="pb-card__header">
+        <h2 id="contrib" className="pb-card__title">
+          Contributions
+        </h2>
+        <span className={s.note}>
+          {g.donors} {g.donors === 1 ? 'donor' : 'donors'}
+        </span>
+      </div>
+      {first === undefined ? (
+        <p className={s.note}>No donations yet.</p>
+      ) : (
+        <div className={s.tblBox}>
+          <table className={s.tbl}>
+            <thead>
+              <tr>
+                <th scope="col">Donor account</th>
+                <th scope="col" className={s.r}>
+                  Gave
+                </th>
+                {withRefunds && (
+                  <th scope="col" className={s.r}>
+                    Refund
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {top.map((c) => (
+                <tr key={c.donor}>
+                  <th scope="row" className={s.plainTh}>
+                    <span className="pb-hash">{c.donor}</span>
+                  </th>
+                  <td className={s.r}>{formatMoney(c.amount)}</td>
+                  {withRefunds && <td className={s.r}>{c.refund ? formatMoney(c.refund) : '—'}</td>}
+                </tr>
+              ))}
+              {rest.length > 0 && (
+                <tr className={s.last}>
+                  <th scope="row" className={`${s.plainTh} ${s.rowMuted}`}>
+                    {rest.length} more {rest.length === 1 ? 'donor' : 'donors'}
+                  </th>
+                  <td className={s.r}>
+                    {formatMoney(
+                      sum(
+                        rest.map((c) => c.amount),
+                        first.amount,
+                      ),
+                    )}
+                  </td>
+                  {withRefunds && (
+                    <td className={s.r}>
+                      {formatMoney(
+                        sum(
+                          rest.flatMap((c) => (c.refund ? [c.refund] : [])),
+                          first.amount,
+                        ),
+                      )}
+                    </td>
+                  )}
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}

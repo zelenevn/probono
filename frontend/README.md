@@ -61,6 +61,23 @@ docs/design/                Brand guide, logo assets and token preview
 - **Lab access.** A lab's access is its ENS name under `labs.probono.eth`, holding its agent's Hedera account. The platform never grants tokens or holds keys. The lab owner signs in with a Hedera wallet and applies. An admin approves with `scripts/approve-lab`, which issues the name. The platform then shows non-secret plugin settings.
 - **Agent handoff.** Until the agent owners agree on a direct integration, let users copy a task or mandate into the plugin. They can look up the resulting grant or decision by ID. Show "Published" only after the source confirms publication. Key custody and transaction signing stay with their owners.
 
+## Run locally
+
+```bash
+cd frontend
+nvm use                                  # Node 22
+npm ci
+npm approve-scripts esbuild workerd      # if npm blocks their install scripts
+npx playwright install chromium          # once, for the smoke suite
+cp .env.example .env.local
+
+npm run dev:landing                      # http://localhost:5173
+VITE_MOCKS=1 npm run dev:platform        # http://localhost:5174 with sample data
+npm run preview:platform                 # built platform behind the Worker (wrangler dev)
+npm run check                            # typecheck, Biome, Vitest and both builds
+npm run e2e                              # Playwright smoke suite, desktop and mobile
+```
+
 ## First integration
 
 Agree on HTTP endpoints and response formats with each service owner, using one real example.
@@ -75,18 +92,19 @@ Use MSW only when `VITE_MOCKS=1`, which is set locally and in previews. Previews
 
 ## Delivery milestones
 
-Start with one complete landing screen so the team can work on the first payment flow on day one.
+Frontend milestones follow the project plan's M0 to M6 (Belgrade time). The coding window is Thu, Dec 3 at 18:00 to Sun, Dec 6 at 18:00. Every milestone ends in a demo on the public URL.
 
-| Milestone | Work | Acceptance check |
-| --- | --- | --- |
-| 1 · Thu, Dec 3 | Set up the landing page, platform shell, shared styles, Workers, previews and routes. Agree on a sample payment with the data team. Smoke-test ENS and Hedera sign-in. | A visitor can go from the landing page to the platform using the URL set by env. A direct link to a grant still opens after a reload. `getEnsText` returns a live ENSv2 record. A HashPack signature verifies in the Worker. |
-| 2 · Thu, first payment | Build the grant page and first payment row against a sample response, then connect the indexer. | A visitor sees a real testnet payment, its amount and receipt state, and opens the same transfer in HashScan. If integration slips, finish it first on Friday. |
-| 3 · Fri, Dec 4 | Build the grant list, live provider directory and funding progress through activation. | In a fresh session, a visitor can see live ENS records and follow a request through to an active grant. A partially funded grant shows as `open`. |
-| 4 · Sat, by 15:00 | Build lab sign-in, the application and its status, `approve-lab`, the lab usage page, the donor view and the decision page. Split this into separate cards. | A lab applies, is approved and sees its issued name and plugin settings. Open an approved swap with its transaction and a rejected proposal with its reason, both from live data. |
-| 5 · Sat, by 22:00 | Show grant completion, the report, remaining balance and refund. Finish the mobile layout and landing page. | A visitor can reach a real grant and open its final report from the landing page. Freeze the demo scope. |
-| 6 · Sun, Dec 6 | Rehearse on the public URL in a fresh browser session. | Show the directory, request, decision, payment and receipt, then open the result within four minutes. |
+| Milestone | Done by | Frontend work | Acceptance check |
+| --- | --- | --- | --- |
+| M0 · Skeleton | Thu 24:00 | Deploy the landing page and the platform shell to Cloudflare `*.workers.dev`. | A visitor goes from the public landing page to the platform. A direct grant link opens after a reload. |
+| M1 · One paid call | Fri 15:00 | Grant page and payment row, first from a sample response, then from the indexer. | A real testnet payment shows its amount and receipt state and opens in HashScan on the public page. |
+| M2 · Lifecycle with names | Sat 11:00 | Grant list, funding progress through activation, and the provider directory resolved live from ENS, including `status`. | In a fresh session, the directory shows live ENS records with no hard-coded values, and a request reaches `active`. A partially funded grant shows as `open`. |
+| M3 · Treasury decision | Sat 18:00 | Donor view and the decision page. | An approved swap with its SaucerSwap transaction and a rejected proposal with its failed rule, both from live HCS data. |
+| M4 · Agents and a result | Sat 24:00, feature freeze | Grant completion, the report and its hash, remaining balance and refund. Mobile layout and landing page finished. Replace the landing page's example content (the "Grant 0142" trail and the three grant cards) with a real grant. | A visitor reaches a real grant from the landing page and opens its literature-summary report. |
+| M5 · Stretch | Sat, spare capacity only | Delisted providers in the directory, provider books, and lab sign-in and applications if the team approves them. | Only what works by the freeze stays in the demo. |
+| M6 · Ship | Sun 17:00 | Rehearsal from 09:00 on the public URL in a fresh browser session; video 12:00 to 16:00. | Directory, request, decision, payment and receipt, then the report, within four minutes. |
 
-Provider applications, provider audits and the provider revenue view are stretch work. If the swap or report is unavailable at the demo freeze, show the last confirmed step and remove claims about the unavailable feature from the landing page.
+If the swap or report is unavailable at the freeze, show the last confirmed step and remove claims about the unavailable feature from the landing page.
 
 ## Project workflow
 

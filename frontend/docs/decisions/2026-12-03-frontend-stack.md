@@ -22,23 +22,41 @@ Until we buy a domain, both sites run on Cloudflare's free `*.workers.dev` addre
 
 | Choice | Reason |
 | --- | --- |
-| Vite 7, React 19, strict TypeScript | Fast builds, and the landing page and platform share one toolchain. |
-| React Router 7 in declarative mode | Each grant, decision and lab gets a permanent URL. Feature queries handle data fetching. [React Router modes](https://reactrouter.com/start/modes) |
+| Vite 8, React 19, TypeScript 6 (strict) | Fast builds, and the landing page and platform share one toolchain. TypeScript 7 (the Go compiler) is skipped for the hackathon to avoid tooling surprises. |
+| React Router 8 in declarative mode | Each grant, decision and lab gets a permanent URL. Feature queries handle data fetching. [React Router modes](https://reactrouter.com/start/modes) |
 | TanStack Query 5 and Zod 4 | Query handles caching, polling and retries. Zod validates indexer responses as they enter the app. Amounts arrive as strings matching `^\d+$` and become `bigint`. |
 | viem 2 (at least 2.48.8) | Reads ENSv2 events and records on Sepolia, and formats amounts with `formatUnits`. |
-| CSS Modules and shared CSS variables | Pages own their styles. `frontend/styles/` holds the tokens used by both sites. No Tailwind and no component library. |
+| CSS Modules and shared CSS variables | Pages own their styles. `frontend/styles/` holds the tokens used by both sites. No Tailwind and no component library. See [Styling](#styling). |
 | Reown AppKit with the `hedera` adapter | Connects HashPack, Kabila or Dropp for sign-in. See [Lab sign-in and applications](#lab-sign-in-and-applications). |
 | Biome | One dependency for linting and formatting. |
-| Vitest, MSW and Playwright | Vitest covers amounts, statuses and transaction IDs. MSW replays agreed responses in previews. One Playwright smoke suite covers the landing-to-grant journey, a direct grant URL after reload and the report link. |
+| Vitest 5, MSW 3 and Playwright | Vitest covers amounts, statuses and transaction IDs. MSW replays agreed responses in previews. One Playwright smoke suite covers the landing-to-grant journey, a direct grant URL after reload and the report link. |
 | Node 22 LTS and npm | Pinned with `.nvmrc` and `engines`. |
 
 The platform has no wallet for signing transactions, so there is no wagmi or WalletConnect signing flow. The Hedera wallet only signs a sign-in message.
+
+## Styling
+
+| Layer | Where | Rules |
+| --- | --- | --- |
+| Tokens | `styles/tokens.css` | Colors for both themes (`light-dark()`), type, spacing, radii, focus. Brand primitives (`--pb-*`) only define other tokens. Loaded once, globally. |
+| Base | `styles/base.css` | Reset, body, links, `:focus-visible`, `.mono`, reduced motion, self-hosted fonts. Loaded once, globally. |
+| Platform components | `platform/src/**/X.module.css` next to `X.tsx` | Scoped by CSS Modules. Use only `var(--…)`, never raw colors or sizes. |
+| Landing | `landing/landing.css` | Plain CSS, no modules, same tokens. |
+
+Page titles use `.pb-title`; feature modules must not redefine title, eyebrow or key/value row styles that exist in components.css.
+
+The visual direction is recorded in [Visual direction](2026-12-03-visual-direction.md).
 
 ## Hosting and routing
 
 Each site is a Cloudflare Worker with static assets. The platform Worker sets `not_found_handling = "single-page-application"` in `wrangler.toml`, so a direct link such as `/grants/:grantId` still opens after a reload. The same Worker serves `/api/*` for sign-in and applications and stores data in Cloudflare D1. [Workers static assets](https://developers.cloudflare.com/workers/static-assets/)
 
 ## ENS
+
+> **Superseded in part, December 3, 2026.** The team architecture specifies one parent name and one operator-held resolver. Agent names are records on that resolver, with no sub-registries and no subname tokens. Only the operator writes records, and the auditor holds the `status` key role. The platform follows that design. It finds the resolver through the Universal Resolver from the name at runtime, with no stored registry or resolver addresses, which the ENS prize requires. It reads `status` (`active` or `delisted`) for every provider. The sub-registries deployed below stay on chain but are not used. Still open with Nikolay:
+> - how the directory recovers readable names from the resolver's events (`TextChanged` carries only the node);
+> - whether to use per-name text roles. `PermissionedResolver.authorizeTextRoles(name, key, …)` scopes a role to one name and one key, which the architecture assumed was impossible.
+
 
 ENSv2 is live on Sepolia, and the Universal Resolver at `0xeEeE…EeEe` resolves through it. viem's built-in `sepolia` chain uses that address, so we never hardcode it. [ENS deployments](https://docs.ens.domains/learn/deployments)
 
@@ -54,7 +72,8 @@ We registered the namespace on December 3, 2026. The admin wallet `0xA166AB3eA87
 All four names use the resolver `0xDc976B182674c836472a8b5cf9E7381115CC0dA6`.
 
 - **Provider directory.** The browser reads `LabelRegistered` events from the `providers` subregistry starting at block 12265073. In ENSv2 these events carry the plain label. It then reads each provider's current records through the Universal Resolver in one multicall batch. A new provider appears without a redeploy.
-- **RPC.** Use a free Alchemy Sepolia key restricted to the platform and preview origins, with a keyless public RPC as a viem `fallback` transport. Every `VITE_*` variable ships in the bundle, so the key must be origin-restricted. Public RPCs reject `eth_getLogs` without an address filter and do not keep historical state, so every log query names a subregistry.
+- **RPC.** Use a free Alchemy Sepolia key restricted to the platform and preview origins, with `https://ethereum-sepolia-rpc.publicnode.com` as the keyless viem `fallback` transport (10-second timeout). viem's default Sepolia RPC hangs on `eth_getLogs`, so it is not used. Every `VITE_*` variable ships in the bundle, so the key must be origin-restricted. Public RPCs reject `eth_getLogs` without an address filter and do not keep historical state, so every log query names a subregistry.
+- **Events.** `LabelRegistered(uint256 indexed tokenId, bytes32 indexed labelHash, string label, address owner, uint64 expiry, address indexed sender)` and `LabelUnregistered(uint256 indexed tokenId, address indexed sender)` from `IRegistryEvents.sol` in ensdomains/contracts-v2. Verified against our `labs`, `donors` and `providers` registrations.
 - **Ownership.** The admin keeps ownership of lab names. A lab's name holds `hedera.account` set to its agent's account. Lab names are not transferred to their labs during the hackathon.
 
 ## Lab sign-in and applications
@@ -84,6 +103,8 @@ Lab usage data is public. It covers the lab's grants and statuses, reserved, spe
 ## Sample data
 
 MSW loads only through a dynamic `import()` when `VITE_MOCKS=1`. The flag is set locally and in preview builds, never on the public URL. Previews show a visible "Sample data" banner. The public demo reads live sources and shows an error when one is unavailable.
+
+> **Changed, December 3, 2026.** Until the indexer is public, the public platform also runs with `VITE_MOCKS=1` and the visible "Sample data" banner, so the deployed screens can be reviewed. Its `VITE_INDEXER_URL` points to the platform's own `/api/indexer`, never to `localhost`: a public page that calls `localhost` makes Chrome ask for local network access. When the indexer is live, redeploy with `VITE_MOCKS=0` and the real indexer URL; the demo then reads live sources only.
 
 ## Alternatives considered
 
