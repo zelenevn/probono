@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/upstream"
 )
 
 // chatRequest is the subset of the OpenAI chat completions request that the

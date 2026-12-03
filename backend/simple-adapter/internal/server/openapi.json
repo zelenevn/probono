@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Vendor adapter",
+    "title": "Simple adapter",
     "version": "0.1.0",
-    "description": "Internal upstream that serves vendor models (Anthropic, OpenAI) to the provider node over an OpenAI-compatible endpoint. It has no payment logic: the provider node takes the x402 payment before calling it.\n\nVendor models are not reproducible: Anthropic has no seed, and OpenAI's seed is best effort only."
+    "description": "Internal upstream that serves vendor models (Anthropic, OpenAI) to the provider gateway over an OpenAI-compatible endpoint. It has no payment logic: the provider gateway takes the x402 payment before calling it.\n\nVendor models are not reproducible: Anthropic has no seed, and OpenAI's seed is best effort only."
   },
   "servers": [
     { "url": "/" }
@@ -13,7 +13,7 @@
       "post": {
         "operationId": "createChatCompletion",
         "summary": "Run one chat completion on a vendor model",
-        "description": "Accepts only the canonical request fields; any other field is a 400. The model name must be in the adapter's allow-list (`VENDOR_ADAPTER_MODELS`). Streaming is not supported.",
+        "description": "Accepts only the canonical request fields; any other field is a 400. The model name must be in the adapter's allow-list (`SIMPLE_ADAPTER_MODELS`). Streaming is not supported.",
         "security": [
           { "adapterSecret": [] }
         ],
@@ -84,7 +84,7 @@
             }
           },
           "413": {
-            "description": "`invalid_request`: the body is larger than `VENDOR_ADAPTER_MAX_BODY_BYTES`.",
+            "description": "`invalid_request`: the body is larger than `SIMPLE_ADAPTER_MAX_BODY_BYTES`.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
@@ -102,7 +102,7 @@
             }
           },
           "504": {
-            "description": "`upstream_timeout`: the vendor did not answer within `VENDOR_ADAPTER_TIMEOUT`.",
+            "description": "`upstream_timeout`: the vendor did not answer within `SIMPLE_ADAPTER_TIMEOUT`.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
@@ -133,7 +133,7 @@
       "adapterSecret": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The shared secret from `VENDOR_ADAPTER_SECRET`."
+        "description": "The shared secret from `SIMPLE_ADAPTER_SECRET`."
       }
     },
     "schemas": {
@@ -157,7 +157,7 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
-            "description": "Caps everything the model generates, reasoning included. The upper bound is `VENDOR_ADAPTER_MAX_TOKENS` (8192 by default)."
+            "description": "Caps everything the model generates, reasoning included. The upper bound is `SIMPLE_ADAPTER_MAX_TOKENS` (8192 by default)."
           },
           "seed": {
             "type": "integer",

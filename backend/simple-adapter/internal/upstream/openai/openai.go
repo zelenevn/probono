@@ -11,7 +11,7 @@ import (
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/shared"
 
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/upstream"
 )
 
 const baseURL = "https://api.openai.com/v1/"

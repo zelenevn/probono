@@ -1,7 +1,7 @@
-# Local Docker workflow for the vendor adapter. Run from this folder.
+# Local Docker workflow for the simple adapter. Run from this folder.
 
-IMAGE ?= vendor-adapter:dev
-NAME ?= vendor-adapter
+IMAGE ?= simple-adapter:dev
+NAME ?= simple-adapter
 PORT ?= 8085
 
 # Unless DOCKER_CONTEXT is given, use Colima's default profile (context

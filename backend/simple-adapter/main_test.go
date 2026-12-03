@@ -13,7 +13,7 @@ import (
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	openaioption "github.com/openai/openai-go/v3/option"
 
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/config"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/config"
 )
 
 const (

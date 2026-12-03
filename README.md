@@ -9,7 +9,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 | Folder | What lives here | Stack | Owner |
 | --- | --- | --- | --- |
 | [`frontend/`](./frontend) | Landing page and platform: grant page, provider directory, lab sign-in and applications, donor view | Vite, React, TypeScript, Cloudflare Workers | Frontend engineer |
-| [`backend/`](./backend) | Policy signer, auditor, provider node, vendor gateway, indexer | Go | Go engineer |
+| [`backend/`](./backend) | Policy signer, auditor, provider gateway, simple adapter, indexer | Go | Go engineer |
 | [`contracts/`](./contracts) | Hedera on-ledger setup: grant accounts, HCS topics, USDC association | Hedera | Nikolay |
 | [`ens/`](./ens) | ENSv2 namespace on Sepolia: labs, donors, providers | ENS | Frontend engineer |
 | [`agents/`](./agents) | Grant tools MCP server and the Claude Code / Codex plugins | TypeScript | Nikolay |
@@ -20,7 +20,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 ## Build order
 
 1. Payment spike (`spikes/`)
-2. Provider node (`backend/provider-node`)
+2. Provider gateway (`backend/provider-gateway`)
 3. Policy signer (`backend/policy-signer`)
 4. ENS namespace (`ens/`)
 5. Tools and plugins (`agents/`)
@@ -29,7 +29,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 8. Auditor and rating (`backend/auditor`)
 9. Provider agent (`agents/`)
 10. Closing: result, refund, `grant.closed`
-11. Vendor gateway: a provider node with the vendor adapter as its upstream (`backend/vendor-adapter`), only if time allows
+11. Vendor gateway: a provider gateway with a vendor upstream, for example `backend/simple-adapter`; only if time allows
 
 The demo needs steps 1 to 7.
 

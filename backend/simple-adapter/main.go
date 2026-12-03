@@ -1,5 +1,5 @@
-// Command vendor-adapter is the internal upstream that serves vendor models
-// (Anthropic, OpenAI) to the provider node over an OpenAI-compatible endpoint.
+// Command simple-adapter is an internal upstream that serves vendor models
+// (Anthropic, OpenAI) to a provider gateway over an OpenAI-compatible endpoint.
 package main
 
 import (
@@ -15,17 +15,17 @@ import (
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	openaioption "github.com/openai/openai-go/v3/option"
 
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/config"
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/server"
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream"
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream/anthropic"
-	"github.com/zelenevn/probono/backend/vendor-adapter/internal/upstream/openai"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/config"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/server"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/upstream"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/upstream/anthropic"
+	"github.com/zelenevn/probono/backend/simple-adapter/internal/upstream/openai"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
-		log.Error("vendor adapter stopped", "err", err)
+		log.Error("simple adapter stopped", "err", err)
 		os.Exit(1)
 	}
 }
