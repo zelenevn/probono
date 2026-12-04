@@ -223,7 +223,8 @@ var (
 }
 ```
 
-- The limit is `max_completion_tokens` if present, otherwise `max_tokens`. The tier is the smallest whose `max_output_tokens` covers the limit.
+- The limit is `max_completion_tokens` or `max_tokens`; when both are present, the larger of the two, so an upstream that honours only one of them cannot produce more than was paid for. The tier is the smallest whose `max_output_tokens` covers the limit.
+- `Inspect` refuses a body on which two JSON parsers could read a different model, limit or `n`: one of the five keys twice, a key that differs from one of them only in case, a `null` or non-integer limit, and the keys `n_predict`, `max_new_tokens` and `best_of`, which some upstreams read as a limit or a multiplier.
 - With no limit: use the top tier and add `max_tokens` with that tier's limit to the body. Change nothing else in the body; unknown fields must survive.
 - `Load` rejects an empty table, tiers out of order, and amounts that are not positive integers.
 

@@ -1,0 +1,9 @@
+{
+  "models": {
+    "llama3.2:3b": [
+      {"max_output_tokens": 512, "amount": "1000000"},
+      {"max_output_tokens": 2048, "amount": "3000000"},
+      {"max_output_tokens": 4096, "amount": "5000000"}
+    ]
+  }
+}
