@@ -1,58 +1,61 @@
 import type { QueryClient } from '@tanstack/react-query'
-import type { z } from 'zod'
 import type { ProviderDirectory } from '../../integrations/ens'
+import { get } from '../../integrations/indexer'
 import { probono } from '../../integrations/probono'
 import { providersQuery } from '../providers/queries'
 import {
-  type CheckedReceipt,
-  decodeReceipts,
-  extractPayments,
-  isAccountId,
-  type MatchedPayment,
-  matchReceipts,
-  mirrorTopicMessages,
-  mirrorTransactions,
-  RECEIPT_WINDOW_MS,
-} from './model'
+  fromIndexer,
+  type IndexerReceiptReason,
+  indexerPaymentList,
+  indexerReceiptList,
+  type Unit,
+} from './indexer'
+import { fetchMirrorPage } from './mirror-source'
+import { isAccountId, type MatchedPayment, type Receipt, type ReceiptProblem } from './model'
 
 /**
  * The only module the payments page reads data through.
  *
- * Today it reads the Hedera Mirror Node from the browser: USDC credits to every provider account
- * published in ENS, and the usage.receipt messages on the receipt-log topic. T16 swaps the body
- * of fetchPaymentsPage for the indexer and keeps the PaymentsPage shape, so the page does not
- * change.
+ * It reads the Probono indexer (T09), which matches payments out of the escrow to their receipts.
+ * When the indexer cannot be read, answers with an error or fails the schema check, it falls back
+ * to the Mirror Node and matches in the browser (mirror-source.ts). `source` says which one
+ * answered. Payee accounts get their provider names from the ENS directory either way.
  */
 
+/** Why a receipt does not count: the indexer's reason, or the browser's own when it fell back. */
+export type ReceiptCheck = IndexerReceiptReason | ReceiptProblem
+
+export type PagePayment = MatchedPayment & { unit: Unit }
+/** `unit` is null when the paid amount's unit is not known (the receipt names no listed payment). */
+export type PageReceipt = Receipt & { problem: ReceiptCheck | null; unit: Unit | null }
+
+export type PaymentsSource =
+  | {
+      kind: 'indexer'
+      /** Everything the Mirror Node showed at this time is in the lists; null while starting. */
+      indexedAt: string | null
+    }
+  | { kind: 'mirror'; indexerError: string }
+
 export type PaymentsPage = {
-  payments: MatchedPayment[]
-  receipts: CheckedReceipt[]
-  /** Messages on the receipt topic that are not a valid usage.receipt. */
+  payments: PagePayment[]
+  receipts: PageReceipt[]
+  /** Receipts that are not a valid usage.receipt (the Mirror Node counts every other message). */
   ignored: number
   /** Provider ENS names per Hedera account, active providers first. */
   namesByAccount: Record<string, { name: string; delisted: boolean }[]>
-  /** Provider accounts whose payments were read. */
+  /** Mirror Node: the provider accounts whose payments were read. Indexer: the accounts paid. */
   accounts: string[]
   receiptTopic: string
+  /** The default unit, for receipts whose payment is not listed. */
   token: { id: string; decimals: number; symbol: string }
   windowMs: number
+  source: PaymentsSource
 }
 
-const TX_LIMIT = 50
-const MESSAGE_LIMIT = 100
-
-export async function mirror<T>(
-  path: string,
-  schema: z.ZodType<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  const res = await fetch(`${probono.mirrorNodeUrl}${path}`, {
-    signal,
-    headers: { accept: 'application/json' },
-  })
-  if (!res.ok) throw new Error(`The Mirror Node answered ${res.status} for ${path.split('?')[0]}.`)
-  return schema.parse(await res.json())
-}
+/** How long the indexer has to answer before the page reads the Mirror Node instead. */
+export const INDEXER_TIMEOUT_MS = 4_000
+const LIMIT = 100
 
 /** The provider directory from ENS, shared with the Providers page and cached for a minute. */
 export async function directory(client: QueryClient): Promise<ProviderDirectory> {
@@ -66,12 +69,13 @@ export async function directory(client: QueryClient): Promise<ProviderDirectory>
   }
 }
 
-export async function fetchPaymentsPage(
-  client: QueryClient,
-  signal?: AbortSignal,
-): Promise<PaymentsPage> {
-  const { providers } = await directory(client)
+export type ProviderNames = {
+  namesByAccount: PaymentsPage['namesByAccount']
+  /** Each provider's ENS name, lowercased, to its hedera.account. */
+  providerAccounts: Map<string, string>
+}
 
+export function providerNames({ providers }: ProviderDirectory): ProviderNames {
   const providerAccounts = new Map<string, string>()
   const namesByAccount: PaymentsPage['namesByAccount'] = {}
   for (const p of providers) {
@@ -83,42 +87,58 @@ export async function fetchPaymentsPage(
   for (const names of Object.values(namesByAccount)) {
     names.sort((a, b) => Number(a.delisted) - Number(b.delisted) || a.name.localeCompare(b.name))
   }
-  const accounts = Object.keys(namesByAccount).sort()
-  const { tokenId, decimals } = probono.usdc
-  const topic = probono.topics.receipts.id
+  return { namesByAccount, providerAccounts }
+}
 
-  const [txLists, topicPage] = await Promise.all([
-    Promise.all(
-      accounts.map((account) =>
-        mirror(
-          `/api/v1/transactions?account.id=${account}&transactiontype=CRYPTOTRANSFER&order=desc&limit=${TX_LIMIT}`,
-          mirrorTransactions,
-          signal,
-        ),
-      ),
-    ),
-    mirror(
-      `/api/v1/topics/${topic}/messages?order=desc&limit=${MESSAGE_LIMIT}`,
-      mirrorTopicMessages,
-      signal,
-    ),
+/** Payments and receipts from the indexer. Throws on a network error, an error status, a
+ * schema mismatch or no answer within INDEXER_TIMEOUT_MS. */
+export async function fetchIndexerPage(signal?: AbortSignal): Promise<PaymentsPage> {
+  const timeout = AbortSignal.timeout(INDEXER_TIMEOUT_MS)
+  const both = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const [paymentList, receiptList] = await Promise.all([
+    get(`/payments?limit=${LIMIT}`, indexerPaymentList, both),
+    get(`/receipts?limit=${LIMIT}`, indexerReceiptList, both),
   ])
-
-  const payments = extractPayments(
-    txLists.flatMap((page) => page.transactions),
-    new Set(accounts),
-    tokenId,
-  )
-  const { receipts, ignored } = decodeReceipts(topicPage.messages)
-  const matched = matchReceipts({ payments, receipts, providerAccounts, now: Date.now() })
-
+  const page = fromIndexer(paymentList, receiptList)
+  const first = page.payments[0]
+  const token = first
+    ? { id: paymentList.payments[0]?.asset ?? probono.usdc.tokenId, ...first.unit }
+    : { id: probono.usdc.tokenId, decimals: probono.usdc.decimals, symbol: 'USDC' }
   return {
-    ...matched,
-    ignored,
-    namesByAccount,
-    accounts,
-    receiptTopic: topic,
-    token: { id: tokenId, decimals, symbol: 'USDC' },
-    windowMs: RECEIPT_WINDOW_MS,
+    payments: page.payments,
+    receipts: page.receipts,
+    ignored: page.ignored,
+    // Filled in from ENS by fetchPaymentsPage. Every payment is shown, also to an account no
+    // provider name holds: the indexer reads the escrow's payments, not the providers' accounts.
+    namesByAccount: {},
+    accounts: [...new Set(page.payments.map((p) => p.payee))].sort(),
+    receiptTopic: page.receiptTopic,
+    token,
+    windowMs: page.windowMs,
+    source: { kind: 'indexer', indexedAt: page.indexedAt },
   }
+}
+
+export async function fetchPaymentsPage(
+  client: QueryClient,
+  signal?: AbortSignal,
+): Promise<PaymentsPage> {
+  const names = directory(client).then(providerNames)
+  // Read below in either branch; this keeps an early ENS failure from being reported unhandled.
+  names.catch(() => undefined)
+
+  let indexerError: string
+  try {
+    const page = await fetchIndexerPage(signal)
+    // Names are a nicety on indexer data: without ENS the page still shows the bare accounts.
+    page.namesByAccount = await names.then(
+      (n) => n.namesByAccount,
+      () => ({}),
+    )
+    return page
+  } catch (err) {
+    if (signal?.aborted) throw err
+    indexerError = err instanceof Error ? err.message : String(err)
+  }
+  return fetchMirrorPage(await names, indexerError, signal)
 }
