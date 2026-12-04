@@ -4,7 +4,7 @@ import { type NeedsOperatorReason, planClosing, withOperatorReasons } from './cl
 import { type ClosingJob, closingJob } from './closing-job.ts'
 import { type PublishDecision, restoreReservations } from './decision-log.ts'
 import { publicKeyType } from './grant-key.ts'
-import { listGrants } from './grant-list.ts'
+import { cachedListing, LIST_CACHE_MS, listGrants } from './grant-list.ts'
 import {
   countOpenGrants,
   grantView,
@@ -159,12 +159,16 @@ export function signerDeps(args: SignerArgs): ServerDeps {
       )
       return grantView(record, ledger, spendable(ledger, held, now), plan)
     },
-    listGrants: (query) =>
-      listGrants(query, {
-        records: () => registry.list(),
-        readFeed: sources.readFeed,
-        ledgerOf: (record, feed) => ledgerFromFeed(record, feed, sources),
-      }),
+    listGrants: cachedListing(
+      (query) =>
+        listGrants(query, {
+          records: () => registry.list(),
+          readFeed: sources.readFeed,
+          ledgerOf: (record, feed) => ledgerFromFeed(record, feed, sources),
+        }),
+      LIST_CACHE_MS,
+      Date.now,
+    ),
     requestPayment: paymentDesk({
       findGrant: (grantId) => registry.find(grantId),
       loadLedger: (record) => loadGrantLedger(record, sources),

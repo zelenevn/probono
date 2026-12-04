@@ -1,10 +1,14 @@
 import { MirrorNodeError, type TopicMessage } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
 import {
+  cachedListing,
   DEFAULT_PAGE_SIZE,
   GrantListQueryError,
+  type GrantPage,
+  LIST_CACHE_MS,
   listGrants,
   MAX_PAGE_SIZE,
+  type PageQuery,
   parsePageQuery,
 } from './grant-list.ts'
 import type { GrantLedger } from './grant-state.ts'
@@ -136,5 +140,70 @@ describe('listGrants', () => {
     }
     const run = listGrants({ limit: 2, after: null }, { ...healthy, ledgerOf })
     await expect(run).rejects.toBeInstanceOf(TypeError)
+  })
+})
+
+describe('cachedListing', () => {
+  const page: GrantPage = { grants: [], next: null }
+
+  function counting() {
+    const calls: PageQuery[] = []
+    const list = async (query: PageQuery) => {
+      calls.push(query)
+      return page
+    }
+    return { calls, list }
+  }
+
+  it('reads a page once for repeated requests within the time to live', async () => {
+    const { calls, list } = counting()
+    let now = 1_000
+    const cached = cachedListing(list, LIST_CACHE_MS, () => now)
+    await cached({ limit: 20, after: null })
+    now += LIST_CACHE_MS - 1
+    await expect(cached({ limit: 20, after: null })).resolves.toBe(page)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('shares one read between requests that arrive at the same time', async () => {
+    const { calls, list } = counting()
+    const cached = cachedListing(list, LIST_CACHE_MS, () => 1_000)
+    await Promise.all([cached({ limit: 20, after: null }), cached({ limit: 20, after: null })])
+    expect(calls).toHaveLength(1)
+  })
+
+  it('reads again once the time to live has passed', async () => {
+    const { calls, list } = counting()
+    let now = 1_000
+    const cached = cachedListing(list, LIST_CACHE_MS, () => now)
+    await cached({ limit: 20, after: null })
+    now += LIST_CACHE_MS
+    await cached({ limit: 20, after: null })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('keeps pages for another limit or cursor apart', async () => {
+    const { calls, list } = counting()
+    const cached = cachedListing(list, LIST_CACHE_MS, () => 1_000)
+    await cached({ limit: 20, after: null })
+    await cached({ limit: 10, after: null })
+    await cached({ limit: 20, after: records[0]?.grantId ?? null })
+    expect(calls).toHaveLength(3)
+  })
+
+  it('does not keep a failed read, so the next request tries again', async () => {
+    let attempts = 0
+    const cached = cachedListing(
+      async () => {
+        attempts += 1
+        if (attempts === 1) throw new GrantListQueryError('no grant in the registry')
+        return page
+      },
+      LIST_CACHE_MS,
+      () => 1_000,
+    )
+    await expect(cached({ limit: 20, after: null })).rejects.toBeInstanceOf(GrantListQueryError)
+    await expect(cached({ limit: 20, after: null })).resolves.toBe(page)
+    expect(attempts).toBe(2)
   })
 })

@@ -101,3 +101,30 @@ export async function listGrants(query: PageQuery, deps: GrantListDeps): Promise
   const grants = await inBatches(page, PARALLEL_READS, (record) => summarize(record, feed, deps))
   return { grants, next }
 }
+
+export const LIST_CACHE_MS = 10_000
+
+type CachedPage = { at: number; page: Promise<GrantPage> }
+
+export function cachedListing(
+  list: (query: PageQuery) => Promise<GrantPage>,
+  ttlMs: number,
+  now: () => number,
+): (query: PageQuery) => Promise<GrantPage> {
+  const pages = new Map<string, CachedPage>()
+  return (query) => {
+    const at = now()
+    for (const [key, entry] of pages) {
+      if (at - entry.at >= ttlMs) pages.delete(key)
+    }
+    const key = `${query.limit}:${query.after ?? ''}`
+    const kept = pages.get(key)
+    if (kept) return kept.page
+    const page = list(query)
+    pages.set(key, { at, page })
+    page.catch(() => {
+      if (pages.get(key)?.page === page) pages.delete(key)
+    })
+    return page
+  }
+}

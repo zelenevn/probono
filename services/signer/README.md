@@ -78,6 +78,8 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 
 The request feed is read once per page and each grant's ledger from it, four grants at a time. A Mirror Node failure for one grant does not fail the list: that grant is `{grantId, account, error: "mirror_unavailable"}` and the others are listed as usual. If the request feed itself cannot be read, every grant on the page carries the marker. Any other failure is a 500.
 
+The endpoint needs no token, and one page can take a feed read and about three Mirror Node requests per grant, so each page is kept for 10 seconds per `limit` and `after`, and identical requests that arrive together share one read. Without that, anyone repeating the request could use up the Mirror Node's rate limit that the payments and the closing job depend on. A read that fails is not kept; a page with `mirror_unavailable` markers is, for those 10 seconds.
+
 ### The open-grant limit
 
 Before creating an account the service counts, from the ledger, the grants that are still open, and refuses with 409 at `MAX_OPEN_GRANTS` (default 50). A grant counts when it is:
