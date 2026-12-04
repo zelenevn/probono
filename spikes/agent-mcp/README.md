@@ -35,9 +35,9 @@ Run `npm run bundle` after changing `src/` and commit the bundle: the plugin run
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | required | The lab's account, the payer. DER or raw hex; for raw hex the key type is read from the Mirror Node. Never printed. |
-| `PROVIDER_GATEWAY_URL` | `http://127.0.0.1:8083` | The provider gateway to buy from; the plugin passes `https://api.fluffyliberta.com` unless set otherwise |
-| `AGENT_MAX_PER_CALL_HBAR` or `AGENT_MAX_PER_CALL_TINYBARS` | 0.05 HBAR | Most one question may cost |
-| `AGENT_BUDGET_HBAR` or `AGENT_BUDGET_TINYBARS` | 0.5 HBAR | Most this process may spend; resets on restart |
+| `PROVIDER_GATEWAY_URL` | `https://api.fluffyliberta.com` | The provider gateway to buy from. Empty counts as unset, for every variable here: the plugin passes `""` for a blank setting |
+| `AGENT_MAX_PER_CALL_HBAR` or `AGENT_MAX_PER_CALL_TINYBARS` | 0.2 HBAR | Most one question may cost |
+| `AGENT_BUDGET_HBAR` or `AGENT_BUDGET_TINYBARS` | 2 HBAR | Most this process may spend; resets on restart |
 | `AGENT_MCP_TOKEN` | required over HTTP | Clients send `Authorization: Bearer <token>`; not used over stdio |
 | `AGENT_MCP_HOST`, `AGENT_MCP_PORT` | `127.0.0.1`, `8090` | HTTP only; the endpoint is `/mcp` |
 
@@ -56,6 +56,7 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 - Claude Code on Haiku used the tools as intended: `list_models` and `budget` first, then one `ask` at the smallest tier, then reported the answer, the price and the link. When the 256-token answer was cut, it said so and did not pay again on its own.
 - A weak model picks `max_tokens` too small. The cut marker comes from the gateway's `finish_reason: length`.
 - With `max_tokens` 40, Haiku returned no text and the call was still paid: the gateway charges for any 2xx.
+- With tools described as "hand tasks to stronger models", Haiku answered "where can I buy inference?" with a web search even though the tools were connected. Describing `list_models` as where to buy inference, naming the gateway host and asking in the server instructions to use these tools rather than a web search made it call `list_models` first, also for "api.fluffyliberta.com, show the prices".
 - The gateway gives a price only through a 402 for a given body, so `list_models` makes one unpaid request per model and price point. A price list on the gateway would save those calls.
 
 ## Not built
