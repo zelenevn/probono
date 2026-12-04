@@ -40,8 +40,10 @@ env:
   # Public values baked into the builds. VITE_* values are public by design.
   PLATFORM_URL: https://probono-platform.dadlidursl.workers.dev
   LANDING_URL: https://probono-landing.dadlidursl.workers.dev
-  # Sample data stays on until the indexer is public (frontend decision, "Sample data").
-  VITE_MOCKS: '1'
+  # Sample data stays on in previews and production until the indexer is public (frontend
+  # decision, "Sample data"). Set per build step, so unit tests and the smoke suite keep their
+  # own settings.
+  PUBLIC_MOCKS: '1'
   VITE_SEPOLIA_RPC_URL: ''
   VITE_PROVIDER_NAMES: ''
 
@@ -135,7 +137,7 @@ jobs:
           landing_preview="https://${ALIAS}-probono-landing.${WORKERS_SUBDOMAIN}.workers.dev"
           message="PR #${{ github.event.pull_request.number }} @ ${GITHUB_SHA:0:7}"
 
-          VITE_LANDING_URL="$landing_preview" VITE_PLATFORM_URL="$platform_preview" \
+          VITE_MOCKS="$PUBLIC_MOCKS" VITE_LANDING_URL="$landing_preview" VITE_PLATFORM_URL="$platform_preview" \
           VITE_INDEXER_URL="$platform_preview/api/indexer" npm run build:platform
           npx wrangler versions upload -c platform/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
 
@@ -215,6 +217,7 @@ jobs:
         if: steps.secrets.outputs.ok == 'true'
         working-directory: frontend
         env:
+          VITE_MOCKS: ${{ env.PUBLIC_MOCKS }}
           VITE_PLATFORM_URL: ${{ env.PLATFORM_URL }}
           VITE_LANDING_URL: ${{ env.LANDING_URL }}
           VITE_INDEXER_URL: ${{ env.PLATFORM_URL }}/api/indexer
