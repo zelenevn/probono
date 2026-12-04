@@ -1,0 +1,12 @@
+{
+  "name": "probono-spike-ens",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "read": "node read-record.mjs"
+  },
+  "dependencies": {
+    "viem": "2.58.8"
+  }
+}
