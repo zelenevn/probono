@@ -16,6 +16,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 | [`scripts/`](./scripts) | One-off setup and demo scripts | — | Everyone |
 | [`spikes/`](./spikes) | Throwaway experiments for the technical risks | — | Everyone |
 | [`docs/`](./docs) | Decisions, notes, demo script | Markdown | Everyone |
+| [`deploy/`](./deploy) | Deploy to netcup: GitHub Actions to Coolify, compose, deploy script | Shell, Coolify | Everyone |
 
 ## Build order
 

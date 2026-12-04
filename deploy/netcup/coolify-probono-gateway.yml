@@ -1,0 +1,70 @@
+# Coolify service "probono-gateway" (project probono): the provider gateway at
+# https://api.fluffyliberta.com in front of the simple adapter.
+#
+# Images: ghcr.io/zelenevn/probono-<component>:<commit>, built by the deploy
+# workflow. deploy/netcup/probono-deploy rewrites the image lines in Coolify;
+# the <commit> below is a placeholder.
+# Prices: /var/lib/probono/prices.json on the host.
+#
+# The adapter publishes no port, has no Traefik labels and is not on the coolify
+# network: only the gateway reaches it, on the private backend network, with the shared secret.
+# The backend network is not internal, because the adapter calls the vendor API.
+services:
+  simple-adapter:
+    image: 'ghcr.io/zelenevn/probono-simple-adapter:<commit>'
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      - 'SIMPLE_ADAPTER_ADDR=0.0.0.0:8085'
+      - 'SIMPLE_ADAPTER_SECRET=${SERVICE_PASSWORD_64_ADAPTER}'
+      - 'ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}'
+      - 'SIMPLE_ADAPTER_MODELS=${SIMPLE_ADAPTER_MODELS:-anthropic:claude-haiku-5-5,anthropic:claude-opus-5-5}'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    networks:
+      - backend
+
+  provider-gateway:
+    image: 'ghcr.io/zelenevn/probono-provider-gateway:<commit>'
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      - simple-adapter
+    environment:
+      - 'PROVIDER_GATEWAY_ADDR=0.0.0.0:8083'
+      - 'PROVIDER_GATEWAY_UPSTREAM_URL=http://simple-adapter:8085/v1'
+      - 'PROVIDER_GATEWAY_UPSTREAM_KEY=${SERVICE_PASSWORD_64_ADAPTER}'
+      - 'PROVIDER_GATEWAY_PAY_TO=${PROVIDER_GATEWAY_PAY_TO:-0.0.11700642}'
+      - 'PROVIDER_GATEWAY_PUBLIC_URL=https://api.fluffyliberta.com'
+      - 'PROVIDER_GATEWAY_PRICES_FILE=/etc/provider-gateway/prices.json'
+    volumes:
+      - '/var/lib/probono/prices.json:/etc/provider-gateway/prices.json:ro'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    networks:
+      - backend
+      - coolify
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - 'traefik.http.routers.probono-gateway.rule=Host(`api.fluffyliberta.com`)'
+      - traefik.http.routers.probono-gateway.entrypoints=https
+      - traefik.http.routers.probono-gateway.tls=true
+      - traefik.http.routers.probono-gateway.tls.certresolver=letsencrypt
+      - traefik.http.routers.probono-gateway.service=probono-gateway
+      - traefik.http.services.probono-gateway.loadbalancer.server.port=8083
+      - 'traefik.http.routers.probono-gateway-http.rule=Host(`api.fluffyliberta.com`)'
+      - traefik.http.routers.probono-gateway-http.entrypoints=http
+      - traefik.http.routers.probono-gateway-http.middlewares=probono-gateway-https
+      - traefik.http.middlewares.probono-gateway-https.redirectscheme.scheme=https
+
+networks:
+  backend: {}
+  coolify:
+    external: true
