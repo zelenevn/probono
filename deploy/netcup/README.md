@@ -13,7 +13,7 @@ The compose of each service is in this folder: [`coolify-probono-gateway.yml`](.
 
 [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml):
 
-1. **When.** A push to `main` deploys the components whose folders changed (`backend/simple-adapter`, `backend/provider-gateway`, `spikes/agent-mcp`). Any branch can be deployed by hand: Actions → deploy → Run workflow, pick the branch and the component. GitHub shows that button only once the workflow is on `main`.
+1. **When.** A push to `main` deploys the components whose folders changed (`backend/simple-adapter`, `backend/provider-gateway`, `spikes/agent-mcp`); Markdown and the Claude Code plugin (`spikes/agent-mcp/plugin`) do not count. Any branch can be deployed by hand: Actions → deploy → Run workflow, pick the branch and the component. GitHub shows that button only once the workflow is on `main`.
 2. **Build.** For each component: `go vet` and `go test` (Go) or `npm run typecheck` (MCP server), then `docker build` and a push to `ghcr.io/zelenevn/probono-<component>:<commit>`.
 3. **Deploy.** The workflow connects to `root@159.195.131.195` with the `NETCUP_DEPLOY_KEY` secret and the pinned host key, sends `<commit> <component>...` and passes the job's GitHub token on stdin. netcup runs [`probono-deploy`](./probono-deploy) for that key only: it pulls the images with the token (not stored), puts them into the Coolify compose through the Coolify API, restarts each touched service once and waits until the new containers run. The job fails if they do not.
 

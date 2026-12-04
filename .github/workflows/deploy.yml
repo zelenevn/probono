@@ -18,6 +18,9 @@ on:
       - backend/simple-adapter/**
       - backend/provider-gateway/**
       - spikes/agent-mcp/**
+      # Not part of any image: the Claude Code plugin and documentation.
+      - '!spikes/agent-mcp/plugin/**'
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       component:
@@ -68,6 +71,7 @@ jobs:
           import json, sys
           dirs = {"backend/simple-adapter/": "simple-adapter", "backend/provider-gateway/": "provider-gateway", "spikes/agent-mcp/": "agent-mcp"}
           paths = sys.stdin.read().split()
+          paths = [p for p in paths if not p.startswith("spikes/agent-mcp/plugin/") and not p.endswith(".md")]
           print(json.dumps([c for d, c in dirs.items() if any(p.startswith(d) for p in paths)]))')
             else
               echo "cannot diff against $BEFORE, deploying everything"

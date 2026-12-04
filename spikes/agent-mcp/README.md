@@ -37,12 +37,13 @@ npm run try              # plus one paid ask
 
 ## Claude Code plugin
 
-[`plugin/`](./plugin) connects Claude Code to the server. It reads `PROBONO_MCP_TOKEN` and, optionally, `PROBONO_MCP_URL`:
+[`plugin/`](./plugin) connects Claude Code to the server. The repository is also a plugin marketplace ([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
 
-```sh
-export PROBONO_MCP_TOKEN=<AGENT_MCP_TOKEN>
-claude --plugin-dir spikes/agent-mcp/plugin
 ```
+/plugin install probono --marketplace zelenevn/probono
+```
+
+The plugin reads `PROBONO_MCP_TOKEN` and, optionally, `PROBONO_MCP_URL` (default `https://api.fluffyliberta.com/mcp`). To try a local copy: `claude --plugin-dir spikes/agent-mcp/plugin` with `PROBONO_MCP_URL=http://127.0.0.1:8090/mcp`.
 
 Any other client that speaks MCP over HTTP can use the same URL and header.
 
