@@ -15,6 +15,7 @@ import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger, runRebuild } from '../../src/rebuild-command.ts'
 import type { GrantRegistry } from '../../src/registry.ts'
 import { ReservationStore } from '../../src/reservations.ts'
+import { oneAtATimePerKey } from '../../src/serialized.ts'
 import { createSignerServer } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
 import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
@@ -143,6 +144,7 @@ beforeAll(async () => {
       settings,
       registry,
       reservations: new ReservationStore(),
+      inTurn: oneAtATimePerKey(),
       createAccount: hederaAccountCreator(client),
       prepareTransfer: transferPreparer(client, policyKey),
       publish: async () => {

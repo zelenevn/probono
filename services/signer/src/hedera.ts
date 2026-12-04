@@ -1,5 +1,6 @@
 import { AccountCreateTransaction, Client, Hbar } from '@hiero-ledger/sdk'
-import { toMirrorTxId } from '@probono/shared'
+import { type GrantClosed, toMirrorTxId } from '@probono/shared'
+import { postMessage } from '@probono/shared/hedera'
 import type { AccountCreation, CreatedGrantAccount } from './open-grant.ts'
 import type { Settings } from './settings.ts'
 
@@ -24,5 +25,11 @@ export function hederaAccountCreator(client: Client) {
       accountId: receipt.accountId.toString(),
       transactionId: toMirrorTxId(response.transactionId.toString()),
     }
+  }
+}
+
+export function closedPoster(client: Client, requestTopicId: string) {
+  return async (message: GrantClosed): Promise<void> => {
+    await postMessage(client, requestTopicId, message)
   }
 }

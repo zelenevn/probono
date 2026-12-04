@@ -1,6 +1,6 @@
 # Policy signer
 
-The service that holds the policy key and the refund key. It opens grant accounts, works out from the public ledger alone what state each grant is in, and decides whether one payment from a grant may happen; if so it builds the transfer and signs it with the policy key. There is no smart contract: `POST /payments` is the spending limit.
+The service that holds the policy key and the refund key. It opens grant accounts, works out from the public ledger alone what state each grant is in, and decides whether one payment from a grant may happen; if so it builds the transfer and signs it with the policy key. When a grant ends it gives back, on its own, every unit of USDC that was not spent, and posts `grant.closed`. There is no smart contract: `POST /payments` is the spending limit.
 
 Nothing here treats the service's memory or disk as the truth about money. Every answer about a grant is computed from the Mirror Node and the request feed on each request. The one file the service keeps, the grant registry, is an index and can be rebuilt from the ledger. The one thing held in memory, the open reservations, is rebuilt from the receipt log at startup.
 
@@ -29,6 +29,8 @@ npm start
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
 | `PROVIDER_DIRECTORY_PATH` | no, new | The stand-in provider directory, see "Resolving the provider's name". Unset: every payment is refused with `resolver_failed` |
 | `PER_CALL_CAP_USDC` | no, new | Most one payment may move, in whole USDC with at most 6 decimals (`1.00` is 1,000,000 units). Unset: no cap beyond the plan's unit price. Zero, negative or more than 6 decimals: the service refuses to start |
+| `CLOSING_INTERVAL_SECONDS` | no, new | How often the closing job looks at every grant, whole seconds, default 30, at least 1 |
+| `CLOSING_STARTUP_DELAY_SECONDS` | no, new | How long after startup the closing job first runs, whole seconds, default and minimum 136; a smaller value refuses to start, see "After a restart" under "Returning money" |
 | `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset. `RECEIPT_LOG_TOPIC_ID` is checked from this task on |
 
 The network, Mirror Node, USDC token, request feed, receipt log and facilitator fee payer come from `@probono/shared`. Error messages never contain a key or the token.
@@ -137,6 +139,8 @@ npm run registry:rebuild -- --write # merge the ledger into the file
 
 `grant.funding` messages are ignored.
 
+**Returns** are the operator's debits (below), read with their transaction memo; see "Returning money and closing a grant" for how each one is attributed to the contributions.
+
 **Debits**, by the account in the transaction ID (the fee payer):
 
 - the facilitator's fee payer (`0.0.7162784`): a payment, counted as spent;
@@ -155,7 +159,7 @@ npm run registry:rebuild -- --write # merge the ledger into the file
 
 `spendingRefusal` names why spending is not allowed, checked in this order: `grant_not_active` (not `active`, including no terms), `grant_past_spend_by`, `grant_result_posted`, `grant_unexpected_debit`; it is `null` exactly when `spendingAllowed` is true.
 
-`GET /grants/:id` returns the state, `spendingAllowed`, the terms, the account, `received`, `accepted`, `excess`, `spent`, `refunded`, `unexpected`, `balance`, `reserved`, `spendable`, `checkHolds`, `conserving`, and the lists `reservations`, `contributions`, `irregular`, `payments`, `refunds` and `unexpectedDebits`. Amounts are decimal strings in USDC's smallest unit; all arithmetic is BigInt, and Mirror Node amounts are parsed without passing through a JavaScript number. `reserved`, `spendable` and `reservations` (`{ transactionId, amount, lapsesAt }`, the open ones only) come from `spendable` in `src/reservations.ts`, the same function the payment decision uses.
+`GET /grants/:id` returns the state, `spendingAllowed`, the terms, the account, `received`, `accepted`, `excess`, `spent`, `refunded`, `unexpected`, `balance`, `reserved`, `spendable`, `checkHolds`, `conserving`, the lists `reservations`, `contributions`, `irregular`, `payments`, `refunds`, `unexpectedDebits` and `returns`, and `closing`. Each contribution carries `returned` (what the ledger shows was given back to it so far) and `owed` (what is due to it now). `returns` lists the operator's debits with `transactionId`, `consensusTimestamp`, `memo`, `kind` (`excess`, `expired`, `unspent`, or `null` for a memo it cannot read) and `credits`. `closing` is `{ status, needsOperator, nextStep }`, see "Returning money and closing a grant". Amounts are decimal strings in USDC's smallest unit; all arithmetic is BigInt, and Mirror Node amounts are parsed without passing through a JavaScript number. `reserved`, `spendable` and `reservations` (`{ transactionId, amount, lapsesAt }`, the open ones only) come from `spendable` in `src/reservations.ts`, the same function the payment decision uses.
 
 ### The check
 
@@ -238,7 +242,7 @@ An approved payment is built from the checked values only: one debit of `amount`
 Between signing a payment and seeing it on the ledger the money is promised but not yet spent. A reservation holds it: grant, amount, transaction ID and `lapsesAt`, the transaction's valid start plus 120 seconds (after which it cannot settle) plus 15 seconds for the Mirror Node, rounded up to a whole second.
 
 - A reservation counts until the ledger shows its transaction as a payment out of the grant, or until `lapsesAt` has passed. Both are judged against the same ledger read, so a payment is never counted both as reserved and as spent. It is counted as neither only if the Mirror Node shows it more than 15 seconds after it could last settle.
-- Decisions for one grant are taken one at a time, from reading the ledger through to making the reservation (`oneAtATimePerKey` in `src/serialized.ts`). Different grants do not wait for each other. Signing and publishing happen after the reservation is made, outside that turn.
+- Decisions for one grant are taken one at a time, from reading the ledger through to making the reservation (`oneAtATimePerKey` in `src/serialized.ts`). Different grants do not wait for each other. The closing job takes the same per-grant turn, so a payment decision and a closing step for one grant never overlap. Signing and publishing happen after the reservation is made, outside that turn.
 - An approved transfer is signed first and returned only after its decision is published. If signing fails, the reservation is released, nothing is published, and the answer is 500. If publishing fails, the reservation is released and the answer is 502 `decision_not_published`; the signed bytes are dropped, never returned. A refusal that cannot be published is also a 502. In both failures the same `requestId` can be sent again.
 
 ### Repeating a request
@@ -277,6 +281,68 @@ A name not in `providers` does not resolve (`provider_not_found`). A missing or 
 
 A resolver reports a failure by throwing `ProviderResolverError`. The decision refuses with `resolver_failed` and logs the cause with the grant and the provider. Any other error is treated as a bug: it is not turned into a refusal, nothing is published or reserved, and the answer is 500. The real resolver must wrap its own failures (an RPC timeout, a bad answer) in `ProviderResolverError`. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia. The real resolver replaces the stand-in in `providerResolver` in `src/app.ts` without touching the checks.
 
+## Returning money and closing a grant
+
+A job inside the service (`closingJob` in `src/closing-job.ts`) runs every `CLOSING_INTERVAL_SECONDS` and looks at every grant in the registry. For each one it takes the grant's turn (the one payment decisions take), derives the grant afresh from the ledger, asks the pure function `planClosing` in `src/closing.ts` for the next step, and carries out at most that one step. There is no manual trigger.
+
+### What is owed
+
+Every amount comes from the ledger, never from the service's memory.
+
+- **Excess**: every contribution's `excess`, whatever the grant's state.
+- **Refund of an expired grant**: every contribution's `accepted` amount, in full.
+- **Refund of the unspent part**, once an `active` grant has its `grant.result` from the lab or is past `spendBy`, and no reservation is open: unspent is `accepted - spent`; each contribution's share is `unspent * accepted_i / accepted_total`, rounded down to the smallest unit, and whatever the rounding leaves over goes to the earliest contribution that had anything accepted. Integer arithmetic throughout (`unspentShares` in `src/returns.ts`). Shares are worked out per contribution; a donor with two contributions gets the sum of their two shares.
+
+What has been returned is read from the operator's debits out of the grant account. Each credit of such a debit is attributed to the credited account's contributions in consensus order: first to their unreturned excess, then (except for an `excess` return) to their unreturned refund. `owed` is what is due minus what is attributed.
+
+### When each step happens
+
+| Situation | Step |
+| --- | --- |
+| Excess not yet returned | Return it now, whatever the state (memo kind `excess`) |
+| `expired`, contributions not yet returned | Return every accepted amount and any excess in one transfer (`expired`) |
+| `active`, result posted or `spendBy` passed, no open reservation | Refund the unspent shares and any excess in one transfer (`unspent`) |
+| `active`, result posted or `spendBy` passed, a reservation is open | Wait (status `waiting_for_reservations`); excess is still returned meanwhile |
+| Nothing left to return, the grant ended (`active` and ending, or `expired` with at least one contribution), no `grant.closed` from the operator yet | Post `grant.closed` |
+| A `grant.closed` from the operator is already on the feed | Nothing |
+
+All credits of one step go into a single transfer, so a step happens completely or not at all, and a donor owed both excess and a refund in one step gets one credit for the sum. If nothing is unspent there is no transfer, and `grant.closed` follows at once. An expired grant that never received a contribution gets no `grant.closed`.
+
+`grant.closed` is posted from the operator's account to the request feed with `spent` and, in `refunds`, every credit of every return out of the grant (excess returns included) with its recipient, amount and transaction ID, so that `spent` plus the refunds equals what the grant received. For an expired grant `spent` is `0`. The state rules do not change: an activated grant with this message is `closed`; a grant that was never activated stays `expired`.
+
+### The transfer
+
+Every return is an ordinary USDC transfer out of the grant account, built here (`signedReturn` in `src/return-transfer.ts`): one debit from the grant, one credit per recipient, a transaction ID for the operator (who pays the fee), a 120-second validity, frozen for the testnet nodes and signed with the policy key and the refund key, which together satisfy the grant key `policy AND (lab OR refund)`. It is submitted directly to Hedera, not through the facilitator. Because the operator pays the fee, the existing rule counts it as a refund.
+
+**The memo** is `probono:return:<kind>:<grantId>`, with `<kind>` one of `excess`, `expired`, `unspent`; at most 63 bytes, inside Hedera's 100-byte limit. An operator debit whose memo does not have this form, names another grant, credits an account that did not contribute, or returns more than a contribution is owed is a return problem: the grant needs the operator and the job does nothing more for it.
+
+**At most 9 recipients per step.** A Hedera transfer may hold at most 10 token adjustments (`ledger.tokenTransfers.maxLen`, default 10; the testnet's application properties, file `0.0.121`, do not override it). The grant's own debit takes one, so a step can credit 9 accounts (`MAX_RETURN_RECIPIENTS` in `src/closing.ts`). Measured on testnet on 2026-12-04: a transfer with 10 adjustments succeeded (`0.0.11700642-1796408203-110615101`), one with 11 passed precheck and then failed at consensus with `TOKEN_TRANSFER_LIST_SIZE_LIMIT_EXCEEDED` (`0.0.11700642-1796408206-677259201`), moving nothing. A step that would need more recipients is not split: the grant needs the operator.
+
+### Never returning twice
+
+- Before every step the grant is derived afresh from the ledger; a step the ledger already shows leaves nothing owed, so it is not made again.
+- After submitting, the job waits, still holding the grant's turn, until the Mirror Node shows the transfer (up to 15 reads 2 seconds apart) before anything else happens for that grant.
+- The outcome counts as known only when a receipt arrives. A `SUCCESS` receipt is a success; a receipt with another status means the transfer reached consensus and failed, so it cannot land later, and the next run decides again. Anything else (a precheck error, a timeout, a lost connection), and a success the Mirror Node has not shown within the wait, is an unknown outcome: the job leaves the grant alone until the transfer's validity window and the Mirror Node margin have passed (its valid start plus 135 seconds, rounded up, the same `lapseOf` as reservations), then derives it again and decides from what the ledger shows.
+- A `grant.closed` post whose receipt does not arrive, or that the feed does not show within the wait, holds the grant for 136 seconds in the same way; before posting, the job always checks that the feed does not already hold one from the operator.
+- **After a restart** the service has forgotten what it submitted. The job does not run until `CLOSING_STARTUP_DELAY_SECONDS` (at least 136) have passed since startup, so anything submitted before the restart is either on the ledger or can no longer land.
+
+### Closing status and the operator
+
+`closing.status` is one of `not_started` (no terms, or not yet activated), `running` (active, nothing due), `returning_excess`, `waiting_for_reservations`, `refunding`, `posting_closed`, `closed` (the operator's `grant.closed` is on the feed), `nothing_to_return` (expired without contributions), `waiting_for_ledger` and `stopped`.
+
+`waiting_for_ledger`: the check (`checkHolds`) is false, which happens for a few seconds after a transfer; the job does nothing until the transaction list and the balance agree.
+
+`needsOperator` lists why a person has to look at the grant. The job only reports these, in its log once per change and in `GET /grants/:id`; it never acts on them.
+
+| Reason | Meaning | The job |
+| --- | --- | --- |
+| `irregular_credit` | A credit with no single contributor, or one that arrived before the terms | Leaves that credit in the account and goes on with the regular contributions |
+| `unexpected_debit` | A debit nobody may make | Stops for the grant |
+| `unrecognised_return` | A return problem, see "The memo" | Stops for the grant |
+| `too_many_recipients` | A step would need more than 9 credits | Stops for the grant |
+| `balance_short` | A step would move more than the account holds | Stops for the grant |
+| `closed_message_too_large` | `grant.closed` would exceed the 1,024-byte message limit | Stops for the grant |
+
 ## Reading the Mirror Node
 
 - An account's transactions are read from its `created_timestamp` onward. Reading from the start of the ledger would cross many empty pages, because this endpoint returns empty pages that still carry a `next` link.
@@ -292,7 +358,9 @@ A resolver reports a failure by throwing `ProviderResolverError`. The decision r
 | `npm run test:coverage` | Unit tests with coverage |
 | `npm run test:network` | Runs against testnet with the root `.env` |
 
-`npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topics, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config. It runs two files; `npm run test:network -- test/network/payments.test.ts` runs one.
+`npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topics, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config. It runs three files; `npm run test:network -- test/network/closing.test.ts` runs one.
+
+`test/network/closing.test.ts` spends, from the operator: one lab account with 3 HBAR; one payee, two donor and five limit-probe accounts with no HBAR; two scratch topics; two grant accounts (about 1.5 HBAR in fees each); two `grant.request` and one `grant.result` from the lab account, one `policy.decision` and two `grant.closed` from the operator; the fees of the USDC transfers. It moves 0.033 USDC to the two donors, of which 0.01 USDC is paid to the payee through Blocky402; the grants return the rest, and the donors send it back to the operator at the end. The two limit probes send 0.000009 USDC to nine throwaway accounts (10 adjustments) and try 11 adjustments, which fails at consensus for its fee only. The closing job runs every 3 seconds with no startup delay, which is safe only because the policy key is new to the run. The test opens a grant funded by two donors (0.007001 and 0.015999 USDC against a 0.02 budget, so 0.003 is excess), sees the excess returned while the grant is active, pays one 0.01 call, posts the lab's result, and waits until the grant closes on its own: refunds 0.003501 and 0.006499 by the formula, balance zero, state `closed`, one `grant.closed` on the scratch topic. A second grant gets 0.003 and 0.002 USDC with a 45-second deadline and must return both in full in one transfer, end at zero and stay `expired`. Then it waits three more runs and checks that nothing more was sent or posted. The IDs are in `evidence.json` in the run's temporary directory.
 
 `test/network/signer.test.ts` spends, from the operator: one lab account with 3 HBAR, one scratch topic, four grant accounts at about 1.5 HBAR in fees each, two `grant.request` messages on the scratch topic, and 0.025 USDC moved into one grant account, where it stays.
 
@@ -308,7 +376,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/grant-id.ts` | `newGrantId` |
 | `src/open-grant.ts` | `POST /grants`: validation, the open-grant limit (one request at a time), account creation, registration |
 | `src/server.ts` | HTTP routes, the bearer token and content-type checks, error mapping |
-| `src/hedera.ts` | The SDK account creation |
+| `src/hedera.ts` | The SDK account creation, posting `grant.closed` |
 | `src/registry.ts` | The registry file |
 | `src/registry-rebuild.ts`, `src/rebuild-command.ts`, `scripts/rebuild-registry.ts` | Rebuilding the registry from the ledger |
 | `src/grant-state.ts` | `deriveGrantState`, pure |
@@ -318,8 +386,12 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/decide-payment.ts` | `decidePayment`, the checks and their reason codes |
 | `src/payment-transfer.ts` | Building, freezing and signing the transfer |
 | `src/payments.ts` | `POST /payments`: authentication, repeated requests, one decision per grant at a time, reservation, publishing, signing |
+| `src/returns.ts` | The return memo, the unspent shares, what each contribution is owed and has been returned, pure |
+| `src/closing.ts` | `planClosing`: the next closing step, the closing status, what needs the operator; pure |
+| `src/return-transfer.ts` | Building, signing (policy and refund key) and submitting a return, reading its outcome |
+| `src/closing-job.ts` | The closing job: startup delay, one step per grant per run in the grant's turn, waiting for the Mirror Node, holding a grant after an unknown outcome; `repeatEvery` |
 | `src/decision-log.ts` | The `policy.decision` message, publishing it, rebuilding reservations from the log |
 | `src/provider-resolver.ts` | `ResolveProvider` and the stand-in provider directory |
 | `src/mirror.ts` | Mirror Node reads |
 | `src/settings.ts` | Environment |
-| `src/app.ts`, `src/main.ts` | Wiring; start with the registry rebuilt from the ledger and the reservations rebuilt from the receipt log |
+| `src/app.ts`, `src/main.ts` | Wiring; start with the registry rebuilt from the ledger and the reservations rebuilt from the receipt log, one per-grant turn shared by payments and the closing job, the closing job on its timer |

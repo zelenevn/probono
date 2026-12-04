@@ -1,5 +1,13 @@
 import type { GrantRequest, TopicMessage } from '@probono/shared'
 import type { LedgerTransaction } from './mirror.ts'
+import {
+  attributeReturns,
+  type ContributionReturn,
+  type ReturnProblem,
+  type ReturnTransfer,
+  refundDues,
+  returnTransferOf,
+} from './returns.ts'
 
 export type GrantStateName = 'awaiting_request' | 'open' | 'active' | 'expired' | 'closed'
 
@@ -8,6 +16,7 @@ export type UsdcMovement = { account: string; amount: bigint }
 export type UsdcTransfer = {
   transactionId: string
   consensusTimestamp: string
+  memo?: string
   movements: UsdcMovement[]
 }
 
@@ -87,6 +96,11 @@ export type GrantLedger = {
   payments: Debit[]
   refunds: Debit[]
   unexpectedDebits: Debit[]
+  resultPosted: boolean
+  closedPosted: boolean
+  returns: ReturnTransfer[]
+  contributionReturns: ContributionReturn[]
+  returnProblems: ReturnProblem[]
 }
 
 const NANOS_PER_SECOND = 1_000_000_000n
@@ -124,6 +138,7 @@ export function usdcTransfers(transactions: LedgerTransaction[], tokenId: string
       return {
         transactionId: transaction.transactionId,
         consensusTimestamp: transaction.consensusTimestamp,
+        memo: transaction.memo,
         movements: [...totals].map(([account, amount]) => ({ account, amount })),
       }
     })
@@ -310,6 +325,15 @@ export function deriveGrantState(input: GrantStateInput): GrantLedger {
   const unexpected = sum(spending.unexpectedDebits.map((d) => d.amount))
   const checkHolds = funding.received === spent + refunded + unexpected + balance
   const refusal = spendingRefusal(state, terms, resultPosted, unexpected, now)
+  const returns = debits
+    .filter((transfer) => payerOf(transfer.transactionId) === parties.operatorAccountId)
+    .map((transfer) => returnTransferOf(transfer, grant.accountId))
+  const attributed = attributeReturns(
+    funding.contributions,
+    refundDues(funding.contributions, state, spent),
+    returns,
+    grant.grantId,
+  )
 
   return {
     state,
@@ -329,5 +353,9 @@ export function deriveGrantState(input: GrantStateInput): GrantLedger {
     contributions: funding.contributions,
     irregular: funding.irregular,
     ...spending,
+    resultPosted,
+    closedPosted: closed,
+    returns,
+    ...attributed,
   }
 }

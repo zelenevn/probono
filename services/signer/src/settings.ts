@@ -4,6 +4,7 @@ import { config, entityIdPattern } from '@probono/shared'
 import { isDerHex, withoutHexPrefix } from './hex.ts'
 import { fetchAccount, type MirrorOptions } from './mirror.ts'
 import { isRecord } from './records.ts'
+import { MIRROR_CATCH_UP_SECONDS, SETTLEMENT_WINDOW_SECONDS } from './reservations.ts'
 
 export type Settings = {
   operatorAccountId: string
@@ -22,6 +23,8 @@ export type Settings = {
   perCallCap: bigint | null
   facilitatorFeePayer: string
   grantsToken: string
+  closingIntervalSeconds: number
+  closingStartupDelaySeconds: number
 }
 
 export type Operator = Pick<Settings, 'operatorAccountId' | 'operatorKey'>
@@ -36,6 +39,9 @@ const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_MAX_OPEN_GRANTS = 50
 const MIN_TOKEN_LENGTH = 32
 const RAW_KEY_HEX_LENGTH = 64
+const DEFAULT_CLOSING_INTERVAL_SECONDS = 30
+export const MIN_CLOSING_STARTUP_DELAY_SECONDS =
+  SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS + 1
 const defaultRegistryPath = resolve(import.meta.dirname, '..', '.data', 'grants.json')
 
 function optional(env: Env, name: string): string | undefined {
@@ -141,6 +147,18 @@ function perCallCap(env: Env): bigint | null {
   return units
 }
 
+function wholeSeconds(env: Env, name: string, fallback: number, least: number): number {
+  const text = optional(env, name)
+  if (text === undefined) return fallback
+  const value = Number(text)
+  if (!/^[0-9]+$/.test(text) || !Number.isSafeInteger(value) || value < least) {
+    throw new SettingsError(
+      `${name} must be a whole number of seconds, at least ${least}, got ${text}`,
+    )
+  }
+  return value
+}
+
 function grantsToken(env: Env): string {
   const token = required(env, 'POLICY_SIGNER_TOKEN')
   if (token.length < MIN_TOKEN_LENGTH) {
@@ -173,6 +191,18 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     maxOpenGrants: maxOpenGrants(env),
     providerDirectoryPath: optional(env, 'PROVIDER_DIRECTORY_PATH') ?? null,
     perCallCap: perCallCap(env),
+    closingIntervalSeconds: wholeSeconds(
+      env,
+      'CLOSING_INTERVAL_SECONDS',
+      DEFAULT_CLOSING_INTERVAL_SECONDS,
+      1,
+    ),
+    closingStartupDelaySeconds: wholeSeconds(
+      env,
+      'CLOSING_STARTUP_DELAY_SECONDS',
+      MIN_CLOSING_STARTUP_DELAY_SECONDS,
+      MIN_CLOSING_STARTUP_DELAY_SECONDS,
+    ),
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
     usdcTokenId: config.usdc.tokenId,

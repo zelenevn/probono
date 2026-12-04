@@ -1,9 +1,12 @@
-import { restoredReservations, signerDeps } from './app.ts'
+import { closingJobFor, restoredReservations, signerDeps } from './app.ts'
+import { repeatEvery } from './closing-job.ts'
 import { topicPublisher } from './decision-log.ts'
 import { errorMessage } from './errors.ts'
-import { hederaAccountCreator, testnetClient } from './hedera.ts'
+import { closedPoster, hederaAccountCreator, testnetClient } from './hedera.ts'
 import { transferPreparer } from './payment-transfer.ts'
 import { openRegistryFromLedger } from './rebuild-command.ts'
+import { returnSubmitter } from './return-transfer.ts'
+import { oneAtATimePerKey } from './serialized.ts'
 import { createSignerServer } from './server.ts'
 import { loadSettings } from './settings.ts'
 
@@ -25,26 +28,47 @@ async function start(): Promise<void> {
     : 'no provider directory, so every payment is refused with resolver_failed'
 
   const client = testnetClient(settings)
+  const inTurn = oneAtATimePerKey()
   const server = createSignerServer(
     signerDeps({
       settings,
       registry,
       reservations,
+      inTurn,
       createAccount: hederaAccountCreator(client),
       prepareTransfer: transferPreparer(client, settings.policyKey),
       publish: topicPublisher(client, settings.receiptTopicId),
     }),
   )
+  const closing = closingJobFor({
+    settings,
+    registry,
+    reservations,
+    inTurn,
+    submitReturn: returnSubmitter({
+      client,
+      keys: { policyKey: settings.policyKey, refundKey: settings.refundKey },
+      operatorAccountId: settings.operatorAccountId,
+      tokenId: settings.usdcTokenId,
+    }),
+    postClosed: closedPoster(client, settings.requestTopicId),
+    startupDelaySeconds: settings.closingStartupDelaySeconds,
+  })
+  const stopClosing = repeatEvery(closing.tick, settings.closingIntervalSeconds * 1000)
   server.listen(settings.port, settings.host, () => {
     console.log(
       `policy signer on http://${settings.host}:${settings.port}, ` +
         `${registry.list().length} grants rebuilt from the ledger, cached in ${settings.registryPath}, ` +
         `${reservations.all().length} open reservations rebuilt from the receipt log, ` +
-        `names resolved with ${resolver}`,
+        `names resolved with ${resolver}, ` +
+        `closing job every ${settings.closingIntervalSeconds} s from ${settings.closingStartupDelaySeconds} s after startup`,
     )
   })
 
-  const stop = () => server.close(() => client.close())
+  const stop = () => {
+    stopClosing()
+    server.close(() => client.close())
+  }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
 }

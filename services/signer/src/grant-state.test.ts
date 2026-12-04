@@ -665,11 +665,33 @@ describe('usdcTransfers', () => {
       {
         transactionId: txId(DONOR_A, 200),
         consensusTimestamp: '200.000000001',
+        memo: '',
         movements: [
           { account: DONOR_A, amount: -10_000n },
           { account: GRANT, amount: 10_000n },
         ],
       },
     ])
+  })
+
+  it('carries the transaction memo', () => {
+    const [transfer] = usdcTransfers(
+      [
+        {
+          transactionId: txId(OPERATOR, 400),
+          consensusTimestamp: '400.000000001',
+          result: 'SUCCESS',
+          name: 'CRYPTOTRANSFER',
+          memo: 'probono:return:excess:grant-test-01',
+          entityId: null,
+          tokenTransfers: [
+            { tokenId: USDC, account: GRANT, amount: -5n },
+            { tokenId: USDC, account: DONOR_A, amount: 5n },
+          ],
+        },
+      ],
+      USDC,
+    )
+    expect(transfer?.memo).toBe('probono:return:excess:grant-test-01')
   })
 })

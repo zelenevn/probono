@@ -21,7 +21,7 @@ import { slidingWindowLimit } from './rate-limit.ts'
 import type { GrantRecord } from './registry.ts'
 import { RequestMemory } from './request-memory.ts'
 import { type ReservationStore, spendable } from './reservations.ts'
-import { oneAtATimePerKey } from './serialized.ts'
+import type { PerKeyTurn } from './serialized.ts'
 
 export type PaymentAnswer =
   | { approved: true; transactionId: string; transaction: string; lapsesAt: number }
@@ -39,6 +39,7 @@ export type PaymentDeps = {
   facilitatorFeePayer: string
   perCallCap: bigint | null
   log: (line: string) => void
+  inTurn: PerKeyTurn
 }
 
 export const MAX_DECISIONS_PER_GRANT = 120
@@ -143,7 +144,6 @@ function keptUntil(answer: PaymentAnswer): number {
 }
 
 export function paymentDesk(deps: PaymentDeps): PaymentDesk {
-  const inTurnPerGrant = oneAtATimePerKey()
   const admitDecision = slidingWindowLimit(MAX_DECISIONS_PER_GRANT, DECISION_WINDOW_SECONDS)
   const memory = new RequestMemory<PaymentAnswer>()
 
@@ -163,7 +163,7 @@ export function paymentDesk(deps: PaymentDeps): PaymentDesk {
   }
 
   const decide = async (record: GrantRecord, request: PaymentRequest) => {
-    const outcome = await inTurnPerGrant(record.grantId, () => reachDecision(deps, record, request))
+    const outcome = await deps.inTurn(record.grantId, () => reachDecision(deps, record, request))
     return settle(deps, request, outcome)
   }
 

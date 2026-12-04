@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { readTopic } from '@probono/shared'
+import { type GrantClosed, readTopic } from '@probono/shared'
+import { planClosing } from './closing.ts'
+import { type ClosingJob, closingJob } from './closing-job.ts'
 import { type PublishDecision, restoreReservations } from './decision-log.ts'
 import { publicKeyType } from './grant-key.ts'
 import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
@@ -14,6 +16,8 @@ import {
 } from './provider-resolver.ts'
 import type { GrantRegistry } from './registry.ts'
 import { ReservationStore, spendable } from './reservations.ts'
+import type { SubmitReturn } from './return-transfer.ts'
+import type { PerKeyTurn } from './serialized.ts'
 import type { ServerDeps } from './server.ts'
 import type { Settings } from './settings.ts'
 
@@ -95,6 +99,7 @@ export function signerDeps(args: {
   createAccount: GrantOpenerDeps['createAccount']
   prepareTransfer: PrepareTransfer
   publish: PublishDecision
+  inTurn: PerKeyTurn
   mirror?: MirrorOptions
   log?: (line: string) => void
 }): ServerDeps {
@@ -116,8 +121,9 @@ export function signerDeps(args: {
       const record = registry.find(grantId)
       if (!record) return null
       const ledger = await loadGrantLedger(record, sources)
-      const room = spendable(ledger, reservations.forGrant(grantId), sources.now())
-      return grantView(record, ledger, room)
+      const now = sources.now()
+      const held = reservations.forGrant(grantId)
+      return grantView(record, ledger, spendable(ledger, held, now), planClosing(ledger, held, now))
     },
     requestPayment: paymentDesk({
       findGrant: (grantId) => registry.find(grantId),
@@ -131,6 +137,34 @@ export function signerDeps(args: {
       facilitatorFeePayer: settings.facilitatorFeePayer,
       perCallCap: settings.perCallCap,
       log: args.log ?? ((line) => console.error(line)),
+      inTurn: args.inTurn,
     }),
   }
+}
+
+export function closingJobFor(args: {
+  settings: AppSettings
+  registry: GrantRegistry
+  reservations: ReservationStore
+  inTurn: PerKeyTurn
+  submitReturn: SubmitReturn
+  postClosed: (message: GrantClosed) => Promise<void>
+  startupDelaySeconds: number
+  mirror?: MirrorOptions
+  wait?: (ms: number) => Promise<void>
+  log?: (line: string) => void
+}): ClosingJob {
+  const sources = ledgerSources(args.settings, args.mirror)
+  return closingJob({
+    grants: () => args.registry.list(),
+    loadLedger: (record) => loadGrantLedger(record, sources),
+    reservations: (grantId) => args.reservations.forGrant(grantId),
+    inTurn: args.inTurn,
+    submitReturn: args.submitReturn,
+    postClosed: args.postClosed,
+    now: sources.now,
+    wait: args.wait ?? ((ms) => sleep(ms)),
+    log: args.log ?? ((line) => console.log(line)),
+    startupDelaySeconds: args.startupDelaySeconds,
+  })
 }

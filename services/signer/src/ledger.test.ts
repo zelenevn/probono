@@ -1,6 +1,17 @@
 import { type GrantRequest, MirrorNodeError, type TopicMessage } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import {
+  contribution as closingContribution,
+  DONOR_A,
+  DONOR_B,
+  derive,
+  OPERATOR,
+  requested,
+  resultPosted,
+  returned,
+} from '../test/support/closing.ts'
 import { tableFetch } from '../test/support/fakes.ts'
+import { planClosing } from './closing.ts'
 import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
 import type { GrantRecord } from './registry.ts'
 import { spendable } from './reservations.ts'
@@ -240,7 +251,12 @@ describe('grantView', () => {
       amount: 4_000n,
       lapsesAt: 535,
     }
-    const view = grantView(record, ledger, spendable(ledger, [held], 500))
+    const view = grantView(
+      record,
+      ledger,
+      spendable(ledger, [held], 500),
+      planClosing(ledger, [held], 500),
+    )
     expect(view).toEqual({
       grantId: 'grant-ledger-01',
       account: GRANT,
@@ -278,6 +294,8 @@ describe('grantView', () => {
           amount: '10000',
           accepted: '10000',
           excess: '0',
+          returned: '0',
+          owed: '0',
           transactionId: `${DONOR}-200-000000000`,
           consensusTimestamp: '200.000000001',
         },
@@ -286,6 +304,8 @@ describe('grantView', () => {
           amount: '15000',
           accepted: '10000',
           excess: '5000',
+          returned: '0',
+          owed: '5000',
           transactionId: `${DONOR}-300-000000000`,
           consensusTimestamp: '300.000000001',
         },
@@ -294,6 +314,17 @@ describe('grantView', () => {
       payments: [],
       refunds: [],
       unexpectedDebits: [],
+      returns: [],
+      closing: {
+        status: 'returning_excess',
+        needsOperator: [],
+        nextStep: {
+          action: 'transfer',
+          kind: 'excess',
+          credits: [{ account: DONOR, amount: '5000' }],
+          total: '5000',
+        },
+      },
     })
     expect(JSON.parse(JSON.stringify(view))).toEqual(view)
   })
@@ -304,12 +335,65 @@ describe('grantView', () => {
       record,
       sources(tableFetch(routes), async () => []),
     )
-    expect(grantView(record, ledger, spendable(ledger, [], 500))).toMatchObject({
+    expect(
+      grantView(record, ledger, spendable(ledger, [], 500), planClosing(ledger, [], 500)),
+    ).toMatchObject({
       state: 'awaiting_request',
       terms: null,
       reserved: '0',
       spendable: '0',
       reservations: [],
+      closing: { status: 'not_started', needsOperator: [], nextStep: { action: 'none' } },
     })
+  })
+
+  it('shows what was returned, what is still owed, and the grant.closed to post next', () => {
+    const ledger = derive({
+      transfers: [
+        closingContribution(DONOR_A, 15_000n, 200),
+        closingContribution(DONOR_B, 10_000n, 300),
+        returned('excess', [[DONOR_B, 5_000n]], 400),
+        returned(
+          'unspent',
+          [
+            [DONOR_A, 15_000n],
+            [DONOR_B, 5_000n],
+          ],
+          600,
+        ),
+      ],
+      messages: [requested, resultPosted(500)],
+      now: 700,
+    })
+    const view = grantView(record, ledger, spendable(ledger, [], 700), planClosing(ledger, [], 700))
+    expect(view.contributions.map(({ returned, owed }) => ({ returned, owed }))).toEqual([
+      { returned: '15000', owed: '0' },
+      { returned: '10000', owed: '0' },
+    ])
+    expect(view.returns).toEqual([
+      {
+        transactionId: `${OPERATOR}-400-000000000`,
+        consensusTimestamp: '400.000000001',
+        memo: 'probono:return:excess:grant-close-01',
+        kind: 'excess',
+        credits: [{ account: DONOR_B, amount: '5000' }],
+      },
+      {
+        transactionId: `${OPERATOR}-600-000000000`,
+        consensusTimestamp: '600.000000001',
+        memo: 'probono:return:unspent:grant-close-01',
+        kind: 'unspent',
+        credits: [
+          { account: DONOR_A, amount: '15000' },
+          { account: DONOR_B, amount: '5000' },
+        ],
+      },
+    ])
+    expect(view.closing).toMatchObject({
+      status: 'posting_closed',
+      needsOperator: [],
+      nextStep: { action: 'post_closed', message: { type: 'grant.closed', spent: '0' } },
+    })
+    expect(JSON.parse(JSON.stringify(view))).toEqual(view)
   })
 })

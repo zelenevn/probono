@@ -48,6 +48,32 @@ describe('loadSettings', () => {
     expect(settings.providerDirectoryPath).toBeNull()
   })
 
+  it('runs the closing job every 30 seconds, starting 136 seconds after startup', async () => {
+    const settings = await loadSettings(env)
+    expect(settings.closingIntervalSeconds).toBe(30)
+    expect(settings.closingStartupDelaySeconds).toBe(136)
+  })
+
+  it('reads the closing interval and startup delay', async () => {
+    const settings = await loadSettings({
+      ...env,
+      CLOSING_INTERVAL_SECONDS: '5',
+      CLOSING_STARTUP_DELAY_SECONDS: '200',
+    })
+    expect(settings.closingIntervalSeconds).toBe(5)
+    expect(settings.closingStartupDelaySeconds).toBe(200)
+  })
+
+  it.each([
+    ['CLOSING_INTERVAL_SECONDS', '0'],
+    ['CLOSING_INTERVAL_SECONDS', '1.5'],
+    ['CLOSING_INTERVAL_SECONDS', 'often'],
+    ['CLOSING_STARTUP_DELAY_SECONDS', '135'],
+    ['CLOSING_STARTUP_DELAY_SECONDS', '-1'],
+  ])('refuses %s=%s', async (name, value) => {
+    await expect(loadSettings({ ...env, [name]: value })).rejects.toThrow(SettingsError)
+  })
+
   it('has no per-call cap when PER_CALL_CAP_USDC is unset', async () => {
     expect((await loadSettings(env)).perCallCap).toBeNull()
   })

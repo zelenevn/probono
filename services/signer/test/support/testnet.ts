@@ -14,8 +14,9 @@ export async function waitFor<T>(
   read: () => Promise<T>,
   done: (value: T) => boolean,
   label: string,
+  limitMs = WAIT_LIMIT_MS,
 ): Promise<T> {
-  const deadline = Date.now() + WAIT_LIMIT_MS
+  const deadline = Date.now() + limitMs
   let last: T | undefined
   while (Date.now() < deadline) {
     try {

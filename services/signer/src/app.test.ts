@@ -13,10 +13,11 @@ import {
   USDC,
   writeProviderDirectory,
 } from '../test/support/payments.ts'
-import { type AppSettings, restoredReservations, signerDeps } from './app.ts'
+import { type AppSettings, closingJobFor, restoredReservations, signerDeps } from './app.ts'
 import type { PreparedTransfer } from './payment-transfer.ts'
 import { GrantRegistry } from './registry.ts'
 import { lapseOf, ReservationStore } from './reservations.ts'
+import { oneAtATimePerKey } from './serialized.ts'
 import { createSignerServer } from './server.ts'
 
 const BASE = 'https://mirror.test'
@@ -152,6 +153,7 @@ async function start(
       settings: appSettings,
       registry,
       reservations,
+      inTurn: oneAtATimePerKey(),
       mirror: { fetch: fetchImpl },
       createAccount: async () => {
         created += 1
@@ -367,5 +369,64 @@ describe('the wired signer', () => {
     const response = await call('POST', '/grants', body, 'wrong-token-0123456789abcdef0123456789')
     expect(response.status).toBe(401)
     expect(created()).toBe(0)
+  })
+})
+
+describe('the wired closing job', () => {
+  it('reads the grant from the Mirror Node and returns its excess to the donor', async () => {
+    const registry = GrantRegistry.open(tempRegistryPath('app-closing'))
+    await registry.add({
+      grantId,
+      accountId: GRANT,
+      labGrantKey: labKey.publicKey.toStringRaw(),
+      labAccountId: LAB,
+    })
+    const steps: unknown[] = []
+    const job = closingJobFor({
+      settings,
+      registry,
+      reservations: new ReservationStore(),
+      inTurn: oneAtATimePerKey(),
+      mirror: { fetch: fakeMirror() },
+      submitReturn: async (record, step) => {
+        steps.push({ grantId: record.grantId, step })
+        return { transactionId: `${OPERATOR}-1-000000001`, lapsesAt: 0, outcome: 'failed' }
+      },
+      postClosed: async () => {
+        throw new Error('nothing is closed here')
+      },
+      startupDelaySeconds: 0,
+      wait: async () => undefined,
+      log: () => undefined,
+    })
+    await job.tick()
+    expect(steps).toEqual([
+      {
+        grantId,
+        step: {
+          action: 'transfer',
+          kind: 'excess',
+          credits: [{ account: DONOR, amount: 5_000n }],
+          total: 5_000n,
+        },
+      },
+    ])
+  })
+
+  it('shows the closing status on GET /grants/:id', async () => {
+    const { call } = await start(fakeMirror())
+    const { status, body } = await call('GET', `/grants/${grantId}`)
+    expect(status).toBe(200)
+    expect(body.closing).toEqual({
+      status: 'returning_excess',
+      needsOperator: [],
+      nextStep: {
+        action: 'transfer',
+        kind: 'excess',
+        credits: [{ account: DONOR, amount: '5000' }],
+        total: '5000',
+      },
+    })
+    expect(body.contributions).toMatchObject([{ returned: '0', owed: '5000' }])
   })
 })
