@@ -336,6 +336,7 @@ func TestConfirmDeadline(t *testing.T) {
 			txEntry(testDashed, "SUCCESS", 0, false, hbarTransfers, `[]`),
 			txEntry(testDashed, "SUCCESS", 0, false, hbarTransfers, `[]`),
 		)}, "several parent transactions"},
+		{"only a duplicate record", response{200, txBody(txEntry(testDashed, "DUPLICATE_TRANSACTION", 0, false, feeOnly, `[]`))}, "no parent transaction"},
 		{"no nonce field", response{200, `{"transactions":[{"transaction_id":"` + testDashed + `","result":"SUCCESS","scheduled":false,"transfers":` + hbarTransfers + `}]}`}, "no parent transaction"},
 		{"too large", response{200, `{"transactions":[` + strings.Repeat(" ", maxBodyBytes) + `]}`}, "body too large"},
 	}
@@ -397,5 +398,83 @@ func TestConfirmCanceled(t *testing.T) {
 func TestConfirmIntervalDefault(t *testing.T) {
 	if c := New("http://mirror.invalid", nil); c.interval != 500*time.Millisecond || c.hc == nil {
 		t.Errorf("interval = %s, hc = %v", c.interval, c.hc)
+	}
+}
+
+// A second submission of the same bytes leaves a DUPLICATE_TRANSACTION record
+// under the same ID. It moved nothing and must not hide the real one.
+func TestConfirmSkipsDuplicateRecords(t *testing.T) {
+	c, _ := newMirror(t, response{200, txBody(
+		txEntry(testDashed, "DUPLICATE_TRANSACTION", 0, false, feeOnly, `[]`),
+		txEntry(testDashed, "SUCCESS", 0, false, hbarTransfers, `[]`),
+	)})
+	if err := confirm(t, c, hbarWant); err != nil {
+		t.Errorf("Confirm: %v", err)
+	}
+}
+
+// A staked payee is paid its pending reward in the same transaction.
+func TestConfirmStakingReward(t *testing.T) {
+	const withReward = `[{"account":"0.0.800","amount":-123},{"account":"0.0.11718303","amount":1000123},` +
+		`{"account":"0.0.11700642","amount":-1000000}]`
+	entry := func(rewards string) response {
+		return response{200, `{"transactions":[{"transaction_id":"` + testDashed + `","result":"SUCCESS","nonce":0,"scheduled":false,` +
+			`"transfers":` + withReward + `,"staking_reward_transfers":` + rewards + `}]}`}
+	}
+	tests := []struct {
+		name    string
+		rewards string
+		ok      bool
+	}{
+		{"reward listed for the payee", `[{"account":"0.0.11718303","amount":123}]`, true},
+		{"no reward listed", `[]`, false},
+		{"reward listed for another account", `[{"account":"0.0.11700642","amount":123}]`, false},
+		{"reward does not explain the difference", `[{"account":"0.0.11718303","amount":100}]`, false},
+		{"negative reward", `[{"account":"0.0.11718303","amount":-123}]`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := newMirror(t, entry(tt.rewards))
+			err := confirm(t, c, hbarWant)
+			if tt.ok && err != nil {
+				t.Errorf("Confirm: %v", err)
+			}
+			if !tt.ok && !errors.Is(err, ErrMismatch) {
+				t.Errorf("err = %v, want ErrMismatch", err)
+			}
+		})
+	}
+}
+
+// The consensus time in txEntry is 1796331805.123456789.
+func TestConfirmNotBefore(t *testing.T) {
+	consensus := time.Unix(1796331805, 123456789)
+	tests := []struct {
+		name      string
+		notBefore time.Time
+		body      string
+		ok        bool
+	}{
+		{"not checked", time.Time{}, hbarOK, true},
+		{"settled after", consensus.Add(-time.Nanosecond), hbarOK, true},
+		{"settled exactly then", consensus, hbarOK, true},
+		{"settled before", consensus.Add(time.Nanosecond), hbarOK, false},
+		{"an old payment", consensus.Add(2 * time.Minute), hbarOK, false},
+		{"no consensus time", consensus, `{"transactions":[{"transaction_id":"` + testDashed + `","result":"SUCCESS","nonce":0,"scheduled":false,"transfers":` + hbarTransfers + `}]}`, false},
+		{"unreadable consensus time", consensus, strings.Replace(hbarOK, "1796331805.123456789", "yesterday", 1), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := newMirror(t, response{200, tt.body})
+			want := hbarWant
+			want.NotBefore = tt.notBefore
+			err := confirm(t, c, want)
+			if tt.ok && err != nil {
+				t.Errorf("Confirm: %v", err)
+			}
+			if !tt.ok && !errors.Is(err, ErrMismatch) {
+				t.Errorf("err = %v, want ErrMismatch", err)
+			}
+		})
 	}
 }

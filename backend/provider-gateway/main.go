@@ -28,7 +28,19 @@ const (
 	facilitatorTimeout = 30 * time.Second
 	mirrorTimeout      = 10 * time.Second
 	startupTimeout     = 20 * time.Second
+	// The same bounds the server package puts on reading a request and on a
+	// model list refresh, plus the time allowed for writing a paid answer.
+	readTimeout    = 30 * time.Second
+	modelsTimeout  = 10 * time.Second
+	writeAllowance = 60 * time.Second
 )
+
+// noRedirect makes a client return a redirect instead of following it. The
+// facilitator client posts the payment, and neither it nor the Mirror Node
+// client has a reason to talk to a host the config does not name.
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -51,15 +63,18 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	// A paid request runs the upstream call, a settle and the Mirror Node
-	// wait before the first byte is written.
-	paid := cfg.UpstreamTimeout + 2*facilitatorTimeout + cfg.ConfirmTimeout
+	// WriteTimeout runs from the end of the request headers. Before the first
+	// byte is written a paid request reads its body, may wait for the model
+	// list, and runs verify, the upstream call, settle and the Mirror Node
+	// wait. The last term is for writing the answer: a payment has been taken
+	// by then, so a slow reader is given time.
+	paid := readTimeout + modelsTimeout + cfg.UpstreamTimeout + 2*facilitatorTimeout + cfg.ConfirmTimeout + writeAllowance
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      paid + 30*time.Second,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      paid,
 		IdleTimeout:       2 * time.Minute,
 	}
 
@@ -96,7 +111,7 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 		return nil, fmt.Errorf("prices: %w", err)
 	}
 
-	facilitator := x402.NewFacilitator(cfg.FacilitatorURL, &http.Client{Timeout: facilitatorTimeout})
+	facilitator := x402.NewFacilitator(cfg.FacilitatorURL, &http.Client{Timeout: facilitatorTimeout, CheckRedirect: noRedirect})
 	feePayer := cfg.FeePayer
 	if feePayer == "" {
 		startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
@@ -104,6 +119,13 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 		feePayer, err = facilitator.FeePayer(startCtx, cfg.Network)
 		if err != nil {
 			return nil, fmt.Errorf("facilitator fee payer: %w", err)
+		}
+		// The same checks the config makes on a fee payer it is given.
+		if !config.IsEntityID(feePayer) {
+			return nil, errors.New("facilitator fee payer: /supported names a fee payer that is not an account ID")
+		}
+		if feePayer == cfg.PayTo {
+			return nil, errors.New("PROVIDER_GATEWAY_PAY_TO must not be the facilitator's fee payer: its credit would be the price less the fee and no payment would confirm")
 		}
 		log.Info("fee payer read from the facilitator", "fee_payer", feePayer)
 	}
@@ -119,10 +141,11 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 		UpstreamTimeout:   cfg.UpstreamTimeout,
 		ConfirmTimeout:    cfg.ConfirmTimeout,
 		ModelsRefresh:     cfg.ModelsRefresh,
+		MaxInFlight:       cfg.MaxInFlight,
 	},
 		prices,
 		facilitator,
-		mirror.New(cfg.MirrorURL, &http.Client{Timeout: mirrorTimeout}),
+		mirror.New(cfg.MirrorURL, &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect}),
 		// No client timeout: the server bounds each upstream call by context.
 		upstream.New(cfg.UpstreamURL, cfg.UpstreamKey, &http.Client{}),
 		log,

@@ -34,6 +34,7 @@ const (
 	codePaymentUnconfirmed     = "payment_unconfirmed"
 	codeUpstreamUnavailable    = "upstream_unavailable"
 	codeUpstreamTimeout        = "upstream_timeout"
+	codeOverloaded             = "overloaded"
 	codeInternal               = "internal_error"
 )
 
@@ -80,6 +81,11 @@ const (
 	// txRetention exceeds txMaxAge+txMaxAhead: by the time an ID is forgotten
 	// its valid start is too old to be accepted again.
 	txRetention = 10 * time.Minute
+	// consensusSkew is how far before the settle call the Mirror Node's
+	// consensus time may lie: the allowance for this host's clock running
+	// ahead of the network's. A payment settled earlier than that is an old
+	// one presented again, for example after a restart emptied the guard.
+	consensusSkew = 30 * time.Second
 	// sweepInterval is how often expired guard entries are dropped.
 	sweepInterval = time.Minute
 
@@ -110,6 +116,9 @@ type Config struct {
 	MaxBodyBytes                    int64
 	UpstreamTimeout, ConfirmTimeout time.Duration
 	ModelsRefresh                   time.Duration
+	// MaxInFlight caps the paid requests being verified, run and settled at
+	// once; zero means no cap. Each one can hold a whole upstream answer.
+	MaxInFlight int
 }
 
 type Server struct {
@@ -123,11 +132,18 @@ type Server struct {
 
 	catalog catalog
 	guard   guard
+	// slots is nil without a cap; otherwise a paid request holds one token.
+	slots chan struct{}
 }
 
 func New(cfg Config, prices pricing.Table, f Facilitator, m Confirmer, u Upstream, log *slog.Logger) *Server {
+	var slots chan struct{}
+	if cfg.MaxInFlight > 0 {
+		slots = make(chan struct{}, cfg.MaxInFlight)
+	}
 	return &Server{
-		cfg: cfg, prices: prices, f: f, m: m, u: u, log: log,
+		slots: slots,
+		cfg:   cfg, prices: prices, f: f, m: m, u: u, log: log,
 		now: time.Now,
 		guard: guard{
 			claims: make(map[string]time.Time),
@@ -341,6 +357,11 @@ func parseTxID(id string) (key string, validStart int64, ok bool) {
 		if !isDigits(digits) {
 			return "", 0, false
 		}
+		// The Mirror Node client refuses leading zeros in every part but the
+		// nanos; refuse them here too, before anything is recorded.
+		if i < 4 && len(digits) > 1 && digits[0] == '0' {
+			return "", 0, false
+		}
 		v, err := strconv.ParseUint(digits, 10, 63)
 		if err != nil {
 			return "", 0, false
@@ -512,6 +533,18 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		return
 	}
 
+	// Checked only now, so that an unpaid caller cannot use up the slots.
+	if s.slots != nil {
+		select {
+		case s.slots <- struct{}{}:
+			defer func() { <-s.slots }()
+		default:
+			x.w.Header().Set("Retry-After", "5")
+			x.fail(slog.LevelWarn, "overloaded", http.StatusServiceUnavailable, typeAPI, codeOverloaded, "too many paid requests in progress, retry later; the payment was not taken")
+			return
+		}
+	}
+
 	fingerprint := payload.Fingerprint()
 	x.add("payment", clip(fingerprint, 12))
 	if !s.guard.claim(fingerprint, s.now()) {
@@ -632,6 +665,7 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		PayTo:         s.cfg.PayTo,
 		Asset:         s.cfg.Asset,
 		Amount:        quote.Amount,
+		NotBefore:     settleStart.Add(-consensusSkew),
 	})
 	cancel()
 	x.since("confirm_ms", confirmStart)

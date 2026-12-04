@@ -37,8 +37,10 @@ type backends struct {
 	// mirrorResult is the result the Mirror Node shows; empty means the
 	// transaction never appears.
 	mirrorResult string
-	chatStatus   int
-	chatBody     string
+	// consensus is when the Mirror Node says the transaction happened.
+	consensus  time.Time
+	chatStatus int
+	chatBody   string
 
 	settles, chats int
 }
@@ -79,8 +81,9 @@ func (b *backends) start(t *testing.T, txID string) config.Config {
 			return
 		}
 		fmt.Fprintf(w, `{"transactions":[{"transaction_id":%q,"result":%q,"nonce":0,"scheduled":false,
+			"consensus_timestamp":"%d.%09d",
 			"transfers":[{"account":%q,"amount":%s},{"account":"0.0.11719024","amount":-%s}],"token_transfers":[]}]}`,
-			mirrorID, b.mirrorResult, payTo, price, price)
+			mirrorID, b.mirrorResult, b.consensus.Unix(), b.consensus.Nanosecond(), payTo, price, price)
 	})
 
 	upstream := http.NewServeMux()
@@ -174,8 +177,8 @@ func TestSecretsStayPrivate(t *testing.T) {
 		return &backends{
 			verifyStatus: 200, verifyBody: verifyOK,
 			settleStatus: 200, settleBody: settleOK,
-			mirrorResult: "SUCCESS",
-			chatStatus:   200, chatBody: answerOK,
+			mirrorResult: "SUCCESS", consensus: time.Now().Add(time.Second),
+			chatStatus: 200, chatBody: answerOK,
 		}
 	}
 
@@ -239,6 +242,13 @@ func TestSecretsStayPrivate(t *testing.T) {
 		{
 			name:   "mirror node never shows the transaction",
 			change: func(b *backends) { b.mirrorResult = "" },
+			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
+		},
+		{
+			// What a restarted gateway sees when a payment it served before
+			// is presented again and the facilitator calls it settled.
+			name:   "mirror node shows a payment settled two minutes ago",
+			change: func(b *backends) { b.consensus = time.Now().Add(-2 * time.Minute) },
 			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
 		},
 		{
@@ -319,6 +329,18 @@ func TestSecretsStayPrivate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestNewHandlerRefusesAPayeeThatPaysTheFee checks the start-up guard: such a
+// payee's credit is the price less the fee, so no payment would ever confirm.
+func TestNewHandlerRefusesAPayeeThatPaysTheFee(t *testing.T) {
+	b := &backends{}
+	cfg := b.start(t, feePayer+"@1.1")
+	cfg.PayTo = feePayer
+	_, err := newHandler(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	if err == nil || !strings.Contains(err.Error(), "fee payer") {
+		t.Errorf("newHandler error = %v, want one about the fee payer", err)
 	}
 }
 

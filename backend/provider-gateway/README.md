@@ -92,14 +92,15 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | `PROVIDER_GATEWAY_MIRROR_URL` | `https://testnet.mirrornode.hedera.com` | Hedera Mirror Node |
 | `PROVIDER_GATEWAY_MAX_TIMEOUT_SECONDS` | `180` | `maxTimeoutSeconds` in the 402, 1 to 180 |
 | `PROVIDER_GATEWAY_MAX_BODY_BYTES` | `1048576` | Request body cap, 1024 to 16777216 |
+| `PROVIDER_GATEWAY_MAX_IN_FLIGHT` | `16` | Paid requests in progress at once, 1 to 10000. More get 503 `overloaded`, not charged. |
 | `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT` | `75s` | Deadline for one upstream call, at most `180s` |
 | `PROVIDER_GATEWAY_CONFIRM_TIMEOUT` | `30s` | How long to wait for the Mirror Node, at most `5m` |
 | `PROVIDER_GATEWAY_MODELS_REFRESH` | `5m` | Age at which the cached model list is fetched again, at most `24h` |
 
 - The gateway checks every setting at start and reports all errors at once.
-- Write account and token IDs without leading zeros (`0.0.1234`, not `0.0.01234`). The config accepts leading zeros but the Mirror Node check does not, so every paid request would be settled and then withheld.
+- Account and token IDs are written without leading zeros (`0.0.1234`, not `0.0.01234`); the gateway does not start otherwise.
 - The payment is settled only after the upstream answers. The caller's transaction is valid for about 112 s after it signs (decision 0001, "Timing and validity window"), and verify, the upstream call and settle must all fit. Keep `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT` well below that.
-- Use a payee account that is not the facilitator's fee payer. The Mirror Node check requires the payee's net credit to equal the price, and a fee payer's net includes the fee.
+- The payee must not be the facilitator's fee payer; the gateway does not start if it is. The Mirror Node check requires the payee's net credit to equal the price, and a fee payer's net includes the fee. The one allowance is a staked payee: its credit may exceed the price by exactly the staking reward the Mirror Node lists for it.
 
 ## Prices
 
@@ -121,7 +122,7 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 - `"*"` is an optional entry that prices every model without its own entry.
 - A model is sold when the upstream lists it and the file prices it, by name or through `"*"`. Anything else is 404 `model_not_found`, with one message for both cases.
 - The file is read once at start. The gateway does not start on an unknown key, a model listed twice, an empty model name, a model without tiers, tiers out of order, or an amount that is not a positive integer.
-- Keep amounts below 2^63. The file accepts larger ones but the Mirror Node check does not, so such a payment would be settled and then withheld.
+- An amount must fit in int64, as every Hedera amount does.
 
 Rules the caller meets:
 
@@ -129,6 +130,7 @@ Rules the caller meets:
 | --- | --- |
 | `max_tokens` or `max_completion_tokens` set | The smallest tier whose `max_output_tokens` covers the limit |
 | Both set | The larger of the two counts, so an upstream that reads only one cannot produce more than was paid for |
+| Only `max_completion_tokens` set | Priced by it, and the gateway adds `"max_tokens"` with the same value at the start of the body, so an upstream that does not know `max_completion_tokens` is still limited |
 | Neither set | The top tier, and the gateway adds `"max_tokens": <top tier>` at the start of the body; no other byte changes |
 | Limit above the top tier | 400 |
 | `n` above 1 | 400. `n` of 1 or `null` is accepted. |
@@ -154,6 +156,7 @@ Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code"
 | 405 | `method_not_allowed` | Wrong method on a known path |
 | 409 | `payment_replayed` | The payment is in flight or was already presented; or the settled transaction was already used here |
 | 413 | `body_too_large` | Body over `PROVIDER_GATEWAY_MAX_BODY_BYTES` |
+| 503 | `overloaded` | `PROVIDER_GATEWAY_MAX_IN_FLIGHT` paid requests are already in progress. Sent with `Retry-After`. Not charged; the payment can be sent again. |
 | 500 | `internal_error` | The 402 could not be encoded |
 | 502 | `facilitator_unavailable` | `/verify` failed: unreachable, 5xx or an unexpected answer |
 | 502 | `upstream_unavailable` | No model list; the upstream failed, redirected, answered 401 or 403, or sent more than 16 MiB. Not charged. |
@@ -161,7 +164,7 @@ Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code"
 | upstream's 4xx or 5xx | upstream's | Passed through with the upstream's body and `Cache-Control: no-store`, except 401 and 403. Not charged. |
 | 502 | `settlement_failed` | `/settle` failed: unreachable, 5xx or an unexpected answer. The answer is withheld. |
 | 502 | `transaction_rejected` | The settled transaction ID is malformed, or its valid start is more than 5 minutes back or 1 minute ahead. The answer is withheld. |
-| 502 | `payment_unconfirmed` | The Mirror Node did not show the expected payment as `SUCCESS` within `PROVIDER_GATEWAY_CONFIRM_TIMEOUT`, or showed another result, payee or amount. The answer is withheld. |
+| 502 | `payment_unconfirmed` | The Mirror Node did not show the expected payment as `SUCCESS` within `PROVIDER_GATEWAY_CONFIRM_TIMEOUT`, or showed another result, payee or amount, or a consensus time more than 30 s before the gateway asked for the settle. The answer is withheld. |
 
 Types are `invalid_request_error` (400, 405, 409, 413), `not_found_error` (404) and `api_error` (5xx). An upstream 401 or 403 is about the gateway's own key, and vendors quote the key in such bodies, so the caller gets the fixed 502.
 
@@ -180,7 +183,7 @@ Types are `invalid_request_error` (400, 405, 409, 413), `not_found_error` (404) 
 - If settle is never attempted (bad request, rejected payment, upstream failure), the payment is released and the caller may send it again while it is still valid.
 - Once settle has been attempted, the payment is refused for 5 minutes.
 - Each settled transaction ID is kept for 10 minutes and accepted once. A settled transaction whose valid start is more than 5 minutes back or 1 minute ahead is not accepted, so it cannot come back after it is forgotten.
-- The guard is in memory, in one process. It is lost on restart and not shared between replicas.
+- The guard is in memory, in one process. It is lost on restart and not shared between replicas. What still holds then: the Mirror Node must show the payment reaching consensus no earlier than 30 s before this gateway asked for its settle, so a payment that another gateway or an earlier run served more than 30 s ago is not accepted again. Inside those 30 s, two gateways with the same payee and price depend on the facilitator refusing to settle one transaction twice. Keep the host's clock in sync: one running more than 30 s ahead of the network withholds every answer.
 
 ## Log
 
@@ -293,6 +296,6 @@ docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
 - Token assets such as USDC are implemented in the Mirror Node check (`token_transfers`) but never exercised, here or in the spike.
 - The replay guard is in memory: lost on restart, not shared between replicas.
 - One upstream per gateway.
-- No rate limiting and no cap on concurrent requests. Each paid request can hold a connection for the upstream timeout plus settle plus the Mirror Node wait.
+- No rate limiting. `PROVIDER_GATEWAY_MAX_IN_FLIGHT` caps paid requests in progress, but a caller with a funded account can make the model run without paying: by presenting one transaction under several byte forms, by emptying the account before the settle, or with a request the upstream fails on. The answer is never sent in those cases, and the model's time is lost.
 - No refund for a payment taken without an answer; see "What the caller pays for".
 - The Docker image has not been built in this change.

@@ -30,12 +30,15 @@ type Request struct {
 	HasLimit bool
 	Stream   bool
 	N        int64 // 1 when absent
+	// HasMaxTokens says the limit was given as max_tokens, the key every
+	// upstream reads. Without it Quote adds max_tokens to the body.
+	HasMaxTokens bool
 }
 
 type Quote struct {
 	Amount string // smallest units of the asset
 	Limit  int64  // the tier's output limit
-	Body   []byte // the body to forward; differs from the input only if a limit was added
+	Body   []byte // the body to forward; differs from the input only if max_tokens was added
 }
 
 type tier struct {
@@ -133,8 +136,9 @@ func checkTiers(tiers []tier) error {
 	return nil
 }
 
-// canonicalAmount accepts digits with no sign and no leading zero. Amounts may
-// exceed int64, so the string is checked rather than parsed.
+// canonicalAmount accepts digits with no sign and no leading zero, up to
+// MaxInt64: Hedera amounts are int64, and a larger price could be settled but
+// never confirmed.
 func canonicalAmount(s string) bool {
 	if s == "" || s[0] == '0' {
 		return false
@@ -144,7 +148,8 @@ func canonicalAmount(s string) bool {
 			return false
 		}
 	}
-	return true
+	_, err := strconv.ParseInt(s, 10, 64)
+	return err == nil
 }
 
 // Sells reports whether the table has a price for model.
@@ -159,8 +164,12 @@ func (t Table) tiers(model string) []tier {
 	return t.models[wildcard]
 }
 
-// Quote prices req. body is the request body req was read from. When req has
-// a limit, Quote.Body is body itself; otherwise it is a new slice.
+// Quote prices req. body is the request body req was read from. When the
+// body sets max_tokens, Quote.Body is body itself; otherwise it is a new slice
+// with max_tokens added: the top tier's limit for a request without a limit,
+// and the request's own limit when it came as max_completion_tokens only. An
+// upstream that does not know max_completion_tokens would otherwise generate
+// without a limit for the price of the smallest tier.
 func (t Table) Quote(req Request, body []byte) (Quote, error) {
 	if req.N > 1 {
 		return Quote{}, ErrMultiple
@@ -182,7 +191,14 @@ func (t Table) Quote(req Request, body []byte) (Quote, error) {
 	}
 	for _, tr := range tiers {
 		if req.Limit <= tr.MaxOutputTokens {
-			return Quote{Amount: tr.Amount, Limit: tr.MaxOutputTokens, Body: body}, nil
+			out := body
+			if !req.HasMaxTokens {
+				var err error
+				if out, err = addLimit(body, req.Limit); err != nil {
+					return Quote{}, err
+				}
+			}
+			return Quote{Amount: tr.Amount, Limit: tr.MaxOutputTokens, Body: out}, nil
 		}
 	}
 	return Quote{}, fmt.Errorf("%w (%d)", ErrTooLarge, top.MaxOutputTokens)
@@ -289,6 +305,7 @@ func Inspect(body []byte) (Request, error) {
 			}
 			if key == keyMaxTokens {
 				maxTokens = n
+				req.HasMaxTokens = true
 			} else {
 				maxCompl = n
 			}

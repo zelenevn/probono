@@ -537,7 +537,12 @@ func TestPaidRequest(t *testing.T) {
 			t.Errorf("%s payload = %+v", name, call.payload)
 		}
 	}
-	wantExpect := mirror.Expect{TransactionID: wantTx, PayTo: "0.0.5005", Asset: "0.0.429274", Amount: smallAmount}
+	wantExpect := mirror.Expect{
+		TransactionID: wantTx, PayTo: "0.0.5005", Asset: "0.0.429274", Amount: smallAmount,
+		// The payment must reach consensus after the settle was asked for,
+		// less the allowance for this host's clock.
+		NotBefore: time.Unix(testNow, 0).Add(-consensusSkew),
+	}
 	if r.m.calls[0] != wantExpect {
 		t.Errorf("confirm = %+v, want %+v", r.m.calls[0], wantExpect)
 	}
@@ -807,6 +812,40 @@ func TestReplaySequentialAndExpiry(t *testing.T) {
 	r.wantCalls(2, 2, 2, 2)
 }
 
+// With every slot taken, a paid request is turned away before the facilitator
+// or the model is called, and an unpaid one still gets its price.
+func TestInFlightCap(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.MaxInFlight = 1 })
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	r.u.hook = func(context.Context) error {
+		close(entered)
+		<-proceed
+		return nil
+	}
+	first := make(chan *httptest.ResponseRecorder)
+	go func() { first <- r.post(smallBody, r.pay(smallAmount)) }()
+	<-entered
+
+	second := r.pay(smallAmount)
+	rec := r.post(smallBody, second)
+	wantError(t, rec, http.StatusServiceUnavailable, codeOverloaded)
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("503 without Retry-After")
+	}
+	wantRequired(t, r.post(smallBody), smallAmount, reasonPaymentRequired)
+	r.wantCalls(1, 1, 0, 0)
+
+	close(proceed)
+	if rec := <-first; rec.Code != http.StatusOK {
+		t.Errorf("first: status = %d, body = %s", rec.Code, rec.Body)
+	}
+	// The slot is free again and the turned-away payment was not spent.
+	r.u.hook = nil
+	if rec := r.post(smallBody, second); rec.Code != http.StatusOK {
+		t.Errorf("after the slot was freed: status = %d, body = %s", rec.Code, rec.Body)
+	}
+}
+
 func TestReplayConcurrent(t *testing.T) {
 	r := newRig(t)
 	entered, proceed := make(chan struct{}), make(chan struct{})
@@ -868,6 +907,8 @@ func TestTransactionFreshness(t *testing.T) {
 		{"1 minute ahead", fmt.Sprintf("0.0.1001@%d.0", testNow+60), 200, ""},
 		{"more than 1 minute ahead", fmt.Sprintf("0.0.1001@%d.0", testNow+61), 502, codeTransactionRejected},
 		{"far future", "0.0.1001@9223372036854775807.0", 502, codeTransactionRejected},
+		{"leading zero in the account", fmt.Sprintf("0.0.01001@%d.0", testNow), 502, codeTransactionRejected},
+		{"leading zero in the seconds", fmt.Sprintf("0.0.1001@0%d.0", testNow), 502, codeTransactionRejected},
 		{"seconds overflow", "0.0.1001@9223372036854775808.0", 502, codeTransactionRejected},
 		{"no nanos", fmt.Sprintf("0.0.1001@%d", testNow), 502, codeTransactionRejected},
 		{"ten nanos digits", fmt.Sprintf("0.0.1001@%d.0000000001", testNow), 502, codeTransactionRejected},

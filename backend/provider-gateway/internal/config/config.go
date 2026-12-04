@@ -18,7 +18,14 @@ const HBAR = "0.0.0"
 // maxValidSeconds is the longest a Hedera transaction can stay valid.
 const maxValidSeconds = 180
 
-var entityID = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+// entityID has no leading zeros: IDs are compared as strings with what the
+// Mirror Node prints.
+var entityID = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
+
+// IsEntityID reports whether s is an account or token ID in canonical form.
+func IsEntityID(s string) bool {
+	return entityID.MatchString(s)
+}
 
 type Config struct {
 	Addr string
@@ -40,7 +47,9 @@ type Config struct {
 	MirrorURL         string
 	MaxTimeoutSeconds int
 
-	MaxBodyBytes    int64
+	MaxBodyBytes int64
+	// MaxInFlight caps the paid requests in progress at once.
+	MaxInFlight     int
 	UpstreamTimeout time.Duration
 	ConfirmTimeout  time.Duration
 	ModelsRefresh   time.Duration
@@ -90,6 +99,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.FeePayer != "" && !entityID.MatchString(cfg.FeePayer) {
 		errs = append(errs, errors.New("PROVIDER_GATEWAY_FEE_PAYER must be an account ID like 0.0.1234"))
 	}
+	if cfg.FeePayer != "" && cfg.FeePayer == cfg.PayTo {
+		errs = append(errs, errors.New("PROVIDER_GATEWAY_PAY_TO must not be the fee payer: its credit would be the price less the fee and no payment would confirm"))
+	}
 	if !strings.HasPrefix(cfg.Network, "hedera:") {
 		errs = append(errs, errors.New("PROVIDER_GATEWAY_NETWORK must look like hedera:testnet"))
 	}
@@ -103,6 +115,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil {
 		errs = append(errs, fmt.Errorf("PROVIDER_GATEWAY_MAX_BODY_BYTES: %w", err))
 	}
+
+	inFlight, err := parseInt(get("PROVIDER_GATEWAY_MAX_IN_FLIGHT", "16"), 1, 10000)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("PROVIDER_GATEWAY_MAX_IN_FLIGHT: %w", err))
+	}
+	cfg.MaxInFlight = int(inFlight)
 
 	// The payment must still be valid when the upstream has answered, so the
 	// upstream cannot be given longer than a transaction lives.

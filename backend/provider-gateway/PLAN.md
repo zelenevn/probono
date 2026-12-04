@@ -142,6 +142,7 @@ type Expect struct {
 	PayTo         string
 	Asset         string // "0.0.0" is HBAR, otherwise a token ID
 	Amount        string // smallest units
+	NotBefore     time.Time // earliest consensus time accepted; zero means any
 }
 
 type Client struct{ /* ... */ }
@@ -152,6 +153,8 @@ func (c *Client) Confirm(ctx context.Context, want Expect) error
 - Poll `GET {base}/api/v1/transactions/{id}` every 500 ms until `ctx` ends. The ID in the path is `0.0.x-seconds-nanos`, nanos padded to nine digits.
 - Refuse an empty or malformed transaction ID before any request: an empty ID turns the URL into the list of recent transactions.
 - Succeed only if the returned `transaction_id` equals the expected one, `result` is `SUCCESS`, and the payee is credited exactly the amount: in `transfers` for HBAR, in `token_transfers` with the matching `token_id` otherwise.
+- With `NotBefore` set, a transaction that reached consensus earlier is a mismatch: it is an old payment presented again. The server sets it to the start of its settle call less 30 s.
+- A `DUPLICATE_TRANSACTION` record under the same ID is skipped. A staked payee's credit may exceed the amount by exactly the staking reward listed for it.
 - A found transaction with another result is a final error. Not found yet, or an HTTP error, means keep polling. This is requirement 3 under "Known gaps" in decision 0001.
 
 ### `internal/upstream`
@@ -189,6 +192,7 @@ type Request struct {
 	HasLimit bool
 	Stream   bool
 	N        int64 // 1 when absent
+	HasMaxTokens bool // the limit came as max_tokens
 }
 
 type Quote struct {
@@ -225,8 +229,8 @@ var (
 
 - The limit is `max_completion_tokens` or `max_tokens`; when both are present, the larger of the two, so an upstream that honours only one of them cannot produce more than was paid for. The tier is the smallest whose `max_output_tokens` covers the limit.
 - `Inspect` refuses a body on which two JSON parsers could read a different model, limit or `n`: one of the five keys twice, a key that differs from one of them only in case, a `null` or non-integer limit, and the keys `n_predict`, `max_new_tokens` and `best_of`, which some upstreams read as a limit or a multiplier.
-- With no limit: use the top tier and add `max_tokens` with that tier's limit to the body. Change nothing else in the body; unknown fields must survive.
-- `Load` rejects an empty table, tiers out of order, and amounts that are not positive integers.
+- With no limit: use the top tier and add `max_tokens` with that tier's limit to the body. With a limit given only as `max_completion_tokens`: add `max_tokens` with the same value, because an upstream that does not know `max_completion_tokens` would otherwise generate without a limit. Change nothing else in the body; unknown fields must survive.
+- `Load` rejects an empty table, tiers out of order, and amounts that are not positive integers or do not fit in int64.
 
 ### `internal/server`
 
@@ -250,6 +254,7 @@ type Config struct {
 	MaxBodyBytes                    int64
 	UpstreamTimeout, ConfirmTimeout time.Duration
 	ModelsRefresh                   time.Duration
+	MaxInFlight                     int // paid requests in progress at once; zero means no cap
 }
 
 func New(cfg Config, prices pricing.Table, f Facilitator, m Confirmer, u Upstream, log *slog.Logger) *Server
@@ -264,6 +269,7 @@ Paid request, in order. Each failure stops the flow.
 | `pricing.Inspect`, model is sold and listed by the upstream, `Quote` | 400, or 404 for an unknown model |
 | No `PAYMENT-SIGNATURE` | 402 with `PAYMENT-REQUIRED` and `Cache-Control: no-store` |
 | `DecodePayload`, `Matches` | 402 with a fresh `PAYMENT-REQUIRED` and an `error` |
+| A free slot, when `MaxInFlight` is set | 503 with `Retry-After`; the payment is not touched |
 | Replay guard on `Fingerprint` | 409; the entry is released if settle is never attempted, otherwise kept for 5 minutes |
 | `Verify` | 402 if invalid, 502 if the facilitator failed |
 | `ChatCompletions` under `UpstreamTimeout` | 502 or 504; **no settle**; release the replay entry |

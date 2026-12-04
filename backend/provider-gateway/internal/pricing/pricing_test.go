@@ -79,7 +79,10 @@ func TestLoadAmounts(t *testing.T) {
 	}{
 		{"1", true},
 		{"1000000", true},
-		{"123456789012345678901234567890", true},
+		{"9223372036854775807", true},
+		// Above int64: Hedera could never move it.
+		{"9223372036854775808", false},
+		{"123456789012345678901234567890", false},
 		{"0", false},
 		{"", false},
 		{"01", false},
@@ -176,20 +179,20 @@ func TestInspect(t *testing.T) {
 		want Request
 	}{
 		{"model only", `{"model":"m"}`, Request{Model: "m", N: 1}},
-		{"max_tokens", `{"model":"m","max_tokens":100}`, Request{Model: "m", Limit: 100, HasLimit: true, N: 1}},
+		{"max_tokens", `{"model":"m","max_tokens":100}`, Request{Model: "m", Limit: 100, HasLimit: true, N: 1, HasMaxTokens: true}},
 		{"max_completion_tokens", `{"model":"m","max_completion_tokens":100}`, Request{Model: "m", Limit: 100, HasLimit: true, N: 1}},
-		{"both, completion larger", `{"model":"m","max_tokens":10,"max_completion_tokens":900}`, Request{Model: "m", Limit: 900, HasLimit: true, N: 1}},
-		{"both, max_tokens larger", `{"max_completion_tokens":10,"max_tokens":900,"model":"m"}`, Request{Model: "m", Limit: 900, HasLimit: true, N: 1}},
-		{"max int64", `{"model":"m","max_tokens":9223372036854775807}`, Request{Model: "m", Limit: 9223372036854775807, HasLimit: true, N: 1}},
+		{"both, completion larger", `{"model":"m","max_tokens":10,"max_completion_tokens":900}`, Request{Model: "m", Limit: 900, HasLimit: true, N: 1, HasMaxTokens: true}},
+		{"both, max_tokens larger", `{"max_completion_tokens":10,"max_tokens":900,"model":"m"}`, Request{Model: "m", Limit: 900, HasLimit: true, N: 1, HasMaxTokens: true}},
+		{"max int64", `{"model":"m","max_tokens":9223372036854775807}`, Request{Model: "m", Limit: 9223372036854775807, HasLimit: true, N: 1, HasMaxTokens: true}},
 		{"stream true", `{"model":"m","stream":true}`, Request{Model: "m", Stream: true, N: 1}},
 		{"stream false", `{"model":"m","stream":false}`, Request{Model: "m", N: 1}},
 		{"stream null", `{"model":"m","stream":null}`, Request{Model: "m", N: 1}},
 		{"n 1", `{"model":"m","n":1}`, Request{Model: "m", N: 1}},
 		{"n 3", `{"model":"m","n":3}`, Request{Model: "m", N: 3}},
 		{"n null", `{"model":"m","n":null}`, Request{Model: "m", N: 1}},
-		{"whitespace", " \n\t{ \"model\" : \"m\" , \"max_tokens\" : 5 }\r\n ", Request{Model: "m", Limit: 5, HasLimit: true, N: 1}},
+		{"whitespace", " \n\t{ \"model\" : \"m\" , \"max_tokens\" : 5 }\r\n ", Request{Model: "m", Limit: 5, HasLimit: true, N: 1, HasMaxTokens: true}},
 		{"escaped value", `{"model":"llama3.2"}`, Request{Model: "llama3.2", N: 1}},
-		{"escaped key", `{"model":"m","max_tokens":7}`, Request{Model: "m", Limit: 7, HasLimit: true, N: 1}},
+		{"escaped key", `{"model":"m","max_tokens":7}`, Request{Model: "m", Limit: 7, HasLimit: true, N: 1, HasMaxTokens: true}},
 		{"nested max_tokens ignored", `{"model":"m","messages":[{"role":"user","content":"x","max_tokens":99999}],"options":{"max_tokens":99999,"n":5}}`, Request{Model: "m", N: 1}},
 		{"unknown fields of any type", `{"model":"m","a":1.0,"b":12345678901234567890123,"c":[[[{}]]],"d":null,"e":"max_tokens","tools":[],"a":2}`, Request{Model: "m", N: 1}},
 		{"other limit-like key", `{"model":"m","max_tokens_x":1,"xmax_tokens":2}`, Request{Model: "m", N: 1}},
@@ -335,13 +338,13 @@ func TestQuote(t *testing.T) {
 		amount string
 		limit  int64
 	}{
-		{"one", Request{Model: "llama3.2:3b", Limit: 1, HasLimit: true, N: 1}, "1000000", 512},
-		{"at first boundary", Request{Model: "llama3.2:3b", Limit: 512, HasLimit: true, N: 1}, "1000000", 512},
-		{"one above first boundary", Request{Model: "llama3.2:3b", Limit: 513, HasLimit: true, N: 1}, "5000000", 4096},
-		{"at top", Request{Model: "llama3.2:3b", Limit: 4096, HasLimit: true, N: 1}, "5000000", 4096},
-		{"default tier", Request{Model: "other", Limit: 100, HasLimit: true, N: 1}, "7", 100},
-		{"zero N counts as one", Request{Model: "llama3.2:3b", Limit: 1, HasLimit: true}, "1000000", 512},
-		{"stream", Request{Model: "llama3.2:3b", Limit: 1, HasLimit: true, Stream: true, N: 1}, "1000000", 512},
+		{"one", Request{Model: "llama3.2:3b", Limit: 1, HasLimit: true, N: 1, HasMaxTokens: true}, "1000000", 512},
+		{"at first boundary", Request{Model: "llama3.2:3b", Limit: 512, HasLimit: true, N: 1, HasMaxTokens: true}, "1000000", 512},
+		{"one above first boundary", Request{Model: "llama3.2:3b", Limit: 513, HasLimit: true, N: 1, HasMaxTokens: true}, "5000000", 4096},
+		{"at top", Request{Model: "llama3.2:3b", Limit: 4096, HasLimit: true, N: 1, HasMaxTokens: true}, "5000000", 4096},
+		{"default tier", Request{Model: "other", Limit: 100, HasLimit: true, N: 1, HasMaxTokens: true}, "7", 100},
+		{"zero N counts as one", Request{Model: "llama3.2:3b", Limit: 1, HasLimit: true, HasMaxTokens: true}, "1000000", 512},
+		{"stream", Request{Model: "llama3.2:3b", Limit: 1, HasLimit: true, Stream: true, N: 1, HasMaxTokens: true}, "1000000", 512},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -355,6 +358,40 @@ func TestQuote(t *testing.T) {
 			}
 			if !bytes.Equal(q.Body, body) {
 				t.Errorf("Body = %s, want it unchanged", q.Body)
+			}
+		})
+	}
+}
+
+// A limit given only as max_completion_tokens is also sent as max_tokens, so
+// an upstream that reads only max_tokens cannot generate without a limit.
+func TestQuoteAddsMaxTokensToACompletionLimit(t *testing.T) {
+	tbl := load(t, testPrices)
+	tests := []struct {
+		name, body, want string
+	}{
+		{"completion only", `{"model":"llama3.2:3b","max_completion_tokens":7}`, `{"max_tokens":7,"model":"llama3.2:3b","max_completion_tokens":7}`},
+		{"max_tokens only", `{"model":"llama3.2:3b","max_tokens":7}`, `{"model":"llama3.2:3b","max_tokens":7}`},
+		{"both", `{"model":"llama3.2:3b","max_tokens":3,"max_completion_tokens":7}`, `{"model":"llama3.2:3b","max_tokens":3,"max_completion_tokens":7}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := Inspect([]byte(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, err := tbl.Quote(req, []byte(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(q.Body) != tt.want || q.Amount != "1000000" {
+				t.Errorf("Body = %s at %s, want %s at 1000000", q.Body, q.Amount, tt.want)
+			}
+			// What is forwarded must still be a body the gateway would accept
+			// and price the same way.
+			again, err := Inspect(q.Body)
+			if err != nil || again.Limit != req.Limit {
+				t.Errorf("forwarded body reads as %+v (%v)", again, err)
 			}
 		})
 	}

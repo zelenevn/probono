@@ -32,6 +32,8 @@ const (
 	pollInterval = 500 * time.Millisecond
 	maxBodyBytes = 1 << 20
 	hbar         = "0.0.0"
+	// duplicateResult is the result of a record for bytes a node had seen.
+	duplicateResult = "DUPLICATE_TRANSACTION"
 )
 
 // Expect is the payment the Mirror Node must show.
@@ -40,6 +42,10 @@ type Expect struct {
 	PayTo         string
 	Asset         string // "0.0.0" is HBAR, otherwise a token ID
 	Amount        string // smallest units
+	// NotBefore, when set, is the earliest consensus time accepted. A
+	// transaction that reached consensus before the gateway asked for this
+	// settle is an old payment presented again.
+	NotBefore time.Time
 }
 
 type Client struct {
@@ -164,12 +170,14 @@ type txList struct {
 // Amounts decode into int64, so a fractional, exponent or out-of-range number
 // fails the decode instead of being rounded.
 type transaction struct {
-	TransactionID  string          `json:"transaction_id"`
-	Result         string          `json:"result"`
-	Nonce          *int64          `json:"nonce"`
-	Scheduled      *bool           `json:"scheduled"`
-	Transfers      []transfer      `json:"transfers"`
-	TokenTransfers []tokenTransfer `json:"token_transfers"`
+	TransactionID      string          `json:"transaction_id"`
+	Result             string          `json:"result"`
+	ConsensusTimestamp string          `json:"consensus_timestamp"`
+	Nonce              *int64          `json:"nonce"`
+	Scheduled          *bool           `json:"scheduled"`
+	Transfers          []transfer      `json:"transfers"`
+	StakingRewards     []transfer      `json:"staking_reward_transfers"`
+	TokenTransfers     []tokenTransfer `json:"token_transfers"`
 }
 
 type transfer struct {
@@ -222,12 +230,17 @@ func (c *Client) fetch(ctx context.Context, url string) (*transaction, string) {
 
 // parent picks the transaction itself among the entries for one ID: child
 // transactions have a nonce above zero and a scheduled twin has scheduled
-// true. Exactly one entry must qualify, and every check runs on it alone.
+// true. A DUPLICATE_TRANSACTION record is a second submission of the same
+// bytes to another node; it moved nothing and is skipped. Exactly one entry
+// must qualify, and every check runs on it alone.
 func parent(txs []transaction) (*transaction, string) {
 	var found *transaction
 	for i := range txs {
 		tx := &txs[i]
 		if tx.Nonce == nil || tx.Scheduled == nil || *tx.Nonce != 0 || *tx.Scheduled {
+			continue
+		}
+		if tx.Result == duplicateResult {
 			continue
 		}
 		if found != nil {
@@ -248,12 +261,25 @@ func parent(txs []transaction) (*transaction, string) {
 // credit is the sum of its entries and must equal the amount exactly. If the
 // payee is also the fee payer or a node of this transaction, its HBAR net
 // differs from the price; that is reported as a mismatch on purpose.
+//
+// A staked payee is the one exception: Hedera pays its pending staking
+// reward inside whatever transaction next changes its balance, so the credit
+// may exceed the price by exactly the reward listed for the payee.
 func check(tx *transaction, id string, want Expect, amount int64) error {
 	if tx.Result != "SUCCESS" {
 		return fmt.Errorf("%w: %s result %s", ErrFailed, id, safeResult(tx.Result))
 	}
 	if tx.TransactionID != id {
 		return fmt.Errorf("%w: %s answered with another transaction ID", ErrMismatch, id)
+	}
+	if !want.NotBefore.IsZero() {
+		consensus, ok := parseTimestamp(tx.ConsensusTimestamp)
+		if !ok {
+			return fmt.Errorf("%w: %s has no readable consensus time", ErrMismatch, id)
+		}
+		if consensus.Before(want.NotBefore) {
+			return fmt.Errorf("%w: %s reached consensus before this payment was settled", ErrMismatch, id)
+		}
 	}
 	var credit int64
 	var overflow bool
@@ -280,10 +306,38 @@ func check(tx *transaction, id string, want Expect, amount int64) error {
 	if overflow {
 		return fmt.Errorf("%w: %s payee credit overflows", ErrMismatch, id)
 	}
+	if want.Asset == hbar && credit != amount {
+		var reward int64
+		for _, t := range tx.StakingRewards {
+			if t.Account == want.PayTo && t.Amount > 0 && t.Amount <= credit {
+				reward += t.Amount
+			}
+		}
+		if reward > 0 && credit-reward == amount {
+			return nil
+		}
+	}
 	if credit != amount {
 		return fmt.Errorf("%w: %s credits the payee %d in %s, want %d", ErrMismatch, id, credit, want.Asset, amount)
 	}
 	return nil
+}
+
+// parseTimestamp reads the Mirror Node's "seconds.nanos".
+func parseTimestamp(s string) (time.Time, bool) {
+	seconds, nanos, found := strings.Cut(s, ".")
+	if !found || len(nanos) != 9 {
+		return time.Time{}, false
+	}
+	sec, err := strconv.ParseInt(seconds, 10, 64)
+	if err != nil || sec < 0 {
+		return time.Time{}, false
+	}
+	n, err := strconv.ParseUint(nanos, 10, 32)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, int64(n)), true
 }
 
 // safeResult keeps a Mirror Node result code out of the error unless it looks
