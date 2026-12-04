@@ -10,6 +10,7 @@ import { buildAndSignAsPolicy } from "./policy-builder.js";
 import { buildTimeline } from "./timeline.js";
 
 const ONE_HUNDREDTH_HBAR_IN_TINYBARS = 1_000_000n;
+const ONE_CENT_USDC = 10_000n;
 const UNRELATED_ACCOUNT = "0.0.9999999";
 
 async function facilitatorFromArgs(): Promise<{ url: string; feePayer: string }> {
@@ -24,14 +25,17 @@ async function facilitatorFromArgs(): Promise<{ url: string; feePayer: string }>
   return { url: url.replace(/\/+$/, ""), feePayer };
 }
 
+const useUsdc = process.argv.includes("--usdc");
+const asset = useUsdc ? usdcTokenId() : HBAR;
+const otherAsset = useUsdc ? HBAR : usdcTokenId();
 const grant = loadGrant();
 const grantKeys = publicKeysOf(grant.keys);
 const facilitator = await facilitatorFromArgs();
 const request: PaymentRequest = {
   grantAccountId: grant.accountId,
   payTo: requireEnv("PROVIDER_ACCOUNT_ID"),
-  amount: ONE_HUNDREDTH_HBAR_IN_TINYBARS,
-  asset: HBAR,
+  amount: useUsdc ? ONE_CENT_USDC : ONE_HUNDREDTH_HBAR_IN_TINYBARS,
+  asset,
   feePayer: facilitator.feePayer,
 };
 const client = Client.forTestnet();
@@ -57,7 +61,7 @@ try {
     await labRefusal("policy built a different payee", { ...request, payTo: UNRELATED_ACCOUNT }, grant.keys.policy),
     await labRefusal("policy built a larger amount", { ...request, amount: request.amount * 10n }, grant.keys.policy),
     await labRefusal("policy built for another fee payer", { ...request, feePayer: UNRELATED_ACCOUNT }, grant.keys.policy),
-    await labRefusal("policy built a different asset", { ...request, asset: usdcTokenId() }, grant.keys.policy),
+    await labRefusal("policy built a different asset", { ...request, asset: otherAsset }, grant.keys.policy),
     await labRefusal("signed by the refund key, not policy", request, grant.keys.refund),
   ];
   if (refusals.includes(false)) {
