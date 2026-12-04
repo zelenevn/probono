@@ -218,3 +218,48 @@ export async function listProviders(): Promise<ProviderDirectory> {
   providers.sort((a, b) => a.name.localeCompare(b.name))
   return { providers, blockNumber, readAt, source }
 }
+
+export type AccountRecords = {
+  /** hedera.account per name; null when the name does not resolve or has no such record. */
+  accounts: Map<string, string | null>
+  blockNumber: bigint
+  readAt: 'block' | 'head'
+}
+
+/**
+ * The `hedera.account` record of each name, all read at one block through the Universal Resolver
+ * (one multicall). Used to check who wrote an HCS message: a lab's request counts only if its
+ * payer is the account in the lab's name. A revert or an unnormalisable name reads as null; RPC
+ * failures throw.
+ */
+export async function readHederaAccounts(names: string[]): Promise<AccountRecords> {
+  const blockNumber = await sepoliaClient.getBlockNumber()
+  const readOne = async (name: string, at?: bigint): Promise<string | null> => {
+    let normalized: string
+    try {
+      normalized = normalize(name)
+    } catch {
+      return null
+    }
+    try {
+      return clean(
+        await sepoliaClient.getEnsText({
+          name: normalized,
+          key: 'hedera.account',
+          blockNumber: at,
+        }),
+      )
+    } catch (err) {
+      if (revertOf(err)) return null
+      throw err
+    }
+  }
+  const readAll = async (at?: bigint) =>
+    new Map(await Promise.all(names.map(async (n) => [n, await readOne(n, at)] as const)))
+  try {
+    return { accounts: await readAll(blockNumber), blockNumber, readAt: 'block' }
+  } catch (err) {
+    if (!isMissingState(err)) throw err
+    return { accounts: await readAll(), blockNumber, readAt: 'head' }
+  }
+}

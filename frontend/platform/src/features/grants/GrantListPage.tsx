@@ -1,13 +1,17 @@
 import { useId, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { hashscanTopic } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
 import { formatTime } from '../../shared/time'
+import { EnsName } from '../../shared/ui/EnsName'
+import { ExtLink } from '../../shared/ui/ExtLink'
 import { ArrowRight } from '../../shared/ui/icons'
 import { Page } from '../../shared/ui/Page'
 import type { GrantSummary } from './api'
-import { GrantCard } from './GrantCard'
+import { GrantCard, grantPath } from './GrantCard'
 import s from './GrantListPage.module.css'
 import { useGrants } from './queries'
+import { type GrantList, unverifiedReason } from './source'
 
 const PAGE_SIZE = 6
 
@@ -27,7 +31,7 @@ const inStatus = (g: GrantSummary, status: StatusFilter) =>
 const matchesSearch = (g: GrantSummary, q: string) => {
   const needle = q.trim().toLowerCase()
   if (!needle) return true
-  return [g.title, g.id, g.lab.ensName, g.field].some((v) => v.toLowerCase().includes(needle))
+  return [g.title, g.id, g.lab.ensName, g.field].some((v) => v?.toLowerCase().includes(needle))
 }
 
 const CheckMark = () => (
@@ -83,8 +87,11 @@ export function GrantListPage() {
       </div>
 
       <QueryState query={query}>
-        {(grants) => {
-          const fields = [...new Set(grants.map((g) => g.field))].sort()
+        {(data) => {
+          const { grants } = data
+          const fields = [
+            ...new Set(grants.flatMap((g) => (g.field === null ? [] : [g.field]))),
+          ].sort()
           const byField = grants.filter((g) => !field || g.field === field)
           const countFor = (st: StatusFilter) => byField.filter((g) => inStatus(g, st)).length
           const shown = byField.filter((g) => inStatus(g, status) && matchesSearch(g, q))
@@ -147,8 +154,11 @@ export function GrantListPage() {
 
               <div className={s.results}>
                 <p className={s.status} aria-live="polite">
-                  Showing {visible.length} of {grants.length} grants. Read from the indexer at{' '}
-                  {formatTime(query.dataUpdatedAt)}.{' '}
+                  Showing {visible.length} of {grants.length} grants. Read live from Hedera and ENS
+                  at {formatTime(query.dataUpdatedAt, true)}
+                  {data.ignored > 0 &&
+                    `, ignoring ${data.ignored} invalid ${data.ignored === 1 ? 'message' : 'messages'} on the request feed`}
+                  .{' '}
                   <button
                     type="button"
                     className={s.linkButton}
@@ -158,9 +168,15 @@ export function GrantListPage() {
                     {query.isFetching ? 'Refreshing…' : 'Refresh'}
                   </button>
                 </p>
+                {data.liveError && (
+                  <p className={s.liveError} role="alert">
+                    Live grants couldn't be read: {data.liveError} Showing sample grants only.
+                  </p>
+                )}
                 {grants.length === 0 ? (
                   <p className={s.empty}>
-                    No grants yet. They appear here once a lab's agent publishes a request.
+                    No verified grants yet. A grant appears here once a lab posts a request on the
+                    request feed from the account in its labs.probono.eth name.
                   </p>
                 ) : shown.length === 0 ? (
                   <p className={s.empty}>No grants match these filters.</p>
@@ -183,10 +199,46 @@ export function GrantListPage() {
                   Show {more} more {more === 1 ? 'grant' : 'grants'}
                 </button>
               )}
+              <Unverified data={data} />
             </>
           )
         }}
       </QueryState>
     </Page>
+  )
+}
+
+/** Requests whose author has no valid lab name: listed, never counted as grants. */
+function Unverified({ data }: { data: GrantList }) {
+  const n = data.unverified.length
+  if (n === 0) return null
+  return (
+    <details className={s.unverified}>
+      <summary>
+        {n} unverified {n === 1 ? 'request' : 'requests'}
+      </summary>
+      <p className={s.unverifiedNote}>
+        Anyone can post on the request feed. A request counts as a grant only when it comes from the
+        Hedera account recorded in the lab's name under labs.probono.eth.
+      </p>
+      <ul className={s.unverifiedList}>
+        {data.unverified.map((u) => (
+          <li key={`${u.topicId}/${u.sequence}`} className={s.unverifiedItem}>
+            <Link to={grantPath(u.grantId)}>{u.title}</Link>
+            <span className={s.unverifiedMeta}>
+              <span className="pb-hash">{u.grantId}</span>
+              <EnsName name={u.lab} unresolved />
+              <span>
+                posted by <span className="pb-hash">{u.postedBy ?? 'unknown'}</span>
+              </span>
+            </span>
+            <span className={s.unverifiedReason}>{unverifiedReason(u.reason)}</span>
+            <ExtLink href={hashscanTopic(u.topicId)}>
+              Request #{u.sequence} on topic {u.topicId}
+            </ExtLink>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
