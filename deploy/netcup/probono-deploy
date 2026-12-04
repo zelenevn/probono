@@ -1,0 +1,110 @@
+#!/bin/sh
+# Forced command for the GitHub Actions deploy key, in root's authorized_keys on netcup:
+#
+#   restrict,command="/usr/local/bin/probono-deploy" ssh-ed25519 AAAA... probono-deploy
+#
+# The deploy workflow runs  ssh root@netcup "<commit> <component>..."  with a
+# GHCR token on stdin. For each component the script pulls
+# ghcr.io/zelenevn/probono-<component>:<commit>, points that service of the
+# Coolify compose at it, restarts every Coolify service it touched once, and
+# waits until the new containers run. The key can do nothing else.
+#
+# Components and Coolify services (project probono):
+#   simple-adapter, provider-gateway  ->  probono-gateway
+set -eu
+set -f
+
+REGISTRY=ghcr.io/zelenevn
+GATEWAY_SERVICE=xprgamb6vgqpzfzgx5l7skcs
+API=/root/bin/coolify-api
+WAIT_SECONDS=300
+
+die() {
+  echo "probono-deploy: $*" >&2
+  exit 1
+}
+
+# SSH_ORIGINAL_COMMAND is split on spaces on purpose; globbing is off (set -f).
+# shellcheck disable=SC2086
+set -- ${SSH_ORIGINAL_COMMAND:-}
+[ $# -ge 2 ] || die "usage: <commit> <component>..."
+commit=$1
+shift
+case $commit in *[!0-9a-f]*) die "the commit must be lowercase hex" ;; esac
+# The repository uses SHA-256 object IDs (64 characters); 40 is SHA-1.
+[ ${#commit} -eq 64 ] || [ ${#commit} -eq 40 ] || die "the commit must have 64 or 40 characters"
+
+services=""
+for component in "$@"; do
+  case $component in
+    simple-adapter | provider-gateway) service=$GATEWAY_SERVICE ;;
+    *) die "unknown component $component" ;;
+  esac
+  case " $services " in *" $service "*) ;; *) services="$services $service" ;; esac
+done
+
+# Pull what is missing with a one-off Docker config, so the token is never stored.
+missing=""
+for component in "$@"; do
+  docker image inspect "$REGISTRY/probono-$component:$commit" >/dev/null 2>&1 || missing="$missing $component"
+done
+if [ -n "$missing" ]; then
+  IFS= read -r token || die "no registry token on stdin"
+  config=$(mktemp -d)
+  trap 'rm -rf "$config"' EXIT
+  printf '%s' "$token" | DOCKER_CONFIG=$config docker login ghcr.io -u x-access-token --password-stdin >/dev/null
+  for component in $missing; do
+    DOCKER_CONFIG=$config docker pull -q "$REGISTRY/probono-$component:$commit" >/dev/null
+    echo "pulled $REGISTRY/probono-$component:$commit"
+  done
+  rm -rf "$config"
+fi
+
+# Reads the service JSON from the Coolify API on stdin and prints the PATCH body:
+# the compose with the image of each named compose service replaced.
+SET_IMAGES='
+import base64, json, re, sys
+registry, commit, *components = sys.argv[1:]
+compose = json.load(sys.stdin)["docker_compose_raw"]
+lines = compose.split("\n")
+changed = []
+for component in components:
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == f"  {component}:"), None)
+    if start is None:
+        continue
+    for i in range(start + 1, len(lines)):
+        if re.match(r"^  \S", lines[i]) or re.match(r"^\S", lines[i]):
+            break
+        if re.match(r"^    image:", lines[i]):
+            lines[i] = f"    image: \x27{registry}/probono-{component}:{commit}\x27"
+            changed.append(component)
+            break
+if not changed:
+    sys.exit("no image line found for " + " ".join(components))
+print(json.dumps({"docker_compose_raw": base64.b64encode("\n".join(lines).encode()).decode()}))
+'
+
+for service in $services; do
+  response=$("$API" GET "/services/$service" </dev/null | python3 -c "$SET_IMAGES" "$REGISTRY" "$commit" "$@" | "$API" PATCH "/services/$service")
+  echo "$response" | python3 -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if "uuid" in d else "compose update refused: " + json.dumps(d))'
+  "$API" POST "/services/$service/restart" </dev/null >/dev/null
+  echo "restarting Coolify service $service"
+done
+
+# Wait until every deployed container runs the new image, then check it is still up.
+for component in "$@"; do
+  container=$component-$GATEWAY_SERVICE
+  image=$REGISTRY/probono-$component:$commit
+  waited=0
+  until [ "$(docker inspect -f '{{.Config.Image}} {{.State.Running}}' "$container" 2>/dev/null)" = "$image true" ]; do
+    [ $waited -lt $WAIT_SECONDS ] || die "$container did not start $image within ${WAIT_SECONDS}s"
+    sleep 3
+    waited=$((waited + 3))
+  done
+done
+sleep 10
+for component in "$@"; do
+  state=$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$component-$GATEWAY_SERVICE")
+  [ "$state" = "true 0" ] || die "$component-$GATEWAY_SERVICE is not running steadily ($state)"
+  echo "running $component at $commit"
+done

@@ -1,0 +1,15 @@
+# Send only the Go module and sources, and keep secret files, price files and
+# build notes out even if one lands under internal/ (secret patterns as in the
+# repo's .gitignore). The price file is mounted at run time, never built in.
+*
+!go.mod
+!*.go
+!internal/
+**/.env*
+**/*.pem
+**/*.key
+**/keys
+**/*.json
+**/*.md
+# The API description is built into the binary.
+!internal/server/openapi.json

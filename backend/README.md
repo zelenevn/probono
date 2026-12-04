@@ -7,8 +7,24 @@
 | --- | --- |
 | [`policy-signer/`](./policy-signer) | Holds the policy and refund keys; co-signs grant spending; draws audits; refunds at expiry |
 | [`auditor/`](./auditor) | Re-runs sampled calls on reference weights, keeps provider ratings, delists |
-| [`provider-node/`](./provider-node) | OpenAI-compatible endpoint behind x402 |
-| [`vendor-gateway/`](./vendor-gateway) | Provider node with Anthropic/OpenAI upstream (demo only) |
+| [`provider-gateway/`](./provider-gateway) | What a provider installs in front of its model: OpenAI-compatible endpoint behind x402, forwards paid requests to the provider's upstream |
+| [`simple-adapter/`](./simple-adapter) | Optional upstream for a provider gateway that serves Anthropic/OpenAI models; no payments (demo only) |
 | [`indexer/`](./indexer) | Derives grant state and ledgers from the Mirror Node, serves the API |
+
+## Run a provider node locally
+
+[`docker-compose.yml`](./docker-compose.yml) runs the provider gateway in front of the simple adapter:
+
+```sh
+cd backend
+docker-compose up -d --build      # with Colima: docker-compose --context colima up -d --build
+docker-compose logs -f
+docker-compose down
+```
+
+- It needs `simple-adapter/.env`, `provider-gateway/.env` and `provider-gateway/prices.json`; see each folder's `.env.example` and `prices.example.json`.
+- In `provider-gateway/.env`, `PROVIDER_GATEWAY_UPSTREAM_KEY` must equal the adapter's `SIMPLE_ADAPTER_SECRET`. Compose sets the upstream URL, the listen addresses and the price file path itself.
+- The gateway is on `127.0.0.1:8083` and the adapter on `127.0.0.1:8085`; both have Swagger UI at `/docs`.
+- The adapter is built one compile job at a time and needs a builder with at least 4 GB of memory.
 
 The x402 reference implementation is TypeScript. If the 402 handshake in Go is too slow to build, put a small TypeScript proxy in front (risk 2).

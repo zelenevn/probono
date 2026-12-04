@@ -1,0 +1,68 @@
+name: simple-adapter
+
+# The repository only allows actions owned by zelenevn, so this workflow uses
+# plain shell steps: git for the checkout and GOTOOLCHAIN for the Go version.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/simple-adapter/**
+      - .github/workflows/simple-adapter.yml
+  pull_request:
+    paths:
+      - backend/simple-adapter/**
+      - .github/workflows/simple-adapter.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simple-adapter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Same version as the Dockerfile. The runner's preinstalled Go downloads
+      # it and checks it against the Go checksum database.
+      GOTOOLCHAIN: go1.26.11
+    defaults:
+      run:
+        working-directory: backend/simple-adapter
+    steps:
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Go version
+        run: go version
+
+      - name: gofmt
+        run: |
+          unformatted=$("$(go env GOROOT)/bin/gofmt" -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt on:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race -count=1 ./...

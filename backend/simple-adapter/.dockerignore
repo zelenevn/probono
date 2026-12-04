@@ -1,0 +1,11 @@
+# Send only the Go module and sources, and keep secret files out even if one
+# lands under internal/ (same patterns as the repo's .gitignore).
+*
+!go.mod
+!go.sum
+!*.go
+!internal/
+**/.env*
+**/*.pem
+**/*.key
+**/keys
