@@ -264,11 +264,12 @@ Paid request, in order. Each failure stops the flow.
 | `pricing.Inspect`, model is sold and listed by the upstream, `Quote` | 400, or 404 for an unknown model |
 | No `PAYMENT-SIGNATURE` | 402 with `PAYMENT-REQUIRED` and `Cache-Control: no-store` |
 | `DecodePayload`, `Matches` | 402 with a fresh `PAYMENT-REQUIRED` and an `error` |
-| Replay guard on `Fingerprint` | 409; the entry is kept for 5 minutes |
+| Replay guard on `Fingerprint` | 409; the entry is released if settle is never attempted, otherwise kept for 5 minutes |
 | `Verify` | 402 if invalid, 502 if the facilitator failed |
 | `ChatCompletions` under `UpstreamTimeout` | 502 or 504; **no settle**; release the replay entry |
-| Upstream status is not 2xx | pass it through; **no settle** |
-| `Settle` | 402 if refused, 502 if the facilitator failed |
+| Upstream status is not 2xx | pass a 4xx or 5xx through, except 401 and 403, which are about the gateway's own key and get a fixed 502; anything else is a fixed 502; **no settle**; release the replay entry |
+| `Settle`, detached from the client's cancellation | 402 if refused, 502 if the facilitator failed |
+| The settled transaction ID parses, its valid start is within 5 minutes back and 1 minute ahead, and it was not settled here in the last 10 minutes | 502, or 409 for a repeat; the answer is not sent |
 | `Confirm` under `ConfirmTimeout` | 502, and the answer is not sent |
 | Send the upstream body and content type, `PAYMENT-RESPONSE`, `Cache-Control: private` | |
 
