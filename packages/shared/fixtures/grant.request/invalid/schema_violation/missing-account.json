@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "type": "grant.request",
+  "grantId": "protein-fold-01",
+  "lab": "lab-a.probono.eth",
+  "title": "Protein folding baseline runs",
+  "specUri": "https://example.org/specs/protein-fold-01.md",
+  "specHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "plan": [
+    {
+      "provider": "node-1.probono.eth",
+      "model": "llama-3.1-8b-instruct",
+      "calls": 40,
+      "unitPrice": "2500"
+    },
+    {
+      "provider": "node-2.probono.eth",
+      "model": "qwen-2.5-7b",
+      "calls": 10,
+      "unitPrice": "10000"
+    }
+  ],
+  "budget": "200000",
+  "fundBy": 1796400000,
+  "spendBy": 1797000000
+}

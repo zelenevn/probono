@@ -1,0 +1,6 @@
+{
+  "v": 1,
+  "type": "provider.delisted",
+  "provider": "node-2.probono.com",
+  "reason": "two failed audits"
+}

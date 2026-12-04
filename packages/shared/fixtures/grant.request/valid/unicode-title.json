@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "grant.request",
+  "grantId": "cafe-2026",
+  "lab": "lab-b.eth",
+  "title": "Étude «café» — 研究 🧪",
+  "specUri": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+  "specHash": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+  "plan": [
+    {
+      "provider": "node-1.probono.eth",
+      "model": "m",
+      "calls": 1,
+      "unitPrice": "0"
+    }
+  ],
+  "budget": "0",
+  "fundBy": 0,
+  "spendBy": 0,
+  "account": "0.0.1"
+}

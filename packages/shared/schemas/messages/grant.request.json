@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/grant.request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "type",
+    "grantId",
+    "lab",
+    "title",
+    "specUri",
+    "specHash",
+    "plan",
+    "budget",
+    "fundBy",
+    "spendBy",
+    "account"
+  ],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "grant.request" },
+    "grantId": { "$ref": "../defs.json#/$defs/id" },
+    "lab": { "$ref": "../defs.json#/$defs/agentName" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "specUri": { "$ref": "../defs.json#/$defs/uri" },
+    "specHash": { "$ref": "../defs.json#/$defs/hash" },
+    "plan": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "model", "calls", "unitPrice"],
+        "properties": {
+          "provider": { "$ref": "../defs.json#/$defs/agentName" },
+          "model": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "calls": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "unitPrice": { "$ref": "../defs.json#/$defs/amount" }
+        }
+      }
+    },
+    "budget": { "$ref": "../defs.json#/$defs/amount" },
+    "fundBy": { "$ref": "../defs.json#/$defs/time" },
+    "spendBy": { "$ref": "../defs.json#/$defs/time" },
+    "account": { "$ref": "../defs.json#/$defs/account" }
+  }
+}

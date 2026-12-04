@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "policy.decision",
+  "grantId": "protein-fold-01",
+  "provider": "node-1.probono.eth",
+  "resolvedAccount": "0.0.11718303",
+  "amount": "10000",
+  "approved": true,
+  "txId": "0.0.7162784-1796375473-285836711"
+}

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "treasury.decision",
+  "decisionId": "td-0001",
+  "donor": "donor-a.probono.eth",
+  "policyHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+  "inputsHash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+  "quote": {
+    "hbarIn": "500000000",
+    "usdcOut": "1250000",
+    "at": 1796375000
+  },
+  "slippageLimit": 50,
+  "action": "half",
+  "amount": "500000000",
+  "reason": "Grant budget uncovered; quote within slippage limit",
+  "verdict": "approved"
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/treasury.swap.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "decisionId", "hbarIn", "usdcOut", "minOut", "txId"],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "treasury.swap" },
+    "decisionId": { "$ref": "../defs.json#/$defs/id" },
+    "hbarIn": { "$ref": "../defs.json#/$defs/amount" },
+    "usdcOut": { "$ref": "../defs.json#/$defs/amount" },
+    "minOut": { "$ref": "../defs.json#/$defs/amount" },
+    "txId": { "$ref": "../defs.json#/$defs/txId" }
+  }
+}

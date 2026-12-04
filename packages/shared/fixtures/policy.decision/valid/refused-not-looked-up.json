@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "policy.decision",
+  "grantId": "protein-fold-01",
+  "provider": "node-9.probono.eth",
+  "amount": "99999999",
+  "approved": false,
+  "reason": "amount above per-call cap"
+}

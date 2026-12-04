@@ -1,0 +1,22 @@
+{
+  "network": "testnet",
+  "mirrorNodeUrl": "https://testnet.mirrornode.hedera.com",
+  "topics": {
+    "requests": {
+      "id": "0.0.11726411",
+      "memo": "probono:requests:v1"
+    },
+    "receipts": {
+      "id": "0.0.11726414",
+      "memo": "probono:receipts:v1"
+    }
+  },
+  "usdc": {
+    "tokenId": "0.0.429274",
+    "decimals": 6
+  },
+  "facilitator": {
+    "url": "https://api.testnet.blocky402.com",
+    "feePayer": "0.0.7162784"
+  }
+}
