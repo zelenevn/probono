@@ -7,6 +7,7 @@ import s from './Layout.module.css'
 // Each item also owns the detail routes under it, e.g. /grants/0142 highlights Grants.
 const nav = [
   { to: '/', label: 'Grants', match: ['/grants/'] },
+  { to: '/payments', label: 'Payments', match: [] },
   { to: '/providers', label: 'Providers', match: [] },
   { to: '/lab', label: 'Lab', match: ['/labs/'] },
   { to: '/donor', label: 'Donor', match: ['/decisions/'] },
@@ -21,8 +22,8 @@ export function Layout() {
     <div className={s.shell}>
       {env.mocks && (
         <p className={s.sampleBanner} role="status">
-          <span className="pb-sample">Sample data</span> This preview replays recorded responses,
-          not live sources.
+          <span className="pb-sample">Sample data</span> Grants, labs and donors replay recorded
+          responses. Payments and providers are read live.
         </p>
       )}
       <header className="pb-nav">
