@@ -78,7 +78,7 @@ PROBONO_NAME_DIRECTORY=/path/names.json PROBONO_DONOR_MANDATE=/path/mandate.json
 node ~/.claude/plugins/cache/probono/probono/<version>/dist/run-donor.mjs
 ```
 
-In practice put the variables in a file readable only by you and run `node --env-file=donor.env .../run-donor.mjs` from cron or launchd. Exit codes: `0` the run completed, `1` it did not, `2` a setting is wrong, `3` another run holds the funding lock or the run lock (it stops at once, before starting the agent). `AGENT_MODEL`, `AGENT_MAX_TURNS` (default 40) and `AGENT_RUN_TIMEOUT_SECONDS` (default 1800) tune the run; `CLAUDE_BIN` names the `claude` executable if it is not on `PATH`.
+In practice put the variables in a file readable only by you and run `node --env-file=donor.env .../run-donor.mjs` from cron or launchd. Exit codes: `0` the run completed and gave, `4` it completed with nothing to fund, `1` it did not complete or did nothing (for example the tools server did not connect), `2` a setting is wrong, `3` another run holds the funding lock or the run lock (it stops at once, before starting the agent), `5` it timed out, `130` or `143` it was stopped by SIGINT or SIGTERM. A lock left by a run that is no longer running is taken over. `AGENT_MODEL`, `AGENT_MAX_TURNS` (default 40), `AGENT_RUN_TIMEOUT_SECONDS` (default 1800) and `AGENT_KILL_GRACE_SECONDS` (default 10) tune the run; `CLAUDE_BIN` names the `claude` executable if it is not on `PATH`.
 
 ## Decision log, reports and the pause switch
 
@@ -86,7 +86,7 @@ Everything lives in the plugin's data folder, which Claude Code creates under `~
 
 | File | What it is |
 | --- | --- |
-| `decisions.jsonl` | One line per tool call: time, role, tool, inputs, `ok`, reason code and transaction IDs. Prompt, specification and result text appear only as length and SHA-256. No keys. |
+| `decisions.jsonl` | One line per tool call, and for a money-moving call one line before it as well: time, role, tool, stage, inputs, `ok`, reason code and transaction IDs. Prompt, specification and result text appear only as length and SHA-256. No keys. If the log cannot be written, money-moving calls refuse with `decision_log_failed`. |
 | `donor-<time>-report.md`, `donor-<time>-run.json` | The unattended run's final report and its summary (turns, cost, exit) |
 | `PAUSED` | The pause switch |
 | `grant-keys/`, `records/`, `donations.json`, `texts/` | Grant keys (lab, mode 0600), call records, the donor's gift record, published texts |
@@ -97,7 +97,7 @@ To pause the agent, create the pause file:
 touch <data folder>/PAUSED
 ```
 
-While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
+While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. If the file's folder cannot be read, the agent counts as paused. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
 
 ## Tools
 

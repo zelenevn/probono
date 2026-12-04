@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { ToolsError } from '@probono/tools'
 import { describe, expect, it, vi } from 'vitest'
 import { failing, GRANT_ID, PAY_TX, SECRET, successes, testRuntime } from '../test/fakes.ts'
@@ -114,26 +115,107 @@ describe('the session ceilings', () => {
     expect((await callTool('grant_status', { grant_id: GRANT_ID }, runtime)).ok).toBe(true)
   })
 
-  it('counts the whole maximum as spent when money may have moved', async () => {
-    const { runtime } = testRuntime(labTools, failing('grantCall', 'paid_but_no_answer', PAY_TX))
-    await callTool('paid_call', { ...call, max_usdc: '0.02' }, runtime)
-    expect(runtime.session.spent).toBe(20_000n)
+  it('counts the amount of an unknown outcome, not the whole hold', async () => {
+    const backend = failing('grantCall', 'paid_but_no_answer', PAY_TX, 10_000n)
+    const { runtime } = testRuntime(labTools, backend)
+    await callTool('paid_call', { ...call, max_usdc: '0.04' }, runtime)
+    expect(runtime.session.spent).toBe(10_000n)
     expect(runtime.session.held).toBe(0n)
   })
 
-  it('releases the maximum when the payment certainly did not move', async () => {
-    const { runtime } = testRuntime(labTools, failing('grantCall', 'payment_expired', PAY_TX))
-    await callTool('paid_call', { ...call, max_usdc: '0.02' }, runtime)
+  it.each(['payment_failed', 'payment_expired', 'payment_invalid'] as const)(
+    'counts nothing for %s, where the payment certainly did not move',
+    async (reason) => {
+      const { runtime } = testRuntime(labTools, failing('grantCall', reason, PAY_TX, 10_000n))
+      await callTool('paid_call', { ...call, max_usdc: '0.02' }, runtime)
+      expect(runtime.session.spent).toBe(0n)
+      expect(runtime.session.held).toBe(0n)
+    },
+  )
+
+  it('counts nothing for a refusal before signing that names an earlier gift', async () => {
+    const backend = failing('fundGrant', 'funding_pending', PAY_TX)
+    const { runtime } = testRuntime(donorTools, backend, { config: { role: 'donor' } })
+    const result = await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
+    expect(result).toMatchObject({ reason: 'funding_pending' })
+    expect(runtime.session.spent).toBe(0n)
+    expect(runtime.session.room()).toBe(50_000n)
+  })
+
+  it('counts the gift of an unconfirmed transfer, not the whole session', async () => {
+    const backend = failing('fundGrant', 'funding_unconfirmed', PAY_TX, 15_000n)
+    const { runtime } = testRuntime(donorTools, backend, { config: { role: 'donor' } })
+    await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
+    expect(runtime.session.spent).toBe(15_000n)
+    expect(runtime.session.held).toBe(0n)
+  })
+
+  it('counts what moved when the tool fails after the backend call succeeded', async () => {
+    const grantCall = async () => {
+      const result = await successes().grantCall()
+      return Object.defineProperty({ ...result }, 'resHash', {
+        get: () => {
+          throw new Error('broken result')
+        },
+      })
+    }
+    const { runtime } = testRuntime(labTools, { grantCall })
+    const result = await callTool('paid_call', { ...call, max_usdc: '0.04' }, runtime)
+    expect(result).toMatchObject({ ok: false, reason: 'unexpected_error' })
+    expect(runtime.session.spent).toBe(10_000n)
+    expect(runtime.session.held).toBe(0n)
+  })
+
+  it('settles a call whose actual amount is below its hold', async () => {
+    const { runtime } = testRuntime(labTools)
+    expect((await callTool('paid_call', { ...call, max_usdc: '0.04' }, runtime)).ok).toBe(true)
+    expect(runtime.session.spent).toBe(10_000n)
+    expect(runtime.session.held).toBe(0n)
+    expect(runtime.session.room()).toBe(40_000n)
+  })
+
+  it('holds only what a gift without an amount will give', async () => {
+    const held: bigint[] = []
+    const fundGrant = vi.fn(
+      async (input: Parameters<ReturnType<typeof successes>['fundGrant']>[0]) => {
+        const funded = await successes().fundGrant(input)
+        held.push(runtime.session.held)
+        return funded
+      },
+    )
+    const { runtime } = testRuntime(donorTools, { fundGrant }, { config: { role: 'donor' } })
+    await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
+    expect(held).toEqual([15_000n])
+    expect(fundGrant.mock.calls[0]?.[0]).toMatchObject({ grantId: GRANT_ID, limit: 50_000n })
+    expect(runtime.session.spent).toBe(15_000n)
+  })
+
+  it('passes what the session has left as the limit of a gift without an amount', async () => {
+    const fundGrant = vi.fn(successes().fundGrant)
+    const { runtime } = testRuntime(
+      donorTools,
+      { fundGrant },
+      {
+        config: { role: 'donor', sessionMaxUnits: 8_000n },
+      },
+    )
+    await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
+    expect(fundGrant.mock.calls[0]?.[0]).toMatchObject({ grantId: GRANT_ID, limit: 8_000n })
+    expect(runtime.session.spent).toBe(8_000n)
+  })
+
+  it('refuses a gift whose amount, once known, is above what the session has left', async () => {
+    const fundGrant = async (input: { reserve?: (amount: bigint) => void | Promise<void> }) => {
+      await input.reserve?.(60_000n)
+      throw new Error('must not be reached')
+    }
+    const { runtime } = testRuntime(donorTools, { fundGrant } as never, {
+      config: { role: 'donor' },
+    })
+    const result = await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
+    expect(result).toMatchObject({ ok: false, reason: 'session_spend_ceiling' })
     expect(runtime.session.spent).toBe(0n)
     expect(runtime.session.held).toBe(0n)
-  })
-
-  it('caps a gift without an amount at what the session has left', async () => {
-    const fundGrant = vi.fn(successes().fundGrant)
-    const { runtime } = testRuntime(donorTools, { fundGrant }, { config: { role: 'donor' } })
-    runtime.session.spent = 42_000n
-    await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
-    expect(fundGrant).toHaveBeenCalledWith({ grantId: GRANT_ID, limit: 8_000n })
   })
 
   it('refuses a gift above what the session has left', async () => {
@@ -170,26 +252,77 @@ describe('inputs', () => {
 })
 
 describe('the decision log', () => {
-  it('writes one line per call with the time, tool, inputs, reason and transactions', async () => {
+  it('writes a line before and after a money-moving call, and one line for any other', async () => {
     const { runtime, decisions } = testRuntime(labTools)
     await callTool('paid_call', { ...call, max_usdc: '0.01' }, runtime)
     await callTool('grant_status', { grant_id: GRANT_ID }, runtime)
+    const inputs = {
+      ...call,
+      prompt: { chars: 10, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      max_usdc: '0.01',
+    }
     expect(decisions).toEqual([
       {
         time: '2026-12-04T12:00:00.000Z',
         role: 'lab',
         tool: 'paid_call',
-        inputs: {
-          ...call,
-          prompt: { chars: 10, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
-          max_usdc: '0.01',
-        },
+        stage: 'before',
+        inputs,
+        ok: null,
+        reason: null,
+        transactions: [],
+      },
+      {
+        time: '2026-12-04T12:00:00.000Z',
+        role: 'lab',
+        tool: 'paid_call',
+        stage: 'after',
+        inputs,
         ok: true,
         reason: null,
         transactions: [PAY_TX],
       },
-      expect.objectContaining({ tool: 'grant_status', ok: true, transactions: [] }),
+      expect.objectContaining({ tool: 'grant_status', stage: 'after', ok: true, transactions: [] }),
     ])
+  })
+
+  it('refuses a money-moving call with decision_log_failed when the line before cannot be written', async () => {
+    const grantCall = vi.fn(successes().grantCall)
+    const { runtime } = testRuntime(
+      labTools,
+      { grantCall },
+      {
+        logFails: (decision) => decision.stage === 'before',
+      },
+    )
+    const result = await callTool('paid_call', { ...call, max_usdc: '0.01' }, runtime)
+    expect(result).toMatchObject({ ok: false, reason: 'decision_log_failed' })
+    expect(grantCall).not.toHaveBeenCalled()
+    expect(runtime.session.calls).toBe(0)
+    expect(runtime.session.held).toBe(0n)
+  })
+
+  it('says so when the line after cannot be written, and refuses later money-moving calls', async () => {
+    const grantCall = vi.fn(successes().grantCall)
+    let failNext = true
+    const { runtime } = testRuntime(
+      labTools,
+      { grantCall },
+      {
+        logFails: (decision) => {
+          if (decision.stage !== 'after' || !failNext) return false
+          failNext = false
+          return true
+        },
+      },
+    )
+    const first = await callTool('paid_call', { ...call, max_usdc: '0.01' }, runtime)
+    expect(first).toMatchObject({ ok: true, transactions: [{ id: PAY_TX }] })
+    expect(first.notice).toMatch(/decision log could not be written/)
+    const second = await callTool('paid_call', { ...call, max_usdc: '0.01' }, runtime)
+    expect(second).toMatchObject({ ok: false, reason: 'decision_log_failed' })
+    expect(grantCall).toHaveBeenCalledTimes(1)
+    expect((await callTool('grant_status', { grant_id: GRANT_ID }, runtime)).ok).toBe(true)
   })
 
   it('never carries prompt text', async () => {
@@ -228,5 +361,36 @@ describe('the decision log', () => {
     const result = await callTool('grant_status', { grant_id: GRANT_ID }, runtime)
     expect(result).toMatchObject({ reason: 'unexpected_error' })
     expect(JSON.stringify(result)).not.toContain(other)
+  })
+})
+
+describe('publish_request', () => {
+  it('turns the minutes into deadlines from now, and hashes the specification', async () => {
+    const postRequest = vi.fn(successes().postRequest)
+    const { runtime } = testRuntime(labTools, { postRequest })
+    const now = Date.parse('2026-12-04T12:00:00.000Z') / 1000
+    await callTool(
+      'publish_request',
+      {
+        grant_id: GRANT_ID,
+        title: 'Summaries',
+        spec: 'Summarise three texts.',
+        fund_within_minutes: 15,
+        spend_within_minutes: 30,
+        plan: [{ provider: 'node-1.probono.eth', model: 'stub-model', calls: 3 }],
+      },
+      runtime,
+    )
+    const sent = (postRequest.mock.calls[0] as unknown[] | undefined)?.[0] as Record<
+      string,
+      unknown
+    >
+    const hash = createHash('sha256').update('Summarise three texts.').digest('hex')
+    expect(sent).toMatchObject({
+      fundBy: now + 15 * 60,
+      spendBy: now + 15 * 60 + 30 * 60,
+      specHash: hash,
+      specUri: `urn:sha256:${hash}`,
+    })
   })
 })

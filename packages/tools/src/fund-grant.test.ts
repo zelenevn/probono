@@ -420,6 +420,7 @@ describe('fundGrant', () => {
       const error = await failure(fundGrant({ grantId: GRANT_ID }, deps()))
       expect(error.reason).toBe('mirror_error')
       expect(error.transactionId).toMatch(/^0\.0\.8008-/)
+      expect(error.amount).toBe(50_000n)
       expect(await statusOf(error.transactionId ?? '')).toBe('pending')
     })
   })
@@ -446,6 +447,7 @@ describe('fundGrant', () => {
       const error = await failure(fundGrant({ grantId: GRANT_ID }, deps()))
       expect(error.reason).toBe('funding_pending')
       expect(error.transactionId).toBe(gift.transactionId)
+      expect(error.amount).toBeUndefined()
       expect(submissions).toEqual([])
       expect(await statusOf(gift.transactionId)).toBe('pending')
     })
@@ -519,5 +521,35 @@ describe('fundGrant', () => {
     )
     expect(error.reason).toBe('post_failed')
     expect(error.transactionId).toBe(ledger[0]?.transactionId)
+    expect(error.amount).toBe(50_000n)
+  })
+
+  describe('a reservation from the caller', () => {
+    it('is asked for the exact amount before anything is signed or recorded', async () => {
+      const asked: { amount: bigint; recorded: number; submitted: number }[] = []
+      const reserve = async (amount: bigint) => {
+        asked.push({
+          amount,
+          recorded: (await readDonations(join(dir, 'donations.json'))).length,
+          submitted: submissions.length,
+        })
+      }
+      const funded = await fundGrant({ grantId: GRANT_ID, limit: 30_000n, reserve }, deps())
+      expect(asked).toEqual([{ amount: 30_000n, recorded: 0, submitted: 0 }])
+      expect(funded.amount).toBe(30_000n)
+    })
+
+    it('stops the gift when it refuses, recording and sending nothing', async () => {
+      const refusal = new Error('session ceiling')
+      const reserve = () => {
+        throw refusal
+      }
+      const error = await fundGrant({ grantId: GRANT_ID, reserve }, deps()).catch(
+        (caught) => caught,
+      )
+      expect(error).toBe(refusal)
+      expect(submissions).toEqual([])
+      expect(await readDonations(join(dir, 'donations.json'))).toEqual([])
+    })
   })
 })

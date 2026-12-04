@@ -1,8 +1,8 @@
-import { ToolsError, usdcUnits } from '@probono/tools'
+import { ToolsError, type ToolsReasonCode, usdcUnits } from '@probono/tools'
 import { z } from 'zod'
 import type { Backend } from './backend.ts'
 import type { ServerConfig } from './config.ts'
-import { decisionOf, loggedInputs } from './decision-log.ts'
+import { type Decision, decisionOf, intentOf, loggedInputs } from './decision-log.ts'
 import { redactValue } from './redact.ts'
 import {
   type Data,
@@ -12,18 +12,20 @@ import {
   type ToolResult,
   type Transaction,
 } from './results.ts'
-import type { SessionLimits } from './session.ts'
+import { SessionCeilingError, type SessionLimits } from './session.ts'
 
 export type Kind = 'read' | 'post' | 'spend'
 
-export type Outcome = { data: Data; transactions?: Transaction[]; spent?: bigint }
+export type Outcome = { data: Data; transactions?: Transaction[] }
 
 export type ToolContext = {
   backend: Backend
   config: ServerConfig
   session: SessionLimits
-  limit: bigint
   now: () => Date
+  limit: bigint
+  reserve: (amount: bigint) => void
+  moved: (amount: bigint) => void
 }
 
 export type ToolSpec = {
@@ -44,7 +46,7 @@ export type Runtime = {
   config: ServerConfig
   session: SessionLimits
   isPaused: () => boolean
-  record: (decision: ReturnType<typeof decisionOf>) => Promise<void>
+  record: (decision: Decision) => Promise<void>
   now?: () => Date
 }
 
@@ -73,53 +75,107 @@ export function promptRequest(input: Record<string, unknown>) {
   }
 }
 
-const keptAfterFailure = new Set(['payment_failed', 'payment_expired', 'funding_failed'])
+const certainlyNotMoved: ReadonlySet<ToolsReasonCode> = new Set([
+  'payment_failed',
+  'payment_expired',
+  'payment_invalid',
+  'funding_failed',
+])
 
-function spentDespiteFailure(error: unknown, hold: bigint): bigint {
-  if (!(error instanceof ToolsError) || !error.transactionId) return 0n
-  return keptAfterFailure.has(error.reason) ? 0n : hold
+function movedBy(error: unknown): bigint {
+  if (!(error instanceof ToolsError) || error.amount === undefined) return 0n
+  return certainlyNotMoved.has(error.reason) ? 0n : error.amount
 }
 
-function inputFailure(name: string, error: z.ZodError): ToolResult {
-  return refused(name, 'input_invalid', z.prettifyError(error))
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function noReservation(): void {
+  throw new SessionCeilingError('only money-moving tools reserve an amount')
+}
+
+async function spend(
+  spec: ToolSpec,
+  input: Record<string, unknown>,
+  runtime: Runtime,
+  context: Omit<ToolContext, 'limit' | 'reserve' | 'moved'>,
+  writeBefore: () => Promise<void>,
+): Promise<ToolResult> {
+  const { session } = runtime
+  const logFailure = session.logFailure()
+  if (logFailure) return refused(spec.name, 'decision_log_failed', logFailure)
+  const cap = spec.spendCap?.(input)
+  const taken = session.begin(cap)
+  if (!taken.ok) return refused(spec.name, taken.reason, taken.detail)
+  const { ticket } = taken
+  try {
+    await writeBefore()
+  } catch (error) {
+    session.cancel(ticket)
+    return refused(
+      spec.name,
+      'decision_log_failed',
+      `the line before the call could not be written: ${messageOf(error)}`,
+    )
+  }
+  let moved = 0n
+  try {
+    const outcome = await spec.run(input, {
+      ...context,
+      limit: cap ?? session.room(),
+      reserve: (amount) => session.reserve(ticket, amount),
+      moved: (amount) => {
+        moved = amount
+      },
+    })
+    session.settle(ticket, moved)
+    return succeeded(spec.name, outcome.data, outcome.transactions)
+  } catch (error) {
+    const reported = movedBy(error)
+    session.settle(ticket, reported > moved ? reported : moved)
+    if (error instanceof SessionCeilingError) {
+      return refused(spec.name, 'session_spend_ceiling', error.message)
+    }
+    throw error
+  }
 }
 
 async function guarded(
   spec: ToolSpec,
   input: Record<string, unknown>,
   runtime: Runtime,
+  writeBefore: () => Promise<void>,
 ): Promise<ToolResult> {
   if (spec.kind !== 'read' && runtime.isPaused()) {
     return refused(spec.name, 'agent_paused', `the pause file ${runtime.config.pauseFile} exists`)
   }
-  const now = runtime.now ?? (() => new Date())
   const context = {
     backend: runtime.backend,
     config: runtime.config,
     session: runtime.session,
-    now,
+    now: runtime.now ?? (() => new Date()),
   }
-  if (spec.kind !== 'spend') {
-    const outcome = await spec.run(input, { ...context, limit: 0n })
-    return succeeded(spec.name, outcome.data, outcome.transactions)
-  }
-  const taken = runtime.session.take(spec.spendCap?.(input))
-  if (!taken.ok) return refused(spec.name, taken.reason, taken.detail)
-  try {
-    const outcome = await spec.run(input, { ...context, limit: taken.hold })
-    runtime.session.settle(taken.hold, outcome.spent ?? 0n)
-    return succeeded(spec.name, outcome.data, outcome.transactions)
-  } catch (error) {
-    runtime.session.settle(taken.hold, spentDespiteFailure(error, taken.hold))
-    throw error
-  }
+  if (spec.kind === 'spend') return spend(spec, input, runtime, context, writeBefore)
+  const outcome = await spec.run(input, {
+    ...context,
+    limit: 0n,
+    reserve: noReservation,
+    moved: () => undefined,
+  })
+  return succeeded(spec.name, outcome.data, outcome.transactions)
 }
 
-async function outcomeOf(spec: ToolSpec, raw: unknown, runtime: Runtime): Promise<ToolResult> {
+async function outcomeOf(
+  spec: ToolSpec,
+  raw: unknown,
+  runtime: Runtime,
+  writeBefore: () => Promise<void>,
+): Promise<ToolResult> {
   const parsed = spec.input.safeParse(raw ?? {})
-  if (!parsed.success) return inputFailure(spec.name, parsed.error)
+  if (!parsed.success) return refused(spec.name, 'input_invalid', z.prettifyError(parsed.error))
   try {
-    return await guarded(spec, parsed.data, runtime)
+    return await guarded(spec, parsed.data, runtime, writeBefore)
   } catch (error) {
     if (error instanceof InputError) return refused(spec.name, 'input_invalid', error.message)
     return fromError(spec.name, error)
@@ -131,13 +187,25 @@ function argsOf(raw: unknown): Record<string, unknown> {
 }
 
 export async function callTool(name: string, raw: unknown, runtime: Runtime): Promise<ToolResult> {
+  const { secrets } = runtime.config
   const spec = runtime.tools.find((candidate) => candidate.name === name)
-  const result = spec
-    ? await outcomeOf(spec, raw, runtime)
-    : refused(name, 'tool_not_in_role', `the ${runtime.role} agent has no tool named ${name}`)
-  const clean = redactValue(result, runtime.config.secrets)
   const inputs = loggedInputs(argsOf(raw), spec?.textFields ?? [])
-  const decision = decisionOf(runtime.role, inputs, clean, (runtime.now ?? (() => new Date()))())
-  await runtime.record(redactValue(decision, runtime.config.secrets))
+  const clock = runtime.now ?? (() => new Date())
+  const write = (decision: Decision) => runtime.record(redactValue(decision, secrets))
+  const writeBefore = () => write(intentOf(runtime.role, name, inputs, clock()))
+  const result = spec
+    ? await outcomeOf(spec, raw, runtime, writeBefore)
+    : refused(name, 'tool_not_in_role', `the ${runtime.role} agent has no tool named ${name}`)
+  const clean = redactValue(result, secrets)
+  try {
+    await write(decisionOf(runtime.role, inputs, clean, clock()))
+  } catch (error) {
+    const reason = redactValue(messageOf(error), secrets)
+    runtime.session.breakLog(`the decision log could not be written after ${name}: ${reason}`)
+    return {
+      ...clean,
+      notice: `The decision log could not be written (${reason}); this session refuses further money-moving calls.`,
+    }
+  }
   return clean
 }

@@ -204,13 +204,14 @@ const paidCall: ToolSpec = {
   }),
   textFields: ['prompt'],
   spendCap: (input) => usdcInput(String(input.max_usdc), 'max_usdc'),
-  run: async (input, { backend }) => {
+  run: async (input, { backend, limit, moved }) => {
     const result = await backend.grantCall({
       grantId: String(input.grant_id),
       providerName: String(input.provider),
-      maxAmount: usdcInput(String(input.max_usdc), 'max_usdc'),
+      maxAmount: limit,
       request: promptRequest(input),
     })
+    moved(result.amount)
     return {
       data: {
         answer: result.answer,
@@ -222,7 +223,6 @@ const paidCall: ToolSpec = {
         warning: result.warning ? `${result.warning.reason}: ${result.warning.detail}` : null,
       },
       transactions: [transaction('payment for this call', result.transactionId)],
-      spent: result.amount,
     }
   },
 }

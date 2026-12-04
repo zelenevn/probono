@@ -8,8 +8,9 @@ export type Decision = {
   time: string
   role: string
   tool: string
+  stage: 'before' | 'after'
   inputs: Record<string, unknown>
-  ok: boolean
+  ok: boolean | null
   reason: string | null
   transactions: string[]
 }
@@ -38,10 +39,29 @@ export function decisionOf(
     time: time.toISOString(),
     role,
     tool: result.tool,
+    stage: 'after',
     inputs,
     ok: result.ok,
     reason: result.ok ? null : result.reason,
     transactions: result.transactions.map((entry) => entry.id),
+  }
+}
+
+export function intentOf(
+  role: string,
+  tool: string,
+  inputs: Record<string, unknown>,
+  time: Date,
+): Decision {
+  return {
+    time: time.toISOString(),
+    role,
+    tool,
+    stage: 'before',
+    inputs,
+    ok: null,
+    reason: null,
+    transactions: [],
   }
 }
 

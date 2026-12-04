@@ -276,7 +276,9 @@ describe.each(cases)('$tool', (entry) => {
     const result = await callTool(entry.tool, entry.args, runtime)
     if (!result.ok) throw new Error(`refused: ${result.reason} ${result.detail}`)
     entry.check(result.data)
-    expect(decisions).toHaveLength(1)
+    expect(decisions.map((entry) => entry.stage)).toEqual(
+      spec.kind === 'spend' ? ['before', 'after'] : ['after'],
+    )
   })
 
   if (spec.kind !== 'read') {

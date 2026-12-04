@@ -77,13 +77,13 @@ const fundGrant: ToolSpec = {
   }),
   spendCap: (input) =>
     typeof input.amount_usdc === 'string' ? usdcInput(input.amount_usdc, 'amount_usdc') : undefined,
-  run: async (input, { backend, limit }) => {
-    const id = String(input.grant_id)
+  run: async (input, { backend, limit, reserve, moved }) => {
+    const grantId = String(input.grant_id)
+    const exact = typeof input.amount_usdc === 'string'
     const funded = await backend.fundGrant(
-      typeof input.amount_usdc === 'string'
-        ? { grantId: id, amount: usdcInput(input.amount_usdc, 'amount_usdc') }
-        : { grantId: id, limit },
+      exact ? { grantId, amount: limit, reserve } : { grantId, limit, reserve },
     )
+    moved(funded.amount)
     return {
       data: {
         grantId: funded.grantId,
@@ -95,7 +95,6 @@ const fundGrant: ToolSpec = {
         transaction('USDC transfer to the grant', funded.transactionId),
         transaction('grant.funding message', funded.funding.txId),
       ],
-      spent: funded.amount,
     }
   },
 }

@@ -40,7 +40,12 @@ export const CONFIRM_POLL_MS = 3_000
 export const CONFIRM_GRACE_MS = 15_000
 export const PENDING_GRACE_MS = 5 * 60_000
 
-export type FundInput = { grantId: string; amount?: bigint; limit?: bigint }
+export type FundInput = {
+  grantId: string
+  amount?: bigint
+  limit?: bigint
+  reserve?: (amount: bigint) => void | Promise<void>
+}
 
 export type FundDeps = GrantReader &
   Omit<VerifyDeps, 'donations'> & {
@@ -211,6 +216,7 @@ async function prepare(input: FundInput, deps: FundDeps): Promise<Prepared> {
     )
     assertPassed(verification)
     const amount = chooseAmount(input, await fundingRoom(entry.message, deps, donations))
+    await input.reserve?.(amount)
     const transfer = await signTransfer(entry.message, amount, deps)
     await recordDonation(deps.donationsPath, {
       grantId: input.grantId,
@@ -291,10 +297,14 @@ async function settleTransfer(prepared: Prepared, deps: FundDeps): Promise<void>
   )
 }
 
-function withTransaction(error: unknown, transactionId: string, prefix = ''): ToolsError {
+function withTransaction(
+  error: unknown,
+  transfer: { transactionId: string; amount: bigint },
+  prefix = '',
+): ToolsError {
   const reason = error instanceof ToolsError ? error.reason : 'unexpected_error'
   const detail = error instanceof ToolsError ? error.detail : errorText(error)
-  return new ToolsError(reason, `${prefix}${detail}`, { transactionId, cause: error })
+  return new ToolsError(reason, `${prefix}${detail}`, { ...transfer, cause: error })
 }
 
 function fundingMessage(prepared: Prepared, deps: FundDeps): GrantFunding {
@@ -331,16 +341,17 @@ export async function fundGrant(input: FundInput, deps: FundDeps): Promise<Funde
   }
   const prepared = await prepare(input, deps)
   const { transactionId } = prepared.transfer
+  const transfer = { transactionId, amount: prepared.amount }
   try {
     await settleTransfer(prepared, deps)
   } catch (error) {
-    throw withTransaction(error, transactionId)
+    throw withTransaction(error, transfer)
   }
   let funding: Published<GrantFunding>
   try {
     funding = await publish(fundingMessage(prepared, deps), deps.post)
   } catch (error) {
-    throw withTransaction(error, transactionId, 'the money moved, but ')
+    throw withTransaction(error, transfer, 'the money moved, but ')
   }
   return {
     grantId: input.grantId,

@@ -35,16 +35,20 @@ A refusal or failure is a normal result (`isError` set, nothing thrown) with its
 | `session_call_ceiling` | The session has made all of its money-moving calls |
 | `input_invalid` | An input is missing or malformed, such as an amount that is not a USDC string |
 | `tool_not_in_role` | The tool belongs to another role, or does not exist |
+| `decision_log_failed` | The decision log could not be written before a money-moving call, or failed earlier in this session; nothing was called |
 
-Every result that moved money or posted a message lists the transaction IDs with their HashScan links, also on failures that carry one.
+Every result that moved money or posted a message lists the transaction IDs with their HashScan links, also on failures that carry one. A result whose line in the decision log could not be written carries a `notice` saying so.
 
 ## Controls in the server
 
 On top of what the functions already enforce (the grant's plan, prices and budget at the policy signer, the per-call cap, the donor's mandate and the funding gap), the server adds, from configuration:
 
-- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_CALLS` caps how many such calls it lets through. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, the `amount_usdc` of a gift, or, for a gift without an amount, everything the session has left, passed to `fundGrant` as its `limit`. Holds make parallel calls unable to overspend together. After the call the hold is released and the actual amount counted. A failure that carries a transaction ID counts the whole hold as spent unless it says the money certainly did not move (`payment_failed`, `payment_expired`, `funding_failed`). A call refused further down still counts as a call.
-- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`) refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once.
-- **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). One line per tool call, appended, mode 0600: `time`, `role`, `tool`, `inputs`, `ok`, `reason`, `transactions`. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. A line is written for refused and malformed calls too.
+- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_CALLS` caps how many such calls it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
+  - on success, the amount paid or given;
+  - on a failure, the `amount` the error carries. `packages/tools` sets it only on errors raised after this call's payment or transfer was signed, so a refusal made before that (`funding_pending` names an earlier gift but moved nothing) counts zero. An outcome that is unknown (`paid_but_no_answer`, `mirror_error`, `funding_unconfirmed`, `post_failed` and the like) counts the amount of that call or gift, not the whole hold. `payment_failed`, `payment_expired`, `payment_invalid` and `funding_failed` count zero, because the money certainly did not move;
+  - if the tool fails after the backend call returned, the amount that call moved.
+- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`) refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
+- **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). Lines are appended, mode 0600: `time`, `role`, `tool`, `stage`, `inputs`, `ok`, `reason`, `transactions`. A money-moving call gets a line with `stage: "before"` (and `ok: null`) before anything is called, and one with `stage: "after"` with its outcome; every other call gets one `after` line, refused and malformed calls included. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. If the line before cannot be written, the call is refused with `decision_log_failed` and nothing is called. If a line after cannot be written, the result says so in `notice`, and every later money-moving call in that session is refused with `decision_log_failed`.
 
 Results and log lines go through one redaction step: the configured `AGENT_ACCOUNT_KEY` and `POLICY_SIGNER_TOKEN`, with or without `0x`, and any DER-encoded ED25519 or secp256k1 private key are replaced by `[redacted]`. The functions already never put keys in errors; this is a second guard.
 
@@ -59,6 +63,7 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `AGENT_SESSION_MAX_USDC` | `0.10` | USDC string, at most 6 decimals |
 | `AGENT_SESSION_MAX_CALLS` | `10` | Whole number, 0 allowed |
 | `AGENT_WAIT_MAX_SECONDS` | `600` | The cap on one `wait_for_funding` call |
+| `AGENT_MAX_TURNS`, `AGENT_RUN_TIMEOUT_SECONDS`, `AGENT_KILL_GRACE_SECONDS` | `40`, `1800`, `10` | Unattended runs only: the agent's turn limit, how long a run may take, and how long a stopped `claude` gets after SIGTERM before SIGKILL. Whole numbers; a malformed value exits `2` |
 | `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`packages/tools`](../../packages/tools/README.md) |
 
@@ -68,11 +73,22 @@ Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin
 
 [`src/run-donor.ts`](./src/run-donor.ts), bundled as `dist/run-donor.mjs` in the plugin, runs one donor round headless. It:
 
-1. reads the configuration above with the role forced to `donor`; a malformed value exits `2`;
-2. stops at once with exit `3` if the funding lock `<donations>.lock` exists, then takes its own run lock `<data>/donor-run.lock` with `wx`, also exiting `3` if another run holds it. The funding lock in `packages/tools` already makes a second gift impossible while one is being prepared; the run lock keeps two scheduled runs from overlapping at all;
-3. starts `claude -p` with the donor instruction file from the plugin as an appended system prompt, this server as the only MCP server (`--mcp-config` with `--strict-mcp-config`), no built-in tools (`--tools ""`), only the donor tools allowed (`--allowedTools mcp__probono__…`) and `--permission-mode dontAsk`, so a call that would need a person is denied instead of waiting. The server's settings are passed as `${NAME}` references that Claude Code fills in from the environment, so no key appears in a command line or a file;
-4. writes the agent's final report to `<decision log folder>/donor-<time>-report.md` and a summary (turns, cost estimate, usage, exit) to `donor-<time>-run.json`, both redacted;
-5. exits `0` when the agent run completed, `1` otherwise, and removes the run lock.
+1. reads the configuration above with the role forced to `donor`; a malformed value exits `2` before anything starts;
+2. stops at once with exit `3` if the funding lock `<donations>.lock` exists, or cannot be checked. Then it takes its own run lock `<data>/donor-run.lock` with `wx`, holding its process ID. A lock whose process is no longer running is stale: the run says so on stderr and takes it over. A lock held by a running process exits `3`. The funding lock in `packages/tools` already makes a second gift impossible while one is being prepared; the run lock keeps two scheduled runs from overlapping at all;
+3. starts `claude -p` with the donor instruction file from the plugin as an appended system prompt, this server as the only MCP server (`--mcp-config` with `--strict-mcp-config`), no built-in tools (`--tools ""`), only the donor tools allowed (`--allowedTools mcp__probono__…`), `--permission-mode dontAsk`, so a call that would need a person is denied instead of waiting, and `--output-format stream-json`, whose first message says whether the tools server connected. The server's settings are passed as `${NAME}` references that Claude Code fills in from the environment, so no key appears in a command line or a file;
+4. on timeout, or on SIGTERM or SIGINT to the script, sends `claude` SIGTERM and, after `AGENT_KILL_GRACE_SECONDS`, SIGKILL; the run lock is removed either way;
+5. writes the agent's final report to `<decision log folder>/donor-<time>-report.md` and a summary to `donor-<time>-run.json` (connection, the tool calls logged during the run, timeout, turns, cost estimate, usage), both redacted, and prints a short summary on stdout;
+6. counts the run as completed only if `claude` ended with success, the tools server connected, at least one tool call was logged, and the report was written, and exits:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Completed, and at least one gift was made |
+| `4` | Completed, with nothing to fund |
+| `1` | Did not complete: the run did nothing, the server did not connect, the agent failed or the report could not be written |
+| `2` | A setting is malformed |
+| `3` | The funding lock or a running donor's run lock is held |
+| `5` | Timed out |
+| `130`, `143` | Stopped by SIGINT or SIGTERM |
 
 [`src/headless.ts`](./src/headless.ts) holds the part that does not depend on the role; the proof run uses it for the lab too.
 

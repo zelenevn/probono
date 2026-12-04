@@ -48,12 +48,9 @@ const ask: ToolSpec = {
   }),
   textFields: ['prompt'],
   spendCap: (input) => usdcInput(String(input.max_usdc), 'max_usdc'),
-  run: async (input, { backend }) => {
-    const result = await backend.namedCall(
-      String(input.provider),
-      promptRequest(input),
-      usdcInput(String(input.max_usdc), 'max_usdc'),
-    )
+  run: async (input, { backend, limit, moved }) => {
+    const result = await backend.namedCall(String(input.provider), promptRequest(input), limit)
+    moved(result.amount)
     return {
       data: {
         answer: result.answer,
@@ -62,7 +59,6 @@ const ask: ToolSpec = {
         warning: result.warning ? `${result.warning.reason}: ${result.warning.detail}` : null,
       },
       transactions: [transaction('payment for this question', result.transactionId)],
-      spent: result.amount,
     }
   },
 }

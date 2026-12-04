@@ -6,6 +6,7 @@ export const serverReasonCodes = [
   'session_call_ceiling',
   'input_invalid',
   'tool_not_in_role',
+  'decision_log_failed',
 ] as const
 
 export type ServerReasonCode = (typeof serverReasonCodes)[number]
@@ -17,7 +18,7 @@ export type Transaction = { what: string; id: string; hashscan: string }
 export type Data = Record<string, unknown>
 
 export type ToolResult =
-  | { ok: true; tool: string; data: Data; transactions: Transaction[] }
+  | { ok: true; tool: string; data: Data; transactions: Transaction[]; notice?: string }
   | {
       ok: false
       tool: string
@@ -25,6 +26,7 @@ export type ToolResult =
       detail: string
       next: string
       transactions: Transaction[]
+      notice?: string
     }
 
 export function transaction(what: string, id: string): Transaction {
@@ -40,6 +42,8 @@ const nextSteps: Record<ReasonCode, string> = {
     'This session has used all of its money-moving calls. Stop and report what was done.',
   input_invalid: 'Fix the input named in the detail and call the tool again.',
   tool_not_in_role: 'This tool does not exist for this agent’s role. Use only the tools listed.',
+  decision_log_failed:
+    'The owner’s decision log cannot be written, so no money may move in this session. Stop and tell the owner.',
   request_invalid:
     'The input or the request it names is not valid; check the IDs and values in the detail.',
   endpoint_invalid: 'The provider names an endpoint that cannot be used; pick another provider.',

@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { usdcUnits } from '@probono/tools'
@@ -41,7 +42,7 @@ function roleOf(env: Env): Role {
   return role
 }
 
-function wholeNumber(env: Env, name: string, fallback: number, least: number): number {
+export function wholeNumber(env: Env, name: string, fallback: number, least: number): number {
   const text = value(env, name)
   if (text === undefined) return fallback
   const number = Number(text)
@@ -88,5 +89,14 @@ export function toolsEnv(env: Env, config: ServerConfig): Env {
     PROBONO_GRANT_KEYS_DIR: inData('PROBONO_GRANT_KEYS_DIR', 'grant-keys'),
     PROBONO_DONATIONS_PATH: inData('PROBONO_DONATIONS_PATH', 'donations.json'),
     PROBONO_RECORDS_DIR: inData('PROBONO_RECORDS_DIR', 'records'),
+  }
+}
+
+export function presentOrUnreadable(path: string): boolean {
+  try {
+    statSync(path)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT'
   }
 }

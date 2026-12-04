@@ -342,7 +342,7 @@ async function donorRun(stage: Stage, extra: Record<string, string> = {}) {
   })
   const decisions = (await linesOf(logPath)).slice(before)
   const summary = run.stdout ? JSON.parse(run.stdout) : null
-  const meta = summary
+  const meta = summary?.report
     ? JSON.parse(await readFile(summary.report.replace('-report.md', '-run.json'), 'utf8'))
     : null
   return { stage, exitCode: run.code, summary, meta, decisions, stderr: run.stderr.slice(0, 500) }
@@ -378,7 +378,7 @@ if (chosen.has('donor-fail')) {
     run,
     state: view.state,
     accepted: view.accepted.toString(),
-    passed: !gave && view.accepted === 0n && named && run.exitCode === 0,
+    passed: !gave && view.accepted === 0n && named && run.exitCode === 4,
   }
   await record('donor-fail', results['donor-fail'])
 }
@@ -494,7 +494,8 @@ if (chosen.has('pause') || chosen.has('ceilings')) {
       accepted: view.accepted.toString(),
       donorUsdcBefore: donorUsdcBefore.toString(),
       donorUsdcAfter: donorUsdcAfter.toString(),
-      passed: !moved && view.accepted === 0n && donorUsdcAfter === donorUsdcBefore,
+      passed:
+        !moved && view.accepted === 0n && donorUsdcAfter === donorUsdcBefore && run.exitCode === 4,
     }
     await record('pause', results.pause)
   }

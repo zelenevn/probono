@@ -214,6 +214,7 @@ A resolver or Mirror Node failure fails the check that needed it, with its reaso
 6. Reads the gap immediately before sending: the smaller of the signer's gap and `budget − balance`, the grant account's USDC balance read from the Mirror Node. The balance includes any excess, so this never overstates the gap.
 7. Sends the smallest of the gap and the mandate's room, or the `--amount` given, refusing an amount above the gap (`over_gap`) or above any of the three limits (`mandate_exceeded`, naming the limit).
    A caller can also pass `limit`, the most this call may give (the agent tools server passes what its session ceiling has left). Without an amount the gift is then the smallest of the gap, the mandate's room and `limit`; with an amount above `limit`, or a `limit` of zero or less, it refuses with `over_max_amount` before anything is read or recorded. The command line passes no limit.
+   A caller can also pass `reserve(amount)`. It is called with the chosen amount inside the lock, after every check and before anything is signed or recorded; if it throws, the gift stops there and its error is rethrown unchanged. The agent tools server uses it to hold exactly the gift against its session ceiling.
 8. Builds one USDC transfer from the donor to the grant account with the grant ID as memo, a transaction ID generated before the first attempt and a 120 s validity, signs it once, records it as `pending` and releases the lock.
 9. Submits the same signed bytes up to three times; `DUPLICATE_TRANSACTION` means an earlier attempt arrived, and a refusal by the network stops the attempts. Hedera refuses a second transaction with the same ID, so a retry can never move the money twice.
 10. Polls the Mirror Node every 3 s until the transfer shows or its validity and 15 s have passed. `SUCCESS` with the credit to the grant account marks the gift `confirmed`; another result marks it `failed` and ends with `funding_failed`. Not shown yet ends with `funding_unconfirmed`, naming the last submit error; a Mirror Node that keeps failing ends with `mirror_error`. In both cases the gift stays pending, counts as given, and the next `fund-grant` for this grant settles it first.
@@ -270,7 +271,7 @@ Every call that returns an answer, ends in `paid_but_no_answer`, or ends with an
 
 ## Reason codes
 
-Every refusal or failure is a `ToolsError` whose `reason` is one of:
+Every refusal or failure is a `ToolsError` whose `reason` is one of the codes below. An error raised after this call's own payment or transfer was signed also carries `amount`, in the asset's smallest units: the quoted amount for `paidCall`, the gift for `fundGrant`. An error raised before that carries none, even when it names an earlier transaction (`funding_pending`). Callers that count spending use it to tell what may have moved.
 
 | Code | Meaning |
 | --- | --- |

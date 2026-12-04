@@ -142,14 +142,23 @@ export function successes() {
       },
       verification,
     }),
-    fundGrant: async (input: { amount?: bigint; limit?: bigint }) => ({
-      grantId: GRANT_ID,
-      amount: input.amount ?? 15_000n,
-      transactionId: PAY_TX,
-      hashscanUrl: '',
-      verification,
-      funding: { txId: POST_TX, sequenceNumber: 8, hashscanUrl: '', message: {} },
-    }),
+    fundGrant: async (input: {
+      amount?: bigint
+      limit?: bigint
+      reserve?: (amount: bigint) => void | Promise<void>
+    }) => {
+      const fits = input.limit !== undefined && input.limit < 15_000n ? input.limit : 15_000n
+      const amount = input.amount ?? fits
+      await input.reserve?.(amount)
+      return {
+        grantId: GRANT_ID,
+        amount,
+        transactionId: PAY_TX,
+        hashscanUrl: '',
+        verification,
+        funding: { txId: POST_TX, sequenceNumber: 8, hashscanUrl: '', message: {} },
+      }
+    },
     donorStanding: async () => ({
       mandate: { maxPerGrant: 50_000n, maxSharePercent: 50, totalBudget: 100_000n },
       confirmed: 10_000n,
@@ -170,11 +179,12 @@ export function failing(
   method: keyof FakeBackend,
   reason: ToolsReasonCode,
   transactionId?: string,
+  amount?: bigint,
 ) {
   return {
     ...successes(),
     [method]: async () => {
-      throw new ToolsError(reason, `failed with ${reason}`, transactionId ? { transactionId } : {})
+      throw new ToolsError(reason, `failed with ${reason}`, { transactionId, amount })
     },
   }
 }
@@ -197,7 +207,11 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
 export function testRuntime(
   tools: readonly ToolSpec[],
   backend: Partial<FakeBackend> = successes(),
-  options: { paused?: boolean; config?: Partial<ServerConfig> } = {},
+  options: {
+    paused?: boolean
+    config?: Partial<ServerConfig>
+    logFails?: (decision: Decision) => boolean
+  } = {},
 ) {
   const config = testConfig(options.config)
   const decisions: Decision[] = []
@@ -209,6 +223,7 @@ export function testRuntime(
     session: new SessionLimits(config.sessionMaxUnits, config.sessionMaxCalls),
     isPaused: () => options.paused === true,
     record: async (decision) => {
+      if (options.logFails?.(decision)) throw new Error('disk full')
       decisions.push(decision)
     },
     now: () => new Date('2026-12-04T12:00:00.000Z'),
