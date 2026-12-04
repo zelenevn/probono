@@ -196,3 +196,13 @@
     gap: var(--space-12);
   }
 }
+
+/* Marks 24px of scroll for the brand bar fold script; invisible and out of the flow. */
+.lp-fold-sentinel {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
