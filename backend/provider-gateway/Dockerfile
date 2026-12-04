@@ -25,4 +25,6 @@ COPY --from=build --chown=65532:65532 /out/receipts /var/lib/provider-gateway/re
 ENV PROVIDER_GATEWAY_RECEIPTS_DIR=/var/lib/provider-gateway/receipts
 VOLUME /var/lib/provider-gateway/receipts
 EXPOSE 8083
+# The image has no shell or curl; the binary asks its own /healthz.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/provider-gateway", "healthcheck"]
 ENTRYPOINT ["/provider-gateway"]

@@ -51,16 +51,18 @@ export class ToolsError extends Error {
   readonly reason: ToolsReasonCode
   readonly detail: string
   readonly transactionId: string | undefined
+  readonly amount: bigint | undefined
 
   constructor(
     reason: ToolsReasonCode,
     detail: string,
-    options: { transactionId?: string; cause?: unknown } = {},
+    options: { transactionId?: string; amount?: bigint; cause?: unknown } = {},
   ) {
     const suffix = options.transactionId ? ` (transaction ${options.transactionId})` : ''
     super(`${reason}: ${detail}${suffix}`, { cause: options.cause })
     this.reason = reason
     this.detail = detail
     this.transactionId = options.transactionId
+    this.amount = options.amount
   }
 }

@@ -384,19 +384,19 @@ async function settleUndelivered(
   )
 }
 
-function afterSigning(error: unknown, transactionId: string, settings: Settings): ToolsError {
+function afterSigning(error: unknown, signed: SignedPayment, quote: Quote, settings: Settings) {
+  const known = { transactionId: signed.transactionId, amount: quote.amount, cause: error }
   if (error instanceof ToolsError) {
-    if (error.transactionId) return error
-    return new ToolsError(error.reason, error.detail, { transactionId, cause: error })
-  }
-  if (settings.signal?.aborted) {
-    return new ToolsError('aborted', 'call aborted after the payment was signed', {
-      transactionId,
-      cause: error,
+    return new ToolsError(error.reason, error.detail, {
+      ...known,
+      transactionId: error.transactionId ?? signed.transactionId,
     })
   }
+  if (settings.signal?.aborted) {
+    return new ToolsError('aborted', 'call aborted after the payment was signed', known)
+  }
   const detail = error instanceof Error ? error.message : String(error)
-  return new ToolsError('unexpected_error', detail, { transactionId, cause: error })
+  return new ToolsError('unexpected_error', detail, known)
 }
 
 export async function paidCall(
@@ -417,6 +417,6 @@ export async function paidCall(
     if (delivery.delivered) return await answeredResult(context, delivery.completion)
     return await settleUndelivered(context, delivery)
   } catch (error) {
-    throw afterSigning(error, signed.transactionId, settings)
+    throw afterSigning(error, signed, quote, settings)
   }
 }

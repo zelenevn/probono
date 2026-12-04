@@ -1,39 +1,25 @@
 import { parseArgs } from 'node:util'
-import { PAYER_ID_ENV } from './account.ts'
-import {
-  AGENT_NAME_ENV,
-  policyKeyHexFrom,
-  printTransaction,
-  quoterFrom,
-  receiptTopic,
-  recordsDirOf,
-  requestFeedPoster,
-  setting,
-  signerFrom,
-  topicReaderFrom,
-} from './cli-context.ts'
+import { printTransaction, receiptTopic } from './cli-context.ts'
 import {
   assertTestnet,
   buildRequest,
   type CliContext,
   checkRequestSource,
-  configured,
   formatUsdc,
   integerOption,
   parseUsdc,
   required,
   UsageError,
 } from './cli-support.ts'
-import { ToolsError } from './errors.ts'
-import { POLICY_KEY_ENV, parsePolicyPublicKey } from './grant-account.ts'
-import { defaultGrantKeysDir, loadGrantKey } from './grant-keys.ts'
-import { grantPaymentSigner } from './grant-payer.ts'
-import { nameResolverFrom } from './names.ts'
-import { openGrant } from './open-grant.ts'
-import { hashscanUrl, paidCall } from './paid-call.ts'
-import { type PlanInput, postRequest } from './post-request.ts'
-import { assertActive } from './price-probe.ts'
-import { checkReceipt, postResult } from './results.ts'
+import {
+  checkReceiptFor,
+  grantCallFor,
+  openGrantFor,
+  postRequestFor,
+  postResultFor,
+} from './operations.ts'
+import { hashscanUrl } from './paid-call.ts'
+import type { PlanInput } from './post-request.ts'
 
 export const grantUsage = `  probono open-grant
   probono post-request --grant <id> --title <text> --spec-uri <uri> --spec-hash <hex>
@@ -98,13 +84,7 @@ function parsePlanLine(text: string): PlanInput {
 }
 
 async function runOpenGrant(context: CliContext): Promise<void> {
-  const opened = await openGrant({
-    signer: signerFrom(context),
-    keysDir: defaultGrantKeysDir(context.env),
-    labAccountId: setting(context.env, PAYER_ID_ENV),
-    policyKeyHex: policyKeyHexFrom(context.env),
-    fetch: context.fetch,
-  })
+  const opened = await openGrantFor(context)
   const print = context.stdout
   print(`grant       ${opened.grantId}`)
   print(`account     ${opened.accountId}`)
@@ -116,7 +96,7 @@ async function runOpenGrant(context: CliContext): Promise<void> {
 async function runPostRequest(values: Values, context: CliContext): Promise<void> {
   const lines = values.line ?? []
   if (lines.length === 0) throw new UsageError('at least one --line is required')
-  const input = {
+  const published = await postRequestFor(context, {
     grantId: required(values.grant, 'grant'),
     title: required(values.title, 'title'),
     specUri: required(values['spec-uri'], 'spec-uri'),
@@ -124,13 +104,6 @@ async function runPostRequest(values: Values, context: CliContext): Promise<void
     fundBy: integerOption(values['fund-by'], 'fund-by'),
     spendBy: integerOption(values['spend-by'], 'spend-by'),
     plan: lines.map(parsePlanLine),
-  }
-  const published = await postRequest(input, {
-    keysDir: defaultGrantKeysDir(context.env),
-    labName: setting(context.env, AGENT_NAME_ENV),
-    resolve: nameResolverFrom(context.env),
-    quote: quoterFrom(context),
-    post: await requestFeedPoster(context),
   })
   const print = context.stdout
   const { message } = published
@@ -144,43 +117,23 @@ async function runPostRequest(values: Values, context: CliContext): Promise<void
   printTransaction(context, published.txId, published.hashscanUrl)
 }
 
-async function payableProvider(values: Values, context: CliContext, name: string) {
-  const resolved = await nameResolverFrom(context.env)(name)
-  if (!resolved) throw new ToolsError('name_unresolved', `${name} does not resolve`)
-  assertActive(name, resolved)
-  const endpoint = values.provider ?? resolved.endpoint
-  if (!endpoint) {
-    throw new ToolsError('name_unresolved', `${name} names no endpoint; pass --provider <url>`)
-  }
-  return { account: resolved.account, endpoint }
-}
-
 async function runGrantCall(values: Values, context: CliContext): Promise<void> {
   checkRequestSource(values)
   const maxAmount = parseUsdc(required(values['max-usdc'], 'max-usdc'))
   const providerName = required(values['provider-name'], 'provider-name')
   const grantId = required(values.grant, 'grant')
   const request = await buildRequest(values)
-  const policyKey = parsePolicyPublicKey(configured(context.env, POLICY_KEY_ENV))
-  const provider = await payableProvider(values, context, providerName)
-  const grant = await loadGrantKey(defaultGrantKeysDir(context.env), grantId)
-  const payer = grantPaymentSigner({
-    signer: signerFrom(context),
-    grant,
-    provider: providerName,
-    providerAccount: provider.account,
-    model: request.model,
-    policyKey,
-  })
-  const result = await paidCall(provider.endpoint, request, payer, {
+  const result = await grantCallFor(context, {
+    grantId,
+    providerName,
+    ...(values.provider === undefined ? {} : { providerUrl: values.provider }),
+    request,
     maxAmount,
-    fetch: context.fetch,
-    recordsDir: recordsDirOf(context.env),
   })
   const print = context.stdout
   print(result.answer)
   print('')
-  print(`grant       ${grantId} (${grant.accountId})`)
+  print(`grant       ${grantId} (${result.grantAccount})`)
   print(`paid        ${formatUsdc(result.amount)} USDC to ${result.payTo}`)
   printTransaction(context, result.transactionId, result.hashscanUrl)
   if (result.recordPath) print(`record      ${result.recordPath}`)
@@ -191,17 +144,11 @@ async function runGrantCall(values: Values, context: CliContext): Promise<void> 
 }
 
 async function runPostResult(values: Values, context: CliContext): Promise<void> {
-  const published = await postResult(
-    {
-      grantId: required(values.grant, 'grant'),
-      resultUri: required(values['result-uri'], 'result-uri'),
-      resultHash: required(values['result-hash'], 'result-hash'),
-    },
-    {
-      keysDir: defaultGrantKeysDir(context.env),
-      post: await requestFeedPoster(context),
-    },
-  )
+  const published = await postResultFor(context, {
+    grantId: required(values.grant, 'grant'),
+    resultUri: required(values['result-uri'], 'result-uri'),
+    resultHash: required(values['result-hash'], 'result-hash'),
+  })
   context.stdout(`result      ${published.message.resultUri} (${published.message.resultHash})`)
   context.stdout(`sequence    ${published.sequenceNumber}`)
   printTransaction(context, published.txId, published.hashscanUrl)
@@ -209,17 +156,16 @@ async function runPostResult(values: Values, context: CliContext): Promise<void>
 
 async function runCheckReceipt(values: Values, context: CliContext): Promise<void> {
   const transactionId = required(values.transaction, 'transaction')
-  const topicId = receiptTopic(context.env)
-  const check = await checkReceipt(transactionId, {
-    recordsDir: recordsDirOf(context.env),
-    readReceipts: topicReaderFrom(context, topicId),
-    fromSequence: integerOption(values.after, 'after', 0) + 1,
-  })
+  const check = await checkReceiptFor(
+    context,
+    transactionId,
+    integerOption(values.after, 'after', 0),
+  )
   context.stdout(
     `receipt     ${check.status}${check.mismatches.length ? ` (${check.mismatches.join(', ')})` : ''}`,
   )
   if (check.sequenceNumber !== null)
-    context.stdout(`sequence    ${check.sequenceNumber} on ${topicId}`)
+    context.stdout(`sequence    ${check.sequenceNumber} on ${receiptTopic(context.env)}`)
   printTransaction(context, transactionId, hashscanUrl(transactionId))
 }
 

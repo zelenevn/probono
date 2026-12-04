@@ -13,6 +13,7 @@ import { topicPublisher } from '../../../../services/signer/src/decision-log.ts'
 import { hederaAccountCreator, testnetClient } from '../../../../services/signer/src/hedera.ts'
 import { transferPreparer } from '../../../../services/signer/src/payment-transfer.ts'
 import { openRegistryFromLedger } from '../../../../services/signer/src/rebuild-command.ts'
+import { oneAtATimePerKey } from '../../../../services/signer/src/serialized.ts'
 import { createSignerServer } from '../../../../services/signer/src/server.ts'
 import { loadOperator, type Operator } from '../../../../services/signer/src/settings.ts'
 import {
@@ -155,6 +156,8 @@ beforeAll(async () => {
       createAccount: hederaAccountCreator(client),
       prepareTransfer: transferPreparer(client, policyKey),
       publish: topicPublisher(client, receiptTopicId),
+      inTurn: oneAtATimePerKey(),
+      closingNeedsOperator: () => [],
     }),
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

@@ -323,7 +323,7 @@ docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
 - The image holds no prices and no `.env`. The price file must be readable by uid 65532.
 - Distroless static (Debian 13, nonroot) with CA certificates, running as uid 65532. Base images are pinned by digest.
 - `.dockerignore` sends only `go.mod` and the Go sources. `.env`, `*.pem`, `*.key`, `keys/`, JSON and Markdown files stay out, even inside `internal/`.
-- No `HEALTHCHECK`: the image has no shell or curl. Point the orchestrator's HTTP probe at `/healthz`.
+- `HEALTHCHECK` runs `/provider-gateway healthcheck`, which asks `/healthz` on the address in `PROVIDER_GATEWAY_ADDR` (the loopback when it listens on every interface): the image has no shell or curl. Docker, docker-compose and Coolify show the container as healthy from it.
 
 ## Security
 

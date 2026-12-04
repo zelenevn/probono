@@ -105,6 +105,7 @@ describe('paidCall refusals before signing', () => {
     world.quoteAmount = '50001'
     const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options()))
     expect(error.reason).toBe('over_max_amount')
+    expect(error.amount).toBeUndefined()
     expect(signer.signed).toHaveLength(0)
     expect(world.paid).toHaveLength(0)
   })
@@ -229,6 +230,7 @@ describe('paidCall retries', () => {
     )
     expect(error.reason).toBe('paid_but_no_answer')
     expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(error.amount).toBe(10_000n)
     expect(world.paid).toHaveLength(3)
     expect(signer.signed).toHaveLength(1)
   })
@@ -256,6 +258,7 @@ describe('paidCall retries', () => {
     )
     expect(error.reason).toBe('payment_expired')
     expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(error.amount).toBe(10_000n)
     expect(signer.signed).toHaveLength(1)
     expect(world.unpaid).toHaveLength(1)
     const validStartMs = Number(error.transactionId?.split('-')[1]) * 1000

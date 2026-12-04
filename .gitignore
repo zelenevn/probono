@@ -2,7 +2,7 @@
 node_modules/
 dist/
 # The Claude Code plugin ships its bundled MCP server.
-!spikes/agent-mcp/plugin/dist/
+!agents/plugins/claude-code/dist/
 build/
 *.tsbuildinfo
 coverage/

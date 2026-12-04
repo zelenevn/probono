@@ -13,7 +13,7 @@ The indexer reads the escrow account `INDEXER_ESCROW_ACCOUNT` (default: the lab 
 
 Receipts are on when the Coolify variable `PROVIDER_GATEWAY_ACCOUNT_KEY` holds the private key of the payee account, `PROVIDER_GATEWAY_PAY_TO`; with the variable empty the gateway posts none. Receipts that are not on the topic yet wait in the `receipts` volume. The topic defaults to a scratch topic while the receipt fields are provisional; set `PROVIDER_GATEWAY_RECEIPT_TOPIC` to move to the shared receipt log.
 
-The lab agent MCP server is not deployed here: it signs payments with the lab's key, so it runs on the lab's machine, started by the Claude Code plugin ([`spikes/agent-mcp`](../../spikes/agent-mcp/README.md)). netcup holds no lab key.
+The lab agent MCP server is not deployed here: it signs payments with the lab's key, so it runs on the lab's machine, started by the Claude Code plugin ([`agents/grant-tools`](../../agents/grant-tools/README.md), plugin in [`agents/plugins/claude-code`](../../agents/plugins/claude-code/README.md)). netcup holds no lab key.
 
 ## How a deploy runs
 
