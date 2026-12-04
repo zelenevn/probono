@@ -55,6 +55,7 @@ export const toolsReasonCodes = [
   'swap_failed',
   'swap_unconfirmed',
   'swaps_locked',
+  'swap_unpublished',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

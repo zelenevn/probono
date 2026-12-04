@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { withDonationsLock } from './donations.ts'
+import { type LockOptions, withDonationsLock } from './donations.ts'
 import { ToolsError } from './errors.ts'
 import { amountPattern, isOneOf, isRecord } from './patterns.ts'
 
@@ -10,24 +10,25 @@ export const SWAPS_PATH_ENV = 'PROBONO_SWAPS_PATH'
 
 export type SwapStatus = 'pending' | 'confirmed' | 'failed'
 
-export type SwapEntry = {
+export type NewSwap = {
   decisionId: string
   transactionId: string
   hbarIn: bigint
   minOut: bigint
   lapsesAt: number
-  status: SwapStatus
-  usdcOut: bigint | null
-  published: boolean
-  at: string
 }
 
-export type NewSwap = Pick<
-  SwapEntry,
-  'decisionId' | 'transactionId' | 'hbarIn' | 'minOut' | 'lapsesAt'
->
+type Kept = NewSwap & { published: boolean; at: string }
 
-const statuses: SwapStatus[] = ['pending', 'confirmed', 'failed']
+export type ConfirmedSwap = Kept & { status: 'confirmed'; usdcOut: bigint }
+
+export type UnsettledSwap = Kept & { status: 'pending' | 'failed'; usdcOut: null }
+
+export type SwapEntry = ConfirmedSwap | UnsettledSwap
+
+export type Settlement = { status: 'confirmed'; usdcOut: bigint } | { status: 'failed' }
+
+const unsettled = ['pending', 'failed'] as const
 
 export function defaultSwapsPath(env: Record<string, string | undefined> = process.env): string {
   const fromEnv = env[SWAPS_PATH_ENV]
@@ -47,35 +48,37 @@ function amountOf(value: unknown): bigint | undefined {
   return typeof value === 'string' && amountPattern.test(value) ? BigInt(value) : undefined
 }
 
+function settlementOf(path: string, status: unknown, usdcOut: unknown) {
+  if (status === 'confirmed') {
+    const amount = amountOf(usdcOut)
+    if (amount === undefined)
+      unreadable(path, 'holds a confirmed swap without the USDC it received')
+    return { status, usdcOut: amount } as const
+  }
+  if (!isOneOf(unsettled, status)) unreadable(path, 'holds a swap with an unknown status')
+  if (usdcOut !== null) unreadable(path, `holds a ${status} swap with a USDC amount`)
+  return { status, usdcOut: null } as const
+}
+
 function parseEntry(path: string, value: unknown): SwapEntry {
   if (!isRecord(value)) unreadable(path, 'holds a malformed entry')
   const hbarIn = amountOf(value.hbarIn)
   const minOut = amountOf(value.minOut)
-  const usdcOut = value.usdcOut === null ? null : amountOf(value.usdcOut)
+  const { decisionId, transactionId, lapsesAt, published, at } = value
   if (
-    typeof value.decisionId !== 'string' ||
-    typeof value.transactionId !== 'string' ||
+    typeof decisionId !== 'string' ||
+    typeof transactionId !== 'string' ||
     hbarIn === undefined ||
     minOut === undefined ||
-    usdcOut === undefined ||
-    !Number.isSafeInteger(value.lapsesAt) ||
-    !isOneOf(statuses, value.status) ||
-    typeof value.published !== 'boolean' ||
-    typeof value.at !== 'string'
+    typeof lapsesAt !== 'number' ||
+    !Number.isSafeInteger(lapsesAt) ||
+    typeof published !== 'boolean' ||
+    typeof at !== 'string'
   ) {
     unreadable(path, 'holds a malformed entry')
   }
-  return {
-    decisionId: value.decisionId,
-    transactionId: value.transactionId,
-    hbarIn,
-    minOut,
-    lapsesAt: value.lapsesAt as number,
-    status: value.status,
-    usdcOut,
-    published: value.published,
-    at: value.at,
-  }
+  const kept = { decisionId, transactionId, hbarIn, minOut, lapsesAt, published, at }
+  return { ...kept, ...settlementOf(path, value.status, value.usdcOut) }
 }
 
 export async function readSwaps(path: string): Promise<SwapEntry[]> {
@@ -117,13 +120,10 @@ async function writeSwaps(path: string, swaps: SwapEntry[]): Promise<void> {
 
 export async function recordSwap(path: string, swap: NewSwap): Promise<void> {
   const swaps = await readSwaps(path)
-  if (
-    swaps.some(
-      (entry) => entry.transactionId === swap.transactionId || entry.decisionId === swap.decisionId,
-    )
-  ) {
-    unwritable(path, `already holds ${swap.decisionId}`)
-  }
+  const taken = swaps.some(
+    (entry) => entry.transactionId === swap.transactionId || entry.decisionId === swap.decisionId,
+  )
+  if (taken) unwritable(path, `already holds ${swap.decisionId}`)
   swaps.push({
     ...swap,
     status: 'pending',
@@ -137,39 +137,43 @@ export async function recordSwap(path: string, swap: NewSwap): Promise<void> {
 async function update(
   path: string,
   transactionId: string,
-  change: (entry: SwapEntry) => void,
+  change: (entry: SwapEntry) => SwapEntry,
 ): Promise<SwapEntry> {
   const swaps = await readSwaps(path)
-  const entry = swaps.find((swap) => swap.transactionId === transactionId)
+  const index = swaps.findIndex((swap) => swap.transactionId === transactionId)
+  const entry = swaps[index]
   if (!entry) unwritable(path, `has no entry for ${transactionId}`)
-  change(entry)
+  const changed = change(entry)
+  swaps[index] = changed
   await writeSwaps(path, swaps)
-  return entry
+  return changed
 }
 
 export function settleSwap(
   path: string,
   transactionId: string,
-  outcome: { status: 'confirmed'; usdcOut: bigint } | { status: 'failed' },
+  outcome: Settlement,
 ): Promise<SwapEntry> {
   return update(path, transactionId, (entry) => {
     if (entry.status !== 'pending') {
       unwritable(path, `holds ${transactionId} as ${entry.status}; only a pending swap can change`)
     }
-    entry.status = outcome.status
-    entry.usdcOut = outcome.status === 'confirmed' ? outcome.usdcOut : null
+    if (outcome.status === 'confirmed') return { ...entry, ...outcome }
+    return { ...entry, status: 'failed', usdcOut: null }
   })
 }
 
 export function markPublished(path: string, transactionId: string): Promise<SwapEntry> {
-  return update(path, transactionId, (entry) => {
-    entry.published = true
-  })
+  return update(path, transactionId, (entry) => ({ ...entry, published: true }))
 }
 
-export async function withSwapsLock<T>(path: string, run: () => Promise<T>): Promise<T> {
+export async function withSwapsLock<T>(
+  path: string,
+  run: () => Promise<T>,
+  options: LockOptions = {},
+): Promise<T> {
   try {
-    return await withDonationsLock(path, run)
+    return await withDonationsLock(path, run, options)
   } catch (error) {
     if (error instanceof ToolsError && error.reason === 'donations_locked') {
       throw new ToolsError('swaps_locked', error.detail, { cause: error })

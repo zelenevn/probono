@@ -190,6 +190,27 @@ export async function readAccountState(
   return { tinybar, evmAddress }
 }
 
+function unreadableRow(accountId: string): never {
+  throw new ToolsError(
+    'mirror_error',
+    `the Mirror Node lists a router call of ${accountId} that cannot be read`,
+  )
+}
+
+function swappedIn(result: unknown, accountId: string): bigint {
+  if (!isRecord(result) || typeof result.function_parameters !== 'string') {
+    return unreadableRow(accountId)
+  }
+  const failure = result.error_message
+  if (failure !== null && failure !== undefined && typeof failure !== 'string') {
+    return unreadableRow(accountId)
+  }
+  if (!result.function_parameters.startsWith(`0x${selectors.swapExactETHForTokens}`)) return 0n
+  const amount = integerAmount(result.amount)
+  if (amount === undefined || amount < 0n) return unreadableRow(accountId)
+  return typeof failure === 'string' ? 0n : amount
+}
+
 export async function ledgerSwappedSince(
   accountId: string,
   sinceSeconds: number,
@@ -203,14 +224,7 @@ export async function ledgerSwappedSince(
     if (!Array.isArray(body.results)) {
       throw new ToolsError('mirror_error', `the Mirror Node lists no router calls for ${accountId}`)
     }
-    for (const result of body.results) {
-      if (!isRecord(result)) continue
-      const isSwap =
-        typeof result.function_parameters === 'string' &&
-        result.function_parameters.startsWith(`0x${selectors.swapExactETHForTokens}`)
-      const amount = integerAmount(result.amount)
-      if (isSwap && result.error_message == null && amount !== undefined) total += amount
-    }
+    for (const result of body.results) total += swappedIn(result, accountId)
     next = isRecord(body.links) && typeof body.links.next === 'string' ? body.links.next : null
   }
   return total
@@ -226,23 +240,57 @@ type MirrorRecord = {
   token_transfers?: unknown
 }
 
+function untrusted(transactionId: string, detail: string): never {
+  throw new ToolsError('mirror_error', detail, { transactionId })
+}
+
+function isUsdcTo(transfer: unknown, accountId: string): transfer is Record<string, unknown> {
+  return (
+    isRecord(transfer) &&
+    transfer.token_id === config.usdc.tokenId &&
+    transfer.account === accountId
+  )
+}
+
+function usdcCredited(records: MirrorRecord[], transactionId: string, accountId: string): bigint {
+  let total = 0n
+  let credited = false
+  for (const record of records) {
+    if (record.nonce !== 0 && record.result !== 'SUCCESS') continue
+    if (!Array.isArray(record.token_transfers)) continue
+    for (const transfer of record.token_transfers) {
+      if (!isUsdcTo(transfer, accountId)) continue
+      const amount = integerAmount(transfer.amount)
+      if (amount === undefined) {
+        untrusted(transactionId, 'the Mirror Node shows a USDC credit that cannot be read')
+      }
+      total += amount
+      credited = true
+    }
+  }
+  if (!credited) {
+    untrusted(
+      transactionId,
+      `the Mirror Node shows the swap as SUCCESS with no USDC credit to ${accountId}`,
+    )
+  }
+  return total
+}
+
 export async function lookupSwap(
   transactionId: string,
   accountId: string,
+  minOut: bigint,
   options: MirrorOptions = {},
 ): Promise<SwapOutcome> {
   const url = mirrorUrl(`/api/v1/transactions/${encodeURIComponent(transactionId)}`, options)
   const { status, ok, body } = await mirrorGet(url, options, transactionId)
   if (status === 404) {
     if (isNotFoundBody(body)) return { found: false }
-    throw new ToolsError('mirror_error', 'Mirror Node returned 404 without its not-found body', {
-      transactionId,
-    })
+    return untrusted(transactionId, 'Mirror Node returned 404 without its not-found body')
   }
   if (!ok || !isRecord(body) || !Array.isArray(body.transactions)) {
-    throw new ToolsError('mirror_error', `Mirror Node returned HTTP ${status} for the swap`, {
-      transactionId,
-    })
+    return untrusted(transactionId, `Mirror Node returned HTTP ${status} for the swap`)
   }
   const records = (body.transactions as MirrorRecord[]).filter(
     (entry) =>
@@ -250,25 +298,15 @@ export async function lookupSwap(
   )
   const parent = records.find((entry) => entry.nonce === 0)
   if (!parent || typeof parent.result !== 'string') {
-    throw new ToolsError('mirror_error', `Mirror Node did not return ${transactionId}`, {
-      transactionId,
-    })
+    return untrusted(transactionId, `Mirror Node did not return ${transactionId}`)
   }
   if (parent.result !== 'SUCCESS') return { found: true, result: parent.result, usdcOut: 0n }
-  let usdcOut = 0n
-  for (const record of records) {
-    if (record.nonce !== 0 && record.result !== 'SUCCESS') continue
-    if (!Array.isArray(record.token_transfers)) continue
-    for (const transfer of record.token_transfers) {
-      if (
-        !isRecord(transfer) ||
-        transfer.token_id !== config.usdc.tokenId ||
-        transfer.account !== accountId
-      )
-        continue
-      const amount = integerAmount(transfer.amount)
-      if (amount !== undefined) usdcOut += amount
-    }
+  const usdcOut = usdcCredited(records, transactionId, accountId)
+  if (usdcOut < minOut) {
+    untrusted(
+      transactionId,
+      `the Mirror Node shows ${usdcOut} micro-USDC received, below the minimum of ${minOut}`,
+    )
   }
   return { found: true, result: parent.result, usdcOut }
 }

@@ -144,6 +144,8 @@ const nextSteps: Record<ReasonCode, string> = {
     'The swap is not visible yet and counts as swapped. Do not swap again; report the transaction.',
   swaps_locked:
     'Another run is swapping right now. Do not retry in this run; report that the record was locked.',
+  swap_unpublished:
+    'An earlier swap happened but its treasury.swap message could not be published, so no new swap is allowed. Report the transaction; do not swap again in this run.',
 }
 
 export function nextStep(reason: ReasonCode): string {

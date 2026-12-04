@@ -17,6 +17,7 @@ import { readSwaps } from './swap-record.ts'
 import {
   executeSwap,
   proposeSwap,
+  SWAP_PENDING_GRACE_MS,
   type TreasuryDeps,
   type TreasuryLedger,
   treasuryQuote,
@@ -38,7 +39,7 @@ const policy: TreasuryPolicy = {
   verifiedGrantsOnly: true,
 }
 
-type SubmitMode = 'settles' | 'lost' | 'refused-on-ledger'
+type SubmitMode = 'settles' | 'lost' | 'refused-on-ledger' | 'untrusted'
 
 let clock: { t: number }
 let feed: TopicMessage[]
@@ -49,9 +50,17 @@ let received: bigint
 let hbarBalance: bigint
 let ledgerSwapped: bigint
 let swapsPath: string
+let lookups: { transactionId: string; minOut: bigint }[]
+let mirrorDown: Set<string>
+let swapPostsToFail: number
+let fundableCalls: number[]
 
 function post(payer: string) {
   return async (message: Message) => {
+    if (message.type === 'treasury.swap' && swapPostsToFail > 0) {
+      swapPostsToFail -= 1
+      throw new Error('the topic is not answering')
+    }
     const sequenceNumber = feed.length + 1
     const seconds = Math.floor(clock.t / 1_000)
     feed.push({ sequenceNumber, consensusTimestamp: `${seconds}.000000001`, payer, message })
@@ -69,7 +78,13 @@ const ledger: TreasuryLedger = {
   }),
   usdcBalance: async () => 0n,
   swappedSince: async () => ledgerSwapped,
-  lookupSwap: async (transactionId) => outcomes.get(transactionId) ?? { found: false },
+  lookupSwap: async (transactionId, _accountId, minOut) => {
+    lookups.push({ transactionId, minOut })
+    if (mirrorDown.has(transactionId)) {
+      throw new ToolsError('mirror_error', 'the Mirror Node cannot vouch for this swap')
+    }
+    return outcomes.get(transactionId) ?? { found: false }
+  },
 }
 
 function deps(overrides: Partial<TreasuryDeps> = {}): TreasuryDeps {
@@ -77,15 +92,18 @@ function deps(overrides: Partial<TreasuryDeps> = {}): TreasuryDeps {
     donor: { accountId: DONOR, privateKey: PrivateKey.generateED25519() },
     donorName: 'donor-a.probono.eth',
     policy,
-    fundable: async () => [
-      {
-        grantId: 'grant-0123456789abcdef',
-        gap: 200_000n,
-        allowed: 100_000n,
-        fundBy: 1_896_400_000,
-        passed: true,
-      },
-    ],
+    fundable: async (nowSeconds) => {
+      fundableCalls.push(nowSeconds)
+      return [
+        {
+          grantId: 'grant-0123456789abcdef',
+          gap: 200_000n,
+          allowed: 100_000n,
+          fundBy: 1_896_400_000,
+          passed: true,
+        },
+      ]
+    },
     ledger,
     readFeed: async () => ({ messages: [...feed], rejected: [], nextSequence: feed.length + 1 }),
     post: post(DONOR),
@@ -93,6 +111,10 @@ function deps(overrides: Partial<TreasuryDeps> = {}): TreasuryDeps {
       const transactionId = toMirrorTxId(String(Transaction.fromBytes(bytes).transactionId))
       submitted.push(transactionId)
       if (submitMode === 'lost') throw new TypeError('fetch failed')
+      if (submitMode === 'untrusted') {
+        mirrorDown.add(transactionId)
+        return
+      }
       const settles = submitMode === 'settles'
       outcomes.set(transactionId, {
         found: true,
@@ -149,7 +171,25 @@ beforeEach(async () => {
   hbarBalance = 20n * HBAR
   ledgerSwapped = 0n
   swapsPath = join(await mkdtemp(join(tmpdir(), 'probono-swaps-')), 'swaps.json')
+  lookups = []
+  mirrorDown = new Set()
+  swapPostsToFail = 0
+  fundableCalls = []
 })
+
+async function lostSwap(current: TreasuryDeps): Promise<string> {
+  submitMode = 'lost'
+  const decisionId = await approved(current)
+  const unknown = await refusal(executeSwap({ decisionId }, current))
+  expect(unknown.reason).toBe('swap_unconfirmed')
+  submitMode = 'settles'
+  return unknown.transactionId ?? ''
+}
+
+async function pastGrace(transactionId: string): Promise<void> {
+  const entry = (await readSwaps(swapsPath)).find((swap) => swap.transactionId === transactionId)
+  clock.t = (entry?.lapsesAt ?? 0) * 1_000 + SWAP_PENDING_GRACE_MS + 1_000
+}
 
 describe('treasuryQuote', () => {
   it('gathers the balances, the verified need, a quote for it and the reference', async () => {
@@ -159,6 +199,12 @@ describe('treasuryQuote', () => {
     expect(quote.inputs.quote).toMatchObject({ hbarIn: 222_222_223n, usdcOut: 100_000n })
     expect(quote.inputs.hbarBalance).toBe(20n * HBAR)
     expect(quote.referenceUsdcOut).toBe(104_063n)
+  })
+
+  it('asks for the verified requests with the injected clock', async () => {
+    clock.t = 1_796_500_000_500
+    await treasuryQuote(deps())
+    expect(fundableCalls).toEqual([1_796_500_000])
   })
 })
 
@@ -205,6 +251,18 @@ describe('proposeSwap', () => {
     expect(proposed.verdict).toEqual({ verdict: 'approved', minOut: 0n })
     expect(validateMessage(decisions()[0])).toMatchObject({ ok: true })
     expect(decisions()[0]).toMatchObject({ action: 'wait', amount: '0', verdict: 'approved' })
+  })
+
+  it('publishes no decision when the verification cannot be read', async () => {
+    const fundable = async () => {
+      throw new ToolsError('mirror_error', 'the Mirror Node is down')
+    }
+    const run = proposeSwap(
+      { action: 'full', amount: 2n * HBAR, reason: 'Fund the verified grant.' },
+      deps({ fundable }),
+    )
+    expect((await refusal(run)).reason).toBe('mirror_error')
+    expect(feed).toHaveLength(0)
   })
 
   it('refuses a proposal without a reason before publishing anything', async () => {
@@ -271,6 +329,37 @@ describe('executeSwap', () => {
       async (current) =>
         (await proposeSwap({ action: 'skip', amount: 0n, reason: 'Nothing verified.' }, current))
           .decisionId,
+    ],
+    [
+      'decision_not_a_swap',
+      async (current) =>
+        (await proposeSwap({ action: 'wait', amount: 0n, reason: 'Later.' }, current)).decisionId,
+    ],
+    [
+      'decision_rejected',
+      async (current) => {
+        const decisionId = await approved(current)
+        const decision = feed.find(
+          (entry) =>
+            entry.message.type === 'treasury.decision' && entry.message.decisionId === decisionId,
+        )?.message as TreasuryDecision
+        feed.length = 0
+        feed.push({
+          sequenceNumber: 1,
+          consensusTimestamp: `${Math.floor(clock.t / 1_000)}.000000001`,
+          payer: DONOR,
+          message: { ...decision, quote: { ...decision.quote, hbarIn: '100' } },
+        })
+        return decisionId
+      },
+    ],
+    [
+      'swap_limit_exceeded',
+      async (current) => {
+        const decisionId = await approved(current)
+        hbarBalance = 3n * HBAR
+        return decisionId
+      },
     ],
     [
       'decision_stale',
@@ -367,6 +456,114 @@ describe('executeSwap', () => {
       status: 'confirmed',
       usdcOut: 89_300n,
       published: true,
+    })
+  })
+
+  it('keeps a swap pending when the Mirror Node cannot vouch for its output', async () => {
+    submitMode = 'untrusted'
+    const current = deps()
+    const decisionId = await approved(current)
+    const error = await refusal(executeSwap({ decisionId }, current))
+    expect(error.reason).toBe('mirror_error')
+    expect(error.amount).toBe(2n * HBAR)
+    expect(error.transactionId).toBe(submitted[0])
+    expect(lookups.every((lookup) => lookup.minOut === 89_100n)).toBe(true)
+    expect((await readSwaps(swapsPath))[0]).toMatchObject({ status: 'pending', usdcOut: null })
+    expect(swaps()).toHaveLength(0)
+  })
+
+  it('publishes an earlier swap whose message failed before making the next swap', async () => {
+    swapPostsToFail = 1
+    const current = deps()
+    const first = await approved(current)
+    const failed = await refusal(executeSwap({ decisionId: first }, current))
+    expect(failed.reason).toBe('post_failed')
+    expect(failed.amount).toBe(2n * HBAR)
+    const earlier = failed.transactionId
+    expect((await readSwaps(swapsPath))[0]).toMatchObject({ status: 'confirmed', published: false })
+
+    await executeSwap({ decisionId: await approved(current) }, current)
+    expect(swaps().filter((swap) => swap.txId === earlier)).toHaveLength(1)
+    expect(swaps()).toHaveLength(2)
+    expect((await readSwaps(swapsPath)).every((swap) => swap.published)).toBe(true)
+  })
+
+  it('does not publish an earlier swap twice when its message is already on the feed', async () => {
+    swapPostsToFail = 1
+    const current = deps()
+    const first = await approved(current)
+    const earlier = (await refusal(executeSwap({ decisionId: first }, current))).transactionId ?? ''
+    feed.push({
+      sequenceNumber: feed.length + 1,
+      consensusTimestamp: `${Math.floor(clock.t / 1_000)}.000000001`,
+      payer: DONOR,
+      message: {
+        v: 1,
+        type: 'treasury.swap',
+        decisionId: first,
+        hbarIn: '200000000',
+        usdcOut: '89500',
+        minOut: '89100',
+        txId: earlier,
+      },
+    })
+    await executeSwap({ decisionId: await approved(current) }, current)
+    expect(swaps().filter((swap) => swap.txId === earlier)).toHaveLength(1)
+  })
+
+  it('refuses a new swap while an earlier swap message cannot be published', async () => {
+    swapPostsToFail = 99
+    const current = deps()
+    const earlier = (await refusal(executeSwap({ decisionId: await approved(current) }, current)))
+      .transactionId
+    const refused = await refusal(executeSwap({ decisionId: await approved(current) }, current))
+    expect(refused.reason).toBe('swap_unpublished')
+    expect(refused.transactionId).toBe(earlier)
+    expect(submitted).toHaveLength(1)
+  })
+
+  it('lets a new swap through once a lost swap is past its grace period', async () => {
+    const current = deps()
+    const lost = await lostSwap(current)
+    await pastGrace(lost)
+    await executeSwap({ decisionId: await approved(current) }, current)
+    const record = await readSwaps(swapsPath)
+    expect(record.find((swap) => swap.transactionId === lost)?.status).toBe('failed')
+    expect(record.filter((swap) => swap.status === 'confirmed')).toHaveLength(1)
+  })
+
+  it('keeps blocking while the Mirror Node cannot be read for a lost swap, even past its grace', async () => {
+    const current = deps()
+    const lost = await lostSwap(current)
+    mirrorDown.add(lost)
+    await pastGrace(lost)
+    const refused = await refusal(executeSwap({ decisionId: await approved(current) }, current))
+    expect(refused.reason).toBe('swap_pending')
+    expect((await readSwaps(swapsPath))[0]?.status).toBe('pending')
+  })
+
+  it('settles a lost swap the ledger later shows as refused, and swaps again', async () => {
+    const current = deps()
+    const lost = await lostSwap(current)
+    outcomes.set(lost, { found: true, result: 'CONTRACT_REVERT_EXECUTED', usdcOut: 0n })
+    await executeSwap({ decisionId: await approved(current) }, current)
+    expect((await readSwaps(swapsPath)).find((swap) => swap.transactionId === lost)?.status).toBe(
+      'failed',
+    )
+  })
+
+  it('swaps once when the same decision is executed twice at the same time', async () => {
+    const current = deps()
+    const decisionId = await approved(current)
+    const results = await Promise.allSettled([
+      executeSwap({ decisionId }, current),
+      executeSwap({ decisionId }, current),
+    ])
+    expect(new Set(submitted).size).toBe(1)
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const rejected = results.find((result) => result.status === 'rejected')
+    expect((rejected as PromiseRejectedResult).reason).toMatchObject({
+      reason: 'decision_executed',
     })
   })
 

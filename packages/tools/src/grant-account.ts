@@ -89,6 +89,16 @@ export async function readUsdcBalance(
   return balance
 }
 
+export async function readAccountKeyIfShown(
+  accountId: string,
+  options: MirrorOptions = {},
+): Promise<unknown> {
+  if (!entityIdPattern.test(accountId)) {
+    throw new ToolsError('request_invalid', `${accountId} is not an account ID`)
+  }
+  return readOnce(accountId, options)
+}
+
 export async function readAccountKey(
   accountId: string,
   options: AccountReadOptions = {},

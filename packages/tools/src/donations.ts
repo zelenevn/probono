@@ -26,7 +26,7 @@ export type Donation = {
 
 export type NewDonation = Omit<Donation, 'status' | 'at'>
 
-type LockOptions = { attempts?: number; sleep?: Sleep }
+export type LockOptions = { attempts?: number; sleep?: Sleep }
 
 const statuses: DonationStatus[] = ['pending', 'confirmed', 'failed']
 

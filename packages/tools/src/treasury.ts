@@ -36,6 +36,7 @@ import {
   saucerswap,
 } from './saucerswap.ts'
 import {
+  type ConfirmedSwap,
   markPublished,
   readSwaps,
   recordSwap,
@@ -81,7 +82,7 @@ export type TreasuryLedger = {
   account(accountId: string): Promise<AccountState>
   usdcBalance(accountId: string): Promise<bigint>
   swappedSince(accountId: string, sinceSeconds: number): Promise<bigint>
-  lookupSwap(transactionId: string, accountId: string): Promise<SwapOutcome>
+  lookupSwap(transactionId: string, accountId: string, minOut: bigint): Promise<SwapOutcome>
 }
 
 export function mirrorLedger(options: MirrorOptions = {}): TreasuryLedger {
@@ -92,7 +93,8 @@ export function mirrorLedger(options: MirrorOptions = {}): TreasuryLedger {
     account: (accountId) => readAccountState(accountId, options),
     usdcBalance: (accountId) => readUsdcBalance(accountId, options),
     swappedSince: (accountId, since) => ledgerSwappedSince(accountId, since, options),
-    lookupSwap: (transactionId, accountId) => lookupSwap(transactionId, accountId, options),
+    lookupSwap: (transactionId, accountId, minOut) =>
+      lookupSwap(transactionId, accountId, minOut, options),
   }
 }
 
@@ -100,7 +102,7 @@ export type TreasuryDeps = {
   donor: { accountId: string; privateKey: PrivateKey }
   donorName: string
   policy: TreasuryPolicy
-  fundable: () => Promise<FundableRequest[]>
+  fundable: (nowSeconds: number) => Promise<FundableRequest[]>
   ledger: TreasuryLedger
   readFeed: (fromSequence: number) => Promise<TopicRead>
   post: PostMessage
@@ -185,7 +187,7 @@ async function gather(amount: bigint | null, deps: TreasuryDeps): Promise<Treasu
   const [account, usdcBalance, requests, reference] = await Promise.all([
     deps.ledger.account(donor),
     deps.ledger.usdcBalance(donor),
-    deps.fundable(),
+    deps.fundable(nowSeconds(deps)),
     deps.ledger.exchangeRate(),
   ])
   const needed = usdcNeeded({ requests, usdcBalance })
@@ -334,7 +336,7 @@ async function settlePending(deps: TreasuryDeps): Promise<void> {
   for (const swap of pending) {
     let outcome: SwapOutcome
     try {
-      outcome = await deps.ledger.lookupSwap(swap.transactionId, deps.donor.accountId)
+      outcome = await deps.ledger.lookupSwap(swap.transactionId, deps.donor.accountId, swap.minOut)
     } catch (error) {
       if (error instanceof ToolsError && error.reason === 'mirror_error') continue
       throw error
@@ -352,6 +354,19 @@ async function settlePending(deps: TreasuryDeps): Promise<void> {
   }
 }
 
+async function publishEarlier(swap: ConfirmedSwap, deps: TreasuryDeps): Promise<void> {
+  try {
+    await publish(swapMessage(swap, swap.usdcOut), deps.post)
+  } catch (error) {
+    if (!(error instanceof ToolsError && error.reason === 'post_failed')) throw error
+    throw new ToolsError(
+      'swap_unpublished',
+      `the treasury.swap message of an earlier swap could not be published (${error.detail}); no new swap until it is`,
+      { transactionId: swap.transactionId, cause: error },
+    )
+  }
+}
+
 async function publishUnpublished(deps: TreasuryDeps, feed: TopicRead): Promise<void> {
   const onFeed = new Set(
     swapsOn(feed)
@@ -362,9 +377,8 @@ async function publishUnpublished(deps: TreasuryDeps, feed: TopicRead): Promise<
     (swap) => swap.status === 'confirmed' && !swap.published,
   )
   for (const swap of waiting) {
-    if (!onFeed.has(swap.transactionId)) {
-      await publish(swapMessage(swap, swap.usdcOut ?? 0n), deps.post)
-    }
+    if (swap.status !== 'confirmed') continue
+    if (!onFeed.has(swap.transactionId)) await publishEarlier(swap, deps)
     await markPublished(deps.swapsPath, swap.transactionId)
   }
 }
@@ -466,11 +480,7 @@ async function prepareSwap(input: ExecuteInput, deps: TreasuryDeps) {
   const decision = findDecision(input.decisionId, feed, deps.donor.accountId)
   return withSwapsLock(deps.swapsPath, async () => {
     await settlePending(deps)
-    try {
-      await publishUnpublished(deps, feed)
-    } catch (error) {
-      if (!(error instanceof ToolsError && error.reason === 'post_failed')) throw error
-    }
+    await publishUnpublished(deps, feed)
     const swaps = await readSwaps(deps.swapsPath)
     assertNotExecuted(decision.decisionId, feed, deps, swaps)
     assertExecutable(decision, deps)
@@ -518,13 +528,17 @@ async function submit(signed: Signed, deps: TreasuryDeps): Promise<unknown> {
   return lastError
 }
 
-async function confirm(signed: Signed, deps: TreasuryDeps): Promise<SwapOutcome> {
+async function confirm(signed: Signed, minOut: bigint, deps: TreasuryDeps): Promise<SwapOutcome> {
   const { now, sleep } = clockOf(deps)
   const deadline = signed.lapsesAt * 1_000 + SWAP_GRACE_MS
   let lastError: ToolsError | undefined
   for (;;) {
     try {
-      const outcome = await deps.ledger.lookupSwap(signed.transactionId, deps.donor.accountId)
+      const outcome = await deps.ledger.lookupSwap(
+        signed.transactionId,
+        deps.donor.accountId,
+        minOut,
+      )
       lastError = undefined
       if (outcome.found) return outcome
     } catch (error) {
@@ -559,7 +573,7 @@ function locked<T>(deps: TreasuryDeps, run: () => Promise<T>): Promise<T> {
 
 async function settle(signed: Signed, entry: NewEntry, deps: TreasuryDeps): Promise<bigint> {
   const submitError = await submit(signed, deps)
-  const outcome = await confirm(signed, deps)
+  const outcome = await confirm(signed, entry.minOut, deps)
   const id = signed.transactionId
   if (outcome.found && outcome.result === 'SUCCESS') {
     const usdcOut = outcome.usdcOut

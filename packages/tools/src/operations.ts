@@ -215,14 +215,16 @@ export const namedCallFor = testnetOnly(
   },
 )
 
-async function fundableRequests(context: ToolsContext): Promise<FundableRequest[]> {
+async function fundableRequests(
+  context: ToolsContext,
+  nowSeconds: number,
+): Promise<FundableRequest[]> {
   const listing = await listRequests(0, {
     readFeed: topicReaderFrom(context, requestTopic(context.env)),
     ...grantReaderFrom(context),
   })
   const mandate = await mandateFrom(context)
   const donations = await donationsFrom(context)
-  const nowSeconds = Math.floor(Date.now() / 1_000)
   const open = listing.requests.filter((item) => item.gap > 0n && item.request.fundBy > nowSeconds)
   const fundable: FundableRequest[] = []
   for (const item of open) {
@@ -247,7 +249,7 @@ async function treasuryDepsFrom(context: ToolsContext): Promise<TreasuryDeps> {
     donor,
     donorName: setting(context.env, AGENT_NAME_ENV),
     policy: await loadTreasuryPolicy(configured(context.env, TREASURY_POLICY_ENV)),
-    fundable: () => fundableRequests(context),
+    fundable: (nowSeconds) => fundableRequests(context, nowSeconds),
     ledger: context.ledger ?? mirrorLedger({ fetch: context.fetch }),
     readFeed: topicReaderFrom(context, requestTopic(context.env)),
     post: await requestFeedPoster(context),

@@ -176,7 +176,7 @@ describe('the donor swap on testnet', () => {
     }
     expect(executed.usdcOut).toBeGreaterThanOrEqual(executed.minOut)
 
-    const onLedger = await lookupSwap(executed.transactionId, donor.accountId)
+    const onLedger = await lookupSwap(executed.transactionId, donor.accountId, executed.minOut)
     expect(onLedger).toEqual({ found: true, result: 'SUCCESS', usdcOut: executed.usdcOut })
     const read = await feedWith(executed.swap.sequenceNumber)
     const published = read.messages.find((entry) => entry.message.type === 'treasury.swap')

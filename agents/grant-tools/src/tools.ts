@@ -29,12 +29,12 @@ export type ToolContext = {
   moved: (amount: bigint) => void
 }
 
-type ToolSpecOf<S extends z.ZodObject> = {
+type Moving = { kind: 'spend'; asset: Asset } | { kind: 'read' | 'post'; asset?: never }
+
+type ToolSpecOf<S extends z.ZodObject> = Moving & {
   name: string
   title: string
   description: string
-  kind: Kind
-  asset?: Asset
   input: S
   textFields?: readonly (keyof z.output<S> & string)[]
   spendCap?: (input: z.output<S>) => bigint | undefined
@@ -43,7 +43,14 @@ type ToolSpecOf<S extends z.ZodObject> = {
 
 export type ToolSpec = ToolSpecOf<z.ZodObject>
 
+const assets: readonly Asset[] = ['usdc', 'hbar']
+
 export function defineTool<S extends z.ZodObject>(spec: ToolSpecOf<S>): ToolSpec {
+  if (spec.kind === 'spend' && !assets.includes(spec.asset)) {
+    throw new Error(
+      `${spec.name} moves money and must name the asset its ceiling counts: usdc or hbar`,
+    )
+  }
   return spec as unknown as ToolSpec
 }
 
@@ -135,7 +142,8 @@ async function spend(
   const logFailure = session.logFailure()
   if (logFailure) return refused(spec.name, 'decision_log_failed', logFailure)
   const cap = spec.spendCap?.(input)
-  const asset = spec.asset ?? 'usdc'
+  if (spec.kind !== 'spend') throw new Error(`${spec.name} does not move money`)
+  const { asset } = spec
   const taken = session.begin(cap, asset)
   if (!taken.ok) return refused(spec.name, taken.reason, taken.detail)
   const { ticket } = taken

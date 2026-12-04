@@ -20,6 +20,7 @@ const AMOUNTS_VECTOR =
 
 const DONOR = '0.0.11735456'
 const TX = '0.0.11735456-1796421457-938767279'
+const MIN_OUT = 45_721n
 
 function fetchAnswering(answer: (url: string, init?: RequestInit) => Response): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) =>
@@ -91,7 +92,7 @@ describe('lookupSwap', () => {
         ],
       }),
     )
-    expect(await lookupSwap(TX, DONOR, { fetch })).toEqual({
+    expect(await lookupSwap(TX, DONOR, MIN_OUT, { fetch })).toEqual({
       found: true,
       result: 'SUCCESS',
       usdcOut: 45_951n,
@@ -106,7 +107,7 @@ describe('lookupSwap', () => {
         ],
       }),
     )
-    expect(await lookupSwap(TX, DONOR, { fetch })).toEqual({
+    expect(await lookupSwap(TX, DONOR, MIN_OUT, { fetch })).toEqual({
       found: true,
       result: 'CONTRACT_REVERT_EXECUTED',
       usdcOut: 0n,
@@ -114,8 +115,69 @@ describe('lookupSwap', () => {
   })
 
   it('reports a swap the Mirror Node does not show yet', async () => {
-    expect(await lookupSwap(TX, DONOR, { fetch: fetchAnswering(() => notFound()) })).toEqual({
+    expect(
+      await lookupSwap(TX, DONOR, MIN_OUT, { fetch: fetchAnswering(() => notFound()) }),
+    ).toEqual({
       found: false,
+    })
+  })
+})
+
+describe('lookupSwap refuses an answer it cannot trust', () => {
+  const parent = {
+    transaction_id: TX,
+    nonce: 0,
+    scheduled: false,
+    result: 'SUCCESS',
+    token_transfers: [],
+  }
+  function child(amount: number, account = DONOR) {
+    return {
+      transaction_id: TX,
+      nonce: 1,
+      scheduled: false,
+      result: 'SUCCESS',
+      token_transfers: [{ token_id: config.usdc.tokenId, account, amount }],
+    }
+  }
+  const answers: [string, unknown, number][] = [
+    [
+      'a success with no USDC credit to the donor',
+      { transactions: [parent, child(45_951, '0.0.1')] },
+      200,
+    ],
+    [
+      'a success with a credit below the minimum output',
+      { transactions: [parent, child(45_720)] },
+      200,
+    ],
+    [
+      'a success whose credit amount is not a number',
+      { transactions: [parent, child(Number.NaN)] },
+      200,
+    ],
+    ['a 404 without the Mirror Node not-found body', { error: 'gone' }, 404],
+    ['only a child record, no parent', { transactions: [child(45_951)] }, 200],
+    [
+      'only a scheduled parent',
+      { transactions: [{ ...parent, scheduled: true }, child(45_951)] },
+      200,
+    ],
+  ]
+
+  it.each(answers)('treats %s as mirror_error', async (_, body, status) => {
+    const fetch = fetchAnswering(() => json(body, status))
+    await expect(lookupSwap(TX, DONOR, MIN_OUT, { fetch })).rejects.toMatchObject({
+      reason: 'mirror_error',
+    })
+  })
+
+  it('accepts a credit of exactly the minimum output', async () => {
+    const fetch = fetchAnswering(() => json({ transactions: [parent, child(45_721)] }))
+    expect(await lookupSwap(TX, DONOR, MIN_OUT, { fetch })).toEqual({
+      found: true,
+      result: 'SUCCESS',
+      usdcOut: 45_721n,
     })
   })
 })
@@ -139,5 +201,23 @@ describe('ledgerSwappedSince', () => {
     }
     const fetch = fetchAnswering((url) => json(url.includes('page=2') ? second : first))
     expect(await ledgerSwappedSince(DONOR, 1_796_000_000, { fetch })).toBe(150_000_000n)
+  })
+
+  it.each([
+    ['a row that is not an object', 'not a row'],
+    [
+      'a swap row whose amount is not a whole number',
+      { amount: '1.5', error_message: null, function_parameters: '0x7ff36ab5aa' },
+    ],
+    ['a row without function parameters', { amount: 100_000_000, error_message: null }],
+    [
+      'a row whose error message is not text',
+      { amount: 100_000_000, error_message: 7, function_parameters: '0x7ff36ab5aa' },
+    ],
+  ])('fails with mirror_error on %s', async (_, row) => {
+    const fetch = fetchAnswering(() => json({ results: [row], links: { next: null } }))
+    await expect(ledgerSwappedSince(DONOR, 1_796_000_000, { fetch })).rejects.toMatchObject({
+      reason: 'mirror_error',
+    })
   })
 })

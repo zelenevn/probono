@@ -63,6 +63,7 @@ const fundGrant = defineTool({
   title: 'Give USDC to a grant',
   description: `Give USDC from the donor’s account to one open grant. Before any money moves this tool verifies the request again (all five checks must pass), reads the funding gap and applies your mandate, so it never gives more than the grant needs or the mandate allows. Without amount_usdc it gives the most that fits; with it, exactly that amount or a refusal. This moves real money: the amount given, plus a small HBAR fee. Returns the amount and the transfer and funding-message transactions. Refusals such as verification_required, grant_not_open, over_gap or mandate_exceeded mean nothing was given. ${REFUSALS_ARE_RESULTS}`,
   kind: 'spend',
+  asset: 'usdc',
   input: z.object({
     grant_id: grantId,
     amount_usdc: z

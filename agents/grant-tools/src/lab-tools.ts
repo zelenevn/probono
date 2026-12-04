@@ -186,6 +186,7 @@ const paidCall = defineTool({
   title: 'Make one paid model call from a grant',
   description: `Send one prompt to one model of a provider in the grant’s plan and get the answer, paid in USDC from the active grant. You must give max_usdc, the most this call may cost; a higher price is refused before anything is paid. The policy signer also refuses a call outside the plan, above the plan’s price or the budget left (signer_refused, with its reason). Costs the quoted price, usually the plan’s unit price. Returns the answer, the amount and the payment transaction; keep the transaction ID for check_receipt. ${REFUSALS_ARE_RESULTS}`,
   kind: 'spend',
+  asset: 'usdc',
   input: z.object({ grant_id: grantId, ...question, max_usdc: maxUsdc }),
   textFields: ['prompt'],
   spendCap: (input) => usdcInput(input.max_usdc, 'max_usdc'),

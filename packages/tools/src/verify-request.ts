@@ -1,8 +1,8 @@
 import type { GrantRequest } from '@probono/shared'
 import { clockOf } from './clock.ts'
 import { type Donation, givenSoFar } from './donations.ts'
-import { ToolsError } from './errors.ts'
-import { assertGrantAccountKey, readAccountKey } from './grant-account.ts'
+import { ToolsError, type ToolsReasonCode } from './errors.ts'
+import { assertGrantAccountKey, readAccountKeyIfShown } from './grant-account.ts'
 import { type Mandate, mandateRoom } from './mandate.ts'
 import type { MirrorOptions } from './mirror.ts'
 import type { NameResolver } from './names.ts'
@@ -30,7 +30,6 @@ export type VerifyDeps = MirrorOptions & {
   policyKeyHex: string
   mandate: Mandate
   donations: Donation[]
-  accountReadAttempts?: number
   now?: () => number
 }
 
@@ -42,13 +41,16 @@ function fail(reason: string): never {
   throw new CheckFailed(reason)
 }
 
+const unreadable: ReadonlySet<ToolsReasonCode> = new Set(['mirror_error', 'resolver_failed'])
+
 async function outcome(run: () => Promise<string>): Promise<CheckResult> {
   try {
     return { ok: true, reason: await run() }
   } catch (error) {
     if (error instanceof CheckFailed) return { ok: false, reason: error.message }
-    if (error instanceof ToolsError)
+    if (error instanceof ToolsError && !unreadable.has(error.reason)) {
       return { ok: false, reason: `${error.reason}: ${error.detail}` }
+    }
     throw error
   }
 }
@@ -68,10 +70,8 @@ async function checkLabName({ request, payer }: RequestToVerify, deps: VerifyDep
 }
 
 async function checkAccountKey({ request }: RequestToVerify, deps: VerifyDeps) {
-  const key = await readAccountKey(request.account, {
-    ...deps,
-    attempts: deps.accountReadAttempts ?? 1,
-  })
+  const key = await readAccountKeyIfShown(request.account, deps)
+  if (key === undefined) fail(`the Mirror Node does not show account ${request.account}`)
   assertGrantAccountKey(key, deps.policyKeyHex)
   return `${request.account} is policy AND (lab OR refund) with the configured policy key`
 }

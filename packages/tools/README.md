@@ -200,7 +200,7 @@ Returns five named results, each `{ ok, reason }`, plus `passed` (all five) and 
 | `budget` | The budget equals the BigInt sum of `calls × unitPrice`, and each unit price equals that provider's live quote of the price probe |
 | `mandate` | `allowed` is above zero: the smallest of the per-grant limit and the share of this budget (each less what this grant already got) and the total limit (less everything given) |
 
-A resolver or Mirror Node failure fails the check that needed it, with its reason code in `reason`; it never passes.
+A name that does not resolve, or an account the Mirror Node answers does not exist, fails the check that needed it. A failure to read is not an answer: when the name directory cannot be read (`resolver_failed`) or the Mirror Node fails, answers with an error or with something malformed (`mirror_error`), `verifyRequest` raises that error instead of returning a failed check. `fund-grant` then refuses with the same error, and the swap commands stop before publishing any `treasury.decision`.
 
 ### `fundGrant`
 
@@ -209,7 +209,7 @@ A resolver or Mirror Node failure fails the check that needed it, with its reaso
 1. Refuses an amount of zero or less (`request_invalid`).
 2. Reads the request feed from the start and takes the first `grant.request` for this grant ID (`request_invalid` if there is none). The grant ID is then used for the memo, the `grant.funding` message and, through that request, the account, so they cannot differ.
 3. Takes the lock. Settles this grant's pending gifts on the Mirror Node by the rules above, and refuses with `funding_pending`, carrying the gift's transaction ID, while any of them has no definite answer (including when the Mirror Node cannot be read).
-4. Runs `verifyRequest` with the current record and refuses unless all five checks pass (`verification_required`, naming each failed check and its reason).
+4. Runs `verifyRequest` with the current record and refuses unless all five checks pass (`verification_required`, naming each failed check and its reason). A failure to read the name directory or the Mirror Node ends with that error (`resolver_failed`, `mirror_error`), and nothing is recorded.
 5. Refuses a grant whose `fundBy` has passed by this clock, or that the signer does not show as `open` with exactly these terms (`grant_not_open`).
 6. Reads the gap immediately before sending: the smaller of the signer's gap and `budget − balance`, the grant account's USDC balance read from the Mirror Node. The balance includes any excess, so this never overstates the gap.
 7. Sends the smallest of the gap and the mandate's room, or the `--amount` given, refusing an amount above the gap (`over_gap`) or above any of the three limits (`mandate_exceeded`, naming the limit).
@@ -263,7 +263,7 @@ npm run probono -- swap-execute --decision <id>
 
 The donor's HBAR balance (Mirror Node account) and USDC balance; every request on the feed with a gap and a `fundBy` still ahead, each verified with the five checks (`gap`, what the mandate `allowed`, `fundBy`, `passed`); the USDC still needed, `sum over passed requests of min(gap, allowed) − USDC held`; the HBAR the router asks for that amount (`getAmountsIn`); a live quote (`getAmountsOut` on the router through the Mirror Node's `contracts/call`, free) with its time; Hedera's exchange rate from the Mirror Node as the reference; and the HBAR swapped in the last 24 hours. Without `--hbar` the quote is for the HBAR the need takes, or 1 HBAR when nothing is needed.
 
-**The 24-hour total comes from the ledger and the feed, not from memory alone:** the larger of the HBAR in this donor's successful `swapExactETHForTokens` calls to the router in the last 24 hours (Mirror Node `/contracts/<router>/results?from=<donor>`) and the `hbarIn` of the `treasury.swap` messages this donor published in that time, plus every swap in the local record that is still pending. A pending swap already on the ledger is counted twice until it is settled, which errs on the side of the limit.
+**The 24-hour total comes from the ledger and the feed, not from memory alone:** the larger of the HBAR in this donor's successful `swapExactETHForTokens` calls to the router in the last 24 hours (Mirror Node `/contracts/<router>/results?from=<donor>`; a row that cannot be read, such as one that is not an object, has no function parameters, an error message that is not text, or a swap whose amount is not a whole number, fails the read with `mirror_error` instead of being skipped) and the `hbarIn` of the `treasury.swap` messages this donor published in that time, plus every swap in the local record that is still pending. A pending swap already on the ledger is counted twice until it is settled, which errs on the side of the limit.
 
 ### The policy function (`decideSwap`)
 
@@ -298,6 +298,7 @@ Takes only a decision ID. It reads the request feed and refuses, in this order:
 | `decision_not_a_swap` | The action is `wait` or `skip` |
 | `policy_changed` | `policyHash` is not the hash of the policy configured now |
 | `decision_stale` | The quote is older than `maxQuoteAgeSeconds` |
+| `swap_unpublished` | An earlier confirmed swap's `treasury.swap` is not on the feed and could not be published now; carries that swap's transaction ID. Before every swap, confirmed swaps whose message failed are published first, once: one already on the feed is only marked as published. |
 | `swap_pending` | An earlier swap has no definite answer from the Mirror Node |
 | `swap_limit_exceeded` | Re-checked on fresh ledger state: the amount is above `maxSwapHbar`, the 24-hour total would pass `maxDailyHbar`, or the HBAR left would be under `minReserveHbar` |
 
@@ -305,13 +306,13 @@ All of that, from settling earlier pending swaps to recording the new one, runs 
 
 Then it builds one `ContractExecuteTransaction` to the router: `swapExactETHForTokens(minOut, [WHBAR, USDC], donor's EVM address, now + 120 s)` with the approved amount as payable HBAR, a gas limit of 400 000, a transaction ID generated before the first attempt and a 120 s validity. The minimum is computed from the decision's own quote and slippage limit; the caller cannot change it or the amount. The recipient is the account's `evm_address` from the Mirror Node, which for an account with an EVM alias is the alias (decision 0004). It records the swap as `pending`, submits the same signed bytes up to three times (`DUPLICATE_TRANSACTION` means an earlier attempt arrived), and polls the Mirror Node every 3 s until the transaction shows or its validity and 15 s have passed:
 
-- `SUCCESS`: the USDC received is the sum of the credits of USDC to the donor in the transaction's records, the parent and its successful child records (the credit is in a child record). The swap is marked `confirmed` with that amount, and `treasury.swap` is published with the decision ID, the HBAR spent, the USDC the ledger shows, the minimum and the transaction ID.
+- `SUCCESS`: the USDC received is the sum of the credits of USDC to the donor in the transaction's records, the parent and its successful child records (the credit is in a child record). The answer must show at least one such credit and a total of at least the decision's minimum: the router reverts below the minimum, so anything else means the Mirror Node's answer cannot be trusted. That is `mirror_error`, and the swap stays pending until a later read shows a credit at or above the minimum. Otherwise the swap is marked `confirmed` with that amount, and `treasury.swap` is published with the decision ID, the HBAR spent, the USDC the ledger shows, the minimum and the transaction ID.
 - Any other result: marked `failed`, `swap_failed`. The router reverts below the minimum (`INSUFFICIENT_OUTPUT_AMOUNT`) and on a passed deadline, so nothing left the account but the fee.
 - Not shown in time: `swap_unconfirmed`. The swap stays `pending`, counts against the limits and blocks every further swap (`swap_pending`) until the Mirror Node gives an answer, as a pending gift does. The next `swap-execute` settles it first: `SUCCESS` marks it confirmed and publishes its `treasury.swap`; another result marks it failed; still not found five minutes after its validity ends marks it failed. Executing the same decision again then ends with `decision_executed`, so an unknown outcome never leads to a second swap.
 
 Every error after signing carries the transaction ID; those after which HBAR may have left the account (`swap_unconfirmed`, `post_failed`, `mirror_error`) also carry `amount`, in tinybars.
 
-The swap record (`{"version":1,"swaps":[{decisionId, transactionId, hbarIn, minOut, lapsesAt, status, usdcOut, published, at}]}`, amounts as strings in tinybars or micro-USDC, written atomically) is local; the ledger and the feed are what the limits trust.
+The swap record (`{"version":1,"swaps":[{decisionId, transactionId, hbarIn, minOut, lapsesAt, status, usdcOut, published, at}]}`, amounts as strings in tinybars or micro-USDC, written atomically; a `confirmed` entry always carries `usdcOut` and a `pending` or `failed` one never does, so a record that breaks this is `config_invalid`) is local; the ledger and the feed are what the limits trust.
 
 ## Operations for agents and the command line
 
@@ -410,6 +411,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `swap_failed` | The swap reached consensus with a result other than `SUCCESS`; carries the transaction ID |
 | `swap_unconfirmed` | The Mirror Node does not show the swap yet; it stays pending and counts as swapped; carries the transaction ID and the amount |
 | `swaps_locked` | Another run holds the swap record's lock |
+| `swap_unpublished` | An earlier swap settled but its `treasury.swap` could not be published; no new swap until it is; carries that swap's transaction ID |
 
 ## Tests
 
