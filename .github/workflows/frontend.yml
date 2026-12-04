@@ -37,9 +37,10 @@ concurrency:
 env:
   NODE_VERSION: v22.23.5
   WORKERS_SUBDOMAIN: dadlidursl
-  # Public values baked into the builds. VITE_* values are public by design.
-  PLATFORM_URL: https://probono-platform.dadlidursl.workers.dev
-  LANDING_URL: https://probono-landing.dadlidursl.workers.dev
+  # Public values baked into the builds. VITE_* values are public by design. Not named
+  # PLATFORM_URL/LANDING_URL: the smoke suite reads those to pick its target.
+  PROD_PLATFORM_URL: https://probono-platform.dadlidursl.workers.dev
+  PROD_LANDING_URL: https://probono-landing.dadlidursl.workers.dev
   # Sample data stays on in previews and production until the indexer is public (frontend
   # decision, "Sample data"). Set per build step, so unit tests and the smoke suite keep their
   # own settings.
@@ -72,9 +73,9 @@ jobs:
       - name: Check (typecheck, Biome, unit tests, builds)
         working-directory: frontend
         env:
-          VITE_PLATFORM_URL: ${{ env.PLATFORM_URL }}
-          VITE_LANDING_URL: ${{ env.LANDING_URL }}
-          VITE_INDEXER_URL: ${{ env.PLATFORM_URL }}/api/indexer
+          VITE_PLATFORM_URL: ${{ env.PROD_PLATFORM_URL }}
+          VITE_LANDING_URL: ${{ env.PROD_LANDING_URL }}
+          VITE_INDEXER_URL: ${{ env.PROD_PLATFORM_URL }}/api/indexer
         run: npm run check
 
       - name: Smoke suite (Playwright, desktop and mobile)
@@ -86,6 +87,19 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run e2e
+
+      - name: Show failed smoke tests
+        if: failure()
+        working-directory: frontend
+        run: |
+          # Artifacts need actions/upload-artifact, which this repository does not allow; print
+          # Playwright's page snapshots instead.
+          for f in test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
 
   preview:
     needs: check
@@ -181,7 +195,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: CLOUDFLARE
-      url: ${{ env.LANDING_URL }}
+      url: ${{ env.PROD_LANDING_URL }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -220,9 +234,9 @@ jobs:
         working-directory: frontend
         env:
           VITE_MOCKS: ${{ env.PUBLIC_MOCKS }}
-          VITE_PLATFORM_URL: ${{ env.PLATFORM_URL }}
-          VITE_LANDING_URL: ${{ env.LANDING_URL }}
-          VITE_INDEXER_URL: ${{ env.PLATFORM_URL }}/api/indexer
+          VITE_PLATFORM_URL: ${{ env.PROD_PLATFORM_URL }}
+          VITE_LANDING_URL: ${{ env.PROD_LANDING_URL }}
+          VITE_INDEXER_URL: ${{ env.PROD_PLATFORM_URL }}/api/indexer
         run: |
           message="main @ ${GITHUB_SHA:0:7}"
           npm run build:platform
@@ -233,7 +247,7 @@ jobs:
       - name: Smoke-check production
         if: steps.secrets.outputs.ok == 'true'
         run: |
-          for url in "$LANDING_URL/" "$PLATFORM_URL/" "$PLATFORM_URL/grants/0142" "$PLATFORM_URL/api/health"; do
+          for url in "$PROD_LANDING_URL/" "$PROD_PLATFORM_URL/" "$PROD_PLATFORM_URL/grants/0142" "$PROD_PLATFORM_URL/api/health"; do
             code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
             echo "$code $url"
             [ "$code" = 200 ] || exit 1

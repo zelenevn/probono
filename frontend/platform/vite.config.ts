@@ -11,6 +11,22 @@ export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   envDir: frontendDir,
   plugins: [react(), sharedAssets(frontendDir), minifyHtml()],
+  // Pre-bundle every dependency the lazy screens use, so the dev server never re-optimizes and
+  // reloads mid-visit (which broke lazy imports in CI when tests ran in parallel).
+  optimizeDeps: {
+    include: [
+      'react',
+      'react-dom/client',
+      'react-router',
+      '@tanstack/react-query',
+      'zod',
+      'viem',
+      'viem/chains',
+      'viem/ens',
+      'msw',
+      'msw/browser',
+    ],
+  },
   server: {
     port: 5174,
     strictPort: true,

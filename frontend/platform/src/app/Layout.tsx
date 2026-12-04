@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from 'react-router'
 import planet from '../../../docs/design/assets/planet-160.webp'
 import { env } from '../integrations/env'
 import s from './Layout.module.css'
+import { ScreenBoundary } from './ScreenBoundary'
 
 // Each item also owns the detail routes under it, e.g. /grants/0142 highlights Grants.
 const nav = [
@@ -51,9 +52,11 @@ export function Layout() {
         </div>
       </header>
       {/* Screens load as separate chunks; the nav stays while one arrives. */}
-      <Suspense fallback={null}>
-        <Outlet />
-      </Suspense>
+      <ScreenBoundary key={pathname}>
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
+      </ScreenBoundary>
     </div>
   )
 }
