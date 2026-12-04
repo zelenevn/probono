@@ -1,24 +1,30 @@
 // MCP server for a lab's agent. It lists the models one provider gateway sells,
 // with their prices, and buys answers from them in testnet HBAR from the lab's
 // own account, within a per-call limit and a budget for this process's life.
+// It signs every payment itself, so it runs where the lab's key is: on the
+// lab's machine, started by the Claude Code plugin over stdio.
 //
-//   npm start          (reads .env in this folder)
+//   node src/server.ts --stdio   (the plugin runs the bundle: plugin/dist/probono-mcp.mjs --stdio)
+//   npm start                    (Streamable HTTP for local tests; reads .env in this folder)
 //
 // Environment:
 //   AGENT_ACCOUNT_ID, AGENT_ACCOUNT_KEY   the lab's account, the payer (required; DER or raw hex key)
-//   AGENT_MCP_TOKEN                       clients send "Authorization: Bearer <token>" (required)
 //   PROVIDER_GATEWAY_URL                  default http://127.0.0.1:8083
-//   AGENT_MCP_HOST, AGENT_MCP_PORT        default 127.0.0.1, 8090; the endpoint is /mcp
-//   AGENT_MAX_PER_CALL_TINYBARS           default 5000000 (0.05 HBAR)
-//   AGENT_BUDGET_TINYBARS                 default 50000000 (0.5 HBAR), spent since start
+//   AGENT_MAX_PER_CALL_HBAR               or AGENT_MAX_PER_CALL_TINYBARS; default 0.05 HBAR
+//   AGENT_BUDGET_HBAR                     or AGENT_BUDGET_TINYBARS; default 0.5 HBAR, spent since start
 //   HEDERA_NETWORK                        testnet or unset
+//   HTTP mode only:
+//   AGENT_MCP_TOKEN                       clients send "Authorization: Bearer <token>" (required)
+//   AGENT_MCP_HOST, AGENT_MCP_PORT        default 127.0.0.1, 8090; the endpoint is /mcp
 //
 // The key is never printed. Spending is kept in memory and starts at zero on restart.
+// In stdio mode stdout carries the protocol, so logs go to stderr.
 
 import { timingSafeEqual } from "node:crypto";
 import { AccountId, PrivateKey } from "@hiero-ledger/sdk";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
@@ -37,14 +43,24 @@ Split big work into focused questions. Use the smallest max_tokens that fits the
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
-  if (!value || value.includes("xxxxx")) throw new Error(`Missing environment variable ${name}`);
+  if (!value || value.includes("xxxxx")) {
+    throw new Error(`Missing environment variable ${name}; with the Claude Code plugin, set it with /plugin configure probono@probono`);
+  }
   return value;
 }
 
-function tinybars(name: string, fallback: bigint): bigint {
-  const text = process.env[name]?.trim();
+/** Reads <prefix>_HBAR (decimal HBAR, as the plugin settings give it) or <prefix>_TINYBARS. */
+function limit(prefix: string, fallback: bigint): bigint {
+  const inHbar = process.env[`${prefix}_HBAR`]?.trim();
+  if (inHbar) {
+    const match = /^(\d+)(?:\.(\d{1,8}))?$/.exec(inHbar);
+    const amount = match ? BigInt(match[1]) * 100_000_000n + BigInt((match[2] ?? "").padEnd(8, "0")) : 0n;
+    if (amount <= 0n) throw new Error(`${prefix}_HBAR must be a positive amount of HBAR, like 0.2`);
+    return amount;
+  }
+  const text = process.env[`${prefix}_TINYBARS`]?.trim();
   if (!text) return fallback;
-  if (!/^[1-9]\d*$/.test(text)) throw new Error(`${name} must be a positive integer of tinybars`);
+  if (!/^[1-9]\d*$/.test(text)) throw new Error(`${prefix}_TINYBARS must be a positive integer of tinybars`);
   return BigInt(text);
 }
 
@@ -68,16 +84,15 @@ function hashscan(transaction: string): string {
   return `https://hashscan.io/testnet/transaction/${account}-${validStart.replace(".", "-")}`;
 }
 
-const log = (fields: Record<string, unknown>) => console.log(JSON.stringify({ time: new Date().toISOString(), ...fields }));
+const stdio = process.argv.includes("--stdio");
+const log = (fields: Record<string, unknown>) =>
+  (stdio ? console.error : console.log)(JSON.stringify({ time: new Date().toISOString(), ...fields }));
 
 const network = process.env.HEDERA_NETWORK ?? "testnet";
 if (network !== "testnet") throw new Error(`Refusing to run: HEDERA_NETWORK is "${network}", only testnet is allowed`);
 const gateway = (process.env.PROVIDER_GATEWAY_URL ?? "http://127.0.0.1:8083").replace(/\/+$/, "");
-const token = Buffer.from(requireEnv("AGENT_MCP_TOKEN"));
-const host = process.env.AGENT_MCP_HOST ?? "127.0.0.1";
-const port = Number(process.env.AGENT_MCP_PORT ?? 8090);
-const maxPerCall = tinybars("AGENT_MAX_PER_CALL_TINYBARS", 5_000_000n);
-const budget = tinybars("AGENT_BUDGET_TINYBARS", 50_000_000n);
+const maxPerCall = limit("AGENT_MAX_PER_CALL", 5_000_000n);
+const budget = limit("AGENT_BUDGET", 50_000_000n);
 const payer = await loadPayer();
 
 // Money promised to calls in progress is held so that parallel calls cannot overspend together.
@@ -192,30 +207,43 @@ function buildServer(): McpServer {
   return server;
 }
 
-function requireToken(request: Request, response: Response, next: NextFunction): void {
-  const header = Buffer.from(request.headers.authorization ?? "");
-  const expected = Buffer.concat([Buffer.from("Bearer "), token]);
-  if (header.length === expected.length && timingSafeEqual(header, expected)) return next();
-  response.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null });
+function serveHttp(): void {
+  const token = Buffer.from(requireEnv("AGENT_MCP_TOKEN"));
+  const host = process.env.AGENT_MCP_HOST ?? "127.0.0.1";
+  const port = Number(process.env.AGENT_MCP_PORT ?? 8090);
+
+  function requireToken(request: Request, response: Response, next: NextFunction): void {
+    const header = Buffer.from(request.headers.authorization ?? "");
+    const expected = Buffer.concat([Buffer.from("Bearer "), token]);
+    if (header.length === expected.length && timingSafeEqual(header, expected)) return next();
+    response.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null });
+  }
+
+  const app = createMcpExpressApp({ host });
+  app.post("/mcp", requireToken, async (request: Request, response: Response) => {
+    // Stateless: a fresh server and transport per request; spending is shared above.
+    const server = buildServer();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    response.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(request, response, request.body);
+  });
+  const notAllowed = (_request: Request, response: Response) =>
+    response.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
+  app.get("/mcp", notAllowed);
+  app.delete("/mcp", notAllowed);
+
+  app.listen(port, host, () => {
+    log({ msg: "listening", url: `http://${host}:${port}/mcp`, gateway, payer: payer.id, max_per_call: maxPerCall.toString(), budget: budget.toString() });
+  });
 }
 
-const app = createMcpExpressApp({ host });
-app.post("/mcp", requireToken, async (request: Request, response: Response) => {
-  // Stateless: a fresh server and transport per request; spending is shared above.
-  const server = buildServer();
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  response.on("close", () => {
-    void transport.close();
-    void server.close();
-  });
-  await server.connect(transport);
-  await transport.handleRequest(request, response, request.body);
-});
-const notAllowed = (_request: Request, response: Response) =>
-  response.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
-app.get("/mcp", notAllowed);
-app.delete("/mcp", notAllowed);
-
-app.listen(port, host, () => {
-  log({ msg: "listening", url: `http://${host}:${port}/mcp`, gateway, payer: payer.id, max_per_call: maxPerCall.toString(), budget: budget.toString() });
-});
+if (stdio) {
+  await buildServer().connect(new StdioServerTransport());
+  log({ msg: "serving over stdio", gateway, payer: payer.id, max_per_call: maxPerCall.toString(), budget: budget.toString() });
+} else {
+  serveHttp();
+}

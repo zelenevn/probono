@@ -2,12 +2,16 @@
 // list_models, budget, and one paid ask unless --free.
 //
 //   npm run try [-- --free] [-- --model <id>] [-- --max-tokens <n>] [-- --prompt <text>]
+//               [-- --stdio <server file>]
 //
-// Reads AGENT_MCP_TOKEN, AGENT_MCP_HOST and AGENT_MCP_PORT from .env like the server;
-// AGENT_MCP_URL, if set, points it at a deployed server instead.
+// Over HTTP it reads AGENT_MCP_TOKEN, AGENT_MCP_HOST and AGENT_MCP_PORT from .env like
+// the server; AGENT_MCP_URL, if set, points it at a deployed server instead.
+// With --stdio it starts that file (such as plugin/dist/probono-mcp.mjs) the way the
+// plugin does, passing this process's environment.
 
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const { values: args } = parseArgs({
@@ -16,13 +20,16 @@ const { values: args } = parseArgs({
     model: { type: "string" },
     "max-tokens": { type: "string" },
     prompt: { type: "string", default: "In two sentences: why is the sky blue?" },
+    stdio: { type: "string" },
   },
 });
 
 const url = new URL(process.env.AGENT_MCP_URL ?? `http://${process.env.AGENT_MCP_HOST ?? "127.0.0.1"}:${process.env.AGENT_MCP_PORT ?? 8090}/mcp`);
-const transport = new StreamableHTTPClientTransport(url, {
-  requestInit: { headers: { Authorization: `Bearer ${process.env.AGENT_MCP_TOKEN ?? ""}` } },
-});
+const transport = args.stdio
+  ? new StdioClientTransport({ command: process.execPath, args: [args.stdio, "--stdio"], env: process.env as Record<string, string>, stderr: "inherit" })
+  : new StreamableHTTPClientTransport(url, {
+      requestInit: { headers: { Authorization: `Bearer ${process.env.AGENT_MCP_TOKEN ?? ""}` } },
+    });
 const client = new Client({ name: "probono-try", version: "0.1.0" });
 await client.connect(transport);
 

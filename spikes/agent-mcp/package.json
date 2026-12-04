@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.ts",
     "try": "node --env-file-if-exists=.env src/try.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "bundle": "node bundle.mjs"
   },
   "dependencies": {
     "@hiero-ledger/sdk": "2.90.1",
@@ -20,6 +21,7 @@
   "devDependencies": {
     "@types/express": "5.0.6",
     "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2"
   }
 }

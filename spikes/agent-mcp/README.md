@@ -2,7 +2,9 @@
 
 Question: can a weak model in an ordinary agent client choose a model, see its price and pay a provider gateway for a stronger model's answer, through tools alone? Yes: Claude Code on Haiku, with only this server's tools, listed the models, picked the cheapest price, paid 0.01 HBAR and reported the answer, the cost and the transaction.
 
-Proof of concept. Testnet only, HBAR only, one provider gateway, one lab account. The server holds the lab's key and runs in our infrastructure; labs connect over HTTP with a token.
+Proof of concept. Testnet only, HBAR only, one provider gateway, one lab account.
+
+The server signs every payment with the lab's key, so it runs on the lab's machine: the Claude Code plugin in [`plugin/`](./plugin) starts it over stdio and asks the user for the account and the key when the plugin is installed. The key never leaves that machine. The model calls `ask`; quoting, the checks, signing and paying happen inside the server, so the model never handles transaction bytes or the key.
 
 ## Tools
 
@@ -14,38 +16,40 @@ Proof of concept. Testnet only, HBAR only, one provider gateway, one lab account
 
 The server also sends instructions to the client at connect time: what each tool costs and that the stronger model sees only the prompt.
 
-Limits are set by the operator, never by the model: `AGENT_MAX_PER_CALL_TINYBARS` per question and `AGENT_BUDGET_TINYBARS` in total since start, held in memory. An answer cut by `max_tokens`, an empty answer and an answer over 12,000 characters are marked as such. A failure says whether money may have moved (the gateway withheld the answer after a settle, or the paid request got no answer) and asks the model not to repeat the question without telling the user.
+Limits are set by the user in the plugin settings, never by the model: the most one question may cost and the budget since the server started (one Claude Code session), held in memory. An answer cut by `max_tokens`, an empty answer and an answer over 12,000 characters are marked as such. A failure says whether money may have moved (the gateway withheld the answer after a settle, or the paid request got no answer) and asks the model not to repeat the question without telling the user.
 
 ## Run
 
 ```sh
 npm install --registry=https://registry.npmjs.org/
-cp .env.example .env     # fill in the lab account and a token
-npm start                # http://127.0.0.1:8090/mcp
-npm run try -- --free    # list_models and budget through a real MCP client
-npm run try              # plus one paid ask
+cp .env.example .env     # fill in the lab account
+npm run bundle           # plugin/dist/probono-mcp.mjs: the server and its dependencies in one file
+npm run try -- --stdio plugin/dist/probono-mcp.mjs --free   # start it the way the plugin does; list_models and budget
+npm run try -- --stdio plugin/dist/probono-mcp.mjs          # plus one paid ask
 ```
+
+Run `npm run bundle` after changing `src/` and commit the bundle: the plugin runs that file, and a lab needs only Node.js 20 or later.
+
+`npm start` serves the same tools over Streamable HTTP on `127.0.0.1:8090/mcp` with a bearer token, for local tests (`npm run try` without `--stdio`).
 
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | required | The lab's account, the payer. DER or raw hex; for raw hex the key type is read from the Mirror Node. Never printed. |
-| `AGENT_MCP_TOKEN` | required | Clients send `Authorization: Bearer <token>` |
-| `PROVIDER_GATEWAY_URL` | `http://127.0.0.1:8083` | The provider gateway to buy from |
-| `AGENT_MCP_HOST`, `AGENT_MCP_PORT` | `127.0.0.1`, `8090` | Endpoint is `/mcp`, Streamable HTTP, stateless |
-| `AGENT_MAX_PER_CALL_TINYBARS` | `5000000` (0.05 HBAR) | Most one question may cost |
-| `AGENT_BUDGET_TINYBARS` | `50000000` (0.5 HBAR) | Most this process may spend; resets on restart |
+| `PROVIDER_GATEWAY_URL` | `http://127.0.0.1:8083` | The provider gateway to buy from; the plugin passes `https://api.fluffyliberta.com` unless set otherwise |
+| `AGENT_MAX_PER_CALL_HBAR` or `AGENT_MAX_PER_CALL_TINYBARS` | 0.05 HBAR | Most one question may cost |
+| `AGENT_BUDGET_HBAR` or `AGENT_BUDGET_TINYBARS` | 0.5 HBAR | Most this process may spend; resets on restart |
+| `AGENT_MCP_TOKEN` | required over HTTP | Clients send `Authorization: Bearer <token>`; not used over stdio |
+| `AGENT_MCP_HOST`, `AGENT_MCP_PORT` | `127.0.0.1`, `8090` | HTTP only; the endpoint is `/mcp` |
 
 ## Claude Code plugin
 
-[`plugin/`](./plugin) connects Claude Code to the server. The repository is also a plugin marketplace ([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
+[`plugin/`](./plugin) runs `dist/probono-mcp.mjs --stdio` with `node` and passes it the plugin settings (`userConfig` in `plugin.json`): the lab account, its private key (`sensitive`, kept in the system keychain), the gateway and the two limits. The repository is a plugin marketplace ([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
 
 ```
 /plugin install probono --marketplace zelenevn/probono
 ```
 
-The plugin reads `PROBONO_MCP_TOKEN` and, optionally, `PROBONO_MCP_URL` (default `https://api.fluffyliberta.com/mcp`). To try a local copy: `claude --plugin-dir spikes/agent-mcp/plugin` with `PROBONO_MCP_URL=http://127.0.0.1:8090/mcp`.
-
-Any other client that speaks MCP over HTTP can use the same URL and header.
+Claude Code asks for the settings when the plugin is installed or enabled; `/plugin configure probono@probono` changes them. Installation and OpenCode setup: [`plugin/README.md`](./plugin/README.md).
 
 ## Findings
 

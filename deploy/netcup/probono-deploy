@@ -11,13 +11,11 @@
 #
 # Components and Coolify services (project probono):
 #   simple-adapter, provider-gateway  ->  probono-gateway
-#   agent-mcp                         ->  probono-agent-mcp
 set -eu
 set -f
 
 REGISTRY=ghcr.io/zelenevn
 GATEWAY_SERVICE=xprgamb6vgqpzfzgx5l7skcs
-MCP_SERVICE=4wdd5itjckhnbxun9rhw519m
 API=/root/bin/coolify-api
 WAIT_SECONDS=300
 
@@ -40,7 +38,6 @@ services=""
 for component in "$@"; do
   case $component in
     simple-adapter | provider-gateway) service=$GATEWAY_SERVICE ;;
-    agent-mcp) service=$MCP_SERVICE ;;
     *) die "unknown component $component" ;;
   esac
   case " $services " in *" $service "*) ;; *) services="$services $service" ;; esac
@@ -96,8 +93,7 @@ done
 
 # Wait until every deployed container runs the new image, then check it is still up.
 for component in "$@"; do
-  case $component in agent-mcp) service=$MCP_SERVICE ;; *) service=$GATEWAY_SERVICE ;; esac
-  container=$component-$service
+  container=$component-$GATEWAY_SERVICE
   image=$REGISTRY/probono-$component:$commit
   waited=0
   until [ "$(docker inspect -f '{{.Config.Image}} {{.State.Running}}' "$container" 2>/dev/null)" = "$image true" ]; do
@@ -108,8 +104,7 @@ for component in "$@"; do
 done
 sleep 10
 for component in "$@"; do
-  case $component in agent-mcp) service=$MCP_SERVICE ;; *) service=$GATEWAY_SERVICE ;; esac
-  state=$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$component-$service")
-  [ "$state" = "true 0" ] || die "$component-$service is not running steadily ($state)"
+  state=$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$component-$GATEWAY_SERVICE")
+  [ "$state" = "true 0" ] || die "$component-$GATEWAY_SERVICE is not running steadily ($state)"
   echo "running $component at $commit"
 done
