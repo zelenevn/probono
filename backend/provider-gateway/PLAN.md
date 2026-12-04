@@ -18,7 +18,7 @@ Not in this plan: `usage.receipt` on HCS (T07), `GET /manifest`, settling before
 ## Decisions already made
 
 - **Full OpenAI pass-through.** The gateway does not validate the request's structure and forwards the body as is. It reads only `model`, the output limit, `stream` and `n`.
-- **One upstream**, from `PROVIDER_GATEWAY_UPSTREAM_URL`. Models come from the upstream's `GET /models`, at start and then periodically.
+- **One upstream**, from `PROVIDER_GATEWAY_UPSTREAM_URL`. Models come from the upstream's `GET /models`, fetched on the first request that needs them and again when the copy is older than `PROVIDER_GATEWAY_MODELS_REFRESH`; there is no background loop.
 - **Prices in a JSON file**, by output-size tier. Mark the loader `TODO`: prices will later come from the manifest or a provider tool.
 - **Asset: HBAR** (`0.0.0`), amounts in tinybars. A config value switches it to a token ID.
 - **Accounts and URLs from the environment**; ship `.env.example`.

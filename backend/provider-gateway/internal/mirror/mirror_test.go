@@ -155,10 +155,18 @@ func TestConfirmPath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.id, func(t *testing.T) {
 			c, f := newMirror(t, response{404, notFound})
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			want := hbarWant
 			want.TransactionID = tt.id
+			// Stop at the first request instead of after a fixed time, which a
+			// loaded machine may not meet.
+			go func() {
+				for ctx.Err() == nil && len(f.requests()) == 0 {
+					time.Sleep(time.Millisecond)
+				}
+				cancel()
+			}()
 			c.Confirm(ctx, want)
 			got := f.requests()
 			if len(got) == 0 || got[0] != tt.path {
@@ -333,8 +341,11 @@ func TestConfirmDeadline(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The deadline is long so that a loaded machine still gets two
+			// polls in; in parallel the cases cost it only once.
+			t.Parallel()
 			c, f := newMirror(t, tt.step)
-			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 			defer cancel()
 			err := c.Confirm(ctx, hbarWant)
 			if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrNotConfirmed) {
@@ -362,7 +373,7 @@ func TestConfirmTransportError(t *testing.T) {
 	srv.Close()
 	c := New(url, nil)
 	c.interval = time.Millisecond
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 	err := c.Confirm(ctx, hbarWant)
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "transport error") {
