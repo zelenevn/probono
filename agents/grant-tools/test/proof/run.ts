@@ -76,7 +76,7 @@ const IMPOSTOR = 'lab-b.probono.eth'
 const DONOR = 'donor-a.probono.eth'
 const DONOR_USDC = 50_000n
 const HBAR = 100_000_000n
-const OPERATOR_FLOOR = 300n * HBAR
+const LOAN_FLOOR = 290n * HBAR
 const SWAP_DONOR = 'donor-swap.probono.eth'
 const SIZE_DEVIATION_BPS = 650n
 const usdcDonorStages: Stage[] = ['donor-pass', 'donor-fail', 'lab', 'pause', 'ceilings']
@@ -583,11 +583,11 @@ if (chosen.has('swap-deviation')) {
       passed: false,
       notRun: 'no grant size up to 0.60 USDC moves the pool far enough',
     }
-  } else if (operatorNow - donorTinybar < OPERATOR_FLOOR) {
+  } else if (operatorNow - donorTinybar < LOAN_FLOOR) {
     results['swap-deviation'] = {
       market: printable(market),
       passed: false,
-      notRun: `lending ${donorTinybar} tinybars would leave the operator under 300 HBAR`,
+      notRun: `lending ${donorTinybar} tinybars would leave the operator under 290 HBAR while the run lasts`,
     }
   } else {
     const grant = await publishedGrant(LAB, 'Agent proof: a grant too large for the pool', calls)
