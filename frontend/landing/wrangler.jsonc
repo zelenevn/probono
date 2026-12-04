@@ -2,6 +2,9 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "probono-landing",
   "compatibility_date": "2026-11-15",
+  // Per-version preview URLs on workers.dev, used by the PR previews in .github/workflows/frontend.yml.
+  "workers_dev": true,
+  "preview_urls": true,
   "assets": {
     "directory": "./dist",
     "not_found_handling": "404-page"
