@@ -7,13 +7,16 @@ import type { PostMessage, SubmitTransfer } from './publish.ts'
 import type { SignerClient } from './signer-client.ts'
 import { usdcUnits } from './usdc.ts'
 
-export type CliContext = {
+export type ToolsContext = {
   env: Record<string, string | undefined>
   fetch?: typeof fetch
   signer?: SignerClient
   post?: PostMessage
   submit?: SubmitTransfer
   readTopic?: (topicId: string, fromSequence: number) => Promise<TopicRead>
+}
+
+export type CliContext = ToolsContext & {
   stdout: (line: string) => void
   stderr: (line: string) => void
 }

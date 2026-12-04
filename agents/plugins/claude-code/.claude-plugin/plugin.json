@@ -1,44 +1,94 @@
 {
   "name": "probono",
-  "version": "0.2.2",
-  "description": "Hand tasks to stronger AI models from Probono providers, paid per question from the lab's Hedera account. Payments are signed on this machine.",
+  "version": "0.3.0",
+  "description": "Agent tools for Probono, the market where donors fund AI compute for research labs: a lab agent opens and spends grants, a donor agent checks and funds them. Every limit is enforced in the tools; keys stay on this machine.",
   "author": {
     "name": "Probono"
   },
   "repository": "https://github.com/zelenevn/probono",
   "userConfig": {
+    "role": {
+      "type": "string",
+      "title": "Role",
+      "description": "Which side this agent acts for. The tools server exposes only this role's tools.",
+      "options": ["lab", "donor", "buyer"],
+      "required": true
+    },
     "account_id": {
       "type": "string",
-      "title": "Lab Hedera account",
-      "description": "The testnet account that pays for questions, like 0.0.1234567.",
+      "title": "Hedera account",
+      "description": "The lab's or donor's own testnet account, like 0.0.1234567. It pays message fees, and for a donor or buyer it is where USDC comes from.",
       "required": true
     },
     "private_key": {
       "type": "string",
-      "title": "Lab account private key",
-      "description": "DER (starts with 30) or hex. Kept in the system keychain and used only by the local server to sign payments; it is never sent anywhere.",
+      "title": "Account private key",
+      "description": "DER (starts with 30) or hex. Kept in the system keychain and used only by the local tools server; it is never sent anywhere or shown to the model.",
       "sensitive": true,
       "required": true
     },
-    "gateway_url": {
+    "ens_name": {
       "type": "string",
-      "title": "Provider gateway",
-      "description": "The provider gateway to buy answers from.",
-      "default": "https://api.fluffyliberta.com"
+      "title": "Your Probono name",
+      "description": "The lab's or donor's name in the name directory, like lab-a.probono.eth. Written into grant requests and funding messages."
     },
-    "max_per_question_hbar": {
-      "type": "number",
-      "title": "Most one question may cost, HBAR",
-      "description": "The server refuses to pay a higher price.",
-      "default": 0.2,
-      "min": 0.00000001
+    "policy_signer_url": {
+      "type": "string",
+      "title": "Policy signer URL",
+      "description": "The policy signer that opens grants and approves payments from them.",
+      "default": "http://localhost:8081"
     },
-    "budget_hbar": {
+    "policy_signer_token": {
+      "type": "string",
+      "title": "Policy signer token (lab only)",
+      "description": "Bearer token for opening grants. Kept in the system keychain.",
+      "sensitive": true
+    },
+    "policy_key": {
+      "type": "string",
+      "title": "Policy public key",
+      "description": "The policy signer's public key as raw hex, from your own configuration. Every grant account is checked against it."
+    },
+    "name_directory": {
+      "type": "file",
+      "title": "Name directory file",
+      "description": "The stand-in name directory (JSON) that maps lab, donor and provider names to accounts and endpoints."
+    },
+    "donor_mandate": {
+      "type": "file",
+      "title": "Donor mandate file (donor only)",
+      "description": "JSON with maxPerGrantUsdc, maxSharePercent and totalBudgetUsdc: the most this donor gives one grant, the largest share of a grant it covers, and its total."
+    },
+    "request_topic": {
+      "type": "string",
+      "title": "Request feed topic",
+      "description": "Leave empty for the shared Probono request feed."
+    },
+    "receipt_topic": {
+      "type": "string",
+      "title": "Receipt log topic",
+      "description": "Leave empty for the shared Probono receipt log."
+    },
+    "session_max_usdc": {
       "type": "number",
-      "title": "Budget per session, HBAR",
-      "description": "Most the server pays from the moment Claude Code starts it.",
-      "default": 2,
-      "min": 0.00000001
+      "title": "Most USDC per session",
+      "description": "The most the agent may spend or give from the moment Claude Code starts the tools server.",
+      "default": 0.1,
+      "min": 0
+    },
+    "session_max_calls": {
+      "type": "number",
+      "title": "Most money-moving calls per session",
+      "description": "The most paid calls or gifts the agent may make in one session.",
+      "default": 10,
+      "min": 0
+    },
+    "wait_max_seconds": {
+      "type": "number",
+      "title": "Longest wait for funding, seconds",
+      "description": "The longest one wait_for_funding call may block.",
+      "default": 600,
+      "min": 1
     }
   }
 }

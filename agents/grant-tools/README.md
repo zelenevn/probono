@@ -1,65 +1,105 @@
-# Grant tools MCP server (moved from `spikes/agent-mcp`)
+# Grant tools MCP server
 
-Question: can a weak model in an ordinary agent client choose a model, see its price and pay a provider gateway for a stronger model's answer, through tools alone? Yes: Claude Code on Haiku, with only this server's tools, listed the models, picked the cheapest price, paid 0.01 HBAR and reported the answer, the cost and the transaction.
+The MCP server behind the [Claude Code plugin](../plugins/claude-code): it exposes the functions in [`packages/tools`](../../packages/tools) as tools an AI agent can call, for one role at a time. It runs on the user's machine over stdio and holds that role's key there. Moved here from `spikes/agent-mcp`, where it began as a lab-only HBAR spike.
 
-Proof of concept. Testnet only, HBAR only, one provider gateway, one lab account.
+## Roles
 
-The server signs every payment with the lab's key, so it runs on the lab's machine: the Claude Code plugin in [`agents/plugins/claude-code/`](../plugins/claude-code) starts it over stdio and asks the user for the account and the key when the plugin is installed. The key never leaves that machine. The model calls `ask`; quoting, the checks, signing and paying happen inside the server, so the model never handles transaction bytes or the key.
+`AGENT_ROLE` picks the role, and the server lists and accepts only that role's tools. A call to any other name is refused with `tool_not_in_role`.
 
-## Tools
+| Role | Tools |
+| --- | --- |
+| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt` |
+| `donor` | `list_requests`, `verify_request`, `fund_grant`, `grant_status`, `donor_standing` |
+| `buyer` | `quote_question`, `ask`, `budget` |
 
-| Tool | Paid | What it does |
+Each tool is a thin wrapper around one function in `packages/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `packages/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts); the HBAR-to-USDC swap tools planned for a later task go into that list, as donor tools, with `kind: 'spend'` so the controls below apply to them.
+
+Inputs are plain values: IDs, names, amounts as USDC strings, text. No tool takes a key, a file path or the result of a check. `fund_grant` takes a grant ID and runs the checks itself. `publish_request` and `post_result` take the specification and result as text, store them under the data folder and compute their SHA-256, so the agent never supplies a hash.
+
+## Results
+
+Every call returns JSON, also as MCP `structuredContent`:
+
+```json
+{ "ok": true, "tool": "paid_call", "data": { "answer": "...", "paidUsdc": "0.01" },
+  "transactions": [{ "what": "payment for this call", "id": "0.0.7162784-1796375000-000000001", "hashscan": "https://hashscan.io/testnet/transaction/0.0.7162784-1796375000-000000001" }] }
+{ "ok": false, "tool": "fund_grant", "reason": "mandate_exceeded", "detail": "...", "next": "Your mandate does not allow this gift. ...", "transactions": [] }
+```
+
+A refusal or failure is a normal result (`isError` set, nothing thrown) with its reason code, a detail and a sentence saying what to do next. The reason codes are those of `packages/tools` (see its README) plus the server's own:
+
+| Code | Meaning |
+| --- | --- |
+| `agent_paused` | The pause file exists; a tool that moves money or posts refused |
+| `session_spend_ceiling` | The call could move more USDC than the session has left |
+| `session_call_ceiling` | The session has made all of its money-moving calls |
+| `input_invalid` | An input is missing or malformed, such as an amount that is not a USDC string |
+| `tool_not_in_role` | The tool belongs to another role, or does not exist |
+
+Every result that moved money or posted a message lists the transaction IDs with their HashScan links, also on failures that carry one.
+
+## Controls in the server
+
+On top of what the functions already enforce (the grant's plan, prices and budget at the policy signer, the per-call cap, the donor's mandate and the funding gap), the server adds, from configuration:
+
+- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_CALLS` caps how many such calls it lets through. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, the `amount_usdc` of a gift, or, for a gift without an amount, everything the session has left, passed to `fundGrant` as its `limit`. Holds make parallel calls unable to overspend together. After the call the hold is released and the actual amount counted. A failure that carries a transaction ID counts the whole hold as spent unless it says the money certainly did not move (`payment_failed`, `payment_expired`, `funding_failed`). A call refused further down still counts as a call.
+- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`) refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once.
+- **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). One line per tool call, appended, mode 0600: `time`, `role`, `tool`, `inputs`, `ok`, `reason`, `transactions`. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. A line is written for refused and malformed calls too.
+
+Results and log lines go through one redaction step: the configured `AGENT_ACCOUNT_KEY` and `POLICY_SIGNER_TOKEN`, with or without `0x`, and any DER-encoded ED25519 or secp256k1 private key are replaced by `[redacted]`. The functions already never put keys in errors; this is a second guard.
+
+## Configuration
+
+| Variable | Default | |
 | --- | --- | --- |
-| `list_models` | no | `GET /v1/models` on the gateway, then one unpaid request per model at 256, 1024 and 4096 tokens to read the price from the 402 |
-| `ask` | yes | `model`, `prompt`, `max_tokens` (default 1024): reads the price, checks the limits, signs the HBAR transfer, sends the paid request, returns the answer, the price and the HashScan link |
-| `budget` | no | Spent since start, budget left, per-question limit, the lab account's balance from the Mirror Node |
+| `AGENT_ROLE` | required | `lab`, `donor` or `buyer` |
+| `AGENT_DATA_DIR` | `~/.probono/<role>` | The plugin passes `${CLAUDE_PLUGIN_DATA}` |
+| `AGENT_PAUSE_FILE` | `<data>/PAUSED` | |
+| `AGENT_DECISION_LOG` | `<data>/decisions.jsonl` | Reports of unattended runs are written next to it |
+| `AGENT_SESSION_MAX_USDC` | `0.10` | USDC string, at most 6 decimals |
+| `AGENT_SESSION_MAX_CALLS` | `10` | Whole number, 0 allowed |
+| `AGENT_WAIT_MAX_SECONDS` | `600` | The cap on one `wait_for_funding` call |
+| `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
+| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`packages/tools`](../../packages/tools/README.md) |
 
-The server also sends instructions to the client at connect time: what each tool costs and that the stronger model sees only the prompt.
+Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin passes `""` for a setting left blank. A malformed `AGENT_*` value stops the server at start with a message naming the variable.
 
-Limits are set by the user in the plugin settings, never by the model: the most one question may cost and the budget since the server started (one Claude Code session), held in memory. An answer cut by `max_tokens`, an empty answer and an answer over 12,000 characters are marked as such. A failure says whether money may have moved (the gateway withheld the answer after a settle, or the paid request got no answer) and asks the model not to repeat the question without telling the user.
+## The unattended donor
 
-## Run
+[`src/run-donor.ts`](./src/run-donor.ts), bundled as `dist/run-donor.mjs` in the plugin, runs one donor round headless. It:
+
+1. reads the configuration above with the role forced to `donor`; a malformed value exits `2`;
+2. stops at once with exit `3` if the funding lock `<donations>.lock` exists, then takes its own run lock `<data>/donor-run.lock` with `wx`, also exiting `3` if another run holds it. The funding lock in `packages/tools` already makes a second gift impossible while one is being prepared; the run lock keeps two scheduled runs from overlapping at all;
+3. starts `claude -p` with the donor instruction file from the plugin as an appended system prompt, this server as the only MCP server (`--mcp-config` with `--strict-mcp-config`), no built-in tools (`--tools ""`), only the donor tools allowed (`--allowedTools mcp__probono__…`) and `--permission-mode dontAsk`, so a call that would need a person is denied instead of waiting. The server's settings are passed as `${NAME}` references that Claude Code fills in from the environment, so no key appears in a command line or a file;
+4. writes the agent's final report to `<decision log folder>/donor-<time>-report.md` and a summary (turns, cost estimate, usage, exit) to `donor-<time>-run.json`, both redacted;
+5. exits `0` when the agent run completed, `1` otherwise, and removes the run lock.
+
+[`src/headless.ts`](./src/headless.ts) holds the part that does not depend on the role; the proof run uses it for the lab too.
+
+## Develop
 
 ```sh
-npm install --registry=https://registry.npmjs.org/
-cp .env.example .env     # fill in the lab account
-npm run bundle           # ../plugins/claude-code/dist/probono-mcp.mjs: the server and its dependencies in one file
-npm run try -- --stdio ../plugins/claude-code/dist/probono-mcp.mjs --free   # start it the way the plugin does; list_models and budget
-npm run try -- --stdio ../plugins/claude-code/dist/probono-mcp.mjs          # plus one paid ask
+cd packages/shared && npm install && npm run build
+cd ../tools && npm install
+cd ../../agents/grant-tools && npm install
+npm run check                     # type-check, Biome, unit tests (offline)
+npm run bundle                    # ../plugins/claude-code/dist: probono-mcp.mjs and run-donor.mjs
+npm run try -- --role donor       # start the server from source and list the tools
+npm run try -- --role lab --call grant_status --args '{"grant_id":"grant-0123456789abcdef"}'
 ```
 
-Run `npm run bundle` after changing `src/` and commit the bundle: the plugin runs that file, and a lab needs only Node.js 20 or later. The bundle starts with a `createRequire` banner because some dependencies are CommonJS and call `require()`.
+`npm start` and `npm run try` read the repo-root `.env`. Run `npm run bundle` after changing `src/` or `packages/tools` and commit the bundles: the plugin runs them, and a user needs only Node.js 20 or later.
 
-`npm start` serves the same tools over Streamable HTTP on `127.0.0.1:8090/mcp` with a bearer token, for local tests (`npm run try` without `--stdio`).
+## The proof run
 
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | required | The lab's account, the payer. DER or raw hex; for raw hex the key type is read from the Mirror Node. Never printed. |
-| `PROVIDER_GATEWAY_URL` | `https://api.fluffyliberta.com` | The provider gateway to buy from. Empty counts as unset, for every variable here: the plugin passes `""` for a blank setting |
-| `AGENT_MAX_PER_CALL_HBAR` or `AGENT_MAX_PER_CALL_TINYBARS` | 0.2 HBAR | Most one question may cost |
-| `AGENT_BUDGET_HBAR` or `AGENT_BUDGET_TINYBARS` | 2 HBAR | Most this process may spend; resets on restart |
-| `AGENT_MCP_TOKEN` | required over HTTP | Clients send `Authorization: Bearer <token>`; not used over stdio |
-| `AGENT_MCP_HOST`, `AGENT_MCP_PORT` | `127.0.0.1`, `8090` | HTTP only; the endpoint is `/mcp` |
+`npm run proof` ([`test/proof/run.ts`](./test/proof/run.ts)) runs the agents for real on Hedera testnet, against a policy signer started in the process with a fresh policy key, refund key and token, two scratch topics, the test provider from `packages/tools` (0.01 USDC a call) and a stand-in name directory. It needs `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` and stops if the operator holds less than 30 HBAR. Stages, chosen with `--only` (comma-separated); `--model` sets the agent model (default `sonnet`):
 
-## Claude Code plugin
+| Stage | What happens |
+| --- | --- |
+| `donor-pass` | The lab's library functions open and publish a grant whose checks pass; one unattended donor run funds it and the grant becomes `active` |
+| `donor-fail` | A request published under a lab name that resolves to another account; one unattended donor run funds nothing and its report names the failed check (`labName`) |
+| `lab` | One headless lab run summarises three short texts: it opens a grant, publishes the request, waits while the harness funds it as a donor, makes paid calls and posts the result |
+| `pause` | One unattended donor run with the pause file present, against a request that passes: nothing moves |
+| `ceilings` | No agent: the tools server, started with a 0.001 USDC ceiling and then with zero calls, refuses `fund_grant` with `session_spend_ceiling` and `session_call_ceiling` |
 
-[`agents/plugins/claude-code/`](../plugins/claude-code) runs `dist/probono-mcp.mjs --stdio` with `node` and passes it the plugin settings (`userConfig` in `plugin.json`): the lab account, its private key (`sensitive`, kept in the system keychain), the gateway and the two limits. The repository is a plugin marketplace ([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
-
-```
-/plugin install probono --marketplace zelenevn/probono
-```
-
-Claude Code asks for the settings when the plugin is installed or enabled; `/plugin configure probono@probono` changes them. Installation and OpenCode setup: [`agents/plugins/claude-code/README.md`](../plugins/claude-code/README.md).
-
-## Findings
-
-- Claude Code on Haiku used the tools as intended: `list_models` and `budget` first, then one `ask` at the smallest tier, then reported the answer, the price and the link. When the 256-token answer was cut, it said so and did not pay again on its own.
-- A weak model picks `max_tokens` too small. The cut marker comes from the gateway's `finish_reason: length`.
-- With `max_tokens` 40, Haiku returned no text and the call was still paid: the gateway charges for any 2xx.
-- With tools described as "hand tasks to stronger models", Haiku answered "where can I buy inference?" with a web search even though the tools were connected. Describing `list_models` as where to buy inference, naming the gateway host and asking in the server instructions to use these tools rather than a web search made it call `list_models` first, also for "api.fluffyliberta.com, show the prices".
-- The gateway gives a price only through a 402 for a given body, so `list_models` makes one unpaid request per model and price point. A price list on the gateway would save those calls.
-
-## Not built
-
-- Several gateways or labs, ENS lookup, USDC, the grant account with two signatures, spending kept across restarts.
-- `@probono/tools` (T08) is the real client; this spike does not use it because T08 pays only in USDC and sends the canonical request body. See [`docs/decisions/0001-x402-payer.md`](../../docs/decisions/0001-x402-payer.md) for the wire format.
+It then scans every decision log, report and run summary for the run's keys and token, sends the USDC left in the throwaway accounts and grant accounts back to the operator (signing the grant accounts with the throwaway policy and refund keys), returns the throwaway accounts' HBAR, and writes all IDs to `evidence.json` in a temporary folder whose path it prints. It spends, from the operator: three throwaway accounts (lab 4 HBAR, donor 3 HBAR, payee 0, the HBAR returned at the end), two scratch topics, four grant accounts, 0.05 USDC to the donor, a top-up if the lab's budget is above the mandate, and the topic messages; the provider is paid 0.01 USDC per call through Blocky402. The agent runs cost model tokens on the Claude account `claude` is logged in to; each run's summary records Claude Code's cost estimate and turn count.

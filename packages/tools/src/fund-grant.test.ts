@@ -299,6 +299,34 @@ describe('fundGrant', () => {
     })
   })
 
+  describe('a limit from the caller', () => {
+    it('caps the default amount below the gap and the mandate', async () => {
+      const funded = await fundGrant({ grantId: GRANT_ID, limit: 7_000n }, deps())
+      expect(funded.amount).toBe(7_000n)
+      expect(ledger.map((entry) => entry.amount)).toEqual([7_000n])
+    })
+
+    it('does not raise the amount above the gap', async () => {
+      balance = 195_000n
+      expect((await fundGrant({ grantId: GRANT_ID, limit: 40_000n }, deps())).amount).toBe(5_000n)
+    })
+
+    it('refuses an explicit amount above the limit and records nothing', async () => {
+      const error = await failure(
+        fundGrant({ grantId: GRANT_ID, amount: 8_000n, limit: 7_000n }, deps()),
+      )
+      expect(error.reason).toBe('over_max_amount')
+      expect(submissions).toEqual([])
+      expect(await readDonations(join(dir, 'donations.json'))).toEqual([])
+    })
+
+    it.each([0n, -1n])('refuses a limit of %s', async (limit) => {
+      const error = await failure(fundGrant({ grantId: GRANT_ID, limit }, deps()))
+      expect(error.reason).toBe('over_max_amount')
+      expect(submissions).toEqual([])
+    })
+  })
+
   describe('refuses to exceed each mandate limit', () => {
     it('maxPerGrant', async () => {
       const error = await failure(fundGrant({ grantId: GRANT_ID, amount: 50_001n }, deps()))
