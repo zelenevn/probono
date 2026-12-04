@@ -3,6 +3,8 @@ import { MirrorNodeError } from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { GrantView } from './ledger.ts'
 import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
+import { PaymentRequestError } from './payment-request.ts'
+import { DecisionNotPublishedError, type PaymentAnswer } from './payments.ts'
 import { createSignerServer, type ServerDeps } from './server.ts'
 
 const policyKey = { type: 'ED25519' as const, key: 'aa'.repeat(32) }
@@ -14,6 +16,13 @@ const opened = {
   key: { summary: 'policy AND (lab OR refund)' },
 } as unknown as OpenedGrant
 const view = { grantId: 'grant-0011223344556677', state: 'open', reserved: '0' } as GrantView
+
+const approval: PaymentAnswer = {
+  approved: true,
+  transactionId: '0.0.7162784-1796375473-285836711',
+  transaction: 'CgQKAhgD',
+  lapsesAt: 1_796_375_609,
+}
 
 let close: (() => Promise<void>) | undefined
 
@@ -29,6 +38,7 @@ async function start(overrides: Partial<ServerDeps> = {}) {
     grantsToken: TOKEN,
     openGrant: async () => opened,
     grantView: async (grantId) => (grantId === view.grantId ? view : null),
+    requestPayment: async () => approval,
     log: (line) => logged.push(line),
     ...overrides,
   })
@@ -224,5 +234,106 @@ describe('POST /grants access', () => {
     await expect(send('GET', `/grants/${view.grantId}`, undefined, {})).resolves.toMatchObject({
       status: 200,
     })
+  })
+})
+
+describe('POST /payments', () => {
+  const request = { requestId: 'req-0001', grantId: 'grant-0011223344556677' }
+  const body = JSON.stringify(request)
+  const signature = 'ab'.repeat(64)
+  const headers = { 'content-type': 'application/json', 'x-probono-signature': signature }
+
+  it('passes the parsed body and the signature header through and answers 200', async () => {
+    let received: unknown[] = []
+    const { send } = await start({
+      requestPayment: async (...args) => {
+        received = args
+        return approval
+      },
+    })
+    await expect(send('POST', '/payments', body, headers)).resolves.toEqual({
+      status: 200,
+      body: approval,
+    })
+    expect(received).toEqual([request, signature])
+  })
+
+  it('answers a refusal with 200, because a refusal is a decision', async () => {
+    const { send } = await start({
+      requestPayment: async () => ({ approved: false, reason: 'over_budget' }),
+    })
+    await expect(send('POST', '/payments', body, headers)).resolves.toEqual({
+      status: 200,
+      body: { approved: false, reason: 'over_budget' },
+    })
+  })
+
+  it('needs no bearer token, because the lab signature authenticates it', async () => {
+    const { send } = await start()
+    const response = await send('POST', '/payments', body, headers)
+    expect(response.status).toBe(200)
+  })
+
+  it('passes a missing signature header through as undefined', async () => {
+    let received: unknown = 'not called'
+    const { send } = await start({
+      requestPayment: async (_body, presented) => {
+        received = presented
+        return approval
+      },
+    })
+    await send('POST', '/payments', body, { 'content-type': 'application/json' })
+    expect(received).toBeUndefined()
+  })
+
+  it.each([
+    [
+      'a malformed request',
+      new PaymentRequestError('invalid_request', 'x'),
+      400,
+      'invalid_request',
+    ],
+    ['a bad signature', new PaymentRequestError('unauthorized', 'x'), 401, 'unauthorized'],
+    ['a stale request', new PaymentRequestError('stale_request', 'x'), 400, 'stale_request'],
+    [
+      'a reused requestId',
+      new PaymentRequestError('request_id_reused', 'x'),
+      409,
+      'request_id_reused',
+    ],
+    ['the rate limit', new PaymentRequestError('too_many_requests', 'x'), 429, 'too_many_requests'],
+    [
+      'an unpublished decision',
+      new DecisionNotPublishedError('the decision could not be published'),
+      502,
+      'decision_not_published',
+    ],
+    ['a Mirror Node failure', new MirrorNodeError('HTTP 503'), 502, 'mirror_unavailable'],
+    ['anything else', new Error('boom'), 500, 'internal_error'],
+  ])('maps %s', async (_name, error, status, code) => {
+    const { send } = await start({
+      requestPayment: async () => {
+        throw error
+      },
+    })
+    const response = await send('POST', '/payments', body, headers)
+    expect(response).toMatchObject({ status, body: { error: code } })
+  })
+
+  it('answers 415 to a body that is not application/json', async () => {
+    const { send } = await start()
+    const response = await send('POST', '/payments', body, { 'x-probono-signature': signature })
+    expect(response).toMatchObject({ status: 415, body: { error: 'unsupported_media_type' } })
+  })
+
+  it('answers 400 to a body that is not JSON', async () => {
+    const { send } = await start()
+    const response = await send('POST', '/payments', '{', headers)
+    expect(response).toMatchObject({ status: 400, body: { error: 'invalid_json' } })
+  })
+
+  it('answers 405 to other methods', async () => {
+    const { send } = await start()
+    await expect(send('GET', '/payments', undefined, {})).resolves.toMatchObject({ status: 405 })
   })
 })

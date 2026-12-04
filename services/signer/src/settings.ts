@@ -17,6 +17,9 @@ export type Settings = {
   mirrorNodeUrl: string
   usdcTokenId: string
   requestTopicId: string
+  receiptTopicId: string
+  providerDirectoryPath: string | null
+  perCallCap: bigint | null
   facilitatorFeePayer: string
   grantsToken: string
 }
@@ -59,6 +62,7 @@ function checkTestnet(env: Env): void {
   mustMatch(env, 'HEDERA_MIRROR_URL', config.mirrorNodeUrl.replace(/\/+$/, ''))
   mustMatch(env, 'HEDERA_USDC_TOKEN_ID', config.usdc.tokenId)
   mustMatch(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id)
+  mustMatch(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id)
 }
 
 function derPrivateKey(name: string, text: string): PrivateKey {
@@ -120,6 +124,23 @@ function maxOpenGrants(env: Env): number {
   return value
 }
 
+const usdcAmount = /^([0-9]+)(?:\.([0-9]+))?$/
+
+function perCallCap(env: Env): bigint | null {
+  const text = optional(env, 'PER_CALL_CAP_USDC')
+  if (text === undefined) return null
+  const { decimals } = config.usdc
+  const [, whole = '', fraction = ''] = usdcAmount.exec(text) ?? []
+  if (!whole || fraction.length > decimals) {
+    throw new SettingsError(
+      `PER_CALL_CAP_USDC must be a USDC amount with at most ${decimals} decimals, got ${text}`,
+    )
+  }
+  const units = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, '0'))
+  if (units <= 0n) throw new SettingsError('PER_CALL_CAP_USDC must be above zero')
+  return units
+}
+
 function grantsToken(env: Env): string {
   const token = required(env, 'POLICY_SIGNER_TOKEN')
   if (token.length < MIN_TOKEN_LENGTH) {
@@ -150,10 +171,13 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     grantsToken: grantsToken(env),
     registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
     maxOpenGrants: maxOpenGrants(env),
+    providerDirectoryPath: optional(env, 'PROVIDER_DIRECTORY_PATH') ?? null,
+    perCallCap: perCallCap(env),
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
     usdcTokenId: config.usdc.tokenId,
     requestTopicId: config.topics.requests.id,
+    receiptTopicId: config.topics.receipts.id,
     facilitatorFeePayer: config.facilitator.feePayer,
   }
   return { ...settings, ...(await loadOperator(env, mirror)) }

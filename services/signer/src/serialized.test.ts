@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { oneAtATime } from './serialized.ts'
+import { oneAtATime, oneAtATimePerKey } from './serialized.ts'
 
 function deferred() {
   let resolve: () => void = () => undefined
@@ -35,6 +35,46 @@ describe('oneAtATime', () => {
     })
     const failing = run(true)
     const next = run(false)
+    await expect(failing).rejects.toThrow('boom')
+    await expect(next).resolves.toBe('ok')
+  })
+})
+
+describe('oneAtATimePerKey', () => {
+  it('runs tasks for one key one at a time', async () => {
+    const events: string[] = []
+    const gate = deferred()
+    const lock = oneAtATimePerKey()
+    const first = lock('grant-a', async () => {
+      events.push('start first')
+      await gate.promise
+      events.push('end first')
+    })
+    const second = lock('grant-a', async () => {
+      events.push('start second')
+    })
+    await Promise.resolve()
+    expect(events).toEqual(['start first'])
+    gate.resolve()
+    await Promise.all([first, second])
+    expect(events).toEqual(['start first', 'end first', 'start second'])
+  })
+
+  it('does not make different keys wait for each other', async () => {
+    const gate = deferred()
+    const lock = oneAtATimePerKey()
+    const blocked = lock('grant-a', () => gate.promise.then(() => 'a'))
+    await expect(lock('grant-b', async () => 'b')).resolves.toBe('b')
+    gate.resolve()
+    await expect(blocked).resolves.toBe('a')
+  })
+
+  it('passes a failure to its caller and still runs the next task for the key', async () => {
+    const lock = oneAtATimePerKey()
+    const failing = lock('grant-a', async () => {
+      throw new Error('boom')
+    })
+    const next = lock('grant-a', async () => 'ok')
     await expect(failing).rejects.toThrow('boom')
     await expect(next).resolves.toBe('ok')
   })

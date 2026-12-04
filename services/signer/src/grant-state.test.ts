@@ -7,6 +7,7 @@ import {
   type GrantLedger,
   type GrantStateInput,
   type IrregularCredit,
+  type SpendingRefusal,
   type UsdcTransfer,
   usdcTransfers,
 } from './grant-state.ts'
@@ -576,6 +577,56 @@ describe('deriveGrantState', () => {
       messages: [theRequest, funding(DONOR_A, '25000', 210), funding(DONOR_A, '25000', 211)],
     })
     expect(withDuplicates).toEqual(without)
+  })
+})
+
+describe('spendingRefusal', () => {
+  const spendingRefusalCases: {
+    name: string
+    input: CaseInput
+    refusal: SpendingRefusal | null
+  }[] = [
+    {
+      name: 'none on an active grant inside its deadline',
+      input: { transfers: [a20], balance: 20_000n },
+      refusal: null,
+    },
+    {
+      name: 'grant_not_active before the grant is funded',
+      input: { transfers: [a10], balance: 10_000n },
+      refusal: 'grant_not_active',
+    },
+    {
+      name: 'grant_not_active once the operator has closed the grant',
+      input: { messages: [theRequest, closedBy(OPERATOR)], transfers: [a20], balance: 20_000n },
+      refusal: 'grant_not_active',
+    },
+    {
+      name: 'grant_not_active without terms',
+      input: { messages: [], transfers: [a20], balance: 20_000n },
+      refusal: 'grant_not_active',
+    },
+    {
+      name: 'grant_past_spend_by one second after spendBy',
+      input: { transfers: [a20], balance: 20_000n, now: SPEND_BY + 1 },
+      refusal: 'grant_past_spend_by',
+    },
+    {
+      name: 'grant_result_posted once the lab posted its result',
+      input: { messages: [theRequest, resultBy(LAB)], transfers: [a20], balance: 20_000n },
+      refusal: 'grant_result_posted',
+    },
+    {
+      name: 'grant_unexpected_debit after a debit nobody may make',
+      input: { transfers: [a20, strangerDebit], balance: 18_000n },
+      refusal: 'grant_unexpected_debit',
+    },
+  ]
+
+  it.each(spendingRefusalCases)('is $name', ({ input, refusal }) => {
+    const ledger = derive(input)
+    expect(ledger.spendingRefusal).toBe(refusal)
+    expect(ledger.spendingAllowed).toBe(refusal === null)
   })
 })
 

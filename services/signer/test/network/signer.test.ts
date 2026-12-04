@@ -4,16 +4,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  AccountCreateTransaction,
-  AccountId,
-  Client,
-  Hbar,
-  PrivateKey,
-  TokenId,
-  TopicCreateTransaction,
-  TransferTransaction,
-} from '@hiero-ledger/sdk'
+import { AccountCreateTransaction, Client, Hbar, PrivateKey } from '@hiero-ledger/sdk'
 import { config, type GrantRequest } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -21,10 +12,13 @@ import { type AppSettings, signerDeps } from '../../src/app.ts'
 import { checkGrantKey } from '../../src/grant-key-check.ts'
 import { hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
 import { fetchAccount } from '../../src/mirror.ts'
+import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger, runRebuild } from '../../src/rebuild-command.ts'
 import type { GrantRegistry } from '../../src/registry.ts'
+import { ReservationStore } from '../../src/reservations.ts'
 import { createSignerServer } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
+import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
 
 const SPENDS = [
   'Spends on Hedera testnet, paid by HEDERA_OPERATOR_ID:',
@@ -59,21 +53,6 @@ let baseUrl: string
 function record(name: string, value: unknown): void {
   evidence[name] = value
   writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
-}
-
-async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean, label: string) {
-  const deadline = Date.now() + 90_000
-  let last: T | undefined
-  while (Date.now() < deadline) {
-    try {
-      last = await read()
-      if (done(last)) return last
-    } catch {
-      last = undefined
-    }
-    await new Promise((resolve) => setTimeout(resolve, 2_000))
-  }
-  throw new Error(`timed out waiting for ${label}; last value ${JSON.stringify(last)}`)
 }
 
 async function call(method: string, path: string, body?: unknown) {
@@ -118,26 +97,6 @@ function grantRequest(grantId: string, account: string, fundBy: number): GrantRe
   }
 }
 
-async function fund(accountId: string, amount: bigint) {
-  const token = TokenId.fromString(config.usdc.tokenId)
-  const response = await new TransferTransaction()
-    .addTokenTransfer(token, AccountId.fromString(operator.operatorAccountId), -amount)
-    .addTokenTransfer(token, AccountId.fromString(accountId), amount)
-    .execute(client)
-  const receipt = await response.getReceipt(client)
-  expect(receipt.status.toString()).toBe('SUCCESS')
-  return response.transactionId.toString()
-}
-
-async function createScratchTopic(): Promise<string> {
-  const response = await new TopicCreateTransaction()
-    .setTopicMemo(`probono:signer-test:${Date.now()}`)
-    .execute(client)
-  const topicId = (await response.getReceipt(client)).topicId?.toString()
-  if (!topicId) throw new Error('the topic creation receipt names no topic')
-  return topicId
-}
-
 const grantState = (grantId: string) => async () => (await call('GET', `/grants/${grantId}`)).body
 
 const policyHex = () => policyKey.publicKey.toStringRaw()
@@ -146,8 +105,7 @@ beforeAll(async () => {
   console.log(SPENDS)
   operator = await loadOperator(process.env)
   client = testnetClient(operator)
-  const requestTopicId = await createScratchTopic()
-  expect([config.topics.requests.id, config.topics.receipts.id]).not.toContain(requestTopicId)
+  const requestTopicId = await createScratchTopic(client, 'requests')
   settings = {
     policyKey,
     refundKey,
@@ -157,6 +115,9 @@ beforeAll(async () => {
     facilitatorFeePayer: config.facilitator.feePayer,
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
+    receiptTopicId: requestTopicId,
+    providerDirectoryPath: null,
+    perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
     registryPath: join(runDir, 'grants.json'),
   }
@@ -176,7 +137,16 @@ beforeAll(async () => {
   registry = opened.registry
   expect(registry.list()).toEqual([])
   server = createSignerServer(
-    signerDeps({ settings, registry, createAccount: hederaAccountCreator(client) }),
+    signerDeps({
+      settings,
+      registry,
+      reservations: new ReservationStore(),
+      createAccount: hederaAccountCreator(client),
+      prepareTransfer: transferPreparer(client, policyKey),
+      publish: async () => {
+        throw new Error('this test makes no payments, so it publishes no decisions')
+      },
+    }),
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -252,7 +222,10 @@ describe('policy signer on testnet', () => {
       grantRequest(opened.grantId, opened.accountId, fundBy),
     )
     await waitFor(grantState(opened.grantId), (body) => body.state === 'open', 'state open')
-    const funding = [await fund(opened.accountId, 10_000n), await fund(opened.accountId, 15_000n)]
+    const funding = [
+      await sendUsdc(client, operator.operatorAccountId, opened.accountId, 10_000n),
+      await sendUsdc(client, operator.operatorAccountId, opened.accountId, 15_000n),
+    ]
     const view = await waitFor(
       grantState(opened.grantId),
       (body) => body.contributions?.length === 2 && body.checkHolds === true,

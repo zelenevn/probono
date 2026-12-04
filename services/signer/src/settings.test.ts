@@ -44,6 +44,26 @@ describe('loadSettings', () => {
     expect(settings.facilitatorFeePayer).toBe(config.facilitator.feePayer)
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
     expect(settings.requestTopicId).toBe(config.topics.requests.id)
+    expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
+    expect(settings.providerDirectoryPath).toBeNull()
+  })
+
+  it('has no per-call cap when PER_CALL_CAP_USDC is unset', async () => {
+    expect((await loadSettings(env)).perCallCap).toBeNull()
+  })
+
+  it.each([
+    ['1.00', 1_000_000n],
+    ['0.5', 500_000n],
+    ['2', 2_000_000n],
+    ['0.000001', 1n],
+  ])('reads PER_CALL_CAP_USDC %s as %s units of USDC', async (text, units) => {
+    expect((await loadSettings({ ...env, PER_CALL_CAP_USDC: text })).perCallCap).toBe(units)
+  })
+
+  it('reads the stand-in provider directory path', async () => {
+    const settings = await loadSettings({ ...env, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' })
+    expect(settings.providerDirectoryPath).toBe('/tmp/providers.json')
   })
 
   it('reads the port, the registry path and the limit from the environment', async () => {
@@ -88,6 +108,7 @@ describe('loadSettings', () => {
     ],
     ['another USDC token', { HEDERA_USDC_TOKEN_ID: '0.0.456858' }, /HEDERA_USDC_TOKEN_ID/],
     ['another request feed', { REQUEST_FEED_TOPIC_ID: '0.0.1' }, /REQUEST_FEED_TOPIC_ID/],
+    ['another receipt log', { RECEIPT_LOG_TOPIC_ID: '0.0.2' }, /RECEIPT_LOG_TOPIC_ID/],
     ['a missing operator', { HEDERA_OPERATOR_ID: '0.0.xxxxx' }, /HEDERA_OPERATOR_ID/],
     ['a missing policy key', { POLICY_KEY: '' }, /POLICY_KEY/],
     ['a missing refund key', { REFUND_KEY: undefined }, /REFUND_KEY/],
@@ -100,6 +121,10 @@ describe('loadSettings', () => {
       /POLICY_SIGNER_TOKEN/,
     ],
     ['a limit that is not a positive integer', { MAX_OPEN_GRANTS: '0' }, /MAX_OPEN_GRANTS/],
+    ['a cap with more than six decimals', { PER_CALL_CAP_USDC: '0.0000001' }, /PER_CALL_CAP_USDC/],
+    ['a cap that is not a number', { PER_CALL_CAP_USDC: 'one' }, /PER_CALL_CAP_USDC/],
+    ['a zero cap', { PER_CALL_CAP_USDC: '0.00' }, /PER_CALL_CAP_USDC/],
+    ['a negative cap', { PER_CALL_CAP_USDC: '-1' }, /PER_CALL_CAP_USDC/],
     ['a signer URL without a usable port', { POLICY_SIGNER_URL: 'not a url' }, /POLICY_SIGNER_URL/],
   ])('refuses %s', async (_name, overrides, message) => {
     await expect(loadSettings({ ...env, ...overrides })).rejects.toThrow(message)
