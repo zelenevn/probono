@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "probono": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/probono-mcp.mjs"],
+      "env": {
+        "AGENT_ROLE": "${user_config.role}",
+        "AGENT_DATA_DIR": "${CLAUDE_PLUGIN_DATA}",
+        "AGENT_ACCOUNT_ID": "${user_config.account_id}",
+        "AGENT_ACCOUNT_KEY": "${user_config.private_key}",
+        "AGENT_ENS_NAME": "${user_config.ens_name}",
+        "POLICY_SIGNER_URL": "${user_config.policy_signer_url}",
+        "POLICY_SIGNER_TOKEN": "${user_config.policy_signer_token}",
+        "PROBONO_POLICY_KEY": "${user_config.policy_key}",
+        "PROBONO_NAME_DIRECTORY": "${user_config.name_directory}",
+        "PROBONO_DONOR_MANDATE": "${user_config.donor_mandate}",
+        "REQUEST_FEED_TOPIC_ID": "${user_config.request_topic}",
+        "RECEIPT_LOG_TOPIC_ID": "${user_config.receipt_topic}",
+        "AGENT_SESSION_MAX_USDC": "${user_config.session_max_usdc}",
+        "AGENT_SESSION_MAX_CALLS": "${user_config.session_max_calls}",
+        "AGENT_WAIT_MAX_SECONDS": "${user_config.wait_max_seconds}",
+        "HEDERA_NETWORK": "testnet"
+      }
+    }
+  }
+}

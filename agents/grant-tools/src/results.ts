@@ -1,0 +1,144 @@
+import { hashscanUrl, ToolsError, type ToolsReasonCode } from '@probono/tools'
+
+export const serverReasonCodes = [
+  'agent_paused',
+  'session_spend_ceiling',
+  'session_call_ceiling',
+  'input_invalid',
+  'tool_not_in_role',
+  'decision_log_failed',
+] as const
+
+export type ServerReasonCode = (typeof serverReasonCodes)[number]
+
+export type ReasonCode = ToolsReasonCode | ServerReasonCode
+
+export type Transaction = { what: string; id: string; hashscan: string }
+
+export type Data = Record<string, unknown>
+
+export type ToolResult =
+  | { ok: true; tool: string; data: Data; transactions: Transaction[]; notice?: string }
+  | {
+      ok: false
+      tool: string
+      reason: ReasonCode
+      detail: string
+      next: string
+      transactions: Transaction[]
+      notice?: string
+    }
+
+export function transaction(what: string, id: string): Transaction {
+  return { what, id, hashscan: hashscanUrl(id) }
+}
+
+const nextSteps: Record<ReasonCode, string> = {
+  agent_paused:
+    'The owner paused this agent. Do not retry; report that you stopped because the agent is paused.',
+  session_spend_ceiling:
+    'This session may not spend or give that much more. Use a smaller amount if one fits, otherwise stop and report what was done.',
+  session_call_ceiling:
+    'This session has used all of its money-moving calls. Stop and report what was done.',
+  input_invalid: 'Fix the input named in the detail and call the tool again.',
+  tool_not_in_role: 'This tool does not exist for this agent’s role. Use only the tools listed.',
+  decision_log_failed:
+    'The owner’s decision log cannot be written, so no money may move in this session. Stop and tell the owner.',
+  request_invalid:
+    'The input or the request it names is not valid; check the IDs and values in the detail.',
+  endpoint_invalid: 'The provider names an endpoint that cannot be used; pick another provider.',
+  provider_unreachable:
+    'The provider did not answer. Nothing was paid; try once more later, or pick another provider.',
+  provider_error:
+    'The provider broke the payment contract. Nothing was paid; pick another provider.',
+  quote_invalid:
+    'The provider’s price or payee is not acceptable. Nothing was paid; do not retry with this provider.',
+  network_not_allowed: 'The provider wants payment on another network. Nothing was paid.',
+  asset_not_allowed: 'The provider wants payment in another asset. Nothing was paid.',
+  over_max_amount:
+    'The price is above the maximum you set. Nothing was paid; raise the maximum only if the plan allows it.',
+  payment_invalid: 'The payment did not match the quote and was not sent. Report this.',
+  payment_failed:
+    'The payment failed on the ledger. Check the transaction link; do not repeat the call without reporting it.',
+  payment_expired:
+    'The payment never reached the ledger and has expired. It is safe to call again.',
+  paid_but_no_answer:
+    'The payment went through but no answer came. Do not repeat the call; report the transaction.',
+  mirror_error:
+    'The ledger could not be read, so the outcome is unknown. Do not repeat; report the transaction if one is given.',
+  payer_invalid: 'The paying account is not configured correctly. Stop and tell the owner.',
+  record_failed:
+    'A local record could not be written. Stop and tell the owner; the transaction, if any, is in this result.',
+  aborted: 'The call was cancelled after signing. Report the transaction; do not repeat.',
+  unexpected_error:
+    'Something unexpected failed. Stop and report the detail and any transaction in this result.',
+  config_invalid: 'A setting is missing or malformed. Stop and tell the owner which one.',
+  key_store_failed: 'The grant key store failed. Stop and tell the owner.',
+  grant_unknown: 'This agent holds no key for that grant. Use a grant this agent opened.',
+  grant_key_invalid:
+    'The new grant account’s key is wrong, so the grant must not be used. Stop and report the grant ID.',
+  signer_unreachable: 'The policy signer did not answer. Try once more later; nothing was spent.',
+  signer_error:
+    'The policy signer answered with an error. Check the grant ID; report it if it persists.',
+  signer_refused:
+    'The policy signer refused this payment for the reason in the detail. Do not retry the same call; adjust or stop.',
+  node_copies_differ: 'The signer built an inconsistent payment; it was not signed. Report this.',
+  transfer_mismatch:
+    'The signer built a different payment than asked; it was not signed. Report this.',
+  fee_payer_mismatch:
+    'The signer built the payment for another fee payer; it was not signed. Report this.',
+  valid_start_in_future: 'The payment’s clock is off; it was not signed. Try once more.',
+  validity_too_short: 'The payment would expire too soon; it was not signed. Try once more.',
+  policy_signature_missing:
+    'The signer did not sign with the policy key; nothing was sent. Report this.',
+  unexpected_signature:
+    'The payment carried an unexpected signature; nothing was sent. Report this.',
+  post_failed:
+    'Posting to the topic failed. If a transaction is shown, money already moved; report it rather than repeating.',
+  resolver_failed: 'The name directory is not available. Stop and tell the owner.',
+  name_unresolved: 'That name does not resolve. Check the spelling or pick another provider.',
+  provider_not_active: 'That provider is not active. Pick another provider.',
+  verification_required:
+    'The request failed the checks named in the detail. Do not fund it; report which checks failed.',
+  grant_not_open:
+    'The grant is no longer open for funding (past its deadline or already funded). Do not fund it.',
+  over_gap: 'The grant needs less than that, or nothing. Fund at most the gap, or move on.',
+  mandate_exceeded:
+    'Your mandate does not allow this gift. Give less if the detail allows any, otherwise move on.',
+  funding_failed:
+    'The transfer failed on the ledger. Report the transaction; do not repeat at once.',
+  funding_unconfirmed:
+    'The transfer is not visible yet and counts as given. Do not give again; report the transaction.',
+  funding_pending:
+    'An earlier gift to this grant is still unconfirmed. Do not give again now; report it.',
+  donations_locked:
+    'Another run is giving right now. Do not retry in this run; report that the record was locked.',
+}
+
+export function nextStep(reason: ReasonCode): string {
+  return nextSteps[reason]
+}
+
+export function succeeded(tool: string, data: Data, transactions: Transaction[] = []): ToolResult {
+  return { ok: true, tool, data, transactions }
+}
+
+export function refused(
+  tool: string,
+  reason: ReasonCode,
+  detail: string,
+  transactions: Transaction[] = [],
+): ToolResult {
+  return { ok: false, tool, reason, detail, next: nextStep(reason), transactions }
+}
+
+export function fromError(tool: string, error: unknown): ToolResult {
+  if (error instanceof ToolsError) {
+    const transactions = error.transactionId
+      ? [transaction('payment or transfer this failure concerns', error.transactionId)]
+      : []
+    return refused(tool, error.reason, error.detail, transactions)
+  }
+  const detail = error instanceof Error ? error.message : String(error)
+  return refused(tool, 'unexpected_error', detail)
+}

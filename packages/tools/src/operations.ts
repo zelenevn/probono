@@ -1,0 +1,206 @@
+import type { InferenceRequest } from '@probono/shared'
+import { loadPayerAccount, PAYER_ID_ENV } from './account.ts'
+import {
+  AGENT_NAME_ENV,
+  grantReaderFrom,
+  policyKeyHexFrom,
+  quoterFrom,
+  receiptTopic,
+  recordsDirOf,
+  requestFeedPoster,
+  requestTopic,
+  setting,
+  signerFrom,
+  topicReaderFrom,
+} from './cli-context.ts'
+import { assertTestnet, configured, type ToolsContext } from './cli-support.ts'
+import { defaultDonationsPath, readDonations } from './donations.ts'
+import { donorStanding } from './donor-standing.ts'
+import { ToolsError } from './errors.ts'
+import { type FundInput, fundGrant } from './fund-grant.ts'
+import { POLICY_KEY_ENV, parsePolicyPublicKey } from './grant-account.ts'
+import { type GrantCallInput, grantCall, payableProvider } from './grant-call.ts'
+import { defaultGrantKeysDir } from './grant-keys.ts'
+import { waitForFunding } from './grant-status.ts'
+import { hederaSubmitter } from './hedera-post.ts'
+import { describeRequest, findRequest, listRequests } from './list-requests.ts'
+import { loadMandate, MANDATE_ENV } from './mandate.ts'
+import { nameResolverFrom } from './names.ts'
+import { openGrant } from './open-grant.ts'
+import { paidCall } from './paid-call.ts'
+import { type PaymentSigner, singleKeyPaymentSigner } from './payer.ts'
+import { type PostRequestInput, postRequest } from './post-request.ts'
+import { livePrice } from './price-probe.ts'
+import { quoteProvider } from './quote.ts'
+import { checkReceipt, postResult, type ResultInput } from './results.ts'
+import { verifyRequest } from './verify-request.ts'
+
+export type { ToolsContext } from './cli-support.ts'
+
+function testnetOnly<A extends unknown[], R>(
+  operation: (context: ToolsContext, ...args: A) => Promise<R>,
+) {
+  return async (context: ToolsContext, ...args: A): Promise<R> => {
+    assertTestnet(context.env)
+    return operation(context, ...args)
+  }
+}
+
+function verifyDepsFrom(context: ToolsContext) {
+  return {
+    resolve: nameResolverFrom(context.env),
+    quote: quoterFrom(context),
+    fetch: context.fetch,
+    policyKeyHex: policyKeyHexFrom(context.env),
+  }
+}
+
+function mandateFrom(context: ToolsContext) {
+  return loadMandate(configured(context.env, MANDATE_ENV))
+}
+
+function donationsFrom(context: ToolsContext) {
+  return readDonations(defaultDonationsPath(context.env))
+}
+
+function assertPaysTo(providerName: string, account: string, payTo: string): void {
+  if (payTo !== account) {
+    throw new ToolsError(
+      'quote_invalid',
+      `${providerName} quotes payment to ${payTo}, but its name resolves to ${account}`,
+    )
+  }
+}
+
+export const priceOf = testnetOnly(async (context, provider: string, model: string) =>
+  livePrice(provider, model, {
+    resolve: nameResolverFrom(context.env),
+    quote: quoterFrom(context),
+  }),
+)
+
+export const openGrantFor = testnetOnly(async (context) =>
+  openGrant({
+    signer: signerFrom(context),
+    keysDir: defaultGrantKeysDir(context.env),
+    labAccountId: setting(context.env, PAYER_ID_ENV),
+    policyKeyHex: policyKeyHexFrom(context.env),
+    fetch: context.fetch,
+  }),
+)
+
+export const postRequestFor = testnetOnly(async (context, input: PostRequestInput) =>
+  postRequest(input, {
+    keysDir: defaultGrantKeysDir(context.env),
+    labName: setting(context.env, AGENT_NAME_ENV),
+    resolve: nameResolverFrom(context.env),
+    quote: quoterFrom(context),
+    post: await requestFeedPoster(context),
+  }),
+)
+
+export const grantStatusFor = testnetOnly(async (context, grantId: string) =>
+  signerFrom(context).grant(grantId),
+)
+
+export const waitForFundingFor = testnetOnly(
+  async (context, grantId: string, timeoutMs: number, pollMs?: number) =>
+    waitForFunding(grantId, { ...grantReaderFrom(context), timeoutMs, pollMs }),
+)
+
+export const grantCallFor = testnetOnly(async (context, input: GrantCallInput) =>
+  grantCall(input, {
+    signer: signerFrom(context),
+    keysDir: defaultGrantKeysDir(context.env),
+    resolve: nameResolverFrom(context.env),
+    policyKey: parsePolicyPublicKey(configured(context.env, POLICY_KEY_ENV)),
+    recordsDir: recordsDirOf(context.env),
+    fetch: context.fetch,
+  }),
+)
+
+export const postResultFor = testnetOnly(async (context, input: ResultInput) =>
+  postResult(input, {
+    keysDir: defaultGrantKeysDir(context.env),
+    post: await requestFeedPoster(context),
+  }),
+)
+
+export const checkReceiptFor = testnetOnly(
+  async (context, transactionId: string, after: number = 0) =>
+    checkReceipt(transactionId, {
+      recordsDir: recordsDirOf(context.env),
+      readReceipts: topicReaderFrom(context, receiptTopic(context.env)),
+      fromSequence: after + 1,
+    }),
+)
+
+export const listRequestsFor = testnetOnly(async (context, after: number = 0) =>
+  listRequests(after, {
+    readFeed: topicReaderFrom(context, requestTopic(context.env)),
+    ...grantReaderFrom(context),
+  }),
+)
+
+export const verifyRequestFor = testnetOnly(async (context, grantId: string) => {
+  const entry = await findRequest(grantId, topicReaderFrom(context, requestTopic(context.env)))
+  const verification = await verifyRequest(
+    { sequenceNumber: entry.sequenceNumber, payer: entry.payer, request: entry.message },
+    {
+      ...verifyDepsFrom(context),
+      mandate: await mandateFrom(context),
+      donations: await donationsFrom(context),
+    },
+  )
+  return { listed: await describeRequest(entry, grantReaderFrom(context)), verification }
+})
+
+export const fundGrantFor = testnetOnly(async (context, input: FundInput) => {
+  const donor = await loadPayerAccount(context.env, { fetch: context.fetch })
+  return fundGrant(input, {
+    ...verifyDepsFrom(context),
+    ...grantReaderFrom(context),
+    mandate: await mandateFrom(context),
+    donor,
+    donorName: setting(context.env, AGENT_NAME_ENV),
+    readFeed: topicReaderFrom(context, requestTopic(context.env)),
+    submit: context.submit ?? hederaSubmitter(donor),
+    post: await requestFeedPoster(context),
+    donationsPath: defaultDonationsPath(context.env),
+  })
+})
+
+export const donorStandingFor = testnetOnly(async (context) =>
+  donorStanding(await mandateFrom(context), await donationsFrom(context)),
+)
+
+function payingOnlyTo(providerName: string, account: string, inner: PaymentSigner): PaymentSigner {
+  return {
+    async signPayment(quote) {
+      assertPaysTo(providerName, account, quote.payTo)
+      return inner.signPayment(quote)
+    },
+  }
+}
+
+export const namedQuoteFor = testnetOnly(
+  async (context, providerName: string, request: InferenceRequest) => {
+    const provider = await payableProvider(providerName, nameResolverFrom(context.env))
+    const quote = await quoteProvider(provider.endpoint, request, { fetch: context.fetch })
+    assertPaysTo(providerName, provider.account, quote.payTo)
+    return quote
+  },
+)
+
+export const namedCallFor = testnetOnly(
+  async (context, providerName: string, request: InferenceRequest, maxAmount: bigint) => {
+    const provider = await payableProvider(providerName, nameResolverFrom(context.env))
+    const account = await loadPayerAccount(context.env, { fetch: context.fetch })
+    return paidCall(
+      provider.endpoint,
+      request,
+      payingOnlyTo(providerName, provider.account, singleKeyPaymentSigner(account)),
+      { maxAmount, fetch: context.fetch, recordsDir: recordsDirOf(context.env) },
+    )
+  },
+)

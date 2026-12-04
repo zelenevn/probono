@@ -299,6 +299,34 @@ describe('fundGrant', () => {
     })
   })
 
+  describe('a limit from the caller', () => {
+    it('caps the default amount below the gap and the mandate', async () => {
+      const funded = await fundGrant({ grantId: GRANT_ID, limit: 7_000n }, deps())
+      expect(funded.amount).toBe(7_000n)
+      expect(ledger.map((entry) => entry.amount)).toEqual([7_000n])
+    })
+
+    it('does not raise the amount above the gap', async () => {
+      balance = 195_000n
+      expect((await fundGrant({ grantId: GRANT_ID, limit: 40_000n }, deps())).amount).toBe(5_000n)
+    })
+
+    it('refuses an explicit amount above the limit and records nothing', async () => {
+      const error = await failure(
+        fundGrant({ grantId: GRANT_ID, amount: 8_000n, limit: 7_000n }, deps()),
+      )
+      expect(error.reason).toBe('over_max_amount')
+      expect(submissions).toEqual([])
+      expect(await readDonations(join(dir, 'donations.json'))).toEqual([])
+    })
+
+    it.each([0n, -1n])('refuses a limit of %s', async (limit) => {
+      const error = await failure(fundGrant({ grantId: GRANT_ID, limit }, deps()))
+      expect(error.reason).toBe('over_max_amount')
+      expect(submissions).toEqual([])
+    })
+  })
+
   describe('refuses to exceed each mandate limit', () => {
     it('maxPerGrant', async () => {
       const error = await failure(fundGrant({ grantId: GRANT_ID, amount: 50_001n }, deps()))
@@ -392,6 +420,7 @@ describe('fundGrant', () => {
       const error = await failure(fundGrant({ grantId: GRANT_ID }, deps()))
       expect(error.reason).toBe('mirror_error')
       expect(error.transactionId).toMatch(/^0\.0\.8008-/)
+      expect(error.amount).toBe(50_000n)
       expect(await statusOf(error.transactionId ?? '')).toBe('pending')
     })
   })
@@ -418,6 +447,7 @@ describe('fundGrant', () => {
       const error = await failure(fundGrant({ grantId: GRANT_ID }, deps()))
       expect(error.reason).toBe('funding_pending')
       expect(error.transactionId).toBe(gift.transactionId)
+      expect(error.amount).toBeUndefined()
       expect(submissions).toEqual([])
       expect(await statusOf(gift.transactionId)).toBe('pending')
     })
@@ -491,5 +521,35 @@ describe('fundGrant', () => {
     )
     expect(error.reason).toBe('post_failed')
     expect(error.transactionId).toBe(ledger[0]?.transactionId)
+    expect(error.amount).toBe(50_000n)
+  })
+
+  describe('a reservation from the caller', () => {
+    it('is asked for the exact amount before anything is signed or recorded', async () => {
+      const asked: { amount: bigint; recorded: number; submitted: number }[] = []
+      const reserve = async (amount: bigint) => {
+        asked.push({
+          amount,
+          recorded: (await readDonations(join(dir, 'donations.json'))).length,
+          submitted: submissions.length,
+        })
+      }
+      const funded = await fundGrant({ grantId: GRANT_ID, limit: 30_000n, reserve }, deps())
+      expect(asked).toEqual([{ amount: 30_000n, recorded: 0, submitted: 0 }])
+      expect(funded.amount).toBe(30_000n)
+    })
+
+    it('stops the gift when it refuses, recording and sending nothing', async () => {
+      const refusal = new Error('session ceiling')
+      const reserve = () => {
+        throw refusal
+      }
+      const error = await fundGrant({ grantId: GRANT_ID, reserve }, deps()).catch(
+        (caught) => caught,
+      )
+      expect(error).toBe(refusal)
+      expect(submissions).toEqual([])
+      expect(await readDonations(join(dir, 'donations.json'))).toEqual([])
+    })
   })
 })

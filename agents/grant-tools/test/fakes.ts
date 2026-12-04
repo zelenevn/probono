@@ -1,0 +1,288 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { GrantRequest } from '@probono/shared'
+import {
+  type GrantView,
+  type ListedRequest,
+  type PaidCallResult,
+  type Quote,
+  ToolsError,
+  type ToolsReasonCode,
+  type Verification,
+} from '@probono/tools'
+import type { Backend } from '../src/backend.ts'
+import type { ServerConfig } from '../src/config.ts'
+import type { Decision } from '../src/decision-log.ts'
+import { SessionLimits } from '../src/session.ts'
+import type { Runtime, ToolSpec } from '../src/tools.ts'
+
+export const GRANT_ID = 'grant-0123456789abcdef'
+export const GRANT_ACCOUNT = '0.0.9001'
+export const PAY_TO = '0.0.11718303'
+export const PAY_TX = '0.0.7162784-1796375000-000000001'
+export const POST_TX = '0.0.5005-1796375001-000000002'
+export const CREATE_TX = '0.0.6006-1796375002-000000003'
+export const SECRET =
+  '302e020100300506032b657004220420aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+const ENDPOINT = 'http://127.0.0.1:8090/v1/inference'
+const USDC = '0.0.429274'
+
+const view: GrantView = {
+  grantId: GRANT_ID,
+  account: GRANT_ACCOUNT,
+  state: 'open',
+  accepted: 5_000n,
+  spent: 0n,
+  terms: { budget: 20_000n, fundBy: 1_796_400_000, spendBy: 1_796_500_000 },
+}
+
+const request: GrantRequest = {
+  v: 1,
+  type: 'grant.request',
+  grantId: GRANT_ID,
+  lab: 'lab-a.probono.eth',
+  account: GRANT_ACCOUNT,
+  title: 'Summaries',
+  specUri: 'urn:sha256:00',
+  specHash: 'ab'.repeat(32),
+  plan: [{ provider: 'node-1.probono.eth', model: 'stub-model', calls: 2, unitPrice: '10000' }],
+  budget: '20000',
+  fundBy: 1_796_400_000,
+  spendBy: 1_796_500_000,
+}
+
+const listed: ListedRequest = {
+  sequenceNumber: 4,
+  consensusTimestamp: '1',
+  payer: '0.0.4004',
+  request,
+  view,
+  gap: 15_000n,
+  note: null,
+}
+
+const passing = { ok: true, reason: 'fine' }
+
+const verification: Verification = {
+  sequenceNumber: 4,
+  payer: '0.0.4004',
+  request,
+  grantId: GRANT_ID,
+  checkedAt: 0,
+  checks: {
+    labName: passing,
+    accountKey: passing,
+    providers: passing,
+    budget: passing,
+    mandate: passing,
+  },
+  passed: true,
+  allowed: 15_000n,
+}
+
+const paid: PaidCallResult = {
+  answer: 'Three summaries.',
+  transactionId: PAY_TX,
+  hashscanUrl: `https://hashscan.io/testnet/transaction/${PAY_TX}`,
+  amount: 10_000n,
+  asset: USDC,
+  payTo: PAY_TO,
+  endpoint: ENDPOINT,
+  reqHash: 'cd'.repeat(32),
+  resHash: 'ef'.repeat(32),
+  usage: { promptTokens: 12, completionTokens: 30 },
+  recordPath: undefined,
+  warning: undefined,
+}
+
+const requirements = {
+  scheme: 'exact',
+  network: 'hedera:testnet' as const,
+  asset: USDC,
+  amount: '10000',
+  payTo: PAY_TO,
+  maxTimeoutSeconds: 60,
+  extra: { feePayer: '0.0.7162784' },
+}
+
+const quote: Quote = {
+  endpoint: ENDPOINT,
+  network: 'hedera:testnet',
+  asset: USDC,
+  amount: 10_000n,
+  payTo: PAY_TO,
+  feePayer: '0.0.7162784',
+  maxTimeoutSeconds: 60,
+  paymentRequired: {
+    x402Version: 2,
+    resource: { url: ENDPOINT, description: 'inference', mimeType: 'application/json' },
+    accepts: [requirements],
+  },
+  requirements,
+}
+
+export const grantCallResult = { ...paid, grantId: GRANT_ID, grantAccount: GRANT_ACCOUNT }
+
+function posted<M>(message: M, sequenceNumber: number) {
+  return { message, txId: POST_TX, sequenceNumber, hashscanUrl: '' }
+}
+
+export function successes(): Backend {
+  return {
+    priceOf: async () => ({ unitPrice: 10_000n, account: PAY_TO, endpoint: ENDPOINT }),
+    openGrant: async () => ({
+      grantId: GRANT_ID,
+      accountId: GRANT_ACCOUNT,
+      transactionId: CREATE_TX,
+      hashscanUrl: '',
+      keyPath: '/keys/grant.json',
+    }),
+    postRequest: async () => posted(request, 7),
+    grantStatus: async () => view,
+    waitForFunding: async () => ({
+      view: { ...view, state: 'active', accepted: 20_000n },
+      settled: true,
+      waitedMs: 12_000,
+    }),
+    grantCall: async () => grantCallResult,
+    postResult: async () =>
+      posted(
+        {
+          v: 1,
+          type: 'grant.result',
+          grantId: GRANT_ID,
+          resultUri: 'urn:sha256:01',
+          resultHash: '01'.repeat(32),
+        },
+        9,
+      ),
+    checkReceipt: async () => ({
+      status: 'matched',
+      checkedAt: '',
+      sequenceNumber: 3,
+      mismatches: [],
+    }),
+    listRequests: async () => ({ requests: [listed], nextSequence: 5 }),
+    verifyRequest: async () => ({ listed, verification }),
+    fundGrant: async (input) => {
+      const fits = input.limit !== undefined && input.limit < 15_000n ? input.limit : 15_000n
+      const amount = input.amount ?? fits
+      await input.reserve?.(amount)
+      return {
+        grantId: GRANT_ID,
+        amount,
+        transactionId: PAY_TX,
+        hashscanUrl: '',
+        verification,
+        funding: posted(
+          {
+            v: 1,
+            type: 'grant.funding',
+            grantId: GRANT_ID,
+            donor: 'donor-a.probono.eth',
+            amount: amount.toString(),
+            txId: PAY_TX,
+            checks: {
+              labName: true,
+              accountKey: true,
+              providers: true,
+              budget: true,
+              mandate: true,
+            },
+          },
+          8,
+        ),
+      }
+    },
+    donorStanding: async () => ({
+      mandate: { maxPerGrant: 50_000n, maxSharePercent: 50, totalBudget: 100_000n },
+      confirmed: 10_000n,
+      pending: 0n,
+      given: 10_000n,
+      totalRoom: 90_000n,
+      grants: [{ grantId: GRANT_ID, account: GRANT_ACCOUNT, confirmed: 10_000n, pending: 0n }],
+    }),
+    namedQuote: async () => quote,
+    namedCall: async () => paid,
+    usdcBalance: async () => 250_000n,
+  }
+}
+
+export function failing(
+  method: keyof Backend,
+  reason: ToolsReasonCode,
+  transactionId?: string,
+  amount?: bigint,
+): Backend {
+  const fail = async (): Promise<never> => {
+    throw new ToolsError(reason, `failed with ${reason}`, { transactionId, amount })
+  }
+  return { ...successes(), [method]: fail }
+}
+
+export function untouchable(): Backend {
+  const touched = async (): Promise<never> => {
+    throw new Error('the backend must not be called')
+  }
+  return {
+    priceOf: touched,
+    openGrant: touched,
+    postRequest: touched,
+    grantStatus: touched,
+    waitForFunding: touched,
+    grantCall: touched,
+    postResult: touched,
+    checkReceipt: touched,
+    listRequests: touched,
+    verifyRequest: touched,
+    fundGrant: touched,
+    donorStanding: touched,
+    namedQuote: touched,
+    namedCall: touched,
+    usdcBalance: touched,
+  }
+}
+
+export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
+  const dataDir = mkdtempSync(join(tmpdir(), 'probono-tools-'))
+  return {
+    role: 'lab',
+    dataDir,
+    pauseFile: join(dataDir, 'PAUSED'),
+    decisionLog: join(dataDir, 'decisions.jsonl'),
+    sessionMaxUnits: 50_000n,
+    sessionMaxCalls: 3,
+    waitMaxSeconds: 60,
+    secrets: [SECRET],
+    ...overrides,
+  }
+}
+
+export function testRuntime(
+  tools: readonly ToolSpec[],
+  backend: Partial<Backend> = successes(),
+  options: {
+    paused?: boolean
+    config?: Partial<ServerConfig>
+    logFails?: (decision: Decision) => boolean
+  } = {},
+) {
+  const config = testConfig(options.config)
+  const decisions: Decision[] = []
+  const runtime: Runtime = {
+    role: config.role,
+    tools,
+    backend: { ...successes(), ...backend },
+    config,
+    session: new SessionLimits(config.sessionMaxUnits, config.sessionMaxCalls),
+    isPaused: () => options.paused === true,
+    record: async (decision) => {
+      if (options.logFails?.(decision)) throw new Error('disk full')
+      decisions.push(decision)
+    },
+    now: () => new Date('2026-12-04T12:00:00.000Z'),
+  }
+  return { runtime, decisions }
+}

@@ -11,9 +11,27 @@ export {
   readDonations,
   withDonationsLock,
 } from './donations.ts'
+export { type DonorStanding, donorStanding, type GrantGiving } from './donor-standing.ts'
 export { ToolsError, type ToolsReasonCode, toolsReasonCodes } from './errors.ts'
-export { type FundDeps, type Funded, fundGrant, type SubmitTransfer } from './fund-grant.ts'
-export { assertGrantAccountKey, parsePolicyKeyHex, readAccountKey } from './grant-account.ts'
+export {
+  type FundDeps,
+  type Funded,
+  type FundInput,
+  fundGrant,
+  type SubmitTransfer,
+} from './fund-grant.ts'
+export {
+  assertGrantAccountKey,
+  parsePolicyKeyHex,
+  readAccountKey,
+  readUsdcBalance,
+} from './grant-account.ts'
+export {
+  type GrantCallDeps,
+  type GrantCallInput,
+  type GrantCallResult,
+  grantCall,
+} from './grant-call.ts'
 export {
   assignGrantKey,
   createGrantKey,
@@ -22,6 +40,13 @@ export {
   loadGrantKey,
 } from './grant-keys.ts'
 export { type GrantPayerDeps, grantPaymentSigner } from './grant-payer.ts'
+export {
+  awaitsFunding,
+  FUNDING_POLL_MS,
+  type FundingWait,
+  type FundingWaitDeps,
+  waitForFunding,
+} from './grant-status.ts'
 export { hederaPoster, hederaSubmitter } from './hedera-post.ts'
 export {
   findRequest,
@@ -41,6 +66,23 @@ export {
 } from './names.ts'
 export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts'
 export {
+  checkReceiptFor,
+  donorStandingFor,
+  fundGrantFor,
+  grantCallFor,
+  grantStatusFor,
+  listRequestsFor,
+  namedCallFor,
+  namedQuoteFor,
+  openGrantFor,
+  postRequestFor,
+  postResultFor,
+  priceOf,
+  type ToolsContext,
+  verifyRequestFor,
+  waitForFundingFor,
+} from './operations.ts'
+export {
   type Clock,
   hashscanUrl,
   type PaidCallOptions,
@@ -55,20 +97,33 @@ export {
   type SignedPayment,
   singleKeyPaymentSigner,
 } from './payer.ts'
-export { type PostRequestDeps, type PostRequestInput, postRequest } from './post-request.ts'
-export { livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
+export {
+  type PlanInput,
+  type PostRequestDeps,
+  type PostRequestInput,
+  postRequest,
+} from './post-request.ts'
+export { type LivePrice, livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
 export { resolveProvider } from './provider.ts'
 export { type PostMessage, type Published, publish } from './publish.ts'
 export { type Quote, quoteProvider } from './quote.ts'
-export { type CallRecord, defaultRecordsDir, RECORDS_DIR_ENV, saveCallRecord } from './records.ts'
-export { checkReceipt, postResult, type ReceiptDeps } from './results.ts'
 export {
+  type CallRecord,
+  defaultRecordsDir,
+  RECORDS_DIR_ENV,
+  type ReceiptCheck,
+  saveCallRecord,
+} from './records.ts'
+export { checkReceipt, postResult, type ReceiptDeps, type ResultInput } from './results.ts'
+export {
+  type GrantState,
   type GrantView,
   type PaymentDecision,
   SignerAnswerError,
   type SignerClient,
   signerClient,
 } from './signer-client.ts'
+export { formatUsdc, usdcUnits } from './usdc.ts'
 export {
   type CheckName,
   type CheckResult,

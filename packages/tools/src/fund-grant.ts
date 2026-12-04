@@ -40,7 +40,12 @@ export const CONFIRM_POLL_MS = 3_000
 export const CONFIRM_GRACE_MS = 15_000
 export const PENDING_GRACE_MS = 5 * 60_000
 
-export type FundInput = { grantId: string; amount?: bigint }
+export type FundInput = {
+  grantId: string
+  amount?: bigint
+  limit?: bigint
+  reserve?: (amount: bigint) => void | Promise<void>
+}
 
 export type FundDeps = GrantReader &
   Omit<VerifyDeps, 'donations'> & {
@@ -141,10 +146,16 @@ async function fundingRoom(request: GrantRequest, deps: FundDeps, donations: Don
   }
 }
 
-function chooseAmount(
-  requested: bigint | undefined,
-  { gap, room }: { gap: bigint; room: MandateRoom },
-): bigint {
+function smallest(first: bigint, ...others: bigint[]): bigint {
+  let least = first
+  for (const amount of others) {
+    if (amount < least) least = amount
+  }
+  return least
+}
+
+function chooseAmount(input: FundInput, { gap, room }: { gap: bigint; room: MandateRoom }): bigint {
+  const requested = input.amount
   if (gap <= 0n) throw new ToolsError('over_gap', 'the grant has no funding gap')
   if (requested !== undefined && requested > gap) {
     throw new ToolsError('over_gap', `${requested} is more than the funding gap of ${gap}`)
@@ -158,7 +169,10 @@ function chooseAmount(
       `${requested} is more than ${room.binding} allows (${room.allowed})`,
     )
   }
-  return requested ?? (gap < room.allowed ? gap : room.allowed)
+  if (requested !== undefined) return requested
+  return input.limit === undefined
+    ? smallest(gap, room.allowed)
+    : smallest(gap, room.allowed, input.limit)
 }
 
 async function signTransfer(
@@ -201,7 +215,8 @@ async function prepare(input: FundInput, deps: FundDeps): Promise<Prepared> {
       { ...deps, donations },
     )
     assertPassed(verification)
-    const amount = chooseAmount(input.amount, await fundingRoom(entry.message, deps, donations))
+    const amount = chooseAmount(input, await fundingRoom(entry.message, deps, donations))
+    await input.reserve?.(amount)
     const transfer = await signTransfer(entry.message, amount, deps)
     await recordDonation(deps.donationsPath, {
       grantId: input.grantId,
@@ -282,10 +297,14 @@ async function settleTransfer(prepared: Prepared, deps: FundDeps): Promise<void>
   )
 }
 
-function withTransaction(error: unknown, transactionId: string, prefix = ''): ToolsError {
+function withTransaction(
+  error: unknown,
+  transfer: { transactionId: string; amount: bigint },
+  prefix = '',
+): ToolsError {
   const reason = error instanceof ToolsError ? error.reason : 'unexpected_error'
   const detail = error instanceof ToolsError ? error.detail : errorText(error)
-  return new ToolsError(reason, `${prefix}${detail}`, { transactionId, cause: error })
+  return new ToolsError(reason, `${prefix}${detail}`, { ...transfer, cause: error })
 }
 
 function fundingMessage(prepared: Prepared, deps: FundDeps): GrantFunding {
@@ -311,18 +330,28 @@ export async function fundGrant(input: FundInput, deps: FundDeps): Promise<Funde
   if (input.amount !== undefined && input.amount <= 0n) {
     throw new ToolsError('request_invalid', 'the amount must be positive')
   }
+  if (input.limit !== undefined && input.limit <= 0n) {
+    throw new ToolsError('over_max_amount', 'the most this call may give is zero')
+  }
+  if (input.amount !== undefined && input.limit !== undefined && input.amount > input.limit) {
+    throw new ToolsError(
+      'over_max_amount',
+      `${input.amount} is more than the most this call may give (${input.limit})`,
+    )
+  }
   const prepared = await prepare(input, deps)
   const { transactionId } = prepared.transfer
+  const transfer = { transactionId, amount: prepared.amount }
   try {
     await settleTransfer(prepared, deps)
   } catch (error) {
-    throw withTransaction(error, transactionId)
+    throw withTransaction(error, transfer)
   }
   let funding: Published<GrantFunding>
   try {
     funding = await publish(fundingMessage(prepared, deps), deps.post)
   } catch (error) {
-    throw withTransaction(error, transactionId, 'the money moved, but ')
+    throw withTransaction(error, transfer, 'the money moved, but ')
   }
   return {
     grantId: input.grantId,

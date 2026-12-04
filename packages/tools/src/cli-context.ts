@@ -1,6 +1,6 @@
 import { config, readTopic as readMirrorTopic, type TopicRead } from '@probono/shared'
 import { loadPayerAccount } from './account.ts'
-import { type CliContext, configured } from './cli-support.ts'
+import { type CliContext, configured, type ToolsContext } from './cli-support.ts'
 import { ToolsError } from './errors.ts'
 import { POLICY_KEY_ENV, parsePolicyKeyHex } from './grant-account.ts'
 import { hederaPoster } from './hedera-post.ts'
@@ -20,7 +20,7 @@ export const REQUEST_TOPIC_ENV = 'REQUEST_FEED_TOPIC_ID'
 export const RECEIPT_TOPIC_ENV = 'RECEIPT_LOG_TOPIC_ID'
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 
-type Env = CliContext['env']
+type Env = ToolsContext['env']
 
 export function setting(env: Env, name: string): string {
   const value = configured(env, name)
@@ -28,7 +28,7 @@ export function setting(env: Env, name: string): string {
   return value
 }
 
-export function signerFrom(context: CliContext): SignerClient {
+export function signerFrom(context: ToolsContext): SignerClient {
   if (context.signer) return context.signer
   return signerClient({
     url: configured(context.env, SIGNER_URL_ENV) ?? DEFAULT_SIGNER_URL,
@@ -37,7 +37,7 @@ export function signerFrom(context: CliContext): SignerClient {
   })
 }
 
-export function grantReaderFrom(context: CliContext): Pick<SignerClient, 'grant'> {
+export function grantReaderFrom(context: ToolsContext): Pick<SignerClient, 'grant'> {
   return { grant: (grantId) => signerFrom(context).grant(grantId) }
 }
 
@@ -49,20 +49,20 @@ export function receiptTopic(env: Env): string {
   return configured(env, RECEIPT_TOPIC_ENV) ?? config.topics.receipts.id
 }
 
-export async function requestFeedPoster(context: CliContext): Promise<PostMessage> {
+export async function requestFeedPoster(context: ToolsContext): Promise<PostMessage> {
   if (context.post) return context.post
   const account = await loadPayerAccount(context.env, { fetch: context.fetch })
   return hederaPoster(account, requestTopic(context.env))
 }
 
-export function topicReaderFrom(context: CliContext, topicId: string) {
+export function topicReaderFrom(context: ToolsContext, topicId: string) {
   return (fromSequence: number): Promise<TopicRead> =>
     context.readTopic
       ? context.readTopic(topicId, fromSequence)
       : readMirrorTopic({ topicId, fromSequence, fetch: context.fetch })
 }
 
-export function quoterFrom(context: CliContext): QuoteFn {
+export function quoterFrom(context: ToolsContext): QuoteFn {
   return (endpoint, request) => quoteProvider(endpoint, request, { fetch: context.fetch })
 }
 
