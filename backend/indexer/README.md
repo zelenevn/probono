@@ -83,6 +83,8 @@ Settings are in [`.env.example`](./.env.example). Required: `INDEXER_DATABASE_UR
 
 Read-only, JSON, no authentication: everything it serves is public ledger data. CORS allows any origin unless `INDEXER_CORS_ORIGINS` lists the allowed ones. Both lists take `limit`, 1 to 1000, default 100.
 
+The API is described in OpenAPI 3.1 at `GET /openapi.json` ([`internal/server/openapi.json`](./internal/server/openapi.json)) and shown with Swagger UI at `GET /docs`; the bare address redirects there. Live: https://indexer.fluffyliberta.com/docs. A test checks the spec against the code: its paths are served, its schemas list exactly the fields the API writes, and its enums are the states and reasons the store gives.
+
 Both lists also carry:
 
 - `receiptTopic` and `receiptWindowSeconds`, the rules the states were worked out by;
@@ -151,6 +153,8 @@ Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, 
 ### `GET /healthz`
 
 `200` with `ok` while the process serves requests. It does not check the database or the Mirror Node.
+
+The Docker image's `HEALTHCHECK` runs `/indexer healthcheck`, which asks this endpoint on the address in `INDEXER_ADDR` (the loopback when it listens on every interface): the image has no shell or curl. Docker, docker-compose and Coolify show the container as healthy from it.
 
 ## How it reads the ledger
 

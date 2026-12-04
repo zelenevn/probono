@@ -15,6 +15,9 @@ import (
 // token ID.
 const HBAR = "0.0.0"
 
+// DefaultAddr is where the indexer listens when INDEXER_ADDR is not set.
+const DefaultAddr = "127.0.0.1:8084"
+
 // usdcTestnet is the settlement token on testnet and receiptLog the shared
 // receipt log (packages/shared/config/probono.json).
 const (
@@ -77,7 +80,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	var errs []error
 	cfg := Config{
-		Addr:         get("INDEXER_ADDR", "127.0.0.1:8084"),
+		Addr:         get("INDEXER_ADDR", DefaultAddr),
 		DatabaseURL:  get("INDEXER_DATABASE_URL", ""),
 		MirrorURL:    strings.TrimRight(get("INDEXER_MIRROR_URL", "https://testnet.mirrornode.hedera.com"), "/"),
 		Asset:        get("INDEXER_ASSET", usdcTestnet),

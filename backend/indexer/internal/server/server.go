@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -20,7 +21,16 @@ const (
 	maxLimit     = 1000
 
 	headerContentType = "Content-Type"
+	headerNoSniff     = "X-Content-Type-Options"
 	contentTypeJSON   = "application/json"
+)
+
+// openAPISpec describes the endpoints below; docsPage renders it with Swagger UI.
+var (
+	//go:embed openapi.json
+	openAPISpec []byte
+	//go:embed docs.html
+	docsPage []byte
 )
 
 // Store is the store as the API reads it.
@@ -64,12 +74,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /payments", s.listPayments)
 	mux.HandleFunc("GET /receipts", s.listReceipts)
+	mux.HandleFunc("GET /openapi.json", serveStatic(contentTypeJSON, openAPISpec))
+	mux.HandleFunc("GET /docs", serveStatic("text/html; charset=utf-8", docsPage))
+	// The bare address is where a person looks first.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs", http.StatusFound)
+	})
 	// Without these the catch-all would answer a wrong method with 404.
-	mux.HandleFunc("/healthz", methodNotAllowed)
-	mux.HandleFunc("/payments", methodNotAllowed)
-	mux.HandleFunc("/receipts", methodNotAllowed)
+	for _, path := range []string{"/healthz", "/payments", "/receipts", "/openapi.json", "/docs"} {
+		mux.HandleFunc(path, methodNotAllowed)
+	}
 	mux.HandleFunc("/", notFound)
 	return s.cors(mux)
+}
+
+func serveStatic(contentType string, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(headerContentType, contentType)
+		w.Header().Set(headerNoSniff, "nosniff")
+		w.Write(body)
+	}
 }
 
 // cors lets the web app read the API from another origin. Everything served
@@ -321,7 +345,7 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 // type is not left for a browser to guess.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set(headerContentType, contentTypeJSON)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set(headerNoSniff, "nosniff")
 	w.WriteHeader(status)
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)

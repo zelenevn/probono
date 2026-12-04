@@ -15,4 +15,6 @@ COPY --from=build /out/indexer /indexer
 # it rather than publishing plain HTTP.
 ENV INDEXER_ADDR=0.0.0.0:8084
 EXPOSE 8084
+# The image has no shell or curl; the binary asks its own /healthz.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/indexer", "healthcheck"]
 ENTRYPOINT ["/indexer"]
