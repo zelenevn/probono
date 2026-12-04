@@ -42,6 +42,19 @@ export const toolsReasonCodes = [
   'funding_pending',
   'funding_unconfirmed',
   'donations_locked',
+  'swap_quote_failed',
+  'decision_unknown',
+  'decision_not_ours',
+  'decision_rejected',
+  'decision_not_a_swap',
+  'decision_stale',
+  'decision_executed',
+  'policy_changed',
+  'swap_pending',
+  'swap_limit_exceeded',
+  'swap_failed',
+  'swap_unconfirmed',
+  'swaps_locked',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

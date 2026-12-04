@@ -5,6 +5,7 @@ import { hashscanUrl } from './paid-call.ts'
 import { wholeNumberPattern } from './patterns.ts'
 import type { PostMessage, SubmitTransfer } from './publish.ts'
 import type { SignerClient } from './signer-client.ts'
+import type { TreasuryLedger } from './treasury.ts'
 import { usdcUnits } from './usdc.ts'
 
 export type ToolsContext = {
@@ -14,6 +15,7 @@ export type ToolsContext = {
   post?: PostMessage
   submit?: SubmitTransfer
   readTopic?: (topicId: string, fromSequence: number) => Promise<TopicRead>
+  ledger?: TreasuryLedger
 }
 
 export type CliContext = ToolsContext & {

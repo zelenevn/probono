@@ -12,6 +12,12 @@ import {
   reportFailure,
   UsageError,
 } from './cli-support.ts'
+import {
+  parseTreasuryArgs,
+  runTreasuryCommand,
+  treasuryCommands,
+  treasuryUsage,
+} from './cli-treasury.ts'
 import { paidCall } from './paid-call.ts'
 import { singleKeyPaymentSigner } from './payer.ts'
 import { quoteProvider } from './quote.ts'
@@ -24,6 +30,7 @@ const usage = `usage:
   probono call  --provider <url> (--prompt <text> --model <id> --template <id> | --request <file>) --max-usdc <amount>
 ${grantUsage}
 ${donorUsage}
+${treasuryUsage}
 
 options for --prompt: --seed <int> (default 0), --max-tokens <int> (default 256)`
 
@@ -105,6 +112,10 @@ function parse(args: string[]): Run {
   if (donorCommands.has(command)) {
     const values = parseDonorArgs(args)
     return (context) => runDonorCommand(command, values, context)
+  }
+  if (treasuryCommands.has(command)) {
+    const values = parseTreasuryArgs(args)
+    return (context) => runTreasuryCommand(command, values, context)
   }
   const parsed = parseCommand(args)
   return (context) => execute(parsed, context)

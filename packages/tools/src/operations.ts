@@ -33,6 +33,16 @@ import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
 import { quoteProvider } from './quote.ts'
 import { checkReceipt, postResult, type ResultInput } from './results.ts'
+import { defaultSwapsPath } from './swap-record.ts'
+import {
+  executeSwap,
+  mirrorLedger,
+  type Proposal,
+  proposeSwap,
+  type TreasuryDeps,
+  treasuryQuote,
+} from './treasury.ts'
+import { type FundableRequest, loadTreasuryPolicy, TREASURY_POLICY_ENV } from './treasury-policy.ts'
 import { verifyRequest } from './verify-request.ts'
 
 export type { ToolsContext } from './cli-support.ts'
@@ -203,4 +213,58 @@ export const namedCallFor = testnetOnly(
       { maxAmount, fetch: context.fetch, recordsDir: recordsDirOf(context.env) },
     )
   },
+)
+
+async function fundableRequests(context: ToolsContext): Promise<FundableRequest[]> {
+  const listing = await listRequests(0, {
+    readFeed: topicReaderFrom(context, requestTopic(context.env)),
+    ...grantReaderFrom(context),
+  })
+  const mandate = await mandateFrom(context)
+  const donations = await donationsFrom(context)
+  const nowSeconds = Math.floor(Date.now() / 1_000)
+  const open = listing.requests.filter((item) => item.gap > 0n && item.request.fundBy > nowSeconds)
+  const fundable: FundableRequest[] = []
+  for (const item of open) {
+    const verification = await verifyRequest(
+      { sequenceNumber: item.sequenceNumber, payer: item.payer, request: item.request },
+      { ...verifyDepsFrom(context), mandate, donations },
+    )
+    fundable.push({
+      grantId: item.request.grantId,
+      gap: item.gap,
+      allowed: verification.allowed,
+      fundBy: item.request.fundBy,
+      passed: verification.passed,
+    })
+  }
+  return fundable
+}
+
+async function treasuryDepsFrom(context: ToolsContext): Promise<TreasuryDeps> {
+  const donor = await loadPayerAccount(context.env, { fetch: context.fetch })
+  return {
+    donor,
+    donorName: setting(context.env, AGENT_NAME_ENV),
+    policy: await loadTreasuryPolicy(configured(context.env, TREASURY_POLICY_ENV)),
+    fundable: () => fundableRequests(context),
+    ledger: context.ledger ?? mirrorLedger({ fetch: context.fetch }),
+    readFeed: topicReaderFrom(context, requestTopic(context.env)),
+    post: await requestFeedPoster(context),
+    submit: context.submit ?? hederaSubmitter(donor),
+    swapsPath: defaultSwapsPath(context.env),
+  }
+}
+
+export const treasuryQuoteFor = testnetOnly(async (context, amount: bigint | null = null) =>
+  treasuryQuote(await treasuryDepsFrom(context), amount),
+)
+
+export const proposeSwapFor = testnetOnly(async (context, proposal: Proposal) =>
+  proposeSwap(proposal, await treasuryDepsFrom(context)),
+)
+
+export const executeSwapFor = testnetOnly(
+  async (context, decisionId: string, reserve?: (tinybar: bigint) => void | Promise<void>) =>
+    executeSwap({ decisionId, ...(reserve ? { reserve } : {}) }, await treasuryDepsFrom(context)),
 )
