@@ -204,6 +204,15 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
   })
 
+  it.each([408, 425, 429])('retries HTTP %i with the same payment', async (status) => {
+    world.providerReplies = [() => json({ error: 'slow down' }, status)]
+    const result = await paidCall(ENDPOINT, sampleRequest, signer, options())
+    expect(result.answer).toBe('2')
+    expect(transactionOf(1)).toBe(transactionOf(0))
+    expect(signer.signed).toHaveLength(1)
+    expect(world.mirrorCalls).toHaveLength(0)
+  })
+
   it('retries a 200 whose body is not a chat completion', async () => {
     world.providerReplies = [() => json({ choices: [] })]
     const result = await paidCall(ENDPOINT, sampleRequest, signer, options())
@@ -250,8 +259,8 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
     expect(world.unpaid).toHaveLength(1)
     const validStartMs = Number(error.transactionId?.split('-')[1]) * 1000
-    expect(world.nowMs).toBeGreaterThanOrEqual(validStartMs + 120_000)
-    expect(world.nowMs).toBeLessThan(validStartMs + 120_000 + 5_000)
+    expect(world.nowMs).toBeGreaterThanOrEqual(validStartMs + 120_000 + 15_000)
+    expect(world.nowMs).toBeLessThan(validStartMs + 120_000 + 15_000 + 5_000)
   })
 
   it('ends with payment_failed when the payment reached consensus but failed', async () => {
@@ -304,7 +313,7 @@ describe('paidCall retries', () => {
       json(mirrorTransaction(id, 'SUCCESS', { account: PAY_TO, amount: 10_000 }))
     await paidCall(ENDPOINT, sampleRequest, signer, options())
     expect(world.redirectModes.length).toBeGreaterThan(2)
-    expect(world.redirectModes.every((mode) => mode === 'error')).toBe(true)
+    expect(world.redirectModes.every((mode) => mode === 'manual')).toBe(true)
   })
 
   it('surfaces a caller abort after signing with the transaction id', async () => {
@@ -369,6 +378,94 @@ describe('paidCall retries', () => {
     )
     expect(error.reason).toBe('mirror_error')
     expect(signer.signed).toHaveLength(1)
+  })
+})
+
+describe('paidCall when the final state is unknown', () => {
+  async function onlyRecord() {
+    const files = await readdir(recordsDir)
+    expect(files).toHaveLength(1)
+    return JSON.parse(await readFile(join(recordsDir, files[0] ?? ''), 'utf8'))
+  }
+
+  it('keeps polling through Mirror Node errors until the window and grace have passed', async () => {
+    world.defaultProviderReply = () => 'drop'
+    world.mirrorReply = () => json({ _status: { messages: [{ message: 'busy' }] } }, 503)
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
+    )
+    expect(error.reason).toBe('mirror_error')
+    const transactionId = signer.signed[0]?.transactionId
+    expect(error.transactionId).toBe(transactionId)
+    const validStartMs = Number(transactionId?.split('-')[1]) * 1000
+    expect(world.nowMs).toBeGreaterThanOrEqual(validStartMs + 135_000)
+    expect(world.mirrorCalls.length).toBeGreaterThan(10)
+    const record = await onlyRecord()
+    expect(record).toMatchObject({
+      transactionId,
+      outcome: 'unknown',
+      answer: null,
+      resHash: null,
+      reqHash: reqHash(sampleRequest),
+    })
+    expect(record.providerReason).toContain('fetch failed')
+    expect(record.mirrorError).toContain('503')
+  })
+
+  it('reports a payment that shows up after temporary Mirror Node errors', async () => {
+    world.defaultProviderReply = () => json({ error: 'model crashed' }, 500)
+    let lookups = 0
+    world.mirrorReply = (id) => {
+      lookups += 1
+      return lookups < 3
+        ? json({}, 503)
+        : json(mirrorTransaction(id, 'SUCCESS', { account: PAY_TO, amount: 10_000 }))
+    }
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
+    )
+    expect(error.reason).toBe('paid_but_no_answer')
+    expect(signer.signed).toHaveLength(1)
+  })
+
+  it('records unknown when the single Mirror Node check after a refusal fails', async () => {
+    world.defaultProviderReply = () => json({ error: 'bad_payload' }, 400)
+    world.mirrorReply = () => json({}, 500)
+    const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options()))
+    expect(error.reason).toBe('mirror_error')
+    expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(world.mirrorCalls).toHaveLength(1)
+    const record = await onlyRecord()
+    expect(record.outcome).toBe('unknown')
+    expect(record.providerReason).toContain('bad_payload')
+    expect(record.mirrorError).toContain('500')
+  })
+})
+
+describe('paidCall errors after signing', () => {
+  it('carries the transaction id when the signed bytes are not a transaction', async () => {
+    const transactionId = `${config.facilitator.feePayer}-1796375000-000000001`
+    const broken: PaymentSigner = {
+      signPayment: async () => ({ transactionBytes: new Uint8Array([1, 2, 3]), transactionId }),
+    }
+    const error = await failure(paidCall(ENDPOINT, sampleRequest, broken, options()))
+    expect(error.reason).toBe('payment_invalid')
+    expect(error.transactionId).toBe(transactionId)
+    expect(world.paid).toHaveLength(0)
+  })
+
+  it('wraps an unexpected failure with the transaction id', async () => {
+    world.providerReplies = [() => 'drop']
+    const clock = {
+      now: () => Date.now(),
+      sleep: async () => {
+        throw new Error('clock broke')
+      },
+    }
+    const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options({ clock })))
+    expect(error.reason).toBe('unexpected_error')
+    expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(error.detail).toContain('clock broke')
   })
 })
 

@@ -70,20 +70,22 @@ A failure at any step stops the call with nothing sent. This decoding reads the 
 
 One call builds at most one payment. The transaction ID is fixed when the payment is signed, before the first paid request. Every retry sends the same `PAYMENT-SIGNATURE`, unchanged. Hedera refuses a duplicate transaction ID, and a provider serves a retry that carries an already settled transaction ID without charging again.
 
-- A dropped connection, a timeout, a 5xx, or a 200 whose body is not a chat completion is retried with the same payment. The default is 4 attempts, with waits of 2 s, 4 s, 6 s.
-- A 3xx or 4xx (including a 402) to a paid request is not retried. The client asks the Mirror Node once: `SUCCESS` ends with `paid_but_no_answer`; anything else ends at once with `payment_failed`, the transaction ID and the provider's reason.
-- When the retries run out, the client polls the Mirror Node every 3 s until the payment's validity window has passed:
+- A dropped connection, a timeout, a 5xx, a 408, 425 or 429, or a 200 whose body is not a chat completion is retried with the same payment. The default is 4 attempts, with waits of 2 s, 4 s, 6 s.
+- Any other 3xx or 4xx (including a 402) to a paid request is not retried. The client asks the Mirror Node once: `SUCCESS` ends with `paid_but_no_answer`; anything else ends at once with `payment_failed`, the transaction ID and the provider's reason.
+- When the retries run out, the client polls the Mirror Node every 3 s until the payment's validity window has passed, plus 15 s of grace for Mirror Node lag. Temporary Mirror Node errors do not stop the polling:
   - `SUCCESS` with the expected credit: the money moved. The call ends with `paid_but_no_answer` and the transaction ID.
   - Found with another result: `payment_failed` and the transaction ID.
-  - Still not found when the window has passed: `payment_expired` and the transaction ID. No new payment is built; the caller decides whether to start a new call.
+  - Still not found when the window and grace have passed: `payment_expired` and the transaction ID. No new payment is built; the caller decides whether to start a new call.
+- If the final state cannot be determined (the last Mirror Node lookup failed, or the single check after a refusal failed), the call ends with `mirror_error` and the transaction ID, and writes a record with outcome `unknown` that keeps the provider's reason and the Mirror Node error.
+- Every error raised after the payer has signed carries the transaction ID. An error that is not a `ToolsError` becomes `aborted` if the caller cancelled, otherwise `unexpected_error`.
 - A Mirror Node lookup must return the requested transaction ID (the parent, nonce 0, not scheduled). On `SUCCESS` it must show a credit of exactly the quoted amount (an integer) and token to `payTo`. A 404 counts as "not found" only when its body is the Mirror Node's own `{"_status":{"messages":[{"message":"Not found"}]}}`. Any other answer, another 404, a non-2xx, a body that is not JSON, or a timeout is `mirror_error`.
-- Every request is sent with `redirect: 'error'`. A redirect from a provider is `provider_error`, from the Mirror Node `mirror_error`; the payment header never follows a redirect.
+- Every request is sent with `redirect: 'manual'`, so redirects are never followed and the payment header never leaves the provider's origin. A 3xx status from a provider is `provider_error`, from the Mirror Node `mirror_error`.
 
 Timeouts: 60 s per provider request, 10 s per Mirror Node request.
 
 ## Records
 
-Every call that returns an answer, and every call that ends in `paid_but_no_answer`, writes `<transactionId>.json` to the records directory. The file holds the transaction ID, `outcome` (`answered` or `paid_but_no_answer`), provider endpoint, request, answer text, `reqHash`, `resHash`, amount (smallest units, string), asset, `payTo` and `paidAt` (ISO 8601). For `paid_but_no_answer`, `answer` and `resHash` are `null`. It is written to a temporary file first, then renamed. A failure to save never loses the answer: the call still returns it, with a `record_failed` warning, and the CLI prints that warning with the transaction ID. Calls that end in any other error write no record; their transaction ID is in the error.
+Every call that returns an answer, ends in `paid_but_no_answer`, or ends with an unknown final state writes `<transactionId>.json` to the records directory. The file holds the transaction ID, `outcome` (`answered`, `paid_but_no_answer` or `unknown`), provider endpoint, request, answer text, `reqHash`, `resHash`, amount (smallest units, string), asset, `payTo`, `providerReason`, `mirrorError` and `paidAt` (ISO 8601). Without an answer, `answer` and `resHash` are `null`; `providerReason` and `mirrorError` are `null` when they do not apply. It is written to a temporary file first, then renamed. A failure to save never loses the answer: the call still returns it, with a `record_failed` warning, and the CLI prints that warning with the transaction ID. Calls that end in any other error write no record; their transaction ID is in the error.
 
 ## Reason codes
 
@@ -103,10 +105,11 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of:
 | `payment_failed` | The payment reached consensus with a result other than `SUCCESS`, or the provider refused it and the Mirror Node does not show it |
 | `payment_expired` | The payment's validity window passed and the Mirror Node does not show it |
 | `paid_but_no_answer` | The payment settled, but no answer came within the retry limit |
-| `mirror_error` | A Mirror Node lookup failed or returned something unexpected |
+| `mirror_error` | A Mirror Node lookup failed or returned something unexpected; after signing, the payment's final state is unknown |
 | `payer_invalid` | The payer account or key is missing or invalid |
 | `record_failed` | A warning, not a failure: the answer arrived but its record could not be saved |
 | `aborted` | The caller cancelled after the payment was signed; carries the transaction ID |
+| `unexpected_error` | Something other than the cases above failed after the payment was signed; carries the transaction ID |
 
 ## Tests
 

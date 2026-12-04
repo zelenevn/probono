@@ -162,7 +162,7 @@ describe('quoteProvider', () => {
     expect(await reasonOf(quoteProvider(ENDPOINT, sampleRequest, { fetch: fetchImpl }))).toBe(
       'provider_error',
     )
-    expect(calls[0]?.init?.redirect).toBe('error')
+    expect(calls[0]?.init?.redirect).toBe('manual')
   })
 
   it('reports a provider error status', async () => {

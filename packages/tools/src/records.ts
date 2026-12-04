@@ -5,7 +5,7 @@ import type { InferenceRequest } from '@probono/shared'
 
 export const RECORDS_DIR_ENV = 'PROBONO_RECORDS_DIR'
 
-export type CallOutcome = 'answered' | 'paid_but_no_answer'
+export type CallOutcome = 'answered' | 'paid_but_no_answer' | 'unknown'
 
 export type CallRecord = {
   transactionId: string
@@ -18,6 +18,8 @@ export type CallRecord = {
   amount: string
   asset: string
   payTo: string
+  providerReason: string | null
+  mirrorError: string | null
   paidAt: string
 }
 

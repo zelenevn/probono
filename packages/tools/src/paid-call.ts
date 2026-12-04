@@ -13,6 +13,9 @@ import { type CallRecord, defaultRecordsDir, saveCallRecord } from './records.ts
 export const PAYMENT_SIGNATURE_HEADER = 'PAYMENT-SIGNATURE'
 export const MIN_VALIDITY_LEFT_MS = 30_000
 export const MIRROR_POLL_MS = 3_000
+export const MIRROR_GRACE_MS = 15_000
+
+const retryableClientStatuses = new Set([408, 425, 429])
 
 export type Clock = { now(): number; sleep(ms: number): Promise<void> }
 
@@ -54,6 +57,12 @@ type Delivery =
   | { delivered: false; refused: boolean; error: ToolsError }
 
 type CheckedPayment = SignedPayment & { validUntilMs: number }
+
+type Fate = { known: true; status: PaymentStatus } | { known: false; mirrorError: ToolsError }
+
+type RecordNotes = { providerReason: string | null; mirrorError: string | null }
+
+const noNotes: RecordNotes = { providerReason: null, mirrorError: null }
 
 type CallContext = {
   endpoint: URL
@@ -193,7 +202,8 @@ async function attemptPaidRequest(
     }
   }
   const error = new ToolsError('provider_error', providerReason(response.status, text))
-  return { delivered: false, refused: response.status < 500, error }
+  const retryable = response.status >= 500 || retryableClientStatuses.has(response.status)
+  return { delivered: false, refused: !retryable, error }
 }
 
 async function deliverPayment(context: CallContext, body: string): Promise<Delivery> {
@@ -228,17 +238,33 @@ function expectedCredit(quote: Quote) {
   return { payTo: quote.payTo, asset: quote.asset, amount: quote.amount }
 }
 
-async function paymentFateAfterWindow(context: CallContext): Promise<PaymentStatus> {
+function isMirrorError(error: unknown): error is ToolsError {
+  return error instanceof ToolsError && error.reason === 'mirror_error'
+}
+
+async function lookupFate(context: CallContext): Promise<Fate> {
   const { payment, quote, settings } = context
-  for (;;) {
+  try {
     const status = await lookupPayment(
       payment.transactionId,
       expectedCredit(quote),
       mirrorOptions(settings),
     )
-    if (status.found) return status
-    const left = payment.validUntilMs - settings.clock.now()
-    if (left <= 0) return status
+    return { known: true, status }
+  } catch (error) {
+    if (isMirrorError(error)) return { known: false, mirrorError: error }
+    throw error
+  }
+}
+
+async function fateAfterWindow(context: CallContext): Promise<Fate> {
+  const { payment, settings } = context
+  const deadline = payment.validUntilMs + MIRROR_GRACE_MS
+  for (;;) {
+    const fate = await lookupFate(context)
+    if (fate.known && fate.status.found) return fate
+    const left = deadline - settings.clock.now()
+    if (left <= 0) return fate
     await settings.clock.sleep(Math.min(MIRROR_POLL_MS, left))
     settings.signal?.throwIfAborted()
   }
@@ -248,6 +274,7 @@ async function recordCall(
   context: CallContext,
   outcome: CallRecord['outcome'],
   answer: string | null,
+  notes: RecordNotes,
 ): Promise<{ path: string } | { failure: ToolsError }> {
   const { endpoint, request, quote, payment, settings } = context
   try {
@@ -262,6 +289,7 @@ async function recordCall(
       amount: quote.amount.toString(),
       asset: quote.asset,
       payTo: quote.payTo,
+      ...notes,
       paidAt: new Date(settings.clock.now()).toISOString(),
     })
     return { path }
@@ -281,7 +309,7 @@ async function answeredResult(
   completion: Completion,
 ): Promise<PaidCallResult> {
   const { endpoint, request, quote, payment } = context
-  const saved = await recordCall(context, 'answered', completion.answer)
+  const saved = await recordCall(context, 'answered', completion.answer, noNotes)
   return {
     answer: completion.answer,
     transactionId: payment.transactionId,
@@ -299,7 +327,10 @@ async function answeredResult(
 }
 
 async function paidButNoAnswer(context: CallContext, cause: ToolsError): Promise<ToolsError> {
-  const saved = await recordCall(context, 'paid_but_no_answer', null)
+  const saved = await recordCall(context, 'paid_but_no_answer', null, {
+    ...noNotes,
+    providerReason: cause.detail,
+  })
   const recordNote = 'failure' in saved ? `; ${saved.failure.detail}` : ''
   return new ToolsError('paid_but_no_answer', `paid, but no answer: ${cause.detail}${recordNote}`, {
     transactionId: context.payment.transactionId,
@@ -307,15 +338,31 @@ async function paidButNoAnswer(context: CallContext, cause: ToolsError): Promise
   })
 }
 
+async function unknownFate(
+  context: CallContext,
+  providerError: ToolsError,
+  mirrorError: ToolsError,
+): Promise<ToolsError> {
+  const saved = await recordCall(context, 'unknown', null, {
+    providerReason: providerError.detail,
+    mirrorError: mirrorError.detail,
+  })
+  const recordNote = 'failure' in saved ? `; ${saved.failure.detail}` : ''
+  return new ToolsError(
+    'mirror_error',
+    `final state unknown: Mirror Node said ${mirrorError.detail}; provider said ${providerError.detail}${recordNote}`,
+    { transactionId: context.payment.transactionId, cause: mirrorError },
+  )
+}
+
 async function settleUndelivered(
   context: CallContext,
   failure: Extract<Delivery, { delivered: false }>,
 ): Promise<never> {
-  const { payment, quote, settings } = context
-  const { transactionId } = payment
-  const fate = failure.refused
-    ? await lookupPayment(transactionId, expectedCredit(quote), mirrorOptions(settings))
-    : await paymentFateAfterWindow(context)
+  const { transactionId } = context.payment
+  const outcome = failure.refused ? await lookupFate(context) : await fateAfterWindow(context)
+  if (!outcome.known) throw await unknownFate(context, failure.error, outcome.mirrorError)
+  const fate = outcome.status
   if (fate.found && fate.result === 'SUCCESS') throw await paidButNoAnswer(context, failure.error)
   if (fate.found) {
     throw new ToolsError(
@@ -341,11 +388,19 @@ async function settleUndelivered(
   )
 }
 
-function abortedAfterSigning(error: unknown, transactionId: string): ToolsError {
-  return new ToolsError('aborted', 'call aborted after the payment was signed', {
-    transactionId,
-    cause: error,
-  })
+function afterSigning(error: unknown, transactionId: string, settings: Settings): ToolsError {
+  if (error instanceof ToolsError) {
+    if (error.transactionId) return error
+    return new ToolsError(error.reason, error.detail, { transactionId, cause: error })
+  }
+  if (settings.signal?.aborted) {
+    return new ToolsError('aborted', 'call aborted after the payment was signed', {
+      transactionId,
+      cause: error,
+    })
+  }
+  const detail = error instanceof Error ? error.message : String(error)
+  return new ToolsError('unexpected_error', detail, { transactionId, cause: error })
 }
 
 export async function paidCall(
@@ -358,15 +413,14 @@ export async function paidCall(
   const endpoint = resolveProvider(endpointTarget)
   const body = requestBody(request)
   const quote = await obtainQuote(endpoint, body, settings)
-  const payment = checkPayment(await payer.signPayment(quote), quote, settings.clock.now())
-  const context: CallContext = { endpoint, request, quote, payment, settings }
+  const signed = await payer.signPayment(quote)
   try {
+    const payment = checkPayment(signed, quote, settings.clock.now())
+    const context: CallContext = { endpoint, request, quote, payment, settings }
     const delivery = await deliverPayment(context, body)
     if (delivery.delivered) return await answeredResult(context, delivery.completion)
     return await settleUndelivered(context, delivery)
   } catch (error) {
-    if (error instanceof ToolsError) throw error
-    if (settings.signal?.aborted) throw abortedAfterSigning(error, payment.transactionId)
-    throw error
+    throw afterSigning(error, signed.transactionId, settings)
   }
 }

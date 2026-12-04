@@ -12,7 +12,6 @@ import {
   fetchWithTimeout,
   type HttpOptions,
   PROVIDER_TIMEOUT_MS,
-  RedirectRefusedError,
   RequestFailedError,
 } from './http.ts'
 import { resolveProvider } from './provider.ts'
@@ -60,9 +59,6 @@ export async function postToProvider(
       PROVIDER_TIMEOUT_MS,
     )
   } catch (error) {
-    if (error instanceof RedirectRefusedError) {
-      throw new ToolsError('provider_error', error.message, { cause: error })
-    }
     if (error instanceof RequestFailedError) {
       throw new ToolsError('provider_unreachable', error.message, { cause: error })
     }

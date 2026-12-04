@@ -80,6 +80,10 @@ export async function lookupPayment(
     if (error instanceof RequestFailedError) throw mirrorError(error.message, transactionId, error)
     throw error
   }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel()
+    throw mirrorError(`Mirror Node redirected with HTTP ${response.status}`, transactionId)
+  }
   const body = await readBody(response, transactionId)
   if (response.status === 404) {
     if (isNotFoundBody(body)) return { found: false }

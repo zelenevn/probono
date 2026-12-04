@@ -15,6 +15,7 @@ export const toolsReasonCodes = [
   'payer_invalid',
   'record_failed',
   'aborted',
+  'unexpected_error',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]
