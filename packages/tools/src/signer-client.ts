@@ -57,8 +57,8 @@ export class SignerAnswerError extends ToolsError {
   override name = 'SignerAnswerError'
   readonly status: number
 
-  constructor(status: number, detail: string) {
-    super('signer_error', detail)
+  constructor(status: number, detail: string, options: { cause?: unknown } = {}) {
+    super('signer_error', detail, options)
     this.status = status
   }
 }
@@ -91,8 +91,12 @@ async function readAnswer(response: Response, what: string): Promise<Answer> {
   let body: unknown
   try {
     body = await response.json()
-  } catch {
-    throw signerError(`the signer's answer to ${what} is not JSON (HTTP ${response.status})`)
+  } catch (error) {
+    throw new SignerAnswerError(
+      response.status,
+      `the signer's answer to ${what} is not JSON (HTTP ${response.status})`,
+      { cause: error },
+    )
   }
   if (!response.ok) {
     const code = isAnswer(body) && typeof body.error === 'string' ? body.error : 'error'

@@ -1,3 +1,4 @@
+import { PublicKey } from '@hiero-ledger/sdk'
 import { checkGrantKey, config, entityIdPattern, type GrantKeyMember } from '@probono/shared'
 import { ToolsError } from './errors.ts'
 import { fetchWithTimeout, RequestFailedError } from './http.ts'
@@ -31,6 +32,15 @@ export function parsePolicyKeyHex(text: string | undefined): string {
     )
   }
   return hex
+}
+
+export function parsePolicyPublicKey(text: string | undefined): PublicKey {
+  const hex = parsePolicyKeyHex(text)
+  try {
+    return hex.length === 64 ? PublicKey.fromStringED25519(hex) : PublicKey.fromStringECDSA(hex)
+  } catch {
+    throw new ToolsError('config_invalid', `${POLICY_KEY_ENV} is not a valid public key`)
+  }
 }
 
 async function fetchAccount(accountId: string, options: MirrorOptions): Promise<Response> {

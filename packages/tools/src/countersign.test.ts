@@ -3,9 +3,13 @@ import { config } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
 import {
   appendUnknownField,
+  editEntries,
   GRANT_ACCOUNT,
+  nodeAccountField,
+  resignEvery,
   rewriteCopy,
   signerMadePayment,
+  withoutNodeAccount,
 } from '../test/support/grant-payments.ts'
 import { countersignPayment, type ExpectedPayment } from './countersign.ts'
 import { ToolsError } from './errors.ts'
@@ -146,5 +150,84 @@ describe('countersignPayment', () => {
     await expect(
       countersignPayment(await honest(), expected, otherPolicy, lab, Date.now()),
     ).rejects.toMatchObject({ reason: 'policy_signature_missing' })
+  })
+
+  it('refuses a copy that carries a body outside its signed bytes', async () => {
+    const bytes = editEntries(await honest(), (entries) => {
+      const [first] = entries
+      if (first) first.bodyBytes = Uint8Array.from([1, 2, 3])
+    })
+    expect(await refusal(bytes)).toBe('payment_invalid')
+  })
+
+  it('refuses a copy that carries signatures outside its signed bytes', async () => {
+    const bytes = editEntries(await honest(), (entries) => {
+      const [first] = entries
+      if (first) first.sigMap = { sigPair: [] }
+    })
+    expect(await refusal(bytes)).toBe('payment_invalid')
+  })
+
+  it('refuses an empty transaction list', async () => {
+    const bytes = editEntries(await honest(), (entries) => {
+      entries.length = 0
+    })
+    expect(await refusal(bytes)).toBe('payment_invalid')
+  })
+
+  it('refuses two copies for the same node', async () => {
+    const bytes = editEntries(await honest(), (entries) => {
+      const [first] = entries
+      if (first) entries[1] = first
+    })
+    expect(await refusal(bytes)).toBe('node_copies_differ')
+  })
+
+  it('refuses a copy that names its node twice', async () => {
+    const doubled = rewriteCopy(
+      await honest(),
+      3,
+      (body) => Buffer.concat([body, nodeAccountField(99)]),
+      policy,
+    )
+    expect(await refusal(doubled)).toBe('node_copies_differ')
+  })
+
+  it('refuses a copy that names no node', async () => {
+    const bytes = rewriteCopy(await honest(), 0, withoutNodeAccount, policy)
+    expect(await refusal(bytes)).toBe('payment_invalid')
+  })
+
+  it('refuses a signature under the policy key prefix that does not verify', async () => {
+    const forged = resignEvery(await honest({ signers: [] }), () => [
+      { pubKeyPrefix: policy.publicKey.toBytesRaw(), ed25519: new Uint8Array(64).fill(7) },
+    ])
+    expect(await refusal(forged)).toBe('policy_signature_missing')
+  })
+
+  it('refuses a policy signature over another body', async () => {
+    const forged = resignEvery(await honest({ signers: [] }), () => [
+      {
+        pubKeyPrefix: policy.publicKey.toBytesRaw(),
+        ed25519: policy.sign(Uint8Array.from([1, 2, 3])),
+      },
+    ])
+    expect(await refusal(forged)).toBe('policy_signature_missing')
+  })
+
+  it('refuses two policy signatures on one copy', async () => {
+    const doubled = resignEvery(await honest({ signers: [] }), (body) => {
+      const pair = { pubKeyPrefix: policy.publicKey.toBytesRaw(), ed25519: policy.sign(body) }
+      return [pair, pair]
+    })
+    expect(await refusal(doubled)).toBe('policy_signature_missing')
+  })
+
+  it('reports a missing policy signature before an extra one', async () => {
+    const both = resignEvery(await honest({ signers: [] }), (body) => [
+      { pubKeyPrefix: policy.publicKey.toBytesRaw(), ed25519: new Uint8Array(64) },
+      { pubKeyPrefix: outsider.publicKey.toBytesRaw(), ed25519: outsider.sign(body) },
+    ])
+    expect(await refusal(both)).toBe('policy_signature_missing')
   })
 })

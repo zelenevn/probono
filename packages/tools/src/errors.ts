@@ -33,6 +33,7 @@ export const toolsReasonCodes = [
   'post_failed',
   'resolver_failed',
   'name_unresolved',
+  'provider_not_active',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

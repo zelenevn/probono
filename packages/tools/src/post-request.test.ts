@@ -17,7 +17,11 @@ const NODE_2 = 'node-2.probono.eth'
 const ENDPOINT_1 = 'http://node-1.test/v1/inference'
 const ENDPOINT_2 = 'http://node-2.test/v1/inference'
 
-type DirectoryEntry = { account: string; endpoint?: string }
+type DirectoryEntry = {
+  account: string
+  endpoint?: string
+  status?: 'active' | 'delisted' | 'unknown'
+}
 
 let keysDir: string
 let posted: Message[]
@@ -44,7 +48,7 @@ beforeEach(async () => {
 
 const resolve: NameResolver = async (name) => {
   const entry = directory[name]
-  return entry ? { ...entry, status: 'active' } : null
+  return entry ? { status: 'active', ...entry } : null
 }
 
 function payeeOf(endpoint: string): string | undefined {
@@ -141,6 +145,17 @@ describe('postRequest', () => {
     expect((await failure(postRequest({ ...input, plan }, deps()))).reason).toBe('name_unresolved')
     expect(posted).toEqual([])
   })
+
+  it.each(['delisted', 'unknown'] as const)(
+    'refuses a provider whose status is %s, and quotes nothing',
+    async (status) => {
+      directory[NODE_2] = { account: '0.0.11718304', endpoint: ENDPOINT_2, status }
+      const error = await failure(postRequest(input, deps()))
+      expect(error.reason).toBe('provider_not_active')
+      expect(quoted.map((entry) => entry.endpoint)).not.toContain(ENDPOINT_2)
+      expect(posted).toEqual([])
+    },
+  )
 
   it('refuses a provider without an endpoint to quote', async () => {
     const plan = [{ provider: 'node-3.probono.eth', model: 'm', calls: 1 }]

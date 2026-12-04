@@ -1,6 +1,6 @@
 import type { InferenceRequest } from '@probono/shared'
 import { ToolsError } from './errors.ts'
-import type { NameResolver } from './names.ts'
+import type { NameResolver, ResolvedName } from './names.ts'
 import { type Quote, quoteProvider } from './quote.ts'
 
 export const PRICE_PROBE_MAX_TOKENS = 256
@@ -23,6 +23,12 @@ export function priceProbe(model: string): InferenceRequest {
   }
 }
 
+export function assertActive(name: string, resolved: ResolvedName): void {
+  if (resolved.status !== 'active') {
+    throw new ToolsError('provider_not_active', `${name} has status ${resolved.status}`)
+  }
+}
+
 export async function livePrice(
   provider: string,
   model: string,
@@ -30,6 +36,7 @@ export async function livePrice(
 ): Promise<LivePrice> {
   const resolved = await deps.resolve(provider)
   if (!resolved) throw new ToolsError('name_unresolved', `${provider} does not resolve`)
+  assertActive(provider, resolved)
   if (!resolved.endpoint) {
     throw new ToolsError('name_unresolved', `${provider} names no endpoint to quote`)
   }

@@ -85,3 +85,40 @@ export function mirrorKeyOf(key: Key) {
 export function grantKeyList(keys: { policy: PublicKey; lab: PublicKey; refund: PublicKey }) {
   return new KeyList([keys.policy, new KeyList([keys.lab, keys.refund], 1)])
 }
+
+export function editEntries(
+  bytes: Uint8Array,
+  edit: (entries: proto.ITransaction[]) => void,
+): Uint8Array {
+  const list = proto.TransactionList.decode(bytes)
+  edit(list.transactionList)
+  return proto.TransactionList.encode(list).finish()
+}
+
+export function resignEvery(
+  bytes: Uint8Array,
+  pairsFor: (bodyBytes: Uint8Array) => proto.ISignaturePair[],
+): Uint8Array {
+  return editEntries(bytes, (entries) => {
+    for (const entry of entries) {
+      const signed = proto.SignedTransaction.decode(
+        entry.signedTransactionBytes ?? new Uint8Array(),
+      )
+      entry.signedTransactionBytes = proto.SignedTransaction.encode({
+        bodyBytes: signed.bodyBytes,
+        sigMap: { sigPair: pairsFor(signed.bodyBytes) },
+      }).finish()
+    }
+  })
+}
+
+export function nodeAccountField(accountNum: number): Uint8Array {
+  const nodeAccountID = AccountId.fromString(`0.0.${accountNum}`)._toProtobuf()
+  return proto.TransactionBody.encode({ nodeAccountID }).finish()
+}
+
+export function withoutNodeAccount(bodyBytes: Uint8Array): Uint8Array {
+  const body = proto.TransactionBody.decode(bodyBytes)
+  body.nodeAccountID = null
+  return proto.TransactionBody.encode(body).finish()
+}

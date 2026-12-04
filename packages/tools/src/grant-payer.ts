@@ -20,6 +20,7 @@ export type GrantPayerDeps = {
   signer: Pick<SignerClient, 'requestPayment'>
   grant: Pick<GrantKey, 'grantId' | 'accountId' | 'privateKey'>
   provider: string
+  providerAccount: string
   model: string
   policyKey: PublicKey
   newRequestId?: () => string
@@ -106,6 +107,12 @@ export function grantPaymentSigner(deps: GrantPayerDeps): PaymentSigner {
     async signPayment(quote) {
       if (quote.network !== HEDERA_TESTNET || quote.asset !== config.usdc.tokenId) {
         throw new ToolsError('quote_invalid', `refusing to pay ${quote.asset} on ${quote.network}`)
+      }
+      if (quote.payTo !== deps.providerAccount) {
+        throw new ToolsError(
+          'quote_invalid',
+          `the quote pays ${quote.payTo}, but ${deps.provider} resolves to ${deps.providerAccount}`,
+        )
       }
       deps.signal?.throwIfAborted()
       const body = requestBody(quote, deps, now())

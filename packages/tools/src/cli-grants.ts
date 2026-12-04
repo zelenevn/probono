@@ -1,5 +1,4 @@
 import { parseArgs } from 'node:util'
-import { PublicKey } from '@hiero-ledger/sdk'
 import { config } from '@probono/shared'
 import { loadPayerAccount, PAYER_ID_ENV } from './account.ts'
 import {
@@ -15,7 +14,7 @@ import {
   UsageError,
 } from './cli-support.ts'
 import { ToolsError } from './errors.ts'
-import { POLICY_KEY_ENV, parsePolicyKeyHex } from './grant-account.ts'
+import { POLICY_KEY_ENV, parsePolicyKeyHex, parsePolicyPublicKey } from './grant-account.ts'
 import { defaultGrantKeysDir, loadGrantKey } from './grant-keys.ts'
 import { grantPaymentSigner } from './grant-payer.ts'
 import { hederaPoster } from './hedera-post.ts'
@@ -23,7 +22,7 @@ import { nameResolverFrom } from './names.ts'
 import { openGrant } from './open-grant.ts'
 import { paidCall } from './paid-call.ts'
 import { type PlanInput, postRequest } from './post-request.ts'
-import type { QuoteFn } from './price-probe.ts'
+import { assertActive, type QuoteFn } from './price-probe.ts'
 import type { PostMessage } from './publish.ts'
 import { quoteProvider } from './quote.ts'
 import { RECORDS_DIR_ENV } from './records.ts'
@@ -170,13 +169,15 @@ async function runPostRequest(values: Values, context: CliContext): Promise<void
   print(`hashscan    ${published.hashscanUrl}`)
 }
 
-async function providerEndpoint(values: Values, context: CliContext, name: string) {
-  if (values.provider) return values.provider
+async function payableProvider(values: Values, context: CliContext, name: string) {
   const resolved = await nameResolverFrom(context.env)(name)
-  if (!resolved?.endpoint) {
+  if (!resolved) throw new ToolsError('name_unresolved', `${name} does not resolve`)
+  assertActive(name, resolved)
+  const endpoint = values.provider ?? resolved.endpoint
+  if (!endpoint) {
     throw new ToolsError('name_unresolved', `${name} names no endpoint; pass --provider <url>`)
   }
-  return resolved.endpoint
+  return { account: resolved.account, endpoint }
 }
 
 async function runGrantCall(values: Values, context: CliContext): Promise<void> {
@@ -185,19 +186,18 @@ async function runGrantCall(values: Values, context: CliContext): Promise<void> 
   const providerName = required(values['provider-name'], 'provider-name')
   const grantId = required(values.grant, 'grant')
   const request = await buildRequest(values)
-  const policyKey = PublicKey.fromStringED25519(
-    parsePolicyKeyHex(configured(context.env, POLICY_KEY_ENV)),
-  )
+  const policyKey = parsePolicyPublicKey(configured(context.env, POLICY_KEY_ENV))
+  const provider = await payableProvider(values, context, providerName)
   const grant = await loadGrantKey(defaultGrantKeysDir(context.env), grantId)
   const payer = grantPaymentSigner({
     signer: signerFrom(context),
     grant,
     provider: providerName,
+    providerAccount: provider.account,
     model: request.model,
     policyKey,
   })
-  const endpoint = await providerEndpoint(values, context, providerName)
-  const result = await paidCall(endpoint, request, payer, {
+  const result = await paidCall(provider.endpoint, request, payer, {
     maxAmount,
     fetch: context.fetch,
     recordsDir: context.env[RECORDS_DIR_ENV] || undefined,

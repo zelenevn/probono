@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { json } from '../test/support/world.ts'
 import { ToolsError } from './errors.ts'
-import { signerClient } from './signer-client.ts'
+import { SignerAnswerError, signerClient } from './signer-client.ts'
 
 const URL_BASE = 'http://signer.test'
 const TOKEN = 'a'.repeat(40)
@@ -97,6 +97,15 @@ describe('signerClient', () => {
   it('reports an answer that is not JSON as signer_error', async () => {
     const error = await failure(client(() => new Response('<html>')).policyKey())
     expect(error.reason).toBe('signer_error')
+  })
+
+  it('keeps the status of an error answer that is not JSON, so a gateway 503 can be retried', async () => {
+    const error = await failure(
+      client(() => new Response('<html>Service Unavailable</html>', { status: 503 })).policyKey(),
+    )
+    expect(error).toBeInstanceOf(SignerAnswerError)
+    expect((error as SignerAnswerError).status).toBe(503)
+    expect(error.cause).toBeDefined()
   })
 
   it('reads the grant view', async () => {

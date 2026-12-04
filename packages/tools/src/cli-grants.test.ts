@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PrivateKey, PublicKey, Transaction } from '@hiero-ledger/sdk'
@@ -27,6 +27,18 @@ let posted: Message[]
 let openedLabKey: string | undefined
 let paymentRequests: PaymentRequestBody[]
 
+async function writeNames(entry: { account?: string; status?: string } = {}) {
+  await writeFile(
+    join(dir, 'names.json'),
+    JSON.stringify({
+      block: 1,
+      providers: {
+        [NODE_1]: { account: PAY_TO, status: 'active', endpoint: ENDPOINT, ...entry },
+      },
+    }),
+  )
+}
+
 beforeEach(async () => {
   world = new FakeWorld()
   dir = await mkdtemp(join(tmpdir(), 'probono-cli-grants-'))
@@ -35,14 +47,29 @@ beforeEach(async () => {
   posted = []
   openedLabKey = undefined
   paymentRequests = []
-  await writeFile(
-    join(dir, 'names.json'),
-    JSON.stringify({
-      block: 1,
-      providers: { [NODE_1]: { account: PAY_TO, status: 'active', endpoint: ENDPOINT } },
-    }),
-  )
+  await writeNames()
 })
+
+function signerWith(policyKey: PrivateKey): SignerClient {
+  return {
+    ...signer,
+    async requestPayment(body) {
+      paymentRequests.push(body)
+      const bytes = await signerMadePayment({
+        grantAccountId: GRANT_ACCOUNT,
+        payTo: body.payTo,
+        amount: BigInt(body.amount),
+        signers: [policyKey],
+      })
+      return {
+        approved: true,
+        transactionId: toMirrorTxId(String(Transaction.fromBytes(bytes).transactionId)),
+        transaction: Buffer.from(bytes).toString('base64'),
+        lapsesAt: Math.floor(Date.now() / 1000) + 135,
+      }
+    },
+  }
+}
 
 const signer: SignerClient = {
   async openGrant(labGrantKey) {
@@ -212,6 +239,60 @@ describe('probono grant-call', () => {
     const text = out.join('\n')
     expect(text).toContain('paid        0.01 USDC')
     expect(text).toMatch(/hashscan {4}https:\/\/hashscan\.io\/testnet\/transaction\/0\.0\.7162784-/)
+  })
+
+  it('accepts an ECDSA policy key in the configuration', async () => {
+    await storeGrantKey()
+    const ecdsaPolicy = PrivateKey.generateECDSA()
+    const run = await runCli(callArgs, {
+      ...context({ PROBONO_POLICY_KEY: ecdsaPolicy.publicKey.toStringRaw() }),
+      signer: signerWith(ecdsaPolicy),
+    })
+    expect(err).toEqual([])
+    expect(run).toBe(0)
+  })
+
+  it('refuses a policy key that is neither ED25519 nor compressed ECDSA hex', async () => {
+    await storeGrantKey()
+    expect(await runCli(callArgs, context({ PROBONO_POLICY_KEY: `04${'ab'.repeat(32)}` }))).toBe(1)
+    expect(err.join('\n')).toContain('error config_invalid')
+  })
+
+  it.each(['delisted', 'paused'])(
+    'refuses a provider whose status is %s before asking the signer',
+    async (status) => {
+      await storeGrantKey()
+      await writeNames({ status })
+      expect(await runCli(callArgs, context())).toBe(1)
+      expect(err.join('\n')).toContain('error provider_not_active')
+      expect(paymentRequests).toEqual([])
+    },
+  )
+
+  it('refuses an endpoint whose payee is not the account the provider name resolves to', async () => {
+    await storeGrantKey()
+    await writeNames({ account: '0.0.11718399' })
+    expect(await runCli([...callArgs, '--provider', ENDPOINT], context())).toBe(1)
+    expect(err.join('\n')).toContain('error quote_invalid')
+    expect(paymentRequests).toEqual([])
+  })
+
+  it('prints no key in any output of the grant path', async () => {
+    expect(await runCli(['open-grant'], context())).toBe(0)
+    const keyFile = out
+      .find((line) => line.startsWith('key file'))
+      ?.slice('key file'.length)
+      .trim()
+    const stored = JSON.parse(await readFile(keyFile ?? '', 'utf8')) as { privateKey: string }
+    await runCli(
+      callArgs.map((arg) => (arg === GRANT_ID ? 'grant-0011223344556677' : arg)),
+      context(),
+    )
+    const everything = [...out, ...err].join('\n')
+    expect(everything).not.toContain(stored.privateKey)
+    expect(everything).not.toContain(PrivateKey.fromStringDer(stored.privateKey).toStringRaw())
+    expect(everything).not.toContain(labAccountKey.toStringDer())
+    expect(everything).not.toContain(labAccountKey.toStringRaw())
   })
 
   it('reports a signer refusal with its reason', async () => {

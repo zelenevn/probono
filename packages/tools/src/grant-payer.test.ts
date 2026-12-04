@@ -58,6 +58,7 @@ function deps(overrides: Partial<GrantPayerDeps> = {}): GrantPayerDeps {
     signer: fakeSigner,
     grant: { grantId: GRANT_ID, accountId: GRANT_ACCOUNT, privateKey: lab },
     provider: PROVIDER,
+    providerAccount: quote.payTo,
     model: 'stub-model',
     policyKey: policy.publicKey,
     sleep: async () => {},
@@ -183,6 +184,14 @@ describe('grantPaymentSigner', () => {
   it('refuses a quote that is not USDC on Hedera testnet before asking the signer', async () => {
     const error = await failure(
       grantPaymentSigner(deps()).signPayment(sampleQuote({ asset: '0.0.1234' })),
+    )
+    expect(error.reason).toBe('quote_invalid')
+    expect(sent).toEqual([])
+  })
+
+  it('refuses a quote whose payee is not the account the provider name resolves to', async () => {
+    const error = await failure(
+      grantPaymentSigner(deps({ providerAccount: '0.0.11718399' })).signPayment(quote),
     )
     expect(error.reason).toBe('quote_invalid')
     expect(sent).toEqual([])

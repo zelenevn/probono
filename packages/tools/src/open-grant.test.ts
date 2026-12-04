@@ -111,6 +111,15 @@ describe('openGrant', () => {
     expect((await failure(openGrant(deps()))).reason).toBe('mirror_error')
   })
 
+  it('names the grant, its account and the pending key file when a check fails after opening', async () => {
+    mirrorMisses = 1_000
+    const error = await failure(openGrant(deps()))
+    expect(error.transactionId).toBe('0.0.2-1796375000-000000001')
+    expect(error.detail).toContain(GRANT_ID)
+    expect(error.detail).toContain(GRANT_ACCOUNT)
+    expect(error.detail).toContain(`pending-${requestedLabKey}.json`)
+  })
+
   it('refuses an account whose key has another structure', async () => {
     accountKeyFor = (lab) => mirrorKeyOf(new KeyList([policy, lab, refund], 2))
     const error = await failure(openGrant(deps()))

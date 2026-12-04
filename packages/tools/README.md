@@ -68,9 +68,9 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | `open-grant`, `post-request` | The lab's own account. Its ID goes to the signer as `labAccountId`; it pays for and signs the `grant.request` message. Never a grant key. |
 | `AGENT_ENS_NAME` | `post-request` | The lab's name, written as `lab` in the request |
-| `POLICY_SIGNER_URL` | all three | Default `http://localhost:8081` |
+| `POLICY_SIGNER_URL` | `open-grant`, `grant-call` | Default `http://localhost:8081` |
 | `POLICY_SIGNER_TOKEN` | `open-grant` | Bearer token for `POST /grants`. Never printed. |
-| `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex (64 for ED25519, 66 for compressed ECDSA). The lab's own configuration, never taken from the signer's answer. |
+| `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex: 64 characters is ED25519, 66 starting `02` or `03` is compressed ECDSA (secp256k1). Anything else is `config_invalid`. The lab's own configuration, never taken from the signer's answer. |
 | `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `packages/tools/.grant-keys/`, git-ignored |
 | `PROBONO_NAME_DIRECTORY` | `post-request`, `grant-call` | The stand-in name directory, see "Names" |
 | `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | `post-request` and the donor commands | Override the shared config's topics (the network tests use scratch topics). `0.0.xxxxx` counts as unset. |
@@ -102,7 +102,7 @@ npm run probono -- grant-call --grant <id> --provider-name node-1.probono.eth \
   --prompt "Name one prime number." --model llama3.2:3b --template chatml --max-usdc 0.05
 ```
 
-Each prints what happened, the transaction ID and its HashScan link. `--line` is `<provider>,<model>,<calls>`; the model may contain colons. `grant-call` quotes the endpoint from the name directory unless `--provider <url>` is given.
+Each prints what happened, the transaction ID and its HashScan link. `--line` is `<provider>,<model>,<calls>`; the model may contain colons. `grant-call` always resolves `--provider-name`: the name must resolve with status `active` (`name_unresolved`, `provider_not_active` otherwise), and the quote's `payTo` must be the account it resolves to (`quote_invalid`), also when `--provider <url>` overrides the endpoint from the name directory.
 
 ### `openGrant`
 
@@ -111,21 +111,23 @@ Each prints what happened, the transaction ID and its HashScan link. `--line` is
 3. Reads the new account from the Mirror Node (`GET /api/v1/accounts/<id>`), waiting up to 15 × 2 s for it to appear, and checks its key with `checkGrantKey` from `@probono/shared` against `PROBONO_POLICY_KEY`, and that its lab key is the key just generated.
 4. Only then files the key as `<keys dir>/<grantId>.json` (`grantId`, `accountId`, `labAccountId`, `publicKey`, `privateKey` as DER hex; 0600) and removes the pending file.
 
-A failed check is `grant_key_invalid` with the check's reason (`wrong_structure`, `policy_key_mismatch`, …, or a lab key mismatch), and the key is not filed under the grant, so no other command can use that grant. The pending file stays. `loadGrantKey` refuses a key file that group or others can read.
+A failed check is `grant_key_invalid` with the check's reason (`wrong_structure`, `policy_key_mismatch`, …, or a lab key mismatch); an account the Mirror Node never shows is `mirror_error`. Either way the account has already been created, so the error carries the signer's transaction ID and its detail names the grant ID, the account and the pending key file. The key is not filed under the grant, so no other command can use that grant; the pending file stays (0600). `loadGrantKey` refuses a key file that group or others can read.
 
 ### `postRequest`
 
-Takes the grant, a title, the specification's URI and hash, both deadlines and plan lines (provider, model, calls). For every line it resolves the provider's name, quotes its endpoint with the **price probe** and takes the quoted amount as the unit price; the quote's `payTo` must be the account the name resolves to (`quote_invalid` otherwise). The budget is the exact BigInt sum of `calls × unitPrice`. The message is checked with the shared rules (`request_invalid` with the shared reason code) and posted to the request feed from the lab's account.
+Takes the grant, a title, the specification's URI and hash, both deadlines and plan lines (provider, model, calls). For every line it resolves the provider's name (status `active` required, `provider_not_active` otherwise), quotes its endpoint with the **price probe** and takes the quoted amount as the unit price; the quote's `payTo` must be the account the name resolves to (`quote_invalid` otherwise). The budget is the exact BigInt sum of `calls × unitPrice`. The message is checked with the shared rules (`request_invalid` with the shared reason code) and posted to the request feed from the lab's account.
 
-The price probe is one fixed request per model: template `chatml`, one user message `price`, seed 0, temperature 0, `maxTokens` 256 (`priceProbe` in `src/price-probe.ts`). Providers price by model and output tier, and `grant.request` has no field for the tier, so lab and donor must quote the same request to compare prices. Both use this function.
+The price probe is one fixed request per model: template `chatml`, one user message `price`, seed 0, temperature 0, `maxTokens` 256 (`priceProbe` in `src/price-probe.ts`). Lab and donor both quote with it.
+
+**The price rule in this build: a provider charges one price per model, whatever the request size.** `grant.request` carries one `unitPrice` per plan line and no request size, so a unit price is only meaningful under this rule. A provider that prices by output tier (as `backend/provider-gateway` can) must be configured with a single tier per model for grants; otherwise a call larger than the probe is quoted above the plan's unit price and the signer refuses it (`amount_above_unit_price`).
 
 ### Paying from a grant
 
 `grantPaymentSigner` is the second `PaymentSigner`. `paidCall` is unchanged; it gets the countersigned transfer and checks it as it checks any payment.
 
-1. It refuses a quote that is not USDC on Hedera testnet.
+1. It refuses a quote that is not USDC on Hedera testnet, or whose `payTo` is not `providerAccount`, the account the provider's name resolved to (`quote_invalid`).
 2. It builds the signer's payment request from the quote (`amount`, `asset`, `payTo`, `feePayer`), the grant, the provider's name and the model, with a fresh `requestId` and `requestedAt` now, and signs its canonical bytes with the grant key (`X-Probono-Signature`).
-3. It sends it to `POST /payments`. An unreachable signer or a 5xx answer is retried up to three times with the same body and signature, so the signer answers the same `requestId` with the same transfer. A 4xx is not retried.
+3. It sends it to `POST /payments`. An unreachable signer or a 5xx answer (JSON or not, for example a proxy's HTML 502) is tried up to three times in all, waiting 1 s and then 2 s, with the same body and signature, so the signer answers the same `requestId` with the same transfer. A 4xx is not retried.
 4. A refusal ends with `signer_refused`, whose detail is the signer's reason code (for example `over_budget`). An unreachable signer is `signer_unreachable`; any other error answer is `signer_error`.
 5. On approval it checks the bytes (`countersignPayment` in `src/countersign.ts`) and only then signs every node copy with the grant key:
 
@@ -208,6 +210,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of:
 | `post_failed` | Posting a message to a topic failed |
 | `resolver_failed` | The name directory is not configured, missing or malformed |
 | `name_unresolved` | A name does not resolve, or a provider names no endpoint to quote |
+| `provider_not_active` | A provider's name resolves with a status other than `active` |
 
 ## Tests
 
