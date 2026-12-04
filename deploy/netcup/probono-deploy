@@ -92,6 +92,10 @@ if not changed:
 print(json.dumps({"docker_compose_raw": base64.b64encode("\n".join(lines).encode()).decode()}))
 '
 
+# Containers started before this are the old ones, even when they run the same
+# image (a deploy of the same commit again).
+since=$(date -u +%Y-%m-%dT%H:%M:%S)
+
 for service in $services; do
   # Only the components of this service; another service's names are not in its compose.
   mine=""
@@ -105,12 +109,23 @@ for service in $services; do
   echo "restarting Coolify service $service"
 done
 
-# Wait until every deployed container runs the new image, then check it is still up.
+# Prints nothing and exits 0 when the container named by $1 runs image $2 and
+# started at or after $3 (UTC, seconds); RFC 3339 times in UTC compare as text.
+STARTED_NEW='
+import subprocess, sys
+container, image, since = sys.argv[1:]
+out = subprocess.run(["docker", "inspect", "-f", "{{.Config.Image}} {{.State.Running}} {{.State.StartedAt}}", container],
+                     capture_output=True, text=True).stdout.split()
+sys.exit(0 if len(out) == 3 and out[0] == image and out[1] == "true" and out[2] >= since else 1)
+'
+
+# Wait until every deployed container is a new one running the new image, then
+# check it is still up.
 for component in "$@"; do
   container=$component-$(service_of "$component")
   image=$REGISTRY/probono-$component:$commit
   waited=0
-  until [ "$(docker inspect -f '{{.Config.Image}} {{.State.Running}}' "$container" 2>/dev/null)" = "$image true" ]; do
+  until python3 -c "$STARTED_NEW" "$container" "$image" "$since"; do
     [ $waited -lt $WAIT_SECONDS ] || die "$container did not start $image within ${WAIT_SECONDS}s"
     sleep 3
     waited=$((waited + 3))
