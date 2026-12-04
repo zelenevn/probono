@@ -143,7 +143,7 @@ describe('the session ceilings', () => {
     const result = await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
     expect(result).toMatchObject({ reason: 'funding_pending' })
     expect(runtime.session.spent).toBe(0n)
-    expect(runtime.session.room()).toBe(50_000n)
+    expect(runtime.session.room('usdc')).toBe(50_000n)
   })
 
   it('counts the gift of an unconfirmed transfer, not the whole session', async () => {
@@ -174,7 +174,7 @@ describe('the session ceilings', () => {
     expect((await callTool('paid_call', { ...call, max_usdc: '0.04' }, runtime)).ok).toBe(true)
     expect(runtime.session.spent).toBe(10_000n)
     expect(runtime.session.held).toBe(0n)
-    expect(runtime.session.room()).toBe(40_000n)
+    expect(runtime.session.room('usdc')).toBe(40_000n)
   })
 
   it('holds only what a gift without an amount will give', async () => {

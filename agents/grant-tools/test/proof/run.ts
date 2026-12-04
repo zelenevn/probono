@@ -66,7 +66,16 @@ const { values } = parseArgs({
     model: { type: 'string', default: 'sonnet' },
   },
 })
-const chosen = new Set<Stage>(values.only ? (values.only.split(',') as Stage[]) : [...stages])
+function isStage(name: string): name is Stage {
+  return (stages as readonly string[]).includes(name)
+}
+const asked = values.only ? values.only.split(',') : [...stages]
+const unknownStages = asked.filter((name) => !isStage(name))
+if (unknownStages.length > 0) {
+  console.error(`unknown stages: ${unknownStages.join(', ')}; the stages are ${stages.join(', ')}`)
+  process.exit(2)
+}
+const chosen = new Set<Stage>(asked.filter(isStage))
 
 const MIN_OPERATOR_HBAR = 30
 const UNIT_PRICE = 10_000n
@@ -583,12 +592,14 @@ if (chosen.has('swap-deviation')) {
       passed: false,
       notRun: 'no grant size up to 0.60 USDC moves the pool far enough',
     }
+    await record('swap-deviation', results['swap-deviation'])
   } else if (operatorNow - donorTinybar < LOAN_FLOOR) {
     results['swap-deviation'] = {
       market: printable(market),
       passed: false,
       notRun: `lending ${donorTinybar} tinybars would leave the operator under 290 HBAR while the run lasts`,
     }
+    await record('swap-deviation', results['swap-deviation'])
   } else {
     const grant = await publishedGrant(LAB, 'Agent proof: a grant too large for the pool', calls)
     grants.push(grant)
@@ -627,9 +638,6 @@ if (chosen.has('swap-deviation')) {
     }
     await record('swap-deviation', results['swap-deviation'])
     await returnSwapDonor(donor)
-  }
-  if (results['swap-deviation'] && 'notRun' in (results['swap-deviation'] as object)) {
-    await record('swap-deviation', results['swap-deviation'])
   }
 }
 

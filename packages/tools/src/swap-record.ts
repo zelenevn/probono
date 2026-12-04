@@ -22,7 +22,7 @@ type Kept = NewSwap & { published: boolean; at: string }
 
 export type ConfirmedSwap = Kept & { status: 'confirmed'; usdcOut: bigint }
 
-export type UnsettledSwap = Kept & { status: 'pending' | 'failed'; usdcOut: null }
+type UnsettledSwap = Kept & { status: 'pending' | 'failed'; usdcOut: null }
 
 export type SwapEntry = ConfirmedSwap | UnsettledSwap
 

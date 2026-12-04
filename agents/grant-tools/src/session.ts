@@ -58,7 +58,7 @@ export class SessionLimits {
   #logFailure: string | null = null
   #rejectedProposal: string | null = null
 
-  constructor(maxUnits: bigint, maxCalls: number, maxTinybar = 0n) {
+  constructor(maxUnits: bigint, maxCalls: number, maxTinybar: bigint) {
     this.maxUnits = maxUnits
     this.maxTinybar = maxTinybar
     this.maxCalls = maxCalls
@@ -88,7 +88,7 @@ export class SessionLimits {
     return this.#calls
   }
 
-  room(asset: Asset = 'usdc'): bigint {
+  room(asset: Asset): bigint {
     const tally = this.#tally[asset]
     const left = tally.max - tally.spent - tally.held
     return left > 0n ? left : 0n
@@ -100,7 +100,7 @@ export class SessionLimits {
     return `${prefix}${format(this.room(asset))} ${name} left of the session ceiling of ${format(this.#tally[asset].max)} ${name}`
   }
 
-  begin(cap: bigint | undefined, asset: Asset = 'usdc'): Taken {
+  begin(cap: bigint | undefined, asset: Asset): Taken {
     if (this.#calls >= this.maxCalls) {
       return {
         ok: false,

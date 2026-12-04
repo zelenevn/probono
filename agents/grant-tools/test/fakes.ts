@@ -217,7 +217,7 @@ export function successes(): Backend {
       usdcNeeded: 100_000n,
       hbarForNeed: 2n * HBAR,
       referenceUsdcOut: 93_657n,
-      deviationBps: 390n,
+      quoteDeviationBps: 390n,
       swapped: { ledger: 0n, published: 0n, pending: 0n, counted: 0n },
       pendingSwaps: [],
     }),

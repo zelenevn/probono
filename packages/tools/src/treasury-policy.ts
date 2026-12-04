@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { canonicalize, sha256Hex } from '@probono/shared'
+import { distance, shortfall, smallest } from './amounts.ts'
 import { ToolsError } from './errors.ts'
 import { isRecord } from './patterns.ts'
 
 export const TREASURY_POLICY_ENV = 'PROBONO_TREASURY_POLICY'
 export const TINYBAR_PER_HBAR = 100_000_000n
-export const BPS = 10_000n
+const BPS = 10_000n
 export const MAX_REASON_CHARS = 200
 
 export const swapActions = ['full', 'partial', 'wait', 'skip'] as const
@@ -124,7 +125,7 @@ export function parseTreasuryPolicy(document: unknown): TreasuryPolicy {
   }
 }
 
-export function policyDocument(policy: TreasuryPolicy) {
+function policyDocument(policy: TreasuryPolicy) {
   return {
     maxSwapHbar: formatHbar(policy.maxSwap),
     maxDailyHbar: formatHbar(policy.maxDaily),
@@ -140,7 +141,7 @@ export function policyHash(policy: TreasuryPolicy): string {
   return sha256Hex(canonicalize(policyDocument(policy)))
 }
 
-export function inputsDocument(inputs: TreasuryInputs) {
+function inputsDocument(inputs: TreasuryInputs) {
   return {
     now: inputs.now,
     hbarBalance: inputs.hbarBalance.toString(),
@@ -183,25 +184,24 @@ export async function loadTreasuryPolicy(path: string | undefined): Promise<Trea
   return parseTreasuryPolicy(document)
 }
 
-export function isSwap(action: SwapAction): boolean {
+export function isSwapAction(text: string): text is SwapAction {
+  return (swapActions as readonly string[]).includes(text)
+}
+
+export function isSwap(action: SwapAction): action is 'full' | 'partial' {
   return action === 'full' || action === 'partial'
 }
 
-export function smaller(first: bigint, second: bigint): bigint {
-  if (first < second) return first
-  return second
-}
-
-export function larger(first: bigint, second: bigint): bigint {
-  if (first > second) return first
-  return second
+export function checkReason(reason: string): string | null {
+  if (reason.trim().length > 0 && reason.length <= MAX_REASON_CHARS) return null
+  return `the reason must be one sentence of 1 to ${MAX_REASON_CHARS} characters`
 }
 
 export function usdcNeeded(inputs: Pick<TreasuryInputs, 'requests' | 'usdcBalance'>): bigint {
   const fundable = inputs.requests
     .filter((request) => request.passed)
-    .reduce((total, request) => total + smaller(request.gap, request.allowed), 0n)
-  return fundable > inputs.usdcBalance ? fundable - inputs.usdcBalance : 0n
+    .reduce((total, request) => total + smallest(request.gap, request.allowed), 0n)
+  return shortfall(fundable, inputs.usdcBalance)
 }
 
 export function referenceOut(tinybar: bigint, reference: ReferenceRate): bigint {
@@ -211,8 +211,7 @@ export function referenceOut(tinybar: bigint, reference: ReferenceRate): bigint 
 export function deviationBps(quote: SwapQuote, reference: ReferenceRate): bigint {
   const expected = referenceOut(quote.hbarIn, reference)
   if (expected === 0n) return BPS
-  const difference = quote.usdcOut > expected ? quote.usdcOut - expected : expected - quote.usdcOut
-  return (difference * BPS) / expected
+  return (distance(quote.usdcOut, expected) * BPS) / expected
 }
 
 export function minimumOut(usdcOut: bigint, slippageBps: number): bigint {
@@ -229,9 +228,8 @@ function checkProposal(
   { action, amount, reason }: Proposal,
   inputs: TreasuryInputs,
 ): string | null {
-  if (reason.trim().length === 0 || reason.length > MAX_REASON_CHARS) {
-    return `the reason must be one sentence of 1 to ${MAX_REASON_CHARS} characters`
-  }
+  const problem = checkReason(reason)
+  if (problem !== null) return problem
   if (!isSwap(action))
     return amount === 0n ? null : `a proposal to ${action} swaps nothing, so its amount must be 0`
   if (amount <= 0n) return `a proposal to swap needs an amount above 0`

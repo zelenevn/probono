@@ -11,6 +11,7 @@ import {
   validateMessage,
 } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { fakeLedger, HBAR } from '../test/support/treasury-ledger.ts'
 import { ToolsError, type ToolsReasonCode } from './errors.ts'
 import type { SwapOutcome } from './saucerswap.ts'
 import { readSwaps } from './swap-record.ts'
@@ -19,15 +20,12 @@ import {
   proposeSwap,
   SWAP_PENDING_GRACE_MS,
   type TreasuryDeps,
-  type TreasuryLedger,
   treasuryQuote,
 } from './treasury.ts'
 import { policyHash, type TreasuryPolicy } from './treasury-policy.ts'
 
-const HBAR = 100_000_000n
 const DONOR = '0.0.8008'
 const STRANGER = '0.0.9009'
-const PRICE = 45_000n
 
 const policy: TreasuryPolicy = {
   maxSwap: 25n * HBAR,
@@ -68,15 +66,11 @@ function post(payer: string) {
   }
 }
 
-const ledger: TreasuryLedger = {
-  quoteUsdcOut: async (tinybar) => (tinybar * PRICE) / HBAR,
-  quoteHbarIn: async (usdc) => (usdc * HBAR) / PRICE + 1n,
-  exchangeRate: async () => ({ centEquivalent: 140_486, hbarEquivalent: 30_000 }),
+const ledger = fakeLedger({
   account: async () => ({
     tinybar: hbarBalance,
     evmAddress: '0x0000000000000000000000000000000000001f48',
   }),
-  usdcBalance: async () => 0n,
   swappedSince: async () => ledgerSwapped,
   lookupSwap: async (transactionId, _accountId, minOut) => {
     lookups.push({ transactionId, minOut })
@@ -85,7 +79,7 @@ const ledger: TreasuryLedger = {
     }
     return outcomes.get(transactionId) ?? { found: false }
   },
-}
+})
 
 function deps(overrides: Partial<TreasuryDeps> = {}): TreasuryDeps {
   return {

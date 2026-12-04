@@ -1,4 +1,11 @@
-import { checkNames, formatHbar, formatUsdc, swapActions, type TreasuryQuote } from '@probono/tools'
+import {
+  checkNames,
+  formatHbar,
+  formatUsdc,
+  isSwap,
+  swapActions,
+  type TreasuryQuote,
+} from '@probono/tools'
 import { z } from 'zod'
 import { afterSequence, grantId, isoOfSeconds, noInput, REFUSALS_ARE_RESULTS } from './fields.ts'
 import { grantStatusTool } from './lab-tools.ts'
@@ -193,7 +200,7 @@ const proposeSwap = defineTool({
     reason: z.string().min(1).max(200).describe('One sentence saying why'),
   }),
   run: async (input, { backend, session }) => {
-    const swaps = input.action === 'full' || input.action === 'partial'
+    const swaps = isSwap(input.action)
     const earlier = session.rejectedProposal()
     if (swaps && earlier) {
       throw new RefusedError(

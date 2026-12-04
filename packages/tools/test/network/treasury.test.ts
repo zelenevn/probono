@@ -25,9 +25,9 @@ import {
   type TreasuryDeps,
   treasuryQuote,
 } from '../../src/treasury.ts'
-import { parseTreasuryPolicy } from '../../src/treasury-policy.ts'
+import { parseTreasuryPolicy, TINYBAR_PER_HBAR } from '../../src/treasury-policy.ts'
 
-const HBAR = 100_000_000n
+const HBAR = TINYBAR_PER_HBAR
 const OPERATOR_FLOOR = 320n * HBAR
 const DONOR_HBAR = 4
 const SWAP = HBAR / 2n
@@ -37,7 +37,6 @@ let client: Client
 let topicId: string
 let donor: PayerAccount
 let deps: TreasuryDeps
-const evidence: Record<string, unknown> = {}
 
 async function feedWith(sequence: number): Promise<TopicRead> {
   for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -101,8 +100,6 @@ beforeAll(async () => {
     .sign(key)
   await (await associate.execute(client)).getReceipt(client)
   await untilMirrorShows(accountId)
-  evidence.topic = topicId
-  evidence.donor = accountId
   deps = {
     donor,
     donorName: 'donor-swap-test.probono.eth',
@@ -144,9 +141,7 @@ afterAll(async () => {
       .setTransferAccountId(AccountId.fromString(operator.accountId))
       .freezeWith(client)
       .sign(donor.privateKey)
-    const receipt = await (await removed.execute(client)).getReceipt(client)
-    evidence.deleted = String(receipt.status)
-    console.log(JSON.stringify(evidence, null, 2))
+    await (await removed.execute(client)).getReceipt(client)
     client.close()
   }
 })
@@ -159,21 +154,10 @@ describe('the donor swap on testnet', () => {
       { action: 'partial', amount: SWAP, reason: 'Part of the verified need, as a network test.' },
       deps,
     )
-    evidence.approved = {
-      decisionId: proposed.decisionId,
-      verdict: proposed.verdict.verdict,
-      txId: proposed.decision.txId,
-    }
     expect(proposed.verdict.verdict).toBe('approved')
     await feedWith(proposed.decision.sequenceNumber)
 
     const executed = await executeSwap({ decisionId: proposed.decisionId }, deps)
-    evidence.swap = {
-      txId: executed.transactionId,
-      usdcOut: String(executed.usdcOut),
-      minOut: String(executed.minOut),
-      published: executed.swap.txId,
-    }
     expect(executed.usdcOut).toBeGreaterThanOrEqual(executed.minOut)
 
     const onLedger = await lookupSwap(executed.transactionId, donor.accountId, executed.minOut)
@@ -205,12 +189,6 @@ describe('the donor swap on testnet', () => {
       { action: 'wait', amount: 0n, reason: 'Waiting, as a network test.' },
       deps,
     )
-    evidence.rejected = {
-      decisionId: rejected.decisionId,
-      verdict: rejected.verdict.verdict,
-      txId: rejected.decision.txId,
-    }
-    evidence.wait = { decisionId: waiting.decisionId, txId: waiting.decision.txId }
     expect(rejected.verdict).toMatchObject({ verdict: 'rejected', failedRule: 'verified_grants' })
     const read = await feedWith(waiting.decision.sequenceNumber)
     expect(read.rejected).toEqual([])

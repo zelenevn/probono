@@ -11,12 +11,13 @@ import {
   parseTreasuryPolicy,
   policyHash,
   policyRules,
+  TINYBAR_PER_HBAR,
   type TreasuryInputs,
   type TreasuryPolicy,
   usdcNeeded,
 } from './treasury-policy.ts'
 
-const HBAR = 100_000_000n
+const HBAR = TINYBAR_PER_HBAR
 const NOW = 1_796_421_000
 
 const policy: TreasuryPolicy = {

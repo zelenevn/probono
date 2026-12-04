@@ -11,7 +11,7 @@ import {
 import { isRecord } from './patterns.ts'
 import type { ReferenceRate } from './treasury-policy.ts'
 
-export const saucerswap = {
+export const saucerswapTestnet = {
   router: '0.0.19264',
   whbar: '0.0.15058',
   pair: '0.0.11735415',
@@ -27,6 +27,8 @@ const selectors = {
 } as const
 
 const WORD = 64
+const AMOUNTS_PATH_OFFSET = 64n
+const SWAP_PATH_OFFSET = 128n
 
 function word(value: bigint): string {
   if (value < 0n || value >= 2n ** 256n) throw new RangeError(`${value} does not fit in a uint256`)
@@ -45,25 +47,25 @@ export function evmAddressOf(entityId: string): string {
   return `0x${BigInt(num).toString(16).padStart(40, '0')}`
 }
 
-function path(): string[] {
-  return [evmAddressOf(saucerswap.whbar), evmAddressOf(config.usdc.tokenId)]
+function swapRoute(): string[] {
+  return [evmAddressOf(saucerswapTestnet.whbar), evmAddressOf(config.usdc.tokenId)]
 }
 
 function pathWords(): string {
-  const tokens = path()
+  const tokens = swapRoute()
   return word(BigInt(tokens.length)) + tokens.map(addressWord).join('')
 }
 
 export function encodeGetAmountsOut(tinybarIn: bigint): string {
-  return `0x${selectors.getAmountsOut}${word(tinybarIn)}${word(64n)}${pathWords()}`
+  return `0x${selectors.getAmountsOut}${word(tinybarIn)}${word(AMOUNTS_PATH_OFFSET)}${pathWords()}`
 }
 
 export function encodeGetAmountsIn(usdcOut: bigint): string {
-  return `0x${selectors.getAmountsIn}${word(usdcOut)}${word(64n)}${pathWords()}`
+  return `0x${selectors.getAmountsIn}${word(usdcOut)}${word(AMOUNTS_PATH_OFFSET)}${pathWords()}`
 }
 
 export function encodeSwap(minOut: bigint, recipient: string, deadline: bigint): string {
-  return `0x${selectors.swapExactETHForTokens}${word(minOut)}${word(128n)}${addressWord(recipient)}${word(deadline)}${pathWords()}`
+  return `0x${selectors.swapExactETHForTokens}${word(minOut)}${word(SWAP_PATH_OFFSET)}${addressWord(recipient)}${word(deadline)}${pathWords()}`
 }
 
 export function decodeAmounts(result: string): bigint[] {
@@ -94,7 +96,7 @@ async function routerCall(data: string, options: MirrorOptions): Promise<bigint[
         body: JSON.stringify({
           block: 'latest',
           data,
-          to: evmAddressOf(saucerswap.router),
+          to: evmAddressOf(saucerswapTestnet.router),
           estimate: false,
         }),
       },
@@ -158,21 +160,19 @@ async function readJson(
   return body
 }
 
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
 export async function readExchangeRate(options: MirrorOptions = {}): Promise<ReferenceRate> {
   const body = await readJson('/api/v1/network/exchangerate', options, 'the exchange rate')
-  const rate = body.current_rate
-  if (
-    !isRecord(rate) ||
-    !Number.isSafeInteger(rate.cent_equivalent) ||
-    !Number.isSafeInteger(rate.hbar_equivalent) ||
-    (rate.hbar_equivalent as number) <= 0
-  ) {
+  const rate = isRecord(body.current_rate) ? body.current_rate : {}
+  const centEquivalent = rate.cent_equivalent
+  const hbarEquivalent = rate.hbar_equivalent
+  if (!positiveInteger(centEquivalent) || !positiveInteger(hbarEquivalent)) {
     throw new ToolsError('mirror_error', 'the Mirror Node exchange rate is malformed')
   }
-  return {
-    centEquivalent: rate.cent_equivalent as number,
-    hbarEquivalent: rate.hbar_equivalent as number,
-  }
+  return { centEquivalent, hbarEquivalent }
 }
 
 export type AccountState = { tinybar: bigint; evmAddress: string }
@@ -217,7 +217,7 @@ export async function ledgerSwappedSince(
   options: MirrorOptions = {},
 ): Promise<bigint> {
   let next: string | null =
-    `/api/v1/contracts/${saucerswap.router}/results?from=${accountId}&timestamp=gte:${sinceSeconds}&limit=100&order=asc`
+    `/api/v1/contracts/${saucerswapTestnet.router}/results?from=${accountId}&timestamp=gte:${sinceSeconds}&limit=100&order=asc`
   let total = 0n
   while (next) {
     const body = await readJson(next, options, `the router calls of ${accountId}`)
@@ -292,8 +292,8 @@ export async function lookupSwap(
   if (!ok || !isRecord(body) || !Array.isArray(body.transactions)) {
     return untrusted(transactionId, `Mirror Node returned HTTP ${status} for the swap`)
   }
-  const records = (body.transactions as MirrorRecord[]).filter(
-    (entry) =>
+  const records = body.transactions.filter(
+    (entry): entry is MirrorRecord =>
       isRecord(entry) && entry.transaction_id === transactionId && entry.scheduled === false,
   )
   const parent = records.find((entry) => entry.nonce === 0)

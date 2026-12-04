@@ -3,7 +3,13 @@ import { assertTestnet, type CliContext, formatUsdc, required, UsageError } from
 import { ToolsError } from './errors.ts'
 import { executeSwapFor, proposeSwapFor, treasuryQuoteFor } from './operations.ts'
 import type { TreasuryQuote } from './treasury.ts'
-import { formatHbar, hbarUnits, type SwapAction, swapActions } from './treasury-policy.ts'
+import {
+  formatHbar,
+  hbarUnits,
+  isSwapAction,
+  type SwapAction,
+  swapActions,
+} from './treasury-policy.ts'
 
 export const treasuryUsage = `  probono swap-quote     [--hbar <amount>]
   probono swap-propose   --action full|partial|wait|skip --hbar <amount> --reason <text>
@@ -35,10 +41,8 @@ function parseHbar(text: string): bigint {
 }
 
 function parseAction(text: string): SwapAction {
-  if (!(swapActions as readonly string[]).includes(text)) {
-    throw new UsageError(`--action must be one of ${swapActions.join(', ')}`)
-  }
-  return text as SwapAction
+  if (!isSwapAction(text)) throw new UsageError(`--action must be one of ${swapActions.join(', ')}`)
+  return text
 }
 
 function printQuote(quote: TreasuryQuote, context: CliContext): void {
@@ -58,7 +62,7 @@ function printQuote(quote: TreasuryQuote, context: CliContext): void {
     `quote       ${formatHbar(inputs.quote.hbarIn)} HBAR -> ${formatUsdc(inputs.quote.usdcOut)} USDC at ${inputs.quote.at}`,
   )
   print(
-    `reference   ${formatUsdc(quote.referenceUsdcOut)} USDC at Hedera's rate (${inputs.reference.centEquivalent} cents per ${inputs.reference.hbarEquivalent} HBAR), ${quote.deviationBps} bps away`,
+    `reference   ${formatUsdc(quote.referenceUsdcOut)} USDC at Hedera's rate (${inputs.reference.centEquivalent} cents per ${inputs.reference.hbarEquivalent} HBAR), ${quote.quoteDeviationBps} bps away`,
   )
   print(
     `swapped     ${formatHbar(inputs.swapped24h)} HBAR in 24 h (ledger ${formatHbar(quote.swapped.ledger)}, published ${formatHbar(quote.swapped.published)}, pending ${formatHbar(quote.swapped.pending)})`,

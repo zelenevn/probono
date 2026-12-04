@@ -4,10 +4,9 @@ import { join } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import type { Message, TopicMessage } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { fakeLedger } from '../test/support/treasury-ledger.ts'
 import { type CliContext, runCli } from './cli.ts'
-import type { TreasuryLedger } from './treasury.ts'
 
-const HBAR = 100_000_000n
 const DONOR_ACCOUNT = '0.0.8008'
 const donorKey = PrivateKey.generateED25519()
 
@@ -16,18 +15,9 @@ let out: string[]
 let err: string[]
 let feed: TopicMessage[]
 
-const ledger: TreasuryLedger = {
-  quoteUsdcOut: async (tinybar) => (tinybar * 45_000n) / HBAR,
-  quoteHbarIn: async (usdc) => (usdc * HBAR) / 45_000n + 1n,
+const ledger = fakeLedger({
   exchangeRate: async () => ({ centEquivalent: 141_533, hbarEquivalent: 30_000 }),
-  account: async () => ({
-    tinybar: 20n * HBAR,
-    evmAddress: '0x0000000000000000000000000000000000001f48',
-  }),
-  usdcBalance: async () => 0n,
-  swappedSince: async () => 0n,
-  lookupSwap: async () => ({ found: false }),
-}
+})
 
 function context(): CliContext {
   return {

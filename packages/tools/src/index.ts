@@ -127,7 +127,7 @@ export {
   quoteUsdcOut,
   readExchangeRate,
   type SwapOutcome,
-  saucerswap,
+  saucerswapTestnet,
 } from './saucerswap.ts'
 export {
   type GrantState,
@@ -165,6 +165,8 @@ export {
   formatHbar,
   hbarUnits,
   inputsHash,
+  isSwap,
+  isSwapAction,
   loadTreasuryPolicy,
   type PolicyRule,
   type Proposal,

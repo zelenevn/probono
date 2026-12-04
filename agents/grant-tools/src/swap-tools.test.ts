@@ -226,7 +226,7 @@ describe('the HBAR and USDC tallies', () => {
 
     const swap = session.begin(undefined, 'hbar')
     if (swap.ok) session.settle(swap.ticket, 2n * HBAR)
-    const gift = session.begin(10_000n)
+    const gift = session.begin(10_000n, 'usdc')
     if (gift.ok) session.settle(gift.ticket, 10_000n)
     expect(session.snapshot()).toMatchObject({
       maxUsdc: '0.05',
@@ -245,6 +245,9 @@ describe('the HBAR and USDC tallies', () => {
       ok: false,
       reason: 'session_hbar_ceiling',
     })
-    expect(session.begin(60_000n)).toMatchObject({ ok: false, reason: 'session_spend_ceiling' })
+    expect(session.begin(60_000n, 'usdc')).toMatchObject({
+      ok: false,
+      reason: 'session_spend_ceiling',
+    })
   })
 })
