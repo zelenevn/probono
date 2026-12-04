@@ -1,6 +1,7 @@
 import { config, MIRROR_NODE_TIMEOUT_MS } from '@probono/shared'
 import { ToolsError } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions, RequestFailedError } from './http.ts'
+import { isRecord } from './patterns.ts'
 
 export type ExpectedCredit = { payTo: string; asset: string; amount: bigint }
 
@@ -16,23 +17,53 @@ type MirrorTransaction = {
   token_transfers?: unknown
 }
 
-function mirrorError(detail: string, transactionId: string, cause?: unknown): ToolsError {
+export type MirrorAnswer = { status: number; ok: boolean; body: unknown }
+
+function mirrorError(detail: string, transactionId?: string, cause?: unknown): ToolsError {
   return new ToolsError('mirror_error', detail, { transactionId, cause })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+export function mirrorUrl(path: string, options: MirrorOptions): URL {
+  return new URL(path, options.mirrorNodeUrl ?? config.mirrorNodeUrl)
+}
+
+export async function mirrorGet(
+  url: URL,
+  options: MirrorOptions,
+  transactionId?: string,
+): Promise<MirrorAnswer> {
+  let response: Response
+  try {
+    response = await fetchWithTimeout(
+      url,
+      { headers: { accept: 'application/json' } },
+      options,
+      MIRROR_NODE_TIMEOUT_MS,
+    )
+  } catch (error) {
+    if (error instanceof RequestFailedError) throw mirrorError(error.message, transactionId, error)
+    throw error
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel()
+    throw mirrorError(`Mirror Node redirected with HTTP ${response.status}`, transactionId)
+  }
+  try {
+    return { status: response.status, ok: response.ok, body: await response.json() }
+  } catch (error) {
+    throw mirrorError('Mirror Node returned a body that is not JSON', transactionId, error)
+  }
 }
 
 const integerText = /^-?(0|[1-9][0-9]*)$/
 
-function integerAmount(value: unknown): bigint | undefined {
+export function integerAmount(value: unknown): bigint | undefined {
   if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value)
   if (typeof value === 'string' && integerText.test(value)) return BigInt(value)
   return undefined
 }
 
-function isNotFoundBody(body: unknown): boolean {
+export function isNotFoundBody(body: unknown): boolean {
   if (!isRecord(body) || !isRecord(body._status)) return false
   const { messages } = body._status
   return (
@@ -53,43 +84,18 @@ function creditsPayee(transaction: MirrorTransaction, expected: ExpectedCredit):
   )
 }
 
-async function readBody(response: Response, transactionId: string): Promise<unknown> {
-  try {
-    return await response.json()
-  } catch (error) {
-    throw mirrorError('Mirror Node returned a body that is not JSON', transactionId, error)
-  }
-}
-
 export async function lookupPayment(
   transactionId: string,
   expected: ExpectedCredit,
   options: MirrorOptions = {},
 ): Promise<PaymentStatus> {
-  const base = options.mirrorNodeUrl ?? config.mirrorNodeUrl
-  const url = new URL(`/api/v1/transactions/${encodeURIComponent(transactionId)}`, base)
-  let response: Response
-  try {
-    response = await fetchWithTimeout(
-      url,
-      { headers: { accept: 'application/json' } },
-      options,
-      MIRROR_NODE_TIMEOUT_MS,
-    )
-  } catch (error) {
-    if (error instanceof RequestFailedError) throw mirrorError(error.message, transactionId, error)
-    throw error
-  }
-  if (response.status >= 300 && response.status < 400) {
-    await response.body?.cancel()
-    throw mirrorError(`Mirror Node redirected with HTTP ${response.status}`, transactionId)
-  }
-  const body = await readBody(response, transactionId)
-  if (response.status === 404) {
+  const url = mirrorUrl(`/api/v1/transactions/${encodeURIComponent(transactionId)}`, options)
+  const { status, ok, body } = await mirrorGet(url, options, transactionId)
+  if (status === 404) {
     if (isNotFoundBody(body)) return { found: false }
     throw mirrorError('Mirror Node returned 404 without its not-found body', transactionId)
   }
-  if (!response.ok) throw mirrorError(`Mirror Node returned HTTP ${response.status}`, transactionId)
+  if (!ok) throw mirrorError(`Mirror Node returned HTTP ${status}`, transactionId)
   if (!isRecord(body) || !Array.isArray(body.transactions)) {
     throw mirrorError('Mirror Node response has no transactions array', transactionId)
   }

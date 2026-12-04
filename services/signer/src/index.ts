@@ -1,11 +1,11 @@
-export { buildGrantKey, describeGrantKey, type GrantKeyDescription } from './grant-key.ts'
 export {
   checkGrantKey,
   type GrantKeyCheck,
   type GrantKeyMember,
   type GrantKeyRefusal,
   type SimpleKeyType,
-} from './grant-key-check.ts'
+} from '@probono/shared'
+export { buildGrantKey, describeGrantKey, type GrantKeyDescription } from './grant-key.ts'
 export {
   type Contribution,
   type Debit,

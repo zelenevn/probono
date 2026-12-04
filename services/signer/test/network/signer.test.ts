@@ -5,11 +5,10 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AccountCreateTransaction, Client, Hbar, PrivateKey } from '@hiero-ledger/sdk'
-import { config, type GrantRequest } from '@probono/shared'
+import { checkGrantKey, config, type GrantRequest } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type AppSettings, signerDeps } from '../../src/app.ts'
-import { checkGrantKey } from '../../src/grant-key-check.ts'
 import { hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
 import { fetchAccount } from '../../src/mirror.ts'
 import { transferPreparer } from '../../src/payment-transfer.ts'
@@ -31,7 +30,10 @@ const SPENDS = [
 
 const BUDGET = 20_000n
 const fixtures = JSON.parse(
-  readFileSync(new URL('../fixtures/mirror-keys.json', import.meta.url), 'utf8'),
+  readFileSync(
+    new URL('../../../../packages/shared/test/fixtures/mirror-keys.json', import.meta.url),
+    'utf8',
+  ),
 )
 
 const runDir = mkdtempSync(join(tmpdir(), 'signer-network-'))

@@ -1,6 +1,7 @@
 import { type InferenceRequest, reqHash, resHash } from '@probono/shared'
 import { encodePaymentSignatureHeader } from '@x402/core/http'
 import type { PaymentPayload } from '@x402/core/types'
+import { type Clock, systemClock } from './clock.ts'
 import { type Completion, parseCompletion } from './completion.ts'
 import { ToolsError } from './errors.ts'
 import type { HttpOptions } from './http.ts'
@@ -17,12 +18,7 @@ export const MIRROR_GRACE_MS = 15_000
 
 const retryableClientStatuses = new Set([408, 425, 429])
 
-export type Clock = { now(): number; sleep(ms: number): Promise<void> }
-
-export const systemClock: Clock = {
-  now: () => Date.now(),
-  sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
-}
+export { type Clock, systemClock } from './clock.ts'
 
 export type PaidCallOptions = HttpOptions & {
   maxAmount: bigint

@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { type Key, KeyList, PrivateKey } from '@hiero-ledger/sdk'
 import { describe, expect, it } from 'vitest'
-import { mirrorForm } from '../test/support/fakes.ts'
-import { buildGrantKey, describeGrantKey } from './grant-key.ts'
+import { buildGrantKey, mirrorForm } from '../test/support/keys.ts'
 import { checkGrantKey } from './grant-key-check.ts'
 
 const fixtures = JSON.parse(
@@ -151,27 +150,6 @@ describe('checkGrantKey on malformed input', () => {
     expect(checkGrantKey(fixtures.nested.key, 'abcd')).toMatchObject({
       ok: false,
       reason: 'policy_key_mismatch',
-    })
-  })
-})
-
-describe('describeGrantKey', () => {
-  it('names the structure and every key with its role', () => {
-    expect(describeGrantKey({ policy, lab, refund })).toEqual({
-      summary: 'policy AND (lab OR refund)',
-      keyList: {
-        requires: 'all',
-        keys: [
-          { role: 'policy', type: 'ED25519', key: policyHex },
-          {
-            threshold: 1,
-            keys: [
-              { role: 'lab', type: 'ED25519', key: lab.toStringRaw() },
-              { role: 'refund', type: 'ED25519', key: refund.toStringRaw() },
-            ],
-          },
-        ],
-      },
     })
   })
 })

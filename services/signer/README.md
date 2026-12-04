@@ -92,7 +92,7 @@ Created with:
 
 ### Checking the key before funding
 
-`checkGrantKey(mirrorKey, policyKeyHex)`, exported from `@probono/signer/grant-key-check`, is a pure function with no dependencies. Give it the `key` object the Mirror Node returns for the account (`GET /api/v1/accounts/<id>`) and the policy key from `GET /policy-key`. It decodes the protobuf itself and answers either `{ ok: true, keys: { policy, lab, refund } }` or `{ ok: false, reason, detail }`:
+`checkGrantKey(mirrorKey, policyKeyHex)`, exported from `@probono/shared` (and re-exported from this package), is a pure function with no dependencies. Donor and lab tools use the same function. Give it the `key` object the Mirror Node returns for the account (`GET /api/v1/accounts/<id>`) and the policy key from `GET /policy-key`. It decodes the protobuf itself and answers either `{ ok: true, keys: { policy, lab, refund } }` or `{ ok: false, reason, detail }`:
 
 | Reason | Meaning |
 | --- | --- |
@@ -305,7 +305,6 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | File | Holds |
 | --- | --- |
 | `src/grant-key.ts` | `buildGrantKey`, `describeGrantKey` |
-| `src/grant-key-check.ts` | `checkGrantKey`, pure, for donors |
 | `src/grant-id.ts` | `newGrantId` |
 | `src/open-grant.ts` | `POST /grants`: validation, the open-grant limit (one request at a time), account creation, registration |
 | `src/server.ts` | HTTP routes, the bearer token and content-type checks, error mapping |

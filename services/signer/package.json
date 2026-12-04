@@ -7,8 +7,7 @@
     "node": ">=22.18"
   },
   "exports": {
-    ".": "./src/index.ts",
-    "./grant-key-check": "./src/grant-key-check.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts",

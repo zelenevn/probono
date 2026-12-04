@@ -24,6 +24,7 @@
     "provider:test": "node --env-file-if-exists=../../.env test/support/serve.ts"
   },
   "dependencies": {
+    "@hiero-ledger/proto": "2.32.0",
     "@hiero-ledger/sdk": "2.90.1",
     "@probono/shared": "file:../shared",
     "@x402/core": "2.33.0"
