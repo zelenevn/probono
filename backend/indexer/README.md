@@ -81,7 +81,15 @@ Settings are in [`.env.example`](./.env.example). Required: `INDEXER_DATABASE_UR
 
 ## API
 
-Read-only, JSON, no authentication: everything it serves is public ledger data. CORS allows any origin unless `INDEXER_CORS_ORIGINS` lists the allowed ones. Both lists take `limit`, 1 to 1000, default 100.
+Read-only, JSON, no authentication: everything it serves is public ledger data. CORS allows any origin unless `INDEXER_CORS_ORIGINS` lists the allowed ones.
+
+Both lists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries (for one escrow account and one receipt topic, the order of consensus).
+
+- `limit` is the page size, 1 to 1000, default 100.
+- `before` asks for the entries with an `id` below it; without it the page is the newest one.
+- `next` in the answer is the path of the following page (`/payments?before=101&limit=100`), or `null` on the last one.
+
+A new entry goes on the first page and leaves the later ones as they were, so a client walking the pages misses nothing and sees nothing twice.
 
 The API is described in OpenAPI 3.1 at `GET /openapi.json` ([`internal/server/openapi.json`](./internal/server/openapi.json)) and shown with Swagger UI at `GET /docs`; the bare address redirects there. Live: https://indexer.fluffyliberta.com/docs. A test checks the spec against the code: its paths are served, its schemas list exactly the fields the API writes, and its enums are the states and reasons the store gives.
 
@@ -98,6 +106,7 @@ The newest payments, newest first.
 {
   "payments": [
     {
+      "id": 15,
       "txId": "0.0.7162784-1796402565-237310203",
       "consensusTimestamp": "1796402576.772887104",
       "settledAt": "2026-12-04T16:42:56.772887104Z",
@@ -109,6 +118,7 @@ The newest payments, newest first.
       "receipt": { "sequence": 5, "consensusTimestamp": "1796402580.373057825", "postedBy": "0.0.11716993" }
     }
   ],
+  "next": "/payments?before=15&limit=1",
   "receiptTopic": "0.0.11730527",
   "receiptWindowSeconds": 300,
   "indexedAt": "2026-12-04T19:22:52.534630805Z"
@@ -127,6 +137,7 @@ The newest receipts on the receipt log, newest first.
 {
   "receipts": [
     {
+      "id": 5,
       "sequence": 5,
       "consensusTimestamp": "1796402580.373057825",
       "postedAt": "2026-12-04T16:43:00.373057825Z",
@@ -138,6 +149,7 @@ The newest receipts on the receipt log, newest first.
       "message": { "amount": "15000000", "model": "claude-opus-5-5", "provider": "test.providers.probono.eth", "...": "..." }
     }
   ],
+  "next": null,
   "receiptTopic": "0.0.11730527",
   "receiptWindowSeconds": 300,
   "indexedAt": "2026-12-04T19:22:52.534630805Z"
@@ -148,7 +160,7 @@ The newest receipts on the receipt log, newest first.
 - `reason` is one of the reasons above, `null` when `state` is `valid`.
 - `message` is the `usage.receipt` byte for byte as posted. It holds text anyone can post; the API sends it as `application/json` with `X-Content-Type-Options: nosniff`.
 
-Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, `503 store_unavailable`.
+Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, `400 invalid_before`, `503 store_unavailable`.
 
 ### `GET /healthz`
 
@@ -171,7 +183,7 @@ To read everything again, empty the tables; do not move a cursor back by hand. A
 
 The schema is a series of [goose](https://github.com/pressly/goose) SQL migrations in [`internal/store/migrations`](./internal/store/migrations), built into the binary. At start the indexer applies the ones the database has not had, in the order of their numbers, and logs them ("migrations applied"). It holds a Postgres advisory lock while it does, so two indexers that start together do not migrate at once. goose keeps the applied versions in the table `goose_db_version`.
 
-`00001_init.sql` creates the tables with `IF NOT EXISTS`, so a database made before goose was added is taken over as it is.
+`00001_init.sql` creates the tables with `IF NOT EXISTS`, so a database made before goose was added is taken over as it is. `00002_ids.sql` gives payments and receipts an identity column `id` as their primary key, the one the API pages by; the natural keys (`tx_id`, `(topic_id, seq)`) stay unique, which keeps reading a page again harmless. Rows stored before it are numbered by consensus time.
 
 To change the schema, add the next migration; never edit one that has run somewhere:
 

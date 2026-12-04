@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zelenevn/probono/backend/indexer/internal/payment"
 	"github.com/zelenevn/probono/backend/indexer/internal/receipt"
@@ -115,7 +116,7 @@ func saveReceipts(t *testing.T, ctx context.Context, s *Store, receipts ...recei
 // states returns each payment's state and matching receipt, by transaction ID.
 func states(t *testing.T, ctx context.Context, s *Store, v View) map[string]string {
 	t.Helper()
-	rows, err := s.Payments(ctx, v, 1000)
+	rows, err := s.Payments(ctx, v, Page{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func states(t *testing.T, ctx context.Context, s *Store, v View) map[string]stri
 // reasons returns each receipt's reason, "valid" for none, by sequence number.
 func reasons(t *testing.T, ctx context.Context, s *Store, v View) map[int64]string {
 	t.Helper()
-	rows, err := s.Receipts(ctx, v, 1000)
+	rows, err := s.Receipts(ctx, v, Page{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func TestSaveAndListPayments(t *testing.T) {
 	if got, err := s.Cursor(ctx, source); err != nil || got != 320 {
 		t.Errorf("cursor = %d, %v; want 320", got, err)
 	}
-	rows, err := s.Payments(ctx, view, 10)
+	rows, err := s.Payments(ctx, view, Page{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestSaveAndListPayments(t *testing.T) {
 	if !slices.EqualFunc(rows, want, func(a, b PaymentRow) bool { return a.Payment == b.Payment && a.Status == b.Status && a.Receipt == nil }) {
 		t.Errorf("payments = %+v\nwant %+v", rows, want)
 	}
-	if rows, err := s.Payments(ctx, view, 2); err != nil || len(rows) != 2 || rows[0].Consensus != 320 {
+	if rows, err := s.Payments(ctx, view, Page{Limit: 2}); err != nil || len(rows) != 2 || rows[0].Consensus != 320 {
 		t.Errorf("payments with limit 2 = %+v, %v", rows, err)
 	}
 }
@@ -216,7 +217,7 @@ func TestSaveIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows, err := s.Payments(ctx, view, 10)
+	rows, err := s.Payments(ctx, view, Page{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func TestSaveIsAtomic(t *testing.T) {
 	if got, err := s.Cursor(ctx, source); err != nil || got != 0 {
 		t.Errorf("cursor = %d, %v; want 0", got, err)
 	}
-	if rows, err := s.Payments(ctx, view, 10); err != nil || len(rows) != 0 {
+	if rows, err := s.Payments(ctx, view, Page{Limit: 10}); err != nil || len(rows) != 0 {
 		t.Errorf("payments = %+v, %v; want none", rows, err)
 	}
 }
@@ -414,7 +415,7 @@ func TestReceiptsAreListedAsPosted(t *testing.T) {
 	r.Message = []byte(`{"model":"a\u0000b é ` + " " + `"}`)
 	saveReceipts(t, ctx, s, r)
 
-	rows, err := s.Receipts(ctx, view, 10)
+	rows, err := s.Receipts(ctx, view, Page{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +437,7 @@ func TestReceiptsLimit(t *testing.T) {
 		rcpt(2, t0+2, provider, "0.0.7-2-000000001", "1"),
 		rcpt(3, t0+3, provider, "0.0.7-3-000000001", "1"),
 	)
-	rows, err := s.Receipts(ctx, view, 2)
+	rows, err := s.Receipts(ctx, view, Page{Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,5 +559,131 @@ func TestOpenRefusesABadURL(t *testing.T) {
 	}
 	if got := err.Error(); got != "store: the database URL cannot be read" {
 		t.Errorf("error = %q", got)
+	}
+}
+
+// Pages follow each other by ID, newest first, with nothing left out or read
+// twice, also when new entries arrive between two pages.
+func TestPages(t *testing.T) {
+	s, ctx := open(t)
+	for i := range int64(5) {
+		tx := fmt.Sprintf("0.0.7-%d-000000001", 100+i)
+		save(t, ctx, s, pay(tx, t0+i, 100))
+		saveReceipts(t, ctx, s, rcpt(i+1, t0+i, provider, tx, "100"))
+	}
+
+	paymentIDs := func(page Page) []int64 {
+		t.Helper()
+		rows, err := s.Payments(ctx, view, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+	receiptIDs := func(page Page) []int64 {
+		t.Helper()
+		rows, err := s.Receipts(ctx, view, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+
+	for name, ids := range map[string]func(Page) []int64{"payments": paymentIDs, "receipts": receiptIDs} {
+		all := ids(Page{Limit: 10})
+		if len(all) != 5 || !slices.IsSortedFunc(all, func(a, b int64) int { return int(b - a) }) {
+			t.Fatalf("%s: all = %v, want 5 IDs, newest first", name, all)
+		}
+		first := ids(Page{Limit: 2})
+		second := ids(Page{Limit: 2, Before: first[1]})
+		third := ids(Page{Limit: 2, Before: second[1]})
+		if got := slices.Concat(first, second, third); !slices.Equal(got, all) {
+			t.Errorf("%s: pages %v %v %v, want %v", name, first, second, third, all)
+		}
+		if rest := ids(Page{Limit: 2, Before: third[0]}); len(rest) != 0 {
+			t.Errorf("%s: past the last page: %v", name, rest)
+		}
+	}
+
+	// A payment stored after the first page was read comes first and leaves
+	// the later pages as they were.
+	first := paymentIDs(Page{Limit: 2})
+	save(t, ctx, s, pay("0.0.7-200-000000001", t0+100, 100))
+	if got := paymentIDs(Page{Limit: 2, Before: first[1]}); len(got) != 2 || got[0] != first[1]-1 {
+		t.Errorf("second page after a new payment = %v", got)
+	}
+	if newest := paymentIDs(Page{Limit: 1}); newest[0] <= first[0] {
+		t.Errorf("newest = %v, first page was %v", newest, first)
+	}
+}
+
+// Rows stored before the IDs existed are numbered by consensus time, and new
+// rows count on from there.
+func TestIDsForRowsFromBefore(t *testing.T) {
+	databaseURL, ctx := database(t)
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	goose, err := migrator(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer goose.Close()
+	if _, err := goose.UpTo(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Stored in another order than consensus, as two escrow accounts can be.
+	for _, p := range []payment.Payment{pay("0.0.7-3-000000001", t0+3, 100), pay("0.0.7-1-000000001", t0+1, 100), pay("0.0.7-2-000000001", t0+2, 100)} {
+		if _, err := pool.Exec(ctx, `INSERT INTO payments (tx_id, consensus_ns, payer, payee, asset, amount) VALUES ($1, $2, $3, $4, $5, $6)`,
+			p.TxID, p.Consensus, p.Payer, p.Payee, p.Asset, p.Amount); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []receipt.Receipt{rcpt(2, t0+5, provider, "0.0.7-2-000000001", "100"), rcpt(1, t0+4, provider, "0.0.7-1-000000001", "100")} {
+		if _, err := pool.Exec(ctx, `INSERT INTO receipts (topic_id, seq, consensus_ns, posted_by, tx_id, amount, duplicate, message) VALUES ($1, $2, $3, $4, $5, $6, false, $7)`,
+			r.Topic, r.Sequence, r.Consensus, r.PostedBy, r.TxID, r.Amount, string(r.Message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := goose.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Store{pool: pool}
+	save(t, ctx, s, pay("0.0.7-4-000000001", t0+4, 100))
+	saveReceipts(t, ctx, s, rcpt(3, t0+6, provider, "0.0.7-4-000000001", "100"))
+
+	rows, err := s.Payments(ctx, view, Page{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rows {
+		got = append(got, fmt.Sprintf("%d:%s", r.ID, r.TxID))
+	}
+	want := []string{"4:0.0.7-4-000000001", "3:0.0.7-3-000000001", "2:0.0.7-2-000000001", "1:0.0.7-1-000000001"}
+	if !slices.Equal(got, want) {
+		t.Errorf("payments = %v, want %v", got, want)
+	}
+	receipts, err := s.Receipts(ctx, view, Page{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	for _, r := range receipts {
+		got = append(got, fmt.Sprintf("%d:%d", r.ID, r.Sequence))
+	}
+	if want := []string{"3:3", "2:2", "1:1"}; !slices.Equal(got, want) {
+		t.Errorf("receipts = %v, want %v", got, want)
 	}
 }

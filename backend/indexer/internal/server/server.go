@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -35,8 +36,8 @@ var (
 
 // Store is the store as the API reads it.
 type Store interface {
-	Payments(ctx context.Context, v store.View, limit int) ([]store.PaymentRow, error)
-	Receipts(ctx context.Context, v store.View, limit int) ([]store.ReceiptRow, error)
+	Payments(ctx context.Context, v store.View, page store.Page) ([]store.PaymentRow, error)
+	Receipts(ctx context.Context, v store.View, page store.Page) ([]store.ReceiptRow, error)
 }
 
 type Config struct {
@@ -140,15 +141,19 @@ func (s *Server) view() store.View {
 
 // listHeader is what every list carries besides its items.
 type listHeader struct {
-	ReceiptTopic         string `json:"receiptTopic"`
-	ReceiptWindowSeconds int64  `json:"receiptWindowSeconds"`
+	// Next is the path of the next page, older entries, or null on the last
+	// page.
+	Next                 *string `json:"next"`
+	ReceiptTopic         string  `json:"receiptTopic"`
+	ReceiptWindowSeconds int64   `json:"receiptWindowSeconds"`
 	// IndexedAt is the time the list is complete up to, or null until the
 	// indexer has read every source once.
 	IndexedAt *string `json:"indexedAt"`
 }
 
-func (s *Server) header() listHeader {
+func (s *Server) header(next *string) listHeader {
 	h := listHeader{
+		Next:                 next,
 		ReceiptTopic:         s.cfg.ReceiptTopic,
 		ReceiptWindowSeconds: int64(s.cfg.ReceiptWindow / time.Second),
 	}
@@ -166,6 +171,8 @@ type paymentList struct {
 }
 
 type paymentBody struct {
+	// ID counts up in the order payments were stored; pages follow it.
+	ID int64 `json:"id"`
 	// TxID is in the Mirror Node form, 0.0.x-seconds-nanos.
 	TxID string `json:"txId"`
 	// ConsensusTimestamp is the Mirror Node's "seconds.nanos".
@@ -196,20 +203,26 @@ type receiptRef struct {
 }
 
 func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
-	limit, ok := readLimit(w, r)
+	page, ok := readPage(w, r)
 	if !ok {
 		return
 	}
-	payments, err := s.store.Payments(r.Context(), s.view(), limit)
+	payments, err := s.store.Payments(r.Context(), s.view(), ask(page))
 	if err != nil {
 		s.storeFailed(w, r, "listing payments failed", err)
 		return
 	}
+	var next *string
+	if len(payments) > page.Limit {
+		payments = payments[:page.Limit]
+		next = nextPage(r, page, payments[len(payments)-1].ID)
+	}
 
 	// An empty list is [], not null.
-	list := paymentList{Payments: make([]paymentBody, 0, len(payments)), listHeader: s.header()}
+	list := paymentList{Payments: make([]paymentBody, 0, len(payments)), listHeader: s.header(next)}
 	for _, p := range payments {
 		body := paymentBody{
+			ID:                 p.ID,
 			TxID:               p.TxID,
 			ConsensusTimestamp: mirror.FormatTimestamp(p.Consensus),
 			SettledAt:          formatTime(p.Consensus),
@@ -238,6 +251,8 @@ type receiptList struct {
 }
 
 type receiptBody struct {
+	// ID counts up in the order receipts were stored; pages follow it.
+	ID                 int64  `json:"id"`
 	Sequence           int64  `json:"sequence"`
 	ConsensusTimestamp string `json:"consensusTimestamp"`
 	PostedAt           string `json:"postedAt"`
@@ -260,19 +275,25 @@ const (
 )
 
 func (s *Server) listReceipts(w http.ResponseWriter, r *http.Request) {
-	limit, ok := readLimit(w, r)
+	page, ok := readPage(w, r)
 	if !ok {
 		return
 	}
-	receipts, err := s.store.Receipts(r.Context(), s.view(), limit)
+	receipts, err := s.store.Receipts(r.Context(), s.view(), ask(page))
 	if err != nil {
 		s.storeFailed(w, r, "listing receipts failed", err)
 		return
 	}
+	var next *string
+	if len(receipts) > page.Limit {
+		receipts = receipts[:page.Limit]
+		next = nextPage(r, page, receipts[len(receipts)-1].ID)
+	}
 
-	list := receiptList{Receipts: make([]receiptBody, 0, len(receipts)), listHeader: s.header()}
+	list := receiptList{Receipts: make([]receiptBody, 0, len(receipts)), listHeader: s.header(next)}
 	for _, rc := range receipts {
 		body := receiptBody{
+			ID:                 rc.ID,
 			Sequence:           rc.Sequence,
 			ConsensusTimestamp: mirror.FormatTimestamp(rc.Consensus),
 			PostedAt:           formatTime(rc.Consensus),
@@ -291,19 +312,44 @@ func (s *Server) listReceipts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-// readLimit reads the limit query parameter, 1 to maxLimit, and answers 400
-// when it is not one.
-func readLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
-	raw := r.URL.Query().Get("limit")
-	if raw == "" {
-		return defaultLimit, true
+// readPage reads the page a list request asks for: limit, the page size, 1
+// to maxLimit; before, the ID the page starts below, none for the newest
+// page. It answers 400 when either is not one.
+func readPage(w http.ResponseWriter, r *http.Request) (store.Page, bool) {
+	page := store.Page{Limit: defaultLimit}
+	query := r.URL.Query()
+	if raw := query.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > maxLimit {
+			writeError(w, http.StatusBadRequest, "invalid_limit", "limit must be an integer from 1 to "+strconv.Itoa(maxLimit))
+			return page, false
+		}
+		page.Limit = n
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > maxLimit {
-		writeError(w, http.StatusBadRequest, "invalid_limit", "limit must be an integer from 1 to "+strconv.Itoa(maxLimit))
-		return 0, false
+	if raw := query.Get("before"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_before", "before must be the id of an entry, a positive integer")
+			return page, false
+		}
+		page.Before = n
 	}
-	return n, true
+	return page, true
+}
+
+// ask is the page to read from the store: one entry more than the page
+// holds, which tells whether there is a next page.
+func ask(page store.Page) store.Page {
+	page.Limit++
+	return page
+}
+
+// nextPage is the path of the page after one that ended at the entry last,
+// with the same size.
+func nextPage(r *http.Request, page store.Page, last int64) *string {
+	query := url.Values{"limit": {strconv.Itoa(page.Limit)}, "before": {strconv.FormatInt(last, 10)}}
+	next := r.URL.Path + "?" + query.Encode()
+	return &next
 }
 
 func (s *Server) storeFailed(w http.ResponseWriter, r *http.Request, msg string, err error) {
