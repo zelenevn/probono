@@ -1,0 +1,130 @@
+import { type Key, PublicKey } from '@hiero-ledger/sdk'
+import { entityIdPattern } from '@probono/shared'
+import { errorMessage } from './errors.ts'
+import { newGrantId as defaultNewGrantId } from './grant-id.ts'
+import { buildGrantKey, describeGrantKey, type GrantKeyDescription } from './grant-key.ts'
+import { isDerHex, withoutHexPrefix } from './hex.ts'
+import type { GrantRecord, GrantRegistry } from './registry.ts'
+import { creationMemo, grantAccountMemo } from './registry-rebuild.ts'
+import { oneAtATime } from './serialized.ts'
+
+export type OpenGrantRefusal = 'invalid_request' | 'too_many_open_grants'
+
+export class OpenGrantError extends Error {
+  override name = 'OpenGrantError'
+  readonly reason: OpenGrantRefusal
+
+  constructor(reason: OpenGrantRefusal, detail: string, options: { cause?: unknown } = {}) {
+    super(`${reason}: ${detail}`, options)
+    this.reason = reason
+  }
+}
+
+export type AccountCreation = { key: Key; accountMemo: string; transactionMemo: string }
+
+export type CreatedGrantAccount = { accountId: string; transactionId: string }
+
+export type GrantOpenerDeps = {
+  registry: GrantRegistry
+  policyKey: PublicKey
+  refundKey: PublicKey
+  maxOpenGrants: number
+  countOpenGrants: (records: GrantRecord[]) => Promise<number>
+  createAccount: (creation: AccountCreation) => Promise<CreatedGrantAccount>
+  newGrantId?: () => string
+  log?: (line: string) => void
+}
+
+export type OpenedGrant = {
+  grantId: string
+  accountId: string
+  transactionId: string
+  key: GrantKeyDescription
+}
+
+const requestFields = ['labGrantKey', 'labAccountId']
+const rawEd25519Hex = /^[0-9a-fA-F]{64}$/
+const compressedEcdsaHex = /^0[23][0-9a-fA-F]{64}$/
+const MAX_GRANT_ID_ATTEMPTS = 5
+
+function invalid(detail: string, cause?: unknown): never {
+  throw new OpenGrantError('invalid_request', detail, { cause })
+}
+
+export function parseLabGrantKey(value: unknown): PublicKey {
+  if (typeof value !== 'string') invalid('labGrantKey must be a string')
+  const text = withoutHexPrefix(value)
+  try {
+    if (rawEd25519Hex.test(text)) return PublicKey.fromStringED25519(text)
+    if (compressedEcdsaHex.test(text)) return PublicKey.fromStringECDSA(text)
+    if (isDerHex(text)) return PublicKey.fromString(text)
+  } catch (error) {
+    invalid('labGrantKey is not a valid public key', error)
+  }
+  return invalid('labGrantKey must be a raw ED25519, compressed ECDSA or DER public key in hex')
+}
+
+function validateOpenRequest(body: unknown, deps: GrantOpenerDeps) {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    invalid('the body must be a JSON object')
+  }
+  const unknown = Object.keys(body).filter((field) => !requestFields.includes(field))
+  if (unknown.length > 0) invalid(`unknown fields: ${unknown.join(', ')}`)
+  const { labGrantKey, labAccountId } = body as Record<string, unknown>
+  if (typeof labAccountId !== 'string' || !entityIdPattern.test(labAccountId)) {
+    invalid('labAccountId must be an account ID like 0.0.1234')
+  }
+  const lab = parseLabGrantKey(labGrantKey)
+  const raw = lab.toStringRaw()
+  if (raw === deps.policyKey.toStringRaw() || raw === deps.refundKey.toStringRaw()) {
+    invalid('labGrantKey must be a fresh key, not the policy or refund key')
+  }
+  return { lab, labAccountId }
+}
+
+function nextUnusedGrantId(deps: GrantOpenerDeps): string {
+  const generate = deps.newGrantId ?? defaultNewGrantId
+  for (let attempt = 0; attempt < MAX_GRANT_ID_ATTEMPTS; attempt += 1) {
+    const grantId = generate()
+    if (!deps.registry.find(grantId)) return grantId
+  }
+  throw new Error('could not generate an unused grant ID')
+}
+
+async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGrant> {
+  const { lab, labAccountId } = validateOpenRequest(body, deps)
+  const open = await deps.countOpenGrants(deps.registry.list())
+  if (open >= deps.maxOpenGrants) {
+    throw new OpenGrantError(
+      'too_many_open_grants',
+      `${open} grants are still open; the limit is ${deps.maxOpenGrants}`,
+    )
+  }
+  const grantId = nextUnusedGrantId(deps)
+  const keys = { policy: deps.policyKey, lab, refund: deps.refundKey }
+  const created = await deps.createAccount({
+    key: buildGrantKey(keys),
+    accountMemo: grantAccountMemo(grantId),
+    transactionMemo: creationMemo(grantId, labAccountId),
+  })
+  try {
+    await deps.registry.add({
+      grantId,
+      accountId: created.accountId,
+      labGrantKey: lab.toStringRaw(),
+      labAccountId,
+    })
+  } catch (error) {
+    const log = deps.log ?? ((line: string) => console.error(line))
+    log(
+      `registration failed after the account was created: grant ${grantId}, ` +
+        `account ${created.accountId}, transaction ${created.transactionId}: ${errorMessage(error)}`,
+    )
+    throw error
+  }
+  return { grantId, ...created, key: describeGrantKey(keys) }
+}
+
+export function grantOpener(deps: GrantOpenerDeps): (body: unknown) => Promise<OpenedGrant> {
+  return oneAtATime((body: unknown) => openOne(body, deps))
+}

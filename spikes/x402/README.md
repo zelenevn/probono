@@ -22,7 +22,7 @@ Read from the repo root `.env` (names from `.env.example`), then `spikes/x402/.e
 | `X402_FACILITATOR_URL` | optional | pin a facilitator; otherwise the first hosted one listing `hedera:testnet` is used |
 | `LOCAL_FACILITATOR_URL`, `LOCAL_FACILITATOR_PORT` | optional | step 7 also probes the local facilitator when the URL is set; port defaults to 4022 |
 
-Written by the scripts into `.env.spike`: `PROVIDER_ACCOUNT_ID`/`PROVIDER_ACCOUNT_KEY` (00), `GRANT_ACCOUNT_ID`, `GRANT_LAB_KEY`, `GRANT_POLICY_KEY`, `GRANT_REFUND_KEY` (04), `SPEND_ACCOUNT_ID`/`SPEND_ACCOUNT_KEY` (08). Private keys are never printed.
+Written by the scripts into `.env.spike`: `PROVIDER_ACCOUNT_ID`/`PROVIDER_ACCOUNT_KEY` (00), `GRANT_ACCOUNT_ID`, `GRANT_LAB_KEY`, `GRANT_POLICY_KEY`, `GRANT_REFUND_KEY` (04), `SPEND_ACCOUNT_ID`/`SPEND_ACCOUNT_KEY` (08), `NESTED_GRANT_ACCOUNT_ID`, `NESTED_GRANT_LAB_KEY`, `NESTED_GRANT_POLICY_KEY`, `NESTED_GRANT_REFUND_KEY` (10). Private keys are never printed.
 
 ## Commands
 
@@ -39,6 +39,7 @@ Written by the scripts into `.env.spike`: `PROVIDER_ACCOUNT_ID`/`PROVIDER_ACCOUN
 | 6b | `npm run step6:tamper` | builds a lab-signed payment, rewrites one of the seven node copies (payee, amount, unknown field) and re-signs it with the lab key; exits non-zero unless `inspectTransactionBytes` refuses every tampered case and accepts the control; offline |
 | 7 | `npm run step7:negative [-- --hbar]` | lab-only and lab+outsider payments to `/verify` on every hosted facilitator (and the local one if configured); never settles |
 | 9 | `npm run step9:policy-first [-- <facilitator url>]` | recommended flow: the policy side builds, freezes and signs the payment, the lab side inspects it (node copies, payee, amount, asset, fee payer, single debit from the grant) and countersigns; first checks offline that the lab refuses five mismatching policy payments; then `/verify`, `/settle`, Mirror Node, timeline; HBAR |
+| 10 | `npm run step10:nested-key` | T11 stage 0: creates an account with the nested key `policy AND (lab OR refund)` and one automatic association, funds 0.05 USDC, pays 0.01 USDC through Blocky402 (policy builds, lab countersigns), sends policy-only, lab-only and lab+refund payments to `/verify` only, refunds the rest to the operator signed by policy and refund; exits non-zero unless all three are cleanly rejected; with `NESTED_GRANT_ACCOUNT_ID` set it reuses that account |
 | fallback 2 | `npm run facilitator:local`, then `X402_FACILITATOR_URL=http://127.0.0.1:4022 LOCAL_FACILITATOR_URL=http://127.0.0.1:4022` before steps 5 and 7 | local facilitator from `@x402/hedera/exact/facilitator`, operator as fee payer |
 | fallback 3 | `npm run fallback:spend` | two-signature top-up of a single-key spend account, then an unchanged single-key x402 payment; prints the extra time |
 

@@ -1,0 +1,36 @@
+{
+  "name": "@probono/signer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./grant-key-check": "./src/grant-key-check.ts"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts",
+    "registry:rebuild": "node --env-file-if-exists=../../.env scripts/rebuild-registry.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.include='src/**' --coverage.exclude='src/main.ts'",
+    "test:network": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts",
+    "check": "npm run typecheck && npm run lint && npm run test"
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "2.90.1",
+    "@probono/shared": "file:../../packages/shared"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@hiero-ledger/proto": "2.32.0",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

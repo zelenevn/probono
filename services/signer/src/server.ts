@@ -1,0 +1,133 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { MirrorNodeError } from '@probono/shared'
+import { errorMessage } from './errors.ts'
+import { grantIdPattern } from './grant-id.ts'
+import type { SimpleKeyType } from './grant-key-check.ts'
+import type { GrantView } from './ledger.ts'
+import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
+
+export type ServerDeps = {
+  policyKey: { type: SimpleKeyType; key: string }
+  grantsToken: string
+  openGrant: (body: unknown) => Promise<OpenedGrant>
+  grantView: (grantId: string) => Promise<GrantView | null>
+  log?: (line: string) => void
+}
+
+const MAX_BODY_BYTES = 16 * 1024
+
+const refusalStatus: Record<OpenGrantRefusal, number> = {
+  invalid_request: 400,
+  too_many_open_grants: 409,
+}
+
+class HttpError extends Error {
+  override name = 'HttpError'
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, detail: string) {
+    super(detail)
+    this.status = status
+    this.code = code
+  }
+}
+
+function send(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  response.end(JSON.stringify(body))
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.length
+    if (size <= MAX_BODY_BYTES) chunks.push(chunk)
+  }
+  if (size > MAX_BODY_BYTES) {
+    throw new HttpError(413, 'body_too_large', `the body is larger than ${MAX_BODY_BYTES} bytes`)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new HttpError(400, 'invalid_json', 'the body is not JSON')
+  }
+}
+
+function digest(text: string): Buffer {
+  return createHash('sha256').update(text, 'utf8').digest()
+}
+
+function authorize(request: IncomingMessage, token: string): void {
+  const match = /^Bearer (.+)$/i.exec(request.headers.authorization ?? '')
+  const presented = match?.[1] ?? ''
+  if (!timingSafeEqual(digest(presented), digest(token)) || presented.length === 0) {
+    throw new HttpError(401, 'unauthorized', 'POST /grants needs the signer bearer token')
+  }
+}
+
+function requireJson(request: IncomingMessage): void {
+  const mediaType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase()
+  if (mediaType !== 'application/json') {
+    throw new HttpError(415, 'unsupported_media_type', 'POST /grants accepts application/json only')
+  }
+}
+
+function asHttpError(error: unknown): HttpError {
+  if (error instanceof HttpError) return error
+  if (error instanceof OpenGrantError) {
+    return new HttpError(refusalStatus[error.reason], error.reason, error.message)
+  }
+  if (error instanceof MirrorNodeError) {
+    return new HttpError(502, 'mirror_unavailable', error.message)
+  }
+  return new HttpError(500, 'internal_error', 'the signer failed; see its log')
+}
+
+function allow(request: IncomingMessage, method: string): void {
+  if (request.method !== method) {
+    throw new HttpError(405, 'method_not_allowed', `${request.method} is not allowed here`)
+  }
+}
+
+async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps) {
+  const { pathname } = new URL(request.url ?? '/', 'http://signer')
+  if (pathname === '/healthz') {
+    allow(request, 'GET')
+    return send(response, 200, { status: 'ok' })
+  }
+  if (pathname === '/policy-key') {
+    allow(request, 'GET')
+    return send(response, 200, deps.policyKey)
+  }
+  if (pathname === '/grants') {
+    allow(request, 'POST')
+    authorize(request, deps.grantsToken)
+    requireJson(request)
+    return send(response, 201, await deps.openGrant(await readJsonBody(request)))
+  }
+  const grant = /^\/grants\/([^/]+)$/.exec(pathname)
+  if (grant) {
+    allow(request, 'GET')
+    const grantId = grant[1] ?? ''
+    const view = grantIdPattern.test(grantId) ? await deps.grantView(grantId) : null
+    if (!view) throw new HttpError(404, 'unknown_grant', `no grant ${grantId} was opened here`)
+    return send(response, 200, view)
+  }
+  throw new HttpError(404, 'not_found', `nothing at ${pathname}`)
+}
+
+export function createSignerServer(deps: ServerDeps): Server {
+  const log = deps.log ?? ((line: string) => console.error(line))
+  return createServer((request, response) => {
+    route(request, response, deps).catch((error: unknown) => {
+      const failure = asHttpError(error)
+      if (failure.status >= 500) {
+        log(`${request.method} ${request.url} failed: ${errorMessage(error)}`)
+      }
+      send(response, failure.status, { error: failure.code, detail: failure.message })
+    })
+  })
+}
