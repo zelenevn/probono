@@ -47,33 +47,39 @@ async function confirmedSuccess(transactionId: string): Promise<string> {
   return 'NOT_FOUND'
 }
 
-async function payerDebits(sinceSeconds: number): Promise<string[]> {
-  const url = new URL(`/api/v1/transactions`, config.mirrorNodeUrl)
-  url.searchParams.set('account.id', payer.accountId)
-  url.searchParams.set('timestamp', `gte:${sinceSeconds}`)
-  url.searchParams.set('order', 'asc')
-  url.searchParams.set('limit', '100')
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+async function usdcBalance(accountId: string): Promise<bigint> {
+  const url = new URL(`/api/v1/accounts/${accountId}/tokens`, config.mirrorNodeUrl)
+  url.searchParams.set('token.id', config.usdc.tokenId)
   const response = await fetch(url, { signal: AbortSignal.timeout(10_000) })
-  if (!response.ok) throw new Error(`Mirror Node returned ${response.status}`)
-  const body = (await response.json()) as {
-    transactions: {
-      transaction_id: string
-      result: string
-      token_transfers?: { token_id: string; account: string; amount: number }[]
-    }[]
+  if (!response.ok) throw new Error(`Mirror Node returned ${response.status} for ${accountId}`)
+  const body = (await response.json()) as { tokens?: { token_id?: string; balance?: unknown }[] }
+  const entry = body.tokens?.find((token) => token.token_id === config.usdc.tokenId)
+  if (typeof entry?.balance !== 'number' && typeof entry?.balance !== 'string') {
+    throw new Error(`Mirror Node shows no USDC balance for ${accountId}`)
   }
-  return body.transactions
-    .filter(
-      (transaction) =>
-        transaction.result === 'SUCCESS' &&
-        (transaction.token_transfers ?? []).some(
-          (transfer) =>
-            transfer.token_id === config.usdc.tokenId &&
-            transfer.account === payer.accountId &&
-            transfer.amount < 0,
-        ),
-    )
-    .map((transaction) => transaction.transaction_id)
+  return BigInt(entry.balance)
+}
+
+async function settledBalance(accountId: string): Promise<bigint> {
+  let previous = await usdcBalance(accountId)
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    await sleep(5_000)
+    const current = await usdcBalance(accountId)
+    if (current === previous) return current
+    previous = current
+  }
+  throw new Error(`USDC balance of ${accountId} did not settle`)
+}
+
+async function debitAfter(accountId: string, before: bigint): Promise<bigint> {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (before - (await usdcBalance(accountId)) >= AMOUNT) break
+    await sleep(2_000)
+  }
+  await sleep(15_000)
+  return before - (await usdcBalance(accountId))
 }
 
 describe('stage 1: one paid call from the command line', () => {
@@ -124,7 +130,7 @@ describe('stage 2: never pay twice', () => {
       faultsAfterSettlement: ['drop'],
       log,
     })
-    const startedSeconds = Math.floor(Date.now() / 1000) - 15
+    const before = await settledBalance(payer.accountId)
     const signer = new RecordingSigner(singleKeyPaymentSigner(payer))
     const recordsDir = await mkdtemp(join(tmpdir(), 'probono-network-'))
 
@@ -138,8 +144,7 @@ describe('stage 2: never pay twice', () => {
     expect(provider.paidRequests).toEqual([result.transactionId, result.transactionId])
     expect(provider.settlements).toEqual([result.transactionId])
     expect(await confirmedSuccess(result.transactionId)).toBe('SUCCESS')
-    await new Promise((done) => setTimeout(done, 5_000))
-    expect(await payerDebits(startedSeconds)).toEqual([result.transactionId])
+    expect(await debitAfter(payer.accountId, before)).toBe(AMOUNT)
   })
 
   it('ends with paid_but_no_answer after settlement and builds no second payment', async () => {
