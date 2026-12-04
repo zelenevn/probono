@@ -92,18 +92,40 @@ export async function restoredReservations(args: {
   return new ReservationStore(restored)
 }
 
-export function signerDeps(args: {
+type SignerCore = {
   settings: AppSettings
   registry: GrantRegistry
   reservations: ReservationStore
+  mirror?: MirrorOptions
+  log?: (line: string) => void
+}
+
+type PaymentWiring = {
   createAccount: GrantOpenerDeps['createAccount']
   prepareTransfer: PrepareTransfer
   publish: PublishDecision
-  inTurn: PerKeyTurn
-  closingNeedsOperator?: (grantId: string) => NeedsOperatorReason[]
-  mirror?: MirrorOptions
-  log?: (line: string) => void
-}): ServerDeps {
+}
+
+type ClosingWiring = {
+  submitReturn: SubmitReturn
+  postClosed: (message: GrantClosed) => Promise<void>
+  startupDelaySeconds: number
+  wait?: (ms: number) => Promise<void>
+}
+
+export type SignerArgs = SignerCore &
+  PaymentWiring & {
+    inTurn: PerKeyTurn
+    closingNeedsOperator: (grantId: string) => readonly NeedsOperatorReason[]
+  }
+
+export type ClosingArgs = SignerCore & ClosingWiring & { inTurn: PerKeyTurn }
+
+export type WireArgs = SignerCore & PaymentWiring & ClosingWiring
+
+const defaultLog = (line: string): void => console.error(line)
+
+export function signerDeps(args: SignerArgs): ServerDeps {
   const { settings, registry, reservations, createAccount } = args
   const sources = ledgerSources(settings, args.mirror)
   const policyKey = settings.policyKey.publicKey
@@ -126,7 +148,7 @@ export function signerDeps(args: {
       const held = reservations.forGrant(grantId)
       const plan = withOperatorReasons(
         planClosing(ledger, held, now),
-        args.closingNeedsOperator?.(grantId) ?? [],
+        args.closingNeedsOperator(grantId),
       )
       return grantView(record, ledger, spendable(ledger, held, now), plan)
     },
@@ -141,24 +163,13 @@ export function signerDeps(args: {
       usdcTokenId: settings.usdcTokenId,
       facilitatorFeePayer: settings.facilitatorFeePayer,
       perCallCap: settings.perCallCap,
-      log: args.log ?? ((line) => console.error(line)),
+      log: args.log ?? defaultLog,
       inTurn: args.inTurn,
     }),
   }
 }
 
-export function closingJobFor(args: {
-  settings: AppSettings
-  registry: GrantRegistry
-  reservations: ReservationStore
-  inTurn: PerKeyTurn
-  submitReturn: SubmitReturn
-  postClosed: (message: GrantClosed) => Promise<void>
-  startupDelaySeconds: number
-  mirror?: MirrorOptions
-  wait?: (ms: number) => Promise<void>
-  log?: (line: string) => void
-}): ClosingJob {
+export function closingJobFor(args: ClosingArgs): ClosingJob {
   const sources = ledgerSources(args.settings, args.mirror)
   return closingJob({
     grants: () => args.registry.list(),
@@ -169,25 +180,12 @@ export function closingJobFor(args: {
     postClosed: args.postClosed,
     now: sources.now,
     wait: args.wait ?? ((ms) => sleep(ms)),
-    log: args.log ?? ((line) => console.log(line)),
+    log: args.log ?? defaultLog,
     startupDelaySeconds: args.startupDelaySeconds,
   })
 }
 
-export function wireSigner(args: {
-  settings: AppSettings
-  registry: GrantRegistry
-  reservations: ReservationStore
-  createAccount: GrantOpenerDeps['createAccount']
-  prepareTransfer: PrepareTransfer
-  publish: PublishDecision
-  submitReturn: SubmitReturn
-  postClosed: (message: GrantClosed) => Promise<void>
-  startupDelaySeconds: number
-  mirror?: MirrorOptions
-  wait?: (ms: number) => Promise<void>
-  log?: (line: string) => void
-}): { server: ServerDeps; closing: ClosingJob } {
+export function wireSigner(args: WireArgs): { server: ServerDeps; closing: ClosingJob } {
   const inTurn = oneAtATimePerKey()
   const closing = closingJobFor({ ...args, inTurn })
   const server = signerDeps({ ...args, inTurn, closingNeedsOperator: closing.needsOperator })

@@ -1,14 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  AccountCreateTransaction,
   AccountId,
   Client,
-  Hbar,
   PrivateKey,
   ReceiptStatusError,
   TokenId,
@@ -17,20 +15,25 @@ import {
 import { config, type GrantRequest, readTopic, toMirrorTxId } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type AppSettings, closingJobFor, restoredReservations, signerDeps } from '../../src/app.ts'
+import { type AppSettings, restoredReservations, wireSigner } from '../../src/app.ts'
 import { MAX_TOKEN_ADJUSTMENTS } from '../../src/closing.ts'
 import { repeatEvery } from '../../src/closing-job.ts'
 import { topicPublisher } from '../../src/decision-log.ts'
-import { closedPoster, hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
+import { hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
 import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger } from '../../src/rebuild-command.ts'
 import { returnSubmitter } from '../../src/return-transfer.ts'
-import { oneAtATimePerKey } from '../../src/serialized.ts'
 import { createSignerServer, SIGNATURE_HEADER } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
 import { countersign, facilitator } from '../support/facilitator.ts'
 import { labSignature, NODE_1, writeProviderDirectory } from '../support/payments.ts'
-import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
+import {
+  createAccount,
+  createScratchTopic,
+  evidenceRecorder,
+  sendUsdc,
+  waitFor,
+} from '../support/testnet.ts'
 
 const SPENDS = [
   'Spends on Hedera testnet, paid by HEDERA_OPERATOR_ID:',
@@ -38,7 +41,8 @@ const SPENDS = [
   'two scratch topics (request feed and receipt log); two grant accounts (about 1.5 HBAR in fees each);',
   'two grant.request and one grant.result from the lab account; two grant.closed and one',
   'policy.decision from the operator; the fees of every USDC transfer below;',
-  'two limit probes: 0.000009 USDC to nine throwaway accounts (five of them new, no HBAR), and one transfer refused at consensus (fee only);',
+  'two limit probes: 0.000009 USDC to nine accounts (five new throwaway accounts with no HBAR,',
+  'plus the lab, payee and donor accounts), and one transfer refused at consensus (fee only);',
   '0.028 USDC from the operator to the two donors, of which 0.01 USDC is paid to the payee through',
   'the Blocky402 facilitator (the facilitator pays that fee); the grants return the rest to the',
   'donors, and the donors send it back to the operator at the end.',
@@ -63,7 +67,7 @@ const LONG_WAIT_MS = 240_000
 
 const runDir = mkdtempSync(join(tmpdir(), 'signer-closing-'))
 const evidencePath = join(runDir, 'evidence.json')
-const evidence: Record<string, unknown> = {}
+const record = evidenceRecorder(evidencePath)
 const policyKey = PrivateKey.generateED25519()
 const refundKey = PrivateKey.generateED25519()
 const labGrantKey = PrivateKey.generateED25519()
@@ -86,35 +90,6 @@ let closing: { grantId: string; accountId: string }
 let expiring: { grantId: string; accountId: string }
 let fundBy: number
 let paymentTransactionId: string
-
-function record(name: string, value: unknown): void {
-  evidence[name] = value
-  writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
-}
-
-async function createAccount(key: PrivateKey, hbar: number, memo: string): Promise<string> {
-  const response = await new AccountCreateTransaction()
-    .setKeyWithoutAlias(key.publicKey)
-    .setInitialBalance(new Hbar(hbar))
-    .setMaxAutomaticTokenAssociations(-1)
-    .setAccountMemo(memo)
-    .execute(client)
-  const accountId = (await response.getReceipt(client)).accountId?.toString()
-  if (!accountId) throw new Error('the account creation receipt names no account')
-  return accountId
-}
-
-async function give(from: string, key: PrivateKey, to: string, amount: bigint): Promise<string> {
-  const token = TokenId.fromString(config.usdc.tokenId)
-  const transfer = new TransferTransaction()
-    .addTokenTransfer(token, AccountId.fromString(from), -amount)
-    .addTokenTransfer(token, AccountId.fromString(to), amount)
-    .freezeWith(client)
-  const response = await (await transfer.sign(key)).execute(client)
-  const receipt = await response.getReceipt(client)
-  if (receipt.status.toString() !== 'SUCCESS') throw new Error(`transfer ended ${receipt.status}`)
-  return toMirrorTxId(response.transactionId.toString())
-}
 
 async function probeTransfer(recipients: string[]) {
   const token = TokenId.fromString(config.usdc.tokenId)
@@ -220,11 +195,16 @@ beforeAll(async () => {
   const requestTopicId = await createScratchTopic(client, 'closing-requests')
   const receiptTopicId = await createScratchTopic(client, 'closing-receipts')
   const labKey = PrivateKey.generateED25519()
-  labAccountId = await createAccount(labKey, 3, 'probono:signer-test:lab')
+  labAccountId = await createAccount(client, labKey, 3, 'probono:signer-test:lab')
   labClient = Client.forTestnet().setOperator(labAccountId, labKey)
-  payeeAccountId = await createAccount(PrivateKey.generateED25519(), 0, 'probono:signer-test:payee')
-  donorA = await createAccount(donorAKey, 0, 'probono:signer-test:donor-a')
-  donorB = await createAccount(donorBKey, 0, 'probono:signer-test:donor-b')
+  payeeAccountId = await createAccount(
+    client,
+    PrivateKey.generateED25519(),
+    0,
+    'probono:signer-test:payee',
+  )
+  donorA = await createAccount(client, donorAKey, 0, 'probono:signer-test:donor-a')
+  donorB = await createAccount(client, donorBKey, 0, 'probono:signer-test:donor-b')
   settings = {
     policyKey,
     refundKey,
@@ -247,36 +227,30 @@ beforeAll(async () => {
     registryPath: join(runDir, 'grants.json'),
   })
   const reservations = await restoredReservations({ settings, registry })
-  const inTurn = oneAtATimePerKey()
-  server = createSignerServer(
-    signerDeps({
-      settings,
-      registry,
-      reservations,
-      inTurn,
-      createAccount: hederaAccountCreator(client),
-      prepareTransfer: transferPreparer(client, policyKey),
-      publish: topicPublisher(client, receiptTopicId),
-    }),
-  )
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const job = closingJobFor({
+  const log = (line: string) => console.log(`closing job: ${line}`)
+  const wired = wireSigner({
     settings,
     registry,
     reservations,
-    inTurn,
+    createAccount: hederaAccountCreator(client),
+    prepareTransfer: transferPreparer(client, policyKey),
+    publish: topicPublisher(client, receiptTopicId),
     submitReturn: returnSubmitter({
       client,
       keys: { policyKey, refundKey },
       operatorAccountId: operator.operatorAccountId,
       tokenId: config.usdc.tokenId,
     }),
-    postClosed: closedPoster(client, requestTopicId),
+    postClosed: async (message) => {
+      await postMessage(client, requestTopicId, message)
+    },
     startupDelaySeconds: 0,
-    log: (line) => console.log(`closing job: ${line}`),
+    log,
   })
-  stopClosing = repeatEvery(job.tick, CLOSING_INTERVAL_MS)
+  server = createSignerServer(wired.server)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  stopClosing = repeatEvery(wired.closing.tick, CLOSING_INTERVAL_MS, log)
   record('run', {
     labAccountId,
     payeeAccountId,
@@ -302,7 +276,8 @@ afterAll(async () => {
       `${config.mirrorNodeUrl}/api/v1/accounts/${account}/tokens?token.id=${config.usdc.tokenId}`,
     )
     const balance = BigInt((await response.json()).tokens?.[0]?.balance ?? 0)
-    if (balance > 0n) swept[account] = await give(account, key, operator.operatorAccountId, balance)
+    if (balance > 0n)
+      swept[account] = await sendUsdc(client, account, operator.operatorAccountId, balance, key)
   }
   record('sweptBackToOperator', swept)
   client?.close()
@@ -313,7 +288,9 @@ describe('closing grants on testnet', () => {
   it(`accepts ${MAX_TOKEN_ADJUSTMENTS} token adjustments in one transfer and refuses one more`, async () => {
     const extra = []
     for (let index = 0; index < MAX_TOKEN_ADJUSTMENTS - 5; index += 1) {
-      extra.push(await createAccount(PrivateKey.generateED25519(), 0, 'probono:signer-test:limit'))
+      extra.push(
+        await createAccount(client, PrivateKey.generateED25519(), 0, 'probono:signer-test:limit'),
+      )
     }
     const recipients = [labAccountId, payeeAccountId, donorA, donorB, ...extra]
     const largest = await probeTransfer(recipients)
@@ -355,10 +332,10 @@ describe('closing grants on testnet', () => {
       'the request',
     )
     const contributions = {
-      closingA: await give(donorA, donorAKey, closing.accountId, DONOR_A_GIVES),
-      closingB: await give(donorB, donorBKey, closing.accountId, DONOR_B_GIVES),
-      expiringA: await give(donorA, donorAKey, expiring.accountId, EXPIRING_A),
-      expiringB: await give(donorB, donorBKey, expiring.accountId, EXPIRING_B),
+      closingA: await sendUsdc(client, donorA, closing.accountId, DONOR_A_GIVES, donorAKey),
+      closingB: await sendUsdc(client, donorB, closing.accountId, DONOR_B_GIVES, donorBKey),
+      expiringA: await sendUsdc(client, donorA, expiring.accountId, EXPIRING_A, donorAKey),
+      expiringB: await sendUsdc(client, donorB, expiring.accountId, EXPIRING_B, donorBKey),
     }
     record('grants', { closing, expiring, fundBy, requests, contributions })
     const active = await waitFor(

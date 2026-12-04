@@ -1,39 +1,31 @@
 import {
-  AccountId,
   type Client,
   type PrivateKey,
   ReceiptStatusError,
-  TokenId,
-  TransactionId,
-  TransferTransaction,
+  type TransferTransaction,
 } from '@hiero-ledger/sdk'
 import { toMirrorTxId } from '@probono/shared'
-import type { ReturnCredit, TransferStep } from './closing.ts'
+import type { TransferStep } from './closing.ts'
 import { errorMessage } from './errors.ts'
 import type { GrantRecord } from './registry.ts'
-import { lapseOf, SETTLEMENT_WINDOW_SECONDS } from './reservations.ts'
-import { type ReturnKind, returnMemo } from './returns.ts'
+import { lapseOf } from './reservations.ts'
+import { returnMemo } from './returns.ts'
+import { frozenTokenTransfer } from './token-transfer.ts'
 
-export type ReturnSpec = {
+export type ReturnSpec = Pick<TransferStep, 'kind' | 'credits'> & {
   grantId: string
   grantAccountId: string
   tokenId: string
   operatorAccountId: string
-  kind: ReturnKind
-  credits: ReturnCredit[]
-  total: bigint
 }
 
 export type ReturnKeys = { policyKey: PrivateKey; refundKey: PrivateKey }
 
 export type ReturnOutcome = 'succeeded' | 'failed' | 'unknown'
 
-export type SubmittedReturn = {
-  transactionId: string
-  lapsesAt: number
-  outcome: ReturnOutcome
-  detail: string
-}
+export type Submission = { outcome: ReturnOutcome; detail: string }
+
+export type SubmittedReturn = Submission & { transactionId: string; lapsesAt: number }
 
 export type SubmitReturn = (record: GrantRecord, step: TransferStep) => Promise<SubmittedReturn>
 
@@ -43,10 +35,9 @@ export type SignedReturn = {
   lapsesAt: number
 }
 
-function checkTotal(spec: ReturnSpec): void {
-  const sum = spec.credits.reduce((total, credit) => total + credit.amount, 0n)
-  if (spec.total <= 0n || sum !== spec.total) {
-    throw new RangeError(`the credits of a return add up to ${sum}, not ${spec.total}`)
+function checkCredits(spec: ReturnSpec): void {
+  if (spec.credits.length === 0 || spec.credits.some((credit) => credit.amount <= 0n)) {
+    throw new RangeError('a return needs at least one credit, each above zero')
   }
 }
 
@@ -55,36 +46,29 @@ export async function signedReturn(
   client: Client,
   keys: ReturnKeys,
 ): Promise<SignedReturn> {
-  checkTotal(spec)
-  const token = TokenId.fromString(spec.tokenId)
-  const transfer = new TransferTransaction().addTokenTransfer(
-    token,
-    AccountId.fromString(spec.grantAccountId),
-    -spec.total,
+  checkCredits(spec)
+  const transfer = frozenTokenTransfer(
+    {
+      tokenId: spec.tokenId,
+      from: spec.grantAccountId,
+      credits: spec.credits,
+      feePayer: spec.operatorAccountId,
+      memo: returnMemo(spec.kind, spec.grantId),
+    },
+    client,
   )
-  for (const credit of spec.credits) {
-    transfer.addTokenTransfer(token, AccountId.fromString(credit.account), credit.amount)
-  }
-  transfer
-    .setTransactionMemo(returnMemo(spec.kind, spec.grantId))
-    .setTransactionId(TransactionId.generate(AccountId.fromString(spec.operatorAccountId)))
-    .setTransactionValidDuration(SETTLEMENT_WINDOW_SECONDS)
-    .freezeWith(client)
   await transfer.sign(keys.policyKey)
   await transfer.sign(keys.refundKey)
   const transactionId = toMirrorTxId(String(transfer.transactionId))
   return { transaction: transfer, transactionId, lapsesAt: lapseOf(transactionId) }
 }
 
-export function outcomeOfError(error: unknown): ReturnOutcome {
-  return error instanceof ReceiptStatusError ? 'failed' : 'unknown'
+export function submissionOfError(error: unknown): Submission {
+  if (error instanceof ReceiptStatusError) {
+    return { outcome: 'failed', detail: error.status.toString() }
+  }
+  return { outcome: 'unknown', detail: errorMessage(error) }
 }
-
-export function detailOfError(error: unknown): string {
-  return error instanceof ReceiptStatusError ? error.status.toString() : errorMessage(error)
-}
-
-type Submission = { outcome: ReturnOutcome; detail: string }
 
 async function submit(transaction: TransferTransaction, client: Client): Promise<Submission> {
   try {
@@ -92,7 +76,7 @@ async function submit(transaction: TransferTransaction, client: Client): Promise
     const receipt = await response.getReceipt(client)
     return { outcome: 'succeeded', detail: receipt.status.toString() }
   } catch (error) {
-    return { outcome: outcomeOfError(error), detail: detailOfError(error) }
+    return submissionOfError(error)
   }
 }
 
@@ -105,13 +89,11 @@ export function returnSubmitter(args: {
   return async (record, step) => {
     const signed = await signedReturn(
       {
+        ...step,
         grantId: record.grantId,
         grantAccountId: record.accountId,
         tokenId: args.tokenId,
         operatorAccountId: args.operatorAccountId,
-        kind: step.kind,
-        credits: step.credits,
-        total: step.total,
       },
       args.client,
       args.keys,

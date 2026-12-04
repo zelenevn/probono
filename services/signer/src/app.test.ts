@@ -160,6 +160,7 @@ async function start(
       registry,
       reservations,
       inTurn: oneAtATimePerKey(),
+      closingNeedsOperator: () => [],
       mirror: { fetch: fetchImpl },
       createAccount: async () => {
         created += 1
@@ -418,7 +419,6 @@ describe('the wired closing job', () => {
           action: 'transfer',
           kind: 'excess',
           credits: [{ account: DONOR, amount: 5_000n }],
-          total: 5_000n,
         },
       },
     ])

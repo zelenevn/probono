@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -18,7 +18,7 @@ import { ReservationStore } from '../../src/reservations.ts'
 import { oneAtATimePerKey } from '../../src/serialized.ts'
 import { createSignerServer } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
-import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
+import { createScratchTopic, evidenceRecorder, sendUsdc, waitFor } from '../support/testnet.ts'
 
 const SPENDS = [
   'Spends on Hedera testnet, paid by HEDERA_OPERATOR_ID:',
@@ -39,7 +39,7 @@ const fixtures = JSON.parse(
 
 const runDir = mkdtempSync(join(tmpdir(), 'signer-network-'))
 const evidencePath = join(runDir, 'evidence.json')
-const evidence: Record<string, unknown> = {}
+const record = evidenceRecorder(evidencePath)
 const policyKey = PrivateKey.generateED25519()
 const refundKey = PrivateKey.generateED25519()
 const grantsToken = randomBytes(32).toString('hex')
@@ -52,11 +52,6 @@ let labClient: Client
 let labAccountId: string
 let server: Server
 let baseUrl: string
-
-function record(name: string, value: unknown): void {
-  evidence[name] = value
-  writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
-}
 
 async function call(method: string, path: string, body?: unknown) {
   const response = await fetch(`${baseUrl}${path}`, {
@@ -145,6 +140,7 @@ beforeAll(async () => {
       registry,
       reservations: new ReservationStore(),
       inTurn: oneAtATimePerKey(),
+      closingNeedsOperator: () => [],
       createAccount: hederaAccountCreator(client),
       prepareTransfer: transferPreparer(client, policyKey),
       publish: async () => {

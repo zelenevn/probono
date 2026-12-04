@@ -383,7 +383,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/grant-id.ts` | `newGrantId` |
 | `src/open-grant.ts` | `POST /grants`: validation, the open-grant limit (one request at a time), account creation, registration |
 | `src/server.ts` | HTTP routes, the bearer token and content-type checks, error mapping |
-| `src/hedera.ts` | The SDK account creation, posting `grant.closed` |
+| `src/hedera.ts` | The SDK account creation |
 | `src/registry.ts` | The registry file |
 | `src/registry-rebuild.ts`, `src/rebuild-command.ts`, `scripts/rebuild-registry.ts` | Rebuilding the registry from the ledger |
 | `src/grant-state.ts` | `deriveGrantState`, pure |
@@ -391,6 +391,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/reservations.ts` | `spendable`, `lapseOf`, `ReservationStore` |
 | `src/payment-request.ts` | Parsing the payment request, the signature, the clock window |
 | `src/decide-payment.ts` | `decidePayment`, the checks and their reason codes |
+| `src/token-transfer.ts` | `frozenTokenTransfer`: the one USDC transfer builder payments and returns share (debit, credits, fee payer, 120-second validity, optional memo) |
 | `src/payment-transfer.ts` | Building, freezing and signing the transfer |
 | `src/payments.ts` | `POST /payments`: authentication, repeated requests, one decision per grant at a time, reservation, publishing, signing |
 | `src/returns.ts` | The return memo, the unspent shares, what each contribution is owed and has been returned, pure |

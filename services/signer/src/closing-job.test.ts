@@ -18,7 +18,7 @@ import {
   posted,
   requested,
   resultPosted,
-  returned,
+  returnOf,
 } from '../test/support/closing.ts'
 import { ENS_BLOCK, labSignature, PAYEE, paymentRequest, USDC } from '../test/support/payments.ts'
 import {
@@ -29,12 +29,12 @@ import {
   LEDGER_DISAGREEMENT_REPORT_SECONDS,
   MAX_CONSECUTIVE_FAILURES,
   repeatEvery,
-  type SubmittedReturn,
 } from './closing-job.ts'
 import type { UsdcTransfer } from './grant-state.ts'
 import { paymentDesk } from './payments.ts'
 import type { GrantRecord } from './registry.ts'
 import { ReservationStore } from './reservations.ts'
+import type { SubmittedReturn } from './return-transfer.ts'
 import { oneAtATimePerKey, type PerKeyTurn } from './serialized.ts'
 import { MIN_CLOSING_STARTUP_DELAY_SECONDS } from './settings.ts'
 
@@ -133,11 +133,7 @@ function world(options: WorldOptions = {}) {
       }
       submitted.push(result)
       if (landing.visibleAfter !== null) {
-        const credits = step.credits.map((credit): [string, bigint] => [
-          credit.account,
-          credit.amount,
-        ])
-        const item = { ...returned(step.kind, credits, clock), transactionId }
+        const item = { ...returnOf(step.kind, step.credits, clock), transactionId }
         transfers.push({ item, at: clock + landing.visibleAfter })
       }
       return result
@@ -242,9 +238,7 @@ describe('closingJob', () => {
       },
     })
     await job.tick()
-    expect(steps).toEqual([
-      { action: 'transfer', kind: 'unspent', credits: threeDonorCredits, total: 10_000n },
-    ])
+    expect(steps).toEqual([{ action: 'transfer', kind: 'unspent', credits: threeDonorCredits }])
   })
 
   it('after an unknown outcome waits until the transfer lapses, then makes no second one', async () => {
@@ -634,13 +628,17 @@ describe('repeatEvery', () => {
       let most = 0
       let runs = 0
       const slow = gate()
-      const stop = repeatEvery(async () => {
-        running += 1
-        most = Math.max(most, running)
-        runs += 1
-        if (runs === 1) await slow.opened
-        running -= 1
-      }, 1_000)
+      const stop = repeatEvery(
+        async () => {
+          running += 1
+          most = Math.max(most, running)
+          runs += 1
+          if (runs === 1) await slow.opened
+          running -= 1
+        },
+        1_000,
+        () => undefined,
+      )
       await vi.advanceTimersByTimeAsync(999)
       expect(runs).toBe(0)
       await vi.advanceTimersByTimeAsync(5_000)
@@ -674,9 +672,9 @@ describe('repeatEvery', () => {
       stop()
       expect(runs).toBe(3)
       expect(failures).toEqual([
-        'closing run failed: boom',
-        'closing run failed: boom',
-        'closing run failed: boom',
+        'repeated run failed: boom',
+        'repeated run failed: boom',
+        'repeated run failed: boom',
       ])
     } finally {
       vi.useRealTimers()

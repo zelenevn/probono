@@ -51,6 +51,7 @@ export function usdcTransfer(
   return {
     transactionId: mirrorTxId(payer, at),
     consensusTimestamp: `${at}.000000001`,
+    memo: '',
     movements: [
       { account: from, amount: -amount },
       { account: to, amount },

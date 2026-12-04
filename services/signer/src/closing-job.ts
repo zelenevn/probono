@@ -1,19 +1,13 @@
 import type { GrantClosed } from '@probono/shared'
-import { type NeedsOperatorReason, planClosing, type TransferStep } from './closing.ts'
+import { type NeedsOperatorReason, planClosing, type TransferStep, totalOf } from './closing.ts'
 import { errorMessage } from './errors.ts'
 import type { GrantLedger } from './grant-state.ts'
 import type { GrantRecord } from './registry.ts'
-import {
-  MIRROR_CATCH_UP_SECONDS,
-  type Reservation,
-  SETTLEMENT_WINDOW_SECONDS,
-} from './reservations.ts'
+import { LAPSE_SECONDS_ROUNDED_UP, type Reservation } from './reservations.ts'
 import type { SubmitReturn, SubmittedReturn } from './return-transfer.ts'
 import type { PerKeyTurn } from './serialized.ts'
 
-export type { SubmittedReturn } from './return-transfer.ts'
-
-export const CLOSED_POST_HOLD_SECONDS = SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS + 1
+export const CLOSED_POST_HOLD_SECONDS = LAPSE_SECONDS_ROUNDED_UP
 export const FAILURE_BACKOFF_SECONDS = [60, 120] as const
 export const MAX_CONSECUTIVE_FAILURES = FAILURE_BACKOFF_SECONDS.length + 1
 export const LEDGER_DISAGREEMENT_REPORT_SECONDS = 60
@@ -41,54 +35,84 @@ export type ClosingJob = {
   needsOperator: (grantId: string) => NeedsOperatorReason[]
 }
 
+type GrantWatch = {
+  heldUntil: number | null
+  reported: string
+  failures: number
+  disagreeingSince: number | null
+  disagreementReported: boolean
+}
+
+function freshWatch(): GrantWatch {
+  return {
+    heldUntil: null,
+    reported: '',
+    failures: 0,
+    disagreeingSince: null,
+    disagreementReported: false,
+  }
+}
+
 export function closingJob(deps: ClosingJobDeps): ClosingJob {
   const startsAt = deps.now() + deps.startupDelaySeconds
   const attempts = deps.confirmAttempts ?? DEFAULT_CONFIRM_ATTEMPTS
   const intervalMs = deps.confirmIntervalMs ?? DEFAULT_CONFIRM_INTERVAL_MS
-  const holds = new Map<string, number>()
-  const reported = new Map<string, string>()
-  const failures = new Map<string, number>()
-  const disagreeingSince = new Map<string, number>()
-  const disagreementReported = new Set<string>()
+  const watches = new Map<string, GrantWatch>()
+
+  const watchOf = (grantId: string): GrantWatch => {
+    const existing = watches.get(grantId)
+    if (existing) return existing
+    const watch = freshWatch()
+    watches.set(grantId, watch)
+    return watch
+  }
+
+  const hold = (grantId: string, until: number): void => {
+    watchOf(grantId).heldUntil = until
+  }
 
   const heldUntil = (grantId: string): number | null => {
-    const until = holds.get(grantId)
-    if (until === undefined) return null
-    if (deps.now() <= until) return until
-    holds.delete(grantId)
+    const watch = watches.get(grantId)
+    if (!watch || watch.heldUntil === null) return null
+    if (deps.now() <= watch.heldUntil) return watch.heldUntil
+    watch.heldUntil = null
     return null
   }
 
   const gaveUp = (grantId: string): boolean =>
-    (failures.get(grantId) ?? 0) >= MAX_CONSECUTIVE_FAILURES
+    (watches.get(grantId)?.failures ?? 0) >= MAX_CONSECUTIVE_FAILURES
 
   const needsOperator = (grantId: string): NeedsOperatorReason[] =>
     gaveUp(grantId) ? ['return_failing'] : []
 
-  const report = (grantId: string, reasons: NeedsOperatorReason[]): void => {
+  const report = (grantId: string, reasons: readonly NeedsOperatorReason[]): void => {
+    const watch = watchOf(grantId)
     const text = reasons.join(', ')
-    if (reported.get(grantId) === text) return
-    reported.set(grantId, text)
+    if (watch.reported === text) return
+    watch.reported = text
     if (text) deps.log(`${grantId} needs the operator: ${text}`)
   }
 
   const watchDisagreement = (grantId: string, ledger: GrantLedger): void => {
+    const watch = watchOf(grantId)
     if (ledger.checkHolds) {
-      disagreeingSince.delete(grantId)
-      disagreementReported.delete(grantId)
+      watch.disagreeingSince = null
+      watch.disagreementReported = false
       return
     }
-    const since = disagreeingSince.get(grantId) ?? deps.now()
-    disagreeingSince.set(grantId, since)
-    if (disagreementReported.has(grantId)) return
-    if (deps.now() - since < LEDGER_DISAGREEMENT_REPORT_SECONDS) return
-    disagreementReported.add(grantId)
+    watch.disagreeingSince ??= deps.now()
+    if (watch.disagreementReported) return
+    if (deps.now() - watch.disagreeingSince < LEDGER_DISAGREEMENT_REPORT_SECONDS) return
+    watch.disagreementReported = true
     deps.log(
       `${grantId}: the transaction list and the balance still disagree after ${LEDGER_DISAGREEMENT_REPORT_SECONDS} s`,
     )
   }
 
-  const shows = async (record: GrantRecord, seen: (ledger: GrantLedger) => boolean) => {
+  const waitUntilLedgerShows = async (
+    record: GrantRecord,
+    seen: (ledger: GrantLedger) => boolean,
+  ): Promise<boolean> => {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       await deps.wait(intervalMs)
       const ledger = await deps.loadLedger(record).catch(() => null)
@@ -97,34 +121,40 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
     return false
   }
 
-  const countFailure = (record: GrantRecord, plannedReasons: NeedsOperatorReason[]): void => {
-    const count = (failures.get(record.grantId) ?? 0) + 1
-    failures.set(record.grantId, count)
-    const backoff = FAILURE_BACKOFF_SECONDS[count - 1]
-    if (backoff !== undefined) holds.set(record.grantId, deps.now() + backoff)
-    else report(record.grantId, [...plannedReasons, ...needsOperator(record.grantId)])
+  const countFailure = (grantId: string): void => {
+    const watch = watchOf(grantId)
+    watch.failures += 1
+    const backoff = FAILURE_BACKOFF_SECONDS[watch.failures - 1]
+    if (backoff !== undefined) hold(grantId, deps.now() + backoff)
   }
 
   const logSubmission = (record: GrantRecord, step: TransferStep, sent: SubmittedReturn) => {
     const outcome = sent.outcome === 'succeeded' ? 'succeeded' : `${sent.outcome}: ${sent.detail}`
     deps.log(
-      `${record.grantId}: ${step.kind} return ${sent.transactionId} of ${step.total} ${outcome}`,
+      `${record.grantId}: ${step.kind} return ${sent.transactionId} of ${totalOf(step.credits)} ${outcome}`,
     )
   }
 
-  const returnMoney = async (
-    record: GrantRecord,
-    step: TransferStep,
-    plannedReasons: NeedsOperatorReason[],
-  ): Promise<void> => {
-    const submitted = await deps.submitReturn(record, step)
-    logSubmission(record, step, submitted)
-    if (submitted.outcome === 'failed') return countFailure(record, plannedReasons)
-    if (submitted.outcome === 'succeeded') failures.delete(record.grantId)
-    const onLedger = (ledger: GrantLedger) =>
-      ledger.returns.some((entry) => entry.transactionId === submitted.transactionId)
-    if (submitted.outcome === 'succeeded' && (await shows(record, onLedger))) return
-    holds.set(record.grantId, submitted.lapsesAt)
+  const returnShownOn = (transactionId: string) => (ledger: GrantLedger) =>
+    ledger.returns.some((entry) => entry.transactionId === transactionId)
+
+  const confirmReturn = async (record: GrantRecord, sent: SubmittedReturn): Promise<void> => {
+    watchOf(record.grantId).failures = 0
+    const shown = await waitUntilLedgerShows(record, returnShownOn(sent.transactionId))
+    if (!shown) hold(record.grantId, sent.lapsesAt)
+  }
+
+  const returnMoney = async (record: GrantRecord, step: TransferStep): Promise<void> => {
+    const sent = await deps.submitReturn(record, step)
+    logSubmission(record, step, sent)
+    switch (sent.outcome) {
+      case 'succeeded':
+        return confirmReturn(record, sent)
+      case 'failed':
+        return countFailure(record.grantId)
+      case 'unknown':
+        return hold(record.grantId, sent.lapsesAt)
+    }
   }
 
   const postClosed = async (record: GrantRecord, message: GrantClosed): Promise<void> => {
@@ -133,26 +163,25 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
       await deps.postClosed(message)
     } catch (error) {
       deps.log(`${record.grantId}: grant.closed outcome unknown: ${errorMessage(error)}`)
-      holds.set(record.grantId, holdUntil)
-      return
+      return hold(record.grantId, holdUntil)
     }
-    if (!(await shows(record, (ledger) => ledger.closedPosted)))
-      holds.set(record.grantId, holdUntil)
+    const shown = await waitUntilLedgerShows(record, (ledger) => ledger.closedPosted)
+    if (!shown) hold(record.grantId, holdUntil)
   }
 
-  const step = async (record: GrantRecord): Promise<void> => {
+  const advanceGrant = async (record: GrantRecord): Promise<void> => {
     const ledger = await deps.loadLedger(record)
     const plan = planClosing(ledger, deps.reservations(record.grantId), deps.now())
-    report(record.grantId, plan.needsOperator)
     watchDisagreement(record.grantId, ledger)
-    if (plan.step.action === 'transfer') await returnMoney(record, plan.step, plan.needsOperator)
+    if (plan.step.action === 'transfer') await returnMoney(record, plan.step)
     if (plan.step.action === 'post_closed') await postClosed(record, plan.step.message)
+    report(record.grantId, [...plan.needsOperator, ...needsOperator(record.grantId)])
   }
 
   const runFor = async (record: GrantRecord): Promise<void> => {
     if (gaveUp(record.grantId) || heldUntil(record.grantId) !== null) return
     try {
-      await deps.inTurn(record.grantId, () => step(record))
+      await deps.inTurn(record.grantId, () => advanceGrant(record))
     } catch (error) {
       deps.log(`closing ${record.grantId} failed: ${errorMessage(error)}`)
     }
@@ -173,12 +202,12 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
 export function repeatEvery(
   task: () => Promise<void>,
   intervalMs: number,
-  log: (line: string) => void = (line) => console.error(line),
+  log: (line: string) => void,
 ): () => void {
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const run = async () => {
-    await task().catch((error: unknown) => log(`closing run failed: ${errorMessage(error)}`))
+    await task().catch((error: unknown) => log(`repeated run failed: ${errorMessage(error)}`))
     if (!stopped) timer = setTimeout(run, intervalMs)
   }
   timer = setTimeout(run, intervalMs)

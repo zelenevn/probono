@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AccountCreateTransaction, Client, Hbar, PrivateKey } from '@hiero-ledger/sdk'
+import { Client, PrivateKey } from '@hiero-ledger/sdk'
 import { config, type GrantRequest, readTopic } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -20,7 +20,13 @@ import { createSignerServer, SIGNATURE_HEADER } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
 import { countersign, facilitator } from '../support/facilitator.ts'
 import { labSignature, NODE_1, writeProviderDirectory } from '../support/payments.ts'
-import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
+import {
+  createAccount,
+  createScratchTopic,
+  evidenceRecorder,
+  sendUsdc,
+  waitFor,
+} from '../support/testnet.ts'
 
 const SPENDS = [
   'Spends on Hedera testnet, paid by HEDERA_OPERATOR_ID:',
@@ -43,7 +49,7 @@ const EXPECTED_DECISIONS = 11
 
 const runDir = mkdtempSync(join(tmpdir(), 'signer-payments-'))
 const evidencePath = join(runDir, 'evidence.json')
-const evidence: Record<string, unknown> = {}
+const record = evidenceRecorder(evidencePath)
 const policyKey = PrivateKey.generateED25519()
 const refundKey = PrivateKey.generateED25519()
 const labGrantKey = PrivateKey.generateED25519()
@@ -62,23 +68,6 @@ let baseUrl: string
 let grant: { grantId: string; accountId: string }
 let settledTransactionId: string
 let heldTransactionId: string
-
-function record(name: string, value: unknown): void {
-  evidence[name] = value
-  writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
-}
-
-async function createAccount(key: PrivateKey, hbar: number, memo: string): Promise<string> {
-  const response = await new AccountCreateTransaction()
-    .setKeyWithoutAlias(key.publicKey)
-    .setInitialBalance(new Hbar(hbar))
-    .setMaxAutomaticTokenAssociations(-1)
-    .setAccountMemo(memo)
-    .execute(client)
-  const accountId = (await response.getReceipt(client)).accountId?.toString()
-  if (!accountId) throw new Error('the account creation receipt names no account')
-  return accountId
-}
 
 function providerDirectory(): string {
   return writeProviderDirectory(join(runDir, 'providers.json'), {
@@ -156,9 +145,14 @@ beforeAll(async () => {
   const requestTopicId = await createScratchTopic(client, 'requests')
   const receiptTopicId = await createScratchTopic(client, 'receipts')
   const labKey = PrivateKey.generateED25519()
-  labAccountId = await createAccount(labKey, 3, 'probono:signer-test:lab')
+  labAccountId = await createAccount(client, labKey, 3, 'probono:signer-test:lab')
   labClient = Client.forTestnet().setOperator(labAccountId, labKey)
-  payeeAccountId = await createAccount(PrivateKey.generateED25519(), 0, 'probono:signer-test:payee')
+  payeeAccountId = await createAccount(
+    client,
+    PrivateKey.generateED25519(),
+    0,
+    'probono:signer-test:payee',
+  )
   settings = {
     policyKey,
     refundKey,
@@ -187,6 +181,7 @@ beforeAll(async () => {
       registry,
       reservations,
       inTurn: oneAtATimePerKey(),
+      closingNeedsOperator: () => [],
       createAccount: hederaAccountCreator(client),
       prepareTransfer: transferPreparer(client, policyKey),
       publish: topicPublisher(client, receiptTopicId),

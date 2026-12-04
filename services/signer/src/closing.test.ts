@@ -52,12 +52,10 @@ function transfer(
   kind: 'excess' | 'expired' | 'unspent',
   credits: [string, bigint][],
 ): ClosingStep {
-  const total = credits.reduce((sum, [, amount]) => sum + amount, 0n)
   return {
     action: 'transfer',
     kind,
     credits: credits.map(([account, amount]) => ({ account, amount })),
-    total,
   }
 }
 
@@ -340,7 +338,7 @@ describe('planClosing', () => {
     expect(plan.step).toEqual(step)
     expect(plan.status).toBe(status)
     expect(plan.needsOperator).toEqual(needsOperator)
-    expect(plan.owed).toEqual(owed)
+    expect(plan.owed.map((entry) => entry.amount)).toEqual(owed)
   })
 
   it.each(cases)('$name; in the end returned plus spent equals received', ({ scenario }) => {
@@ -366,6 +364,14 @@ describe('planClosing', () => {
         [DONOR_B, 5_000n],
       ]),
     )
+  })
+
+  it('names each owed amount by its contribution and contributor', () => {
+    const ledger = derive({ transfers: overfunded, messages: [requested], now: RUNNING })
+    expect(planClosing(ledger, [], RUNNING).owed).toEqual([
+      { transactionId: `${DONOR_A}-200-000000000`, contributor: DONOR_A, amount: 0n },
+      { transactionId: `${DONOR_B}-300-000000000`, contributor: DONOR_B, amount: 5_000n },
+    ])
   })
 
   it('reports a grant without terms as not started', () => {
@@ -495,7 +501,6 @@ describe('planClosing', () => {
       step: none,
       status: 'stopped',
       needsOperator: ['closed_message_too_large'],
-      owed: many.flatMap(() => [0n]).concat(many.flatMap(() => [0n])),
     })
   })
 

@@ -4,7 +4,7 @@ import { config, entityIdPattern } from '@probono/shared'
 import { isDerHex, withoutHexPrefix } from './hex.ts'
 import { fetchAccount, type MirrorOptions } from './mirror.ts'
 import { isRecord } from './records.ts'
-import { MIRROR_CATCH_UP_SECONDS, SETTLEMENT_WINDOW_SECONDS } from './reservations.ts'
+import { LAPSE_SECONDS_ROUNDED_UP } from './reservations.ts'
 
 export type Settings = {
   operatorAccountId: string
@@ -41,8 +41,7 @@ const MIN_TOKEN_LENGTH = 32
 const RAW_KEY_HEX_LENGTH = 64
 const DEFAULT_CLOSING_INTERVAL_SECONDS = 30
 const MAX_CLOSING_INTERVAL_SECONDS = 3_600
-export const MIN_CLOSING_STARTUP_DELAY_SECONDS =
-  SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS + 1
+export const MIN_CLOSING_STARTUP_DELAY_SECONDS = LAPSE_SECONDS_ROUNDED_UP
 const defaultRegistryPath = resolve(import.meta.dirname, '..', '.data', 'grants.json')
 
 function optional(env: Env, name: string): string | undefined {
@@ -148,16 +147,22 @@ function perCallCap(env: Env): bigint | null {
   return units
 }
 
-type SecondsRange = { fallback: number; least: number; most: number }
+type SecondsRange = { fallback: number; least: number; most?: number }
 
 function wholeSeconds(env: Env, name: string, range: SecondsRange): number {
   const text = optional(env, name)
   if (text === undefined) return range.fallback
   const value = Number(text)
-  if (!/^[0-9]+$/.test(text) || value < range.least || value > range.most) {
-    throw new SettingsError(
-      `${name} must be a whole number of seconds from ${range.least} to ${range.most}, got ${text}`,
-    )
+  const most = range.most ?? Number.POSITIVE_INFINITY
+  if (
+    !/^[0-9]+$/.test(text) ||
+    !Number.isSafeInteger(value) ||
+    value < range.least ||
+    value > most
+  ) {
+    const bounds =
+      range.most === undefined ? `at least ${range.least}` : `from ${range.least} to ${range.most}`
+    throw new SettingsError(`${name} must be a whole number of seconds ${bounds}, got ${text}`)
   }
   return value
 }
@@ -202,7 +207,6 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     closingStartupDelaySeconds: wholeSeconds(env, 'CLOSING_STARTUP_DELAY_SECONDS', {
       fallback: MIN_CLOSING_STARTUP_DELAY_SECONDS,
       least: MIN_CLOSING_STARTUP_DELAY_SECONDS,
-      most: Number.MAX_SAFE_INTEGER,
     }),
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,

@@ -1,8 +1,9 @@
+import { postMessage } from '@probono/shared/hedera'
 import { restoredReservations, wireSigner } from './app.ts'
 import { repeatEvery } from './closing-job.ts'
 import { topicPublisher } from './decision-log.ts'
 import { errorMessage } from './errors.ts'
-import { closedPoster, hederaAccountCreator, testnetClient } from './hedera.ts'
+import { hederaAccountCreator, testnetClient } from './hedera.ts'
 import { transferPreparer } from './payment-transfer.ts'
 import { openRegistryFromLedger } from './rebuild-command.ts'
 import { returnSubmitter } from './return-transfer.ts'
@@ -40,11 +41,17 @@ async function start(): Promise<void> {
       operatorAccountId: settings.operatorAccountId,
       tokenId: settings.usdcTokenId,
     }),
-    postClosed: closedPoster(client, settings.requestTopicId),
+    postClosed: async (message) => {
+      await postMessage(client, settings.requestTopicId, message)
+    },
     startupDelaySeconds: settings.closingStartupDelaySeconds,
   })
   const server = createSignerServer(wired.server)
-  const stopClosing = repeatEvery(wired.closing.tick, settings.closingIntervalSeconds * 1000)
+  const stopClosing = repeatEvery(
+    wired.closing.tick,
+    settings.closingIntervalSeconds * 1000,
+    (line) => console.error(line),
+  )
   server.listen(settings.port, settings.host, () => {
     console.log(
       `policy signer on http://${settings.host}:${settings.port}, ` +

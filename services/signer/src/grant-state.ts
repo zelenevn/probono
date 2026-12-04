@@ -16,7 +16,7 @@ export type UsdcMovement = { account: string; amount: bigint }
 export type UsdcTransfer = {
   transactionId: string
   consensusTimestamp: string
-  memo?: string
+  memo: string
   movements: UsdcMovement[]
 }
 
@@ -98,9 +98,9 @@ export type GrantLedger = {
   unexpectedDebits: Debit[]
   resultPosted: boolean
   closedPosted: boolean
-  returns: ReturnTransfer[]
-  contributionReturns: ContributionReturn[]
-  returnProblems: ReturnProblem[]
+  returns: readonly ReturnTransfer[]
+  contributionReturns: readonly ContributionReturn[]
+  returnProblems: readonly ReturnProblem[]
 }
 
 const NANOS_PER_SECOND = 1_000_000_000n
@@ -329,7 +329,6 @@ export function deriveGrantState(input: GrantStateInput): GrantLedger {
     .filter((transfer) => payerOf(transfer.transactionId) === parties.operatorAccountId)
     .map((transfer) => returnTransferOf(transfer, grant.accountId))
   const attributed = attributeReturns(
-    funding.contributions,
     refundDues(funding.contributions, state, spent),
     returns,
     grant.grantId,

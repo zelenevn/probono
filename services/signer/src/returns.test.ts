@@ -14,7 +14,9 @@ import {
   returned,
 } from '../test/support/closing.ts'
 import type { Contribution } from './grant-state.ts'
-import { MAX_MEMO_BYTES, parseReturnMemo, returnMemo, unspentShares } from './returns.ts'
+import { parseReturnMemo, returnMemo, unspentShares } from './returns.ts'
+
+const HEDERA_MEMO_LIMIT_BYTES = 100
 
 function accepted(...amounts: bigint[]): Contribution[] {
   return amounts.map((amount, index) => ({
@@ -55,7 +57,7 @@ describe('the return memo', () => {
 
   it('fits the Hedera memo limit with the longest grant ID', () => {
     const longest = returnMemo('expired', 'a'.repeat(40))
-    expect(Buffer.byteLength(longest)).toBeLessThanOrEqual(MAX_MEMO_BYTES)
+    expect(Buffer.byteLength(longest)).toBeLessThanOrEqual(HEDERA_MEMO_LIMIT_BYTES)
   })
 })
 
@@ -106,8 +108,7 @@ describe('the returns the derivation reads from the ledger', () => {
         transactionId: `${OPERATOR}-400-000000000`,
         consensusTimestamp: '400.000000001',
         memo: 'probono:return:excess:grant-close-01',
-        kind: 'excess',
-        grantId: GRANT_ID,
+        label: { kind: 'excess', grantId: GRANT_ID },
         credits: [{ account: DONOR_B, amount: 5_000n }],
       },
     ])

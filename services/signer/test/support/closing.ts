@@ -1,6 +1,11 @@
 import { config, type GrantRequest, type Message, type TopicMessage } from '@probono/shared'
 import { planClosing } from '../../src/closing.ts'
-import { deriveGrantState, type GrantLedger, type UsdcTransfer } from '../../src/grant-state.ts'
+import {
+  deriveGrantState,
+  type GrantLedger,
+  type UsdcMovement,
+  type UsdcTransfer,
+} from '../../src/grant-state.ts'
 import type { Reservation } from '../../src/reservations.ts'
 import { type ReturnKind, returnMemo } from '../../src/returns.ts'
 
@@ -70,6 +75,7 @@ export function contribution(donor: string, amount: bigint, seconds: number): Us
   return {
     transactionId: transactionId(donor, seconds),
     consensusTimestamp: `${seconds}.000000001`,
+    memo: '',
     movements: [
       { account: donor, amount: -amount },
       { account: GRANT, amount },
@@ -82,6 +88,7 @@ export function irregularCredit(amount: bigint, seconds: number): UsdcTransfer {
   return {
     transactionId: transactionId(DONOR_C, seconds),
     consensusTimestamp: `${seconds}.000000001`,
+    memo: '',
     movements: [
       { account: DONOR_A, amount: -half },
       { account: DONOR_B, amount: half - amount },
@@ -94,10 +101,27 @@ export function payment(amount: bigint, seconds: number): UsdcTransfer {
   return {
     transactionId: transactionId(FEE_PAYER, seconds),
     consensusTimestamp: `${seconds}.000000001`,
+    memo: '',
     movements: [
       { account: GRANT, amount: -amount },
       { account: PROVIDER, amount },
     ],
+  }
+}
+
+export function returnOf(
+  kind: ReturnKind,
+  credits: readonly UsdcMovement[],
+  seconds: number,
+  grantId = GRANT_ID,
+  payer = OPERATOR,
+): UsdcTransfer {
+  const total = credits.reduce((sum, credit) => sum + credit.amount, 0n)
+  return {
+    transactionId: transactionId(payer, seconds),
+    consensusTimestamp: `${seconds}.000000001`,
+    memo: returnMemo(kind, grantId),
+    movements: [{ account: GRANT, amount: -total }, ...credits],
   }
 }
 
@@ -108,16 +132,8 @@ export function returned(
   grantId = GRANT_ID,
   payer = OPERATOR,
 ): UsdcTransfer {
-  const total = credits.reduce((sum, [, amount]) => sum + amount, 0n)
-  return {
-    transactionId: transactionId(payer, seconds),
-    consensusTimestamp: `${seconds}.000000001`,
-    memo: returnMemo(kind, grantId),
-    movements: [
-      { account: GRANT, amount: -total },
-      ...credits.map(([account, amount]) => ({ account, amount })),
-    ],
-  }
+  const movements = credits.map(([account, amount]) => ({ account, amount }))
+  return returnOf(kind, movements, seconds, grantId, payer)
 }
 
 export function grantBalance(transfers: UsdcTransfer[]): bigint {
@@ -164,13 +180,7 @@ export function runToEnd(start: Scenario): GrantLedger {
     const plan = planClosing(ledger, reservations, now)
     const { step } = plan
     if (step.action === 'transfer') {
-      transfers.push(
-        returned(
-          step.kind,
-          step.credits.map((credit) => [credit.account, credit.amount]),
-          now,
-        ),
-      )
+      transfers.push(returnOf(step.kind, step.credits, now))
     } else if (step.action === 'post_closed') {
       messages.push(posted(step.message, OPERATOR, now))
     } else if (plan.status === 'waiting_for_reservations') {

@@ -61,6 +61,7 @@ function paymentOnLedger(transactionId: string, amount: bigint): UsdcTransfer {
   return {
     transactionId,
     consensusTimestamp: `${START + 5}.000000001`,
+    memo: '',
     movements: [
       { account: GRANT, amount: -amount },
       { account: PAYEE, amount },
@@ -78,6 +79,7 @@ function ledgerOf(record: GrantRecord, payments: UsdcTransfer[], now: number): G
   const funding: UsdcTransfer = {
     transactionId: `${DONOR}-${START - 50}-000000000`,
     consensusTimestamp: `${START - 50}.000000001`,
+    memo: '',
     movements: [
       { account: DONOR, amount: -20_000n },
       { account: record.accountId, amount: 20_000n },

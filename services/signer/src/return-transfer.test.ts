@@ -9,7 +9,7 @@ import {
 } from '@hiero-ledger/sdk'
 import { afterAll, describe, expect, it } from 'vitest'
 import { USDC } from '../test/support/payments.ts'
-import { detailOfError, outcomeOfError, signedReturn } from './return-transfer.ts'
+import { signedReturn, submissionOfError } from './return-transfer.ts'
 
 const GRANT = '0.0.500'
 const OPERATOR = '0.0.700'
@@ -32,7 +32,6 @@ const spec = {
     { account: DONOR_A, amount: 3_501n },
     { account: DONOR_B, amount: 3_499n },
   ],
-  total: 7_000n,
 }
 
 async function built() {
@@ -87,36 +86,37 @@ describe('signedReturn', () => {
     expect(refundKey.publicKey.verifyTransaction(transaction)).toBe(true)
   })
 
-  it('refuses a step whose credits do not add up to its total', async () => {
+  it.each([
+    ['no credits', []],
+    ['a credit of zero', [{ account: DONOR_A, amount: 0n }]],
+  ])('refuses a step with %s', async (_, credits) => {
     await expect(
-      signedReturn({ ...spec, total: 7_001n }, client, { policyKey, refundKey }),
+      signedReturn({ ...spec, credits }, client, { policyKey, refundKey }),
     ).rejects.toThrow(RangeError)
   })
 })
 
-describe('outcomeOfError', () => {
-  it('reads a failed receipt as a transfer that reached consensus and failed', () => {
-    expect(outcomeOfError(Object.create(ReceiptStatusError.prototype))).toBe('failed')
-  })
-
-  it.each([
-    ['a precheck refusal', Object.create(PrecheckStatusError.prototype)],
-    ['a timeout', new Error('timed out')],
-    ['anything else', 'boom'],
-  ])('reads %s as unknown', (_, error) => {
-    expect(outcomeOfError(error)).toBe('unknown')
-  })
-})
-
-describe('detailOfError', () => {
-  it('names the receipt status of a transfer that failed at consensus', () => {
+describe('submissionOfError', () => {
+  it('reads a failed receipt as a failure, with its status', () => {
     const failed = Object.assign(Object.create(ReceiptStatusError.prototype), {
       status: Status.TokenNotAssociatedToAccount,
     })
-    expect(detailOfError(failed)).toBe('TOKEN_NOT_ASSOCIATED_TO_ACCOUNT')
+    expect(submissionOfError(failed)).toEqual({
+      outcome: 'failed',
+      detail: 'TOKEN_NOT_ASSOCIATED_TO_ACCOUNT',
+    })
   })
 
-  it('gives the message of any other error', () => {
-    expect(detailOfError(new Error('timed out'))).toBe('timed out')
+  it.each([
+    [
+      'a precheck refusal',
+      Object.assign(Object.create(PrecheckStatusError.prototype), { message: 'BUSY' }),
+      'BUSY',
+    ],
+    ['a timeout', new Error('timed out'), 'timed out'],
+    ['anything else', 'boom', 'boom'],
+  ])('reads %s as unknown', (_, error, detail) => {
+    expect(submissionOfError(error)).toMatchObject({ outcome: 'unknown' })
+    expect(submissionOfError(error).detail).toContain(detail)
   })
 })

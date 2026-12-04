@@ -85,6 +85,7 @@ function credit(from: string, amount: bigint, seconds: number, nanos = '00000000
   return {
     transactionId: txId(from, seconds),
     consensusTimestamp: `${seconds}.${nanos}`,
+    memo: '',
     movements: [
       { account: from, amount: -amount },
       { account: GRANT, amount },
@@ -96,6 +97,7 @@ function debit(payer: string, to: string, amount: bigint, seconds: number): Usdc
   return {
     transactionId: txId(payer, seconds),
     consensusTimestamp: `${seconds}.000000001`,
+    memo: '',
     movements: [
       { account: GRANT, amount: -amount },
       { account: to, amount },
@@ -211,6 +213,7 @@ const b20 = credit(DONOR_B, 20_000n, 200)
 const twoDebtors: UsdcTransfer = {
   transactionId: txId(DONOR_A, 200),
   consensusTimestamp: '200.000000001',
+  memo: '',
   movements: [
     { account: DONOR_A, amount: -6_000n },
     { account: DONOR_B, amount: -4_000n },
