@@ -39,3 +39,15 @@ test('the landing report link opens a grant whose report downloads', async ({ pa
   expect(res.status()).toBe(200)
   expect(res.headers()['content-type']).toMatch(/^application\/pdf/)
 })
+
+test('the payments page shows live payments or its empty state', async ({ page }) => {
+  await page.goto(`${platform}/payments`)
+  await expect(page.getByRole('heading', { level: 1, name: 'Payments' })).toBeVisible()
+  // Live Mirror Node and ENS reads, also with sample data on.
+  const row = page
+    .getByRole('table', { name: /USDC payments/ })
+    .getByRole('row')
+    .nth(1)
+  const empty = page.getByRole('heading', { name: /No payments yet|No provider accounts/ })
+  await expect(row.or(empty)).toBeVisible({ timeout: 30_000 })
+})
