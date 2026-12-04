@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "probono": {
+      "type": "http",
+      "url": "${PROBONO_MCP_URL:-http://127.0.0.1:8090/mcp}",
+      "headers": {
+        "Authorization": "Bearer ${PROBONO_MCP_TOKEN}"
+      }
+    }
+  }
+}

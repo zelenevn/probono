@@ -1,0 +1,25 @@
+{
+  "name": "probono-agent-mcp",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "try": "node --env-file-if-exists=.env src/try.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "2.90.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@x402/core": "2.33.0",
+    "@x402/hedera": "2.33.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}
