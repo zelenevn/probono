@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { loadPayerAccount } from './account.ts'
+import { donorCommands, donorUsage, parseDonorArgs, runDonorCommand } from './cli-donor.ts'
 import { grantUsage, labCommands, parseLabArgs, runLabCommand } from './cli-grants.ts'
 import {
   assertTestnet,
@@ -22,6 +23,7 @@ const usage = `usage:
   probono quote --provider <url> (--prompt <text> --model <id> --template <id> | --request <file>)
   probono call  --provider <url> (--prompt <text> --model <id> --template <id> | --request <file>) --max-usdc <amount>
 ${grantUsage}
+${donorUsage}
 
 options for --prompt: --seed <int> (default 0), --max-tokens <int> (default 256)`
 
@@ -99,6 +101,10 @@ function parse(args: string[]): Run {
   if (labCommands.has(command)) {
     const values = parseLabArgs(args)
     return (context) => runLabCommand(command, values, context)
+  }
+  if (donorCommands.has(command)) {
+    const values = parseDonorArgs(args)
+    return (context) => runDonorCommand(command, values, context)
   }
   const parsed = parseCommand(args)
   return (context) => execute(parsed, context)

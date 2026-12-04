@@ -108,14 +108,50 @@ describe('signerClient', () => {
     expect(error.cause).toBeDefined()
   })
 
-  it('reads the grant view', async () => {
+  const view = {
+    grantId: 'grant-0011223344556677',
+    account: '0.0.5005',
+    state: 'open',
+    spendingAllowed: false,
+    terms: { budget: '20000', fundBy: 1_796_400_000, spendBy: 1_797_000_000, plan: [] },
+    accepted: '5000',
+    spent: '0',
+    balance: '5000',
+  }
+
+  it('reads and validates the grant view', async () => {
     const seen: Seen[] = []
-    const view = await client(
-      () => json({ grantId: 'grant-0011223344556677', state: 'open' }),
-      seen,
-    ).grant('grant-0011223344556677')
+    const read = await client(() => json(view), seen).grant('grant-0011223344556677')
     expect(seen[0]?.url).toBe(`${URL_BASE}/grants/grant-0011223344556677`)
-    expect(view.state).toBe('open')
+    expect(read).toEqual({
+      grantId: 'grant-0011223344556677',
+      account: '0.0.5005',
+      state: 'open',
+      accepted: 5_000n,
+      spent: 0n,
+      terms: { budget: 20_000n, fundBy: 1_796_400_000, spendBy: 1_797_000_000 },
+    })
+  })
+
+  it('reads a grant without terms', async () => {
+    const read = await client(() =>
+      json({ ...view, state: 'awaiting_request', terms: null }),
+    ).grant('grant-0011223344556677')
+    expect(read.terms).toBeNull()
+  })
+
+  it.each([
+    ['an unknown state', { state: 'funded' }],
+    ['another grant', { grantId: 'grant-ffffffffffffffff' }],
+    ['an account that is not an account', { account: 'x' }],
+    ['an accepted amount that is a number', { accepted: 5000 }],
+    ['a budget that is not an amount', { terms: { ...view.terms, budget: '-1' } }],
+    ['a deadline that is not whole seconds', { terms: { ...view.terms, fundBy: 1.5 } }],
+  ])('refuses a view with %s as signer_error', async (_name, change) => {
+    const error = await failure(
+      client(() => json({ ...view, ...change })).grant('grant-0011223344556677'),
+    )
+    expect(error.reason).toBe('signer_error')
   })
 
   it('reads the policy key', async () => {

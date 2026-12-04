@@ -78,6 +78,61 @@ async function readOnce(accountId: string, options: MirrorOptions): Promise<unkn
   return body.key
 }
 
+async function readJson(url: URL, options: MirrorOptions, what: string): Promise<unknown> {
+  let response: Response
+  try {
+    response = await fetchWithTimeout(
+      url,
+      { headers: { accept: 'application/json' } },
+      options,
+      10_000,
+    )
+  } catch (error) {
+    if (error instanceof RequestFailedError) {
+      throw new ToolsError('mirror_error', error.message, { cause: error })
+    }
+    throw error
+  }
+  if (!response.ok)
+    throw new ToolsError('mirror_error', `Mirror Node returned HTTP ${response.status} for ${what}`)
+  try {
+    return await response.json()
+  } catch {
+    throw new ToolsError('mirror_error', `the Mirror Node's answer for ${what} is not JSON`)
+  }
+}
+
+export async function readUsdcBalance(
+  accountId: string,
+  options: MirrorOptions = {},
+): Promise<bigint> {
+  const url = new URL(
+    `/api/v1/accounts/${accountId}/tokens`,
+    options.mirrorNodeUrl ?? config.mirrorNodeUrl,
+  )
+  url.searchParams.set('token.id', config.usdc.tokenId)
+  const body = await readJson(url, options, `the USDC balance of ${accountId}`)
+  const tokens = (body as { tokens?: unknown } | null)?.tokens
+  if (!Array.isArray(tokens)) {
+    throw new ToolsError('mirror_error', `the Mirror Node lists no tokens for ${accountId}`)
+  }
+  const entry = tokens.find((token) => token?.token_id === config.usdc.tokenId) as
+    | { balance?: unknown }
+    | undefined
+  if (!entry) return 0n
+  const { balance } = entry
+  if (
+    (typeof balance === 'number' && Number.isSafeInteger(balance) && balance >= 0) ||
+    (typeof balance === 'string' && /^(0|[1-9][0-9]*)$/.test(balance))
+  ) {
+    return BigInt(balance)
+  }
+  throw new ToolsError(
+    'mirror_error',
+    `the Mirror Node shows a malformed USDC balance for ${accountId}`,
+  )
+}
+
 export async function readAccountKey(
   accountId: string,
   options: AccountReadOptions = {},

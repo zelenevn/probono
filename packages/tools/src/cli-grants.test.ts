@@ -81,7 +81,14 @@ const signer: SignerClient = {
     }
   },
   async grant() {
-    return { grantId: GRANT_ID, state: 'open' }
+    return {
+      grantId: GRANT_ID,
+      account: GRANT_ACCOUNT,
+      state: 'open',
+      accepted: 0n,
+      spent: 0n,
+      terms: null,
+    }
   },
   async policyKey() {
     return { type: 'ED25519', key: policy.publicKey.toStringRaw() }
@@ -224,6 +231,37 @@ describe('probono post-request', () => {
 
   it('refuses a malformed plan line as a usage error', async () => {
     expect(await runCli([...args.slice(0, -1), `${NODE_1},stub-model`], context())).toBe(2)
+  })
+})
+
+describe('probono post-result', () => {
+  it('posts grant.result and prints the link', async () => {
+    await storeGrantKey()
+    const args = ['post-result', '--grant', GRANT_ID, '--result-uri', 'https://example.org/r.json']
+    expect(await runCli([...args, '--result-hash', 'e5'.repeat(32)], context())).toBe(0)
+    expect(posted).toEqual([expect.objectContaining({ type: 'grant.result', grantId: GRANT_ID })])
+    expect(out.join('\n')).toContain(
+      'https://hashscan.io/testnet/transaction/0.0.4004-1796375000-000000002',
+    )
+  })
+})
+
+describe('probono check-receipt', () => {
+  it('reports a missing receipt for a recorded call', async () => {
+    await storeGrantKey()
+    expect(await runCli(callArgs, context())).toBe(0)
+    const transactionId = out.find((line) => line.startsWith('transaction'))?.split(/ +/)[1] ?? ''
+    const code = await runCli(['check-receipt', '--transaction', transactionId], {
+      ...context(),
+      readTopic: async (_topicId, fromSequence) => ({
+        messages: [],
+        rejected: [],
+        nextSequence: fromSequence,
+      }),
+    })
+    expect(err).toEqual([])
+    expect(code).toBe(0)
+    expect(out.join('\n')).toContain('receipt     missing')
   })
 })
 

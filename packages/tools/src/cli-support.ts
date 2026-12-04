@@ -1,15 +1,19 @@
 import { readFile } from 'node:fs/promises'
-import { config, type InferenceRequest } from '@probono/shared'
+import type { InferenceRequest, TopicRead } from '@probono/shared'
 import { ToolsError } from './errors.ts'
+import type { SubmitTransfer } from './fund-grant.ts'
 import { hashscanUrl } from './paid-call.ts'
 import type { PostMessage } from './publish.ts'
 import type { SignerClient } from './signer-client.ts'
+import { usdcUnits } from './usdc.ts'
 
 export type CliContext = {
   env: Record<string, string | undefined>
   fetch?: typeof fetch
   signer?: SignerClient
   post?: PostMessage
+  submit?: SubmitTransfer
+  readTopic?: (topicId: string, fromSequence: number) => Promise<TopicRead>
   stdout: (line: string) => void
   stderr: (line: string) => void
 }
@@ -18,21 +22,14 @@ export class UsageError extends Error {
   override name = 'UsageError'
 }
 
-const usdcText = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/
 const wholeNumber = /^(0|[1-9][0-9]*)$/
 
-export function parseUsdc(text: string): bigint {
-  if (!usdcText.test(text)) throw new UsageError(`not a USDC amount: ${JSON.stringify(text)}`)
-  const [whole = '0', fraction = ''] = text.split('.')
-  const scale = 10n ** BigInt(config.usdc.decimals)
-  return BigInt(whole) * scale + BigInt(fraction.padEnd(config.usdc.decimals, '0'))
-}
+export { formatUsdc } from './usdc.ts'
 
-export function formatUsdc(units: bigint): string {
-  const scale = 10n ** BigInt(config.usdc.decimals)
-  const fraction = (units % scale).toString().padStart(config.usdc.decimals, '0').replace(/0+$/, '')
-  const whole = (units / scale).toString()
-  return fraction ? `${whole}.${fraction}` : whole
+export function parseUsdc(text: string): bigint {
+  const units = usdcUnits(text)
+  if (units === null) throw new UsageError(`not a USDC amount: ${JSON.stringify(text)}`)
+  return units
 }
 
 export function integerOption(text: string | undefined, name: string, fallback?: number): number {

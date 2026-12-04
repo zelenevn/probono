@@ -34,6 +34,11 @@ export const toolsReasonCodes = [
   'resolver_failed',
   'name_unresolved',
   'provider_not_active',
+  'verification_required',
+  'grant_not_open',
+  'over_gap',
+  'mandate_exceeded',
+  'funding_failed',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

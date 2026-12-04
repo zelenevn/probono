@@ -11,14 +11,19 @@ export type OpenedGrantAccount = { grantId: string; accountId: string; transacti
 
 export type PolicyKeyAnswer = { type: string; key: string }
 
-export type GrantStateView = {
+export const grantStates = ['awaiting_request', 'open', 'active', 'expired', 'closed'] as const
+
+export type GrantState = (typeof grantStates)[number]
+
+export type GrantTermsView = { budget: bigint; fundBy: number; spendBy: number }
+
+export type GrantView = {
   grantId: string
-  account?: string
-  state: string
-  spendingAllowed?: boolean
-  accepted?: string
-  terms?: { budget: string } | null
-  [field: string]: unknown
+  account: string
+  state: GrantState
+  accepted: bigint
+  spent: bigint
+  terms: GrantTermsView | null
 }
 
 export type PaymentRequestBody = {
@@ -39,7 +44,7 @@ export type PaymentDecision =
 
 export type SignerClient = {
   openGrant(labGrantKey: string, labAccountId: string): Promise<OpenedGrantAccount>
-  grant(grantId: string): Promise<GrantStateView>
+  grant(grantId: string): Promise<GrantView>
   policyKey(): Promise<PolicyKeyAnswer>
   requestPayment(body: PaymentRequestBody, signature: string): Promise<PaymentDecision>
 }
@@ -118,6 +123,47 @@ function text(answer: Answer, field: string, pattern: RegExp, what: string): str
   return value
 }
 
+const amountText = /^(0|[1-9][0-9]{0,18})$/
+
+function amount(answer: Answer, field: string, what: string): bigint {
+  return BigInt(text(answer, field, amountText, what))
+}
+
+function seconds(answer: Answer, field: string, what: string): number {
+  const value = answer[field]
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw signerError(`the signer's answer to ${what} has no valid ${field}`)
+  }
+  return value
+}
+
+function termsFrom(terms: unknown, what: string): GrantTermsView | null {
+  if (terms === null) return null
+  if (!isAnswer(terms)) throw signerError(`the signer's answer to ${what} has malformed terms`)
+  return {
+    budget: amount(terms, 'budget', what),
+    fundBy: seconds(terms, 'fundBy', what),
+    spendBy: seconds(terms, 'spendBy', what),
+  }
+}
+
+function grantViewFrom(answer: Answer, grantId: string): GrantView {
+  const what = `GET /grants/${grantId}`
+  if (answer.grantId !== grantId) throw signerError(`the signer answered ${what} for another grant`)
+  const state = answer.state
+  if (!grantStates.includes(state as GrantState)) {
+    throw signerError(`the signer's answer to ${what} has an unknown state`)
+  }
+  return {
+    grantId,
+    account: text(answer, 'account', entityIdPattern, what),
+    state: state as GrantState,
+    accepted: amount(answer, 'accepted', what),
+    spent: amount(answer, 'spent', what),
+    terms: termsFrom(answer.terms, what),
+  }
+}
+
 function decisionFrom(answer: Answer): PaymentDecision {
   const what = 'POST /payments'
   if (answer.approved === false) {
@@ -185,11 +231,7 @@ export function signerClient(options: SignerClientOptions): SignerClient {
       }
     },
     async grant(grantId) {
-      const answer = await call('GET', `/grants/${encodeURIComponent(grantId)}`)
-      if (typeof answer.state !== 'string') {
-        throw signerError(`the signer's view of ${grantId} has no state`)
-      }
-      return answer as GrantStateView
+      return grantViewFrom(await call('GET', `/grants/${encodeURIComponent(grantId)}`), grantId)
     },
     async policyKey() {
       const answer = await call('GET', '/policy-key')

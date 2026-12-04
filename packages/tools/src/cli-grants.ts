@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { config } from '@probono/shared'
+import { config, readTopic as readMirrorTopic } from '@probono/shared'
 import { loadPayerAccount, PAYER_ID_ENV } from './account.ts'
 import {
   assertTestnet,
@@ -20,12 +20,13 @@ import { grantPaymentSigner } from './grant-payer.ts'
 import { hederaPoster } from './hedera-post.ts'
 import { nameResolverFrom } from './names.ts'
 import { openGrant } from './open-grant.ts'
-import { paidCall } from './paid-call.ts'
+import { hashscanUrl, paidCall } from './paid-call.ts'
 import { type PlanInput, postRequest } from './post-request.ts'
 import { assertActive, type QuoteFn } from './price-probe.ts'
 import type { PostMessage } from './publish.ts'
 import { quoteProvider } from './quote.ts'
-import { RECORDS_DIR_ENV } from './records.ts'
+import { defaultRecordsDir, RECORDS_DIR_ENV } from './records.ts'
+import { checkReceipt, postResult } from './results.ts'
 import {
   SIGNER_TOKEN_ENV,
   SIGNER_URL_ENV,
@@ -42,7 +43,9 @@ export const grantUsage = `  probono open-grant
   probono post-request --grant <id> --title <text> --spec-uri <uri> --spec-hash <hex>
                        --fund-by <unix s> --spend-by <unix s> --line <provider>,<model>,<calls> [--line ...]
   probono grant-call   --grant <id> --provider-name <ens> [--provider <url>]
-                       (--prompt <text> --model <id> --template <id> | --request <file>) --max-usdc <amount>`
+                       (--prompt <text> --model <id> --template <id> | --request <file>) --max-usdc <amount>
+  probono post-result  --grant <id> --result-uri <uri> --result-hash <hex>
+  probono check-receipt --transaction <id> [--after <sequence>]`
 
 const options = {
   grant: { type: 'string' },
@@ -61,13 +64,23 @@ const options = {
   seed: { type: 'string' },
   'max-tokens': { type: 'string' },
   'max-usdc': { type: 'string' },
+  'result-uri': { type: 'string' },
+  'result-hash': { type: 'string' },
+  transaction: { type: 'string' },
+  after: { type: 'string' },
 } as const
 
 type Values = ReturnType<
   typeof parseArgs<{ options: typeof options; allowPositionals: true }>
 >['values']
 
-export const labCommands = new Set(['open-grant', 'post-request', 'grant-call'])
+export const labCommands = new Set([
+  'open-grant',
+  'post-request',
+  'grant-call',
+  'post-result',
+  'check-receipt',
+])
 
 export function parseLabArgs(args: string[]): Values {
   const { values, positionals } = parseArgs({ args, options, allowPositionals: true, strict: true })
@@ -216,6 +229,44 @@ async function runGrantCall(values: Values, context: CliContext): Promise<void> 
   }
 }
 
+async function runPostResult(values: Values, context: CliContext): Promise<void> {
+  const published = await postResult(
+    {
+      grantId: required(values.grant, 'grant'),
+      resultUri: required(values['result-uri'], 'result-uri'),
+      resultHash: required(values['result-hash'], 'result-hash'),
+    },
+    {
+      keysDir: defaultGrantKeysDir(context.env),
+      post: await posterFrom(context, requestTopic(context.env)),
+    },
+  )
+  context.stdout(`result      ${published.message.resultUri} (${published.message.resultHash})`)
+  context.stdout(`sequence    ${published.sequenceNumber}`)
+  context.stdout(`transaction ${published.txId}`)
+  context.stdout(`hashscan    ${published.hashscanUrl}`)
+}
+
+async function runCheckReceipt(values: Values, context: CliContext): Promise<void> {
+  const transactionId = required(values.transaction, 'transaction')
+  const topicId = receiptTopic(context.env)
+  const check = await checkReceipt(transactionId, {
+    recordsDir: context.env[RECORDS_DIR_ENV] || defaultRecordsDir(),
+    readReceipts: (fromSequence) =>
+      context.readTopic
+        ? context.readTopic(topicId, fromSequence)
+        : readMirrorTopic({ topicId, fromSequence, fetch: context.fetch }),
+    fromSequence: integerOption(values.after, 'after', 0) + 1,
+  })
+  context.stdout(
+    `receipt     ${check.status}${check.mismatches.length ? ` (${check.mismatches.join(', ')})` : ''}`,
+  )
+  if (check.sequenceNumber !== null)
+    context.stdout(`sequence    ${check.sequenceNumber} on ${topicId}`)
+  context.stdout(`transaction ${transactionId}`)
+  context.stdout(`hashscan    ${hashscanUrl(transactionId)}`)
+}
+
 export async function runLabCommand(
   command: string,
   values: Values,
@@ -224,5 +275,7 @@ export async function runLabCommand(
   assertTestnet(context.env)
   if (command === 'open-grant') return runOpenGrant(context)
   if (command === 'post-request') return runPostRequest(values, context)
+  if (command === 'post-result') return runPostResult(values, context)
+  if (command === 'check-receipt') return runCheckReceipt(values, context)
   return runGrantCall(values, context)
 }

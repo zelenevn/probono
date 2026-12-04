@@ -4,7 +4,14 @@ export {
   countersignPayment,
   type ExpectedPayment,
 } from './countersign.ts'
+export {
+  type Donation,
+  defaultDonationsPath,
+  givenSoFar,
+  readDonations,
+} from './donations.ts'
 export { ToolsError, type ToolsReasonCode, toolsReasonCodes } from './errors.ts'
+export { type FundDeps, type Funded, fundGrant, type SubmitTransfer } from './fund-grant.ts'
 export { assertGrantAccountKey, parsePolicyKeyHex, readAccountKey } from './grant-account.ts'
 export {
   assignGrantKey,
@@ -14,6 +21,15 @@ export {
   loadGrantKey,
 } from './grant-keys.ts'
 export { type GrantPayerDeps, grantPaymentSigner } from './grant-payer.ts'
+export { hederaPoster, hederaSubmitter } from './hedera-post.ts'
+export {
+  fundingGap,
+  type ListedRequest,
+  type Listing,
+  type ListRequestsDeps,
+  listRequests,
+} from './list-requests.ts'
+export { loadMandate, type Mandate, mandateRoom, parseMandate } from './mandate.ts'
 export { lookupPayment, type PaymentStatus } from './mirror.ts'
 export {
   type NameResolver,
@@ -43,9 +59,19 @@ export { resolveProvider } from './provider.ts'
 export { type PostMessage, type Published, publish } from './publish.ts'
 export { type Quote, quoteProvider } from './quote.ts'
 export { type CallRecord, defaultRecordsDir, RECORDS_DIR_ENV, saveCallRecord } from './records.ts'
+export { checkReceipt, postResult, type ReceiptDeps } from './results.ts'
 export {
+  type GrantView,
   type PaymentDecision,
   SignerAnswerError,
   type SignerClient,
   signerClient,
 } from './signer-client.ts'
+export {
+  type CheckName,
+  type CheckResult,
+  checkNames,
+  type Verification,
+  type VerifyDeps,
+  verifyRequest,
+} from './verify-request.ts'
