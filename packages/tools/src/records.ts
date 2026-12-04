@@ -5,13 +5,16 @@ import type { InferenceRequest } from '@probono/shared'
 
 export const RECORDS_DIR_ENV = 'PROBONO_RECORDS_DIR'
 
+export type CallOutcome = 'answered' | 'paid_but_no_answer'
+
 export type CallRecord = {
   transactionId: string
+  outcome: CallOutcome
   endpoint: string
   request: InferenceRequest
-  answer: string
+  answer: string | null
   reqHash: string
-  resHash: string
+  resHash: string | null
   amount: string
   asset: string
   payTo: string

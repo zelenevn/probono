@@ -155,6 +155,16 @@ describe('quoteProvider', () => {
     )
   })
 
+  it('reports a redirect as a provider error', async () => {
+    const { fetchImpl, calls } = respondWith(
+      new Response(null, { status: 302, headers: { location: 'http://elsewhere.test/' } }),
+    )
+    expect(await reasonOf(quoteProvider(ENDPOINT, sampleRequest, { fetch: fetchImpl }))).toBe(
+      'provider_error',
+    )
+    expect(calls[0]?.init?.redirect).toBe('error')
+  })
+
   it('reports a provider error status', async () => {
     const { fetchImpl } = respondWith(new Response('boom', { status: 503 }))
     expect(await reasonOf(quoteProvider(ENDPOINT, sampleRequest, { fetch: fetchImpl }))).toBe(

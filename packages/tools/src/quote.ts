@@ -12,6 +12,7 @@ import {
   fetchWithTimeout,
   type HttpOptions,
   PROVIDER_TIMEOUT_MS,
+  RedirectRefusedError,
   RequestFailedError,
 } from './http.ts'
 import { resolveProvider } from './provider.ts'
@@ -50,19 +51,28 @@ export async function postToProvider(
   headers: Record<string, string>,
   options: HttpOptions,
 ): Promise<Response> {
+  let response: Response
   try {
-    return await fetchWithTimeout(
+    response = await fetchWithTimeout(
       endpoint,
       { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body },
       options,
       PROVIDER_TIMEOUT_MS,
     )
   } catch (error) {
+    if (error instanceof RedirectRefusedError) {
+      throw new ToolsError('provider_error', error.message, { cause: error })
+    }
     if (error instanceof RequestFailedError) {
       throw new ToolsError('provider_unreachable', error.message, { cause: error })
     }
     throw error
   }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel()
+    throw new ToolsError('provider_error', `provider redirected with HTTP ${response.status}`)
+  }
+  return response
 }
 
 function decodeRequired(response: Response): PaymentRequired {

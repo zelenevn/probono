@@ -128,7 +128,11 @@ async function execute(parsed: Parsed, context: CliContext): Promise<void> {
   print(`paid        ${formatUsdc(result.amount)} USDC to ${result.payTo}`)
   print(`transaction ${result.transactionId}`)
   print(`hashscan    ${result.hashscanUrl}`)
-  print(`record      ${result.recordPath}`)
+  if (result.recordPath) print(`record      ${result.recordPath}`)
+  if (result.warning) {
+    context.stderr(`warning ${result.warning.reason}: ${result.warning.detail}`)
+    context.stderr(`transaction ${result.transactionId}`)
+  }
 }
 
 export async function runCli(args: string[], context: CliContext): Promise<number> {

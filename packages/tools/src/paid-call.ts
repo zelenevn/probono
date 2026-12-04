@@ -8,11 +8,10 @@ import { lookupPayment, type PaymentStatus } from './mirror.ts'
 import { describePayment, type PaymentSigner, type SignedPayment } from './payer.ts'
 import { resolveProvider } from './provider.ts'
 import { postToProvider, type Quote, quoteFromResponse, requestBody } from './quote.ts'
-import { defaultRecordsDir, saveCallRecord } from './records.ts'
+import { type CallRecord, defaultRecordsDir, saveCallRecord } from './records.ts'
 
 export const PAYMENT_SIGNATURE_HEADER = 'PAYMENT-SIGNATURE'
 export const MIN_VALIDITY_LEFT_MS = 30_000
-export const MIRROR_GRACE_MS = 20_000
 export const MIRROR_POLL_MS = 3_000
 
 export type Clock = { now(): number; sleep(ms: number): Promise<void> }
@@ -26,7 +25,6 @@ export type PaidCallOptions = HttpOptions & {
   maxAmount: bigint
   recordsDir?: string
   maxAttempts?: number
-  maxPayments?: number
   retryDelayMs?: number
   mirrorNodeUrl?: string
   mirrorTimeoutMs?: number
@@ -44,19 +42,26 @@ export type PaidCallResult = {
   reqHash: string
   resHash: string
   usage: Completion['usage']
-  recordPath: string
+  recordPath: string | undefined
+  warning: ToolsError | undefined
 }
 
-type Settings = Required<
-  Pick<PaidCallOptions, 'maxAttempts' | 'maxPayments' | 'retryDelayMs' | 'clock'>
-> &
+type Settings = Required<Pick<PaidCallOptions, 'maxAttempts' | 'retryDelayMs' | 'clock'>> &
   PaidCallOptions
 
-type Attempt =
-  | { ok: true; completion: Completion }
-  | { ok: false; retry: boolean; error: ToolsError }
+type Delivery =
+  | { delivered: true; completion: Completion }
+  | { delivered: false; refused: boolean; error: ToolsError }
 
 type CheckedPayment = SignedPayment & { validUntilMs: number }
+
+type CallContext = {
+  endpoint: URL
+  request: InferenceRequest
+  quote: Quote
+  payment: CheckedPayment
+  settings: Settings
+}
 
 export function hashscanUrl(transactionId: string): string {
   return `https://hashscan.io/testnet/transaction/${transactionId}`
@@ -74,13 +79,11 @@ function settingsFrom(options: PaidCallOptions): Settings {
   }
   const settings: Settings = {
     maxAttempts: 4,
-    maxPayments: 2,
     retryDelayMs: 2_000,
     clock: systemClock,
     ...options,
   }
   positiveInteger(settings.maxAttempts, 'maxAttempts')
-  positiveInteger(settings.maxPayments, 'maxPayments')
   return settings
 }
 
@@ -140,12 +143,26 @@ function paymentHeader(quote: Quote, payment: SignedPayment): string {
   return encodePaymentSignatureHeader(payload)
 }
 
+function providerReason(status: number, text: string): string {
+  const fields = ['error', 'errorReason', 'invalidReason', 'errorMessage', 'invalidMessage']
+  try {
+    const body = JSON.parse(text) as Record<string, unknown>
+    const reasons = fields
+      .map((field) => body?.[field])
+      .filter((value) => typeof value === 'string')
+    if (reasons.length > 0) return `HTTP ${status}: ${reasons.join('; ')}`
+  } catch {
+    return `HTTP ${status}: ${text.slice(0, 200)}`
+  }
+  return `HTTP ${status}`
+}
+
 async function attemptPaidRequest(
   endpoint: URL,
   body: string,
   header: string,
   settings: Settings,
-): Promise<Attempt> {
+): Promise<Delivery> {
   let response: Response
   try {
     response = await postToProvider(
@@ -155,72 +172,180 @@ async function attemptPaidRequest(
       settings,
     )
   } catch (error) {
-    if (error instanceof ToolsError) return { ok: false, retry: true, error }
-    throw error
+    if (!(error instanceof ToolsError)) throw error
+    return { delivered: false, refused: error.reason !== 'provider_unreachable', error }
   }
   let text: string
   try {
     text = await response.text()
   } catch (error) {
+    if (settings.signal?.aborted) throw error
     const detail = 'connection dropped while reading the answer'
-    return {
-      ok: false,
-      retry: true,
-      error: new ToolsError('provider_unreachable', detail, { cause: error }),
-    }
+    const dropped = new ToolsError('provider_unreachable', detail, { cause: error })
+    return { delivered: false, refused: false, error: dropped }
   }
   if (response.status === 200) {
     try {
-      return { ok: true, completion: parseCompletion(text) }
+      return { delivered: true, completion: parseCompletion(text) }
     } catch (error) {
-      if (error instanceof ToolsError) return { ok: false, retry: true, error }
-      throw error
+      if (!(error instanceof ToolsError)) throw error
+      return { delivered: false, refused: false, error }
     }
   }
-  const error = new ToolsError('provider_error', `paid request answered HTTP ${response.status}`)
-  return { ok: false, retry: response.status >= 500, error }
+  const error = new ToolsError('provider_error', providerReason(response.status, text))
+  return { delivered: false, refused: response.status < 500, error }
 }
 
-async function paymentFate(
-  payment: CheckedPayment,
-  quote: Quote,
-  settings: Settings,
-): Promise<PaymentStatus> {
-  const { clock } = settings
-  const deadline = payment.validUntilMs + MIRROR_GRACE_MS
-  const expected = { payTo: quote.payTo, asset: quote.asset, amount: quote.amount }
-  const mirrorOptions = {
+async function deliverPayment(context: CallContext, body: string): Promise<Delivery> {
+  const { endpoint, quote, payment, settings } = context
+  const header = paymentHeader(quote, payment)
+  let outcome: Delivery | undefined
+  for (let attempt = 1; attempt <= settings.maxAttempts; attempt += 1) {
+    outcome = await attemptPaidRequest(endpoint, body, header, settings)
+    if (outcome.delivered || outcome.refused || attempt === settings.maxAttempts) return outcome
+    await settings.clock.sleep(settings.retryDelayMs * attempt)
+    settings.signal?.throwIfAborted()
+  }
+  return (
+    outcome ?? {
+      delivered: false,
+      refused: true,
+      error: new ToolsError('provider_error', 'no attempt'),
+    }
+  )
+}
+
+function mirrorOptions(settings: Settings) {
+  return {
     fetch: settings.fetch,
     signal: settings.signal,
     mirrorNodeUrl: settings.mirrorNodeUrl,
     timeoutMs: settings.mirrorTimeoutMs,
   }
+}
+
+function expectedCredit(quote: Quote) {
+  return { payTo: quote.payTo, asset: quote.asset, amount: quote.amount }
+}
+
+async function paymentFateAfterWindow(context: CallContext): Promise<PaymentStatus> {
+  const { payment, quote, settings } = context
   for (;;) {
-    const status = await lookupPayment(payment.transactionId, expected, mirrorOptions)
+    const status = await lookupPayment(
+      payment.transactionId,
+      expectedCredit(quote),
+      mirrorOptions(settings),
+    )
     if (status.found) return status
-    const left = deadline - clock.now()
+    const left = payment.validUntilMs - settings.clock.now()
     if (left <= 0) return status
-    await clock.sleep(Math.min(MIRROR_POLL_MS, left))
+    await settings.clock.sleep(Math.min(MIRROR_POLL_MS, left))
+    settings.signal?.throwIfAborted()
   }
 }
 
-async function deliverPayment(
-  endpoint: URL,
-  body: string,
-  quote: Quote,
-  payment: CheckedPayment,
-  settings: Settings,
-): Promise<Completion | ToolsError> {
-  const header = paymentHeader(quote, payment)
-  let lastError: ToolsError | undefined
-  for (let attempt = 1; attempt <= settings.maxAttempts; attempt += 1) {
-    const outcome = await attemptPaidRequest(endpoint, body, header, settings)
-    if (outcome.ok) return outcome.completion
-    lastError = outcome.error
-    if (!outcome.retry || attempt === settings.maxAttempts) break
-    await settings.clock.sleep(settings.retryDelayMs * attempt)
+async function recordCall(
+  context: CallContext,
+  outcome: CallRecord['outcome'],
+  answer: string | null,
+): Promise<{ path: string } | { failure: ToolsError }> {
+  const { endpoint, request, quote, payment, settings } = context
+  try {
+    const path = await saveCallRecord(settings.recordsDir ?? defaultRecordsDir(), {
+      transactionId: payment.transactionId,
+      outcome,
+      endpoint: endpoint.toString(),
+      request,
+      answer,
+      reqHash: reqHash(request),
+      resHash: answer === null ? null : resHash(answer),
+      amount: quote.amount.toString(),
+      asset: quote.asset,
+      payTo: quote.payTo,
+      paidAt: new Date(settings.clock.now()).toISOString(),
+    })
+    return { path }
+  } catch (error) {
+    const detail = `could not save the call record: ${error instanceof Error ? error.message : String(error)}`
+    return {
+      failure: new ToolsError('record_failed', detail, {
+        transactionId: payment.transactionId,
+        cause: error,
+      }),
+    }
   }
-  return lastError ?? new ToolsError('provider_error', 'no attempt was made')
+}
+
+async function answeredResult(
+  context: CallContext,
+  completion: Completion,
+): Promise<PaidCallResult> {
+  const { endpoint, request, quote, payment } = context
+  const saved = await recordCall(context, 'answered', completion.answer)
+  return {
+    answer: completion.answer,
+    transactionId: payment.transactionId,
+    hashscanUrl: hashscanUrl(payment.transactionId),
+    amount: quote.amount,
+    asset: quote.asset,
+    payTo: quote.payTo,
+    endpoint: endpoint.toString(),
+    reqHash: reqHash(request),
+    resHash: resHash(completion.answer),
+    usage: completion.usage,
+    recordPath: 'path' in saved ? saved.path : undefined,
+    warning: 'failure' in saved ? saved.failure : undefined,
+  }
+}
+
+async function paidButNoAnswer(context: CallContext, cause: ToolsError): Promise<ToolsError> {
+  const saved = await recordCall(context, 'paid_but_no_answer', null)
+  const recordNote = 'failure' in saved ? `; ${saved.failure.detail}` : ''
+  return new ToolsError('paid_but_no_answer', `paid, but no answer: ${cause.detail}${recordNote}`, {
+    transactionId: context.payment.transactionId,
+    cause,
+  })
+}
+
+async function settleUndelivered(
+  context: CallContext,
+  failure: Extract<Delivery, { delivered: false }>,
+): Promise<never> {
+  const { payment, quote, settings } = context
+  const { transactionId } = payment
+  const fate = failure.refused
+    ? await lookupPayment(transactionId, expectedCredit(quote), mirrorOptions(settings))
+    : await paymentFateAfterWindow(context)
+  if (fate.found && fate.result === 'SUCCESS') throw await paidButNoAnswer(context, failure.error)
+  if (fate.found) {
+    throw new ToolsError(
+      'payment_failed',
+      `payment reached consensus as ${fate.result}; provider said ${failure.error.detail}`,
+      { transactionId, cause: failure.error },
+    )
+  }
+  if (failure.refused) {
+    throw new ToolsError(
+      'payment_failed',
+      `provider refused the payment: ${failure.error.detail}`,
+      {
+        transactionId,
+        cause: failure.error,
+      },
+    )
+  }
+  throw new ToolsError(
+    'payment_expired',
+    `validity window passed and the Mirror Node does not show the payment: ${failure.error.detail}`,
+    { transactionId, cause: failure.error },
+  )
+}
+
+function abortedAfterSigning(error: unknown, transactionId: string): ToolsError {
+  return new ToolsError('aborted', 'call aborted after the payment was signed', {
+    transactionId,
+    cause: error,
+  })
 }
 
 export async function paidCall(
@@ -232,66 +357,16 @@ export async function paidCall(
   const settings = settingsFrom(options)
   const endpoint = resolveProvider(endpointTarget)
   const body = requestBody(request)
-  for (let paymentNumber = 1; ; paymentNumber += 1) {
-    const quote = await obtainQuote(endpoint, body, settings)
-    const payment = checkPayment(await payer.signPayment(quote), quote, settings.clock.now())
-    const outcome = await deliverPayment(endpoint, body, quote, payment, settings)
-    if (!(outcome instanceof ToolsError)) {
-      return finish(endpoint, request, quote, payment, outcome, settings)
-    }
-    const { transactionId } = payment
-    const fate = await paymentFate(payment, quote, settings)
-    if (fate.found && fate.result === 'SUCCESS') {
-      throw new ToolsError('paid_but_no_answer', `paid, but no answer: ${outcome.message}`, {
-        transactionId,
-        cause: outcome,
-      })
-    }
-    if (fate.found) {
-      throw new ToolsError('payment_failed', `payment reached consensus as ${fate.result}`, {
-        transactionId,
-        cause: outcome,
-      })
-    }
-    if (paymentNumber >= settings.maxPayments) {
-      throw new ToolsError('payment_expired', `payment expired unsettled: ${outcome.message}`, {
-        transactionId,
-        cause: outcome,
-      })
-    }
-  }
-}
-
-async function finish(
-  endpoint: URL,
-  request: InferenceRequest,
-  quote: Quote,
-  payment: CheckedPayment,
-  completion: Completion,
-  settings: Settings,
-): Promise<PaidCallResult> {
-  const hashes = { reqHash: reqHash(request), resHash: resHash(completion.answer) }
-  const recordPath = await saveCallRecord(settings.recordsDir ?? defaultRecordsDir(), {
-    transactionId: payment.transactionId,
-    endpoint: endpoint.toString(),
-    request,
-    answer: completion.answer,
-    ...hashes,
-    amount: quote.amount.toString(),
-    asset: quote.asset,
-    payTo: quote.payTo,
-    paidAt: new Date(settings.clock.now()).toISOString(),
-  })
-  return {
-    answer: completion.answer,
-    transactionId: payment.transactionId,
-    hashscanUrl: hashscanUrl(payment.transactionId),
-    amount: quote.amount,
-    asset: quote.asset,
-    payTo: quote.payTo,
-    endpoint: endpoint.toString(),
-    ...hashes,
-    usage: completion.usage,
-    recordPath,
+  const quote = await obtainQuote(endpoint, body, settings)
+  const payment = checkPayment(await payer.signPayment(quote), quote, settings.clock.now())
+  const context: CallContext = { endpoint, request, quote, payment, settings }
+  try {
+    const delivery = await deliverPayment(context, body)
+    if (delivery.delivered) return await answeredResult(context, delivery.completion)
+    return await settleUndelivered(context, delivery)
+  } catch (error) {
+    if (error instanceof ToolsError) throw error
+    if (settings.signal?.aborted) throw abortedAfterSigning(error, payment.transactionId)
+    throw error
   }
 }

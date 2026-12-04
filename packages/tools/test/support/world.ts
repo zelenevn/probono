@@ -64,6 +64,7 @@ export class FakeWorld {
   readonly unpaid: string[] = []
   readonly mirrorCalls: string[] = []
   readonly sleeps: number[] = []
+  readonly redirectModes: (RequestRedirect | undefined)[] = []
   quoteAmount = '10000'
   providerReplies: ((request: PaidRequest) => ProviderReply)[] = []
   defaultProviderReply: (request: PaidRequest) => ProviderReply = () => json(completionBody('2'))
@@ -87,6 +88,7 @@ export class FakeWorld {
 
   readonly fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
+    this.redirectModes.push(init?.redirect)
     if (url.startsWith(config.mirrorNodeUrl)) {
       const transactionId = url.split('/').at(-1) ?? ''
       this.mirrorCalls.push(transactionId)

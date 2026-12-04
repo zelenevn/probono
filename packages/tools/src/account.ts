@@ -50,7 +50,7 @@ export async function loadPayerAccount(env: Env, options: HttpOptions = {}): Pro
     throw new ToolsError('payer_invalid', `${PAYER_ID_ENV} ${accountId} is not an account id`)
   }
   const keyText = required(env, PAYER_KEY_ENV).replace(/^0x/, '')
-  if (keyText.startsWith('30')) {
+  if (keyText.startsWith('30') && keyText.length > 64) {
     return { accountId, privateKey: parseKey(() => PrivateKey.fromStringDer(keyText)) }
   }
   const keyType = await accountKeyType(accountId, options)

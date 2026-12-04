@@ -115,6 +115,18 @@ describe('probono call', () => {
     expect(await readdir(recordsDir)).toHaveLength(1)
   })
 
+  it('prints the answer and a record_failed warning when the record cannot be saved', async () => {
+    const blocker = join(recordsDir, 'blocker')
+    await writeFile(blocker, 'x')
+    const code = await run(['call', ...promptArgs, '--max-usdc', '0.05'], {
+      PROBONO_RECORDS_DIR: join(blocker, 'records'),
+    })
+    expect(code).toBe(0)
+    expect(out.join('\n')).toMatch(/hashscan\.io\/testnet\/transaction\//)
+    expect(err.join('\n')).toContain('record_failed')
+    expect(err.join('\n')).toMatch(/0\.0\.7162784-[0-9]+-[0-9]{9}/)
+  })
+
   it('refuses to pay without --max-usdc', async () => {
     expect(await run(['call', ...promptArgs])).toBe(2)
     expect(world.unpaid).toHaveLength(0)

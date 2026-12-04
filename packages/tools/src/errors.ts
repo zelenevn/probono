@@ -13,6 +13,8 @@ export const toolsReasonCodes = [
   'paid_but_no_answer',
   'mirror_error',
   'payer_invalid',
+  'record_failed',
+  'aborted',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

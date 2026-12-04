@@ -50,6 +50,18 @@ describe('loadPayerAccount', () => {
     expect(calls[0]).toContain(`/api/v1/accounts/${PAYER_ID}`)
   })
 
+  it('reads a raw key that happens to start with 30 as raw hex', async () => {
+    let key = PrivateKey.generateECDSA()
+    while (!key.toStringRaw().startsWith('30')) key = PrivateKey.generateECDSA()
+    const { fetchImpl, calls } = mirrorSaying({ key: { _type: 'ECDSA_SECP256K1' } })
+    const account = await loadPayerAccount(
+      { AGENT_ACCOUNT_ID: PAYER_ID, AGENT_ACCOUNT_KEY: key.toStringRaw() },
+      { fetch: fetchImpl },
+    )
+    expect(account.privateKey.publicKey.toStringRaw()).toBe(key.publicKey.toStringRaw())
+    expect(calls).toHaveLength(1)
+  })
+
   it('refuses an account whose key type is neither', async () => {
     const { fetchImpl } = mirrorSaying({ key: { _type: 'ProtobufEncoded' } })
     const error = await reasonOf(

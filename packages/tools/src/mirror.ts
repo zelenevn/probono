@@ -24,6 +24,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+const integerText = /^-?(0|[1-9][0-9]*)$/
+
+function integerAmount(value: unknown): bigint | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value)
+  if (typeof value === 'string' && integerText.test(value)) return BigInt(value)
+  return undefined
+}
+
+function isNotFoundBody(body: unknown): boolean {
+  if (!isRecord(body) || !isRecord(body._status)) return false
+  const { messages } = body._status
+  return (
+    Array.isArray(messages) &&
+    messages.length > 0 &&
+    messages.every((entry) => isRecord(entry) && entry.message === 'Not found')
+  )
+}
+
 function creditsPayee(transaction: MirrorTransaction, expected: ExpectedCredit): boolean {
   if (!Array.isArray(transaction.token_transfers)) return false
   return transaction.token_transfers.some(
@@ -31,8 +49,7 @@ function creditsPayee(transaction: MirrorTransaction, expected: ExpectedCredit):
       isRecord(transfer) &&
       transfer.token_id === expected.asset &&
       transfer.account === expected.payTo &&
-      (typeof transfer.amount === 'number' || typeof transfer.amount === 'string') &&
-      BigInt(transfer.amount) === expected.amount,
+      integerAmount(transfer.amount) === expected.amount,
   )
 }
 
@@ -64,7 +81,10 @@ export async function lookupPayment(
     throw error
   }
   const body = await readBody(response, transactionId)
-  if (response.status === 404) return { found: false }
+  if (response.status === 404) {
+    if (isNotFoundBody(body)) return { found: false }
+    throw mirrorError('Mirror Node returned 404 without its not-found body', transactionId)
+  }
   if (!response.ok) throw mirrorError(`Mirror Node returned HTTP ${response.status}`, transactionId)
   if (!isRecord(body) || !Array.isArray(body.transactions)) {
     throw mirrorError('Mirror Node response has no transactions array', transactionId)

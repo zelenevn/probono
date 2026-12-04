@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
@@ -240,33 +240,18 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
   })
 
-  it('builds a new payment only after the first one is proven dead', async () => {
-    world.providerReplies = [() => 'drop', () => 'drop']
-    const result = await paidCall(
-      ENDPOINT,
-      sampleRequest,
-      signer,
-      options({ maxAttempts: 2, maxPayments: 2 }),
-    )
-    expect(signer.signed).toHaveLength(2)
-    const [first, second] = signer.signed
-    expect(second?.transactionId).not.toBe(first?.transactionId)
-    expect(result.transactionId).toBe(second?.transactionId)
-    expect(world.mirrorCalls.every((id) => id === first?.transactionId)).toBe(true)
-    const firstWindowEnd = Number(first?.transactionId.split('-')[1]) * 1000 + 120_000
-    const signedSecondAt = Number(second?.transactionId.split('-')[1]) * 1000
-    expect(signedSecondAt).toBeGreaterThan(firstWindowEnd)
-    expect(world.unpaid).toHaveLength(2)
-  })
-
-  it('ends with payment_expired when every payment died', async () => {
+  it('fails with payment_expired once the window passed unseen, building one payment', async () => {
     world.defaultProviderReply = () => 'drop'
     const error = await failure(
-      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2, maxPayments: 2 })),
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
     )
     expect(error.reason).toBe('payment_expired')
-    expect(error.transactionId).toBe(signer.signed[1]?.transactionId)
-    expect(signer.signed).toHaveLength(2)
+    expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(signer.signed).toHaveLength(1)
+    expect(world.unpaid).toHaveLength(1)
+    const validStartMs = Number(error.transactionId?.split('-')[1]) * 1000
+    expect(world.nowMs).toBeGreaterThanOrEqual(validStartMs + 120_000)
+    expect(world.nowMs).toBeLessThan(validStartMs + 120_000 + 5_000)
   })
 
   it('ends with payment_failed when the payment reached consensus but failed', async () => {
@@ -280,13 +265,62 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
   })
 
-  it('does not retry a 4xx answer to a paid request', async () => {
+  it.each([400, 402, 409])(
+    'fails at once with payment_failed and the provider reason on HTTP %i unseen by the Mirror Node',
+    async (status) => {
+      world.defaultProviderReply = () => json({ error: 'invalid_exact_hedera_payload' }, status)
+      const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options()))
+      expect(error.reason).toBe('payment_failed')
+      expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+      expect(error.detail).toContain('invalid_exact_hedera_payload')
+      expect(world.paid).toHaveLength(1)
+      expect(world.mirrorCalls).toHaveLength(1)
+      expect(world.sleeps).toEqual([])
+    },
+  )
+
+  it('checks the Mirror Node once on a 4xx and reports a settled payment', async () => {
     world.defaultProviderReply = () => json({ error: 'bad request' }, 400)
     world.mirrorReply = (id) =>
       json(mirrorTransaction(id, 'SUCCESS', { account: PAY_TO, amount: 10_000 }))
     const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options()))
     expect(error.reason).toBe('paid_but_no_answer')
     expect(world.paid).toHaveLength(1)
+    expect(world.mirrorCalls).toHaveLength(1)
+  })
+
+  it('treats a redirect of the paid request as a provider error and does not follow it', async () => {
+    world.defaultProviderReply = () =>
+      new Response(null, { status: 307, headers: { location: 'http://elsewhere.test/' } })
+    const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options()))
+    expect(error.reason).toBe('payment_failed')
+    expect(error.detail).toContain('307')
+    expect(world.paid).toHaveLength(1)
+  })
+
+  it('asks fetch to refuse redirects on every request', async () => {
+    world.providerReplies = [() => 'drop']
+    world.mirrorReply = (id) =>
+      json(mirrorTransaction(id, 'SUCCESS', { account: PAY_TO, amount: 10_000 }))
+    await paidCall(ENDPOINT, sampleRequest, signer, options())
+    expect(world.redirectModes.length).toBeGreaterThan(2)
+    expect(world.redirectModes.every((mode) => mode === 'error')).toBe(true)
+  })
+
+  it('surfaces a caller abort after signing with the transaction id', async () => {
+    const controller = new AbortController()
+    world.providerReplies = [
+      () => {
+        controller.abort()
+        return 'drop'
+      },
+    ]
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ signal: controller.signal })),
+    )
+    expect(error.reason).toBe('aborted')
+    expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(signer.signed).toHaveLength(1)
   })
 
   it.each([
@@ -294,6 +328,12 @@ describe('paidCall retries', () => {
     ['returns HTTP 500', () => json({}, 500)],
     ['returns a body that is not JSON', () => new Response('<html>', { status: 200 })],
     ['returns no transactions', () => json({ transactions: [] })],
+    ['returns 404 with an empty object', () => json({}, 404)],
+    [
+      'returns 404 with another message',
+      () => json({ _status: { messages: [{ message: 'Gone' }] } }, 404),
+    ],
+    ['returns 404 that is not JSON', () => new Response('<html>', { status: 404 })],
     [
       'returns another transaction',
       () =>
@@ -319,6 +359,8 @@ describe('paidCall retries', () => {
     ['another payee', { account: '0.0.999', amount: 10_000 }],
     ['another amount', { account: PAY_TO, amount: 1 }],
     ['another token', { account: PAY_TO, amount: 10_000, token_id: '0.0.123' }],
+    ['a fractional amount', { account: PAY_TO, amount: 1.5 }],
+    ['an amount that is not a number', { account: PAY_TO, amount: 'abc' as unknown as number }],
   ])('treats a SUCCESS that credits %s as a Mirror Node mismatch', async (_label, credit) => {
     world.defaultProviderReply = () => 'drop'
     world.mirrorReply = (id) => json(mirrorTransaction(id, 'SUCCESS', credit))
@@ -341,21 +383,59 @@ describe('paidCall records', () => {
       endpoint: ENDPOINT,
       request: sampleRequest,
       answer: '2',
-      reqHash: reqHash(record.request),
-      resHash: resHash(record.answer),
+      reqHash: result.reqHash,
+      resHash: result.resHash,
       amount: '10000',
       asset: config.usdc.tokenId,
       payTo: PAY_TO,
     })
+    expect(result.reqHash).toBe(reqHash(sampleRequest))
+    expect(result.resHash).toBe(resHash('2'))
+    expect(record.outcome).toBe('answered')
     expect(new Date(record.paidAt).getTime()).toBe(world.nowMs)
     expect(result.recordPath).toBe(join(recordsDir, files[0] ?? ''))
   })
 
-  it('saves nothing when no answer came', async () => {
+  it('saves a record when the call ends in paid_but_no_answer', async () => {
     world.defaultProviderReply = () => json({}, 500)
     world.mirrorReply = (id) =>
       json(mirrorTransaction(id, 'SUCCESS', { account: PAY_TO, amount: 10_000 }))
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
+    )
+    expect(error.reason).toBe('paid_but_no_answer')
+    const files = await readdir(recordsDir)
+    expect(files).toEqual([`${error.transactionId}.json`])
+    const record = JSON.parse(await readFile(join(recordsDir, files[0] ?? ''), 'utf8'))
+    expect(record).toMatchObject({
+      transactionId: error.transactionId,
+      outcome: 'paid_but_no_answer',
+      request: sampleRequest,
+      answer: null,
+      reqHash: reqHash(sampleRequest),
+      resHash: null,
+      amount: '10000',
+    })
+  })
+
+  it('saves nothing when the payment expired unseen', async () => {
+    world.defaultProviderReply = () => 'drop'
     await failure(paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })))
     expect(await readdir(recordsDir)).toEqual([])
+  })
+
+  it('returns the answer with a record_failed warning when the record cannot be saved', async () => {
+    const blocker = join(recordsDir, 'not-a-directory')
+    await writeFile(blocker, 'x')
+    const result = await paidCall(
+      ENDPOINT,
+      sampleRequest,
+      signer,
+      options({ recordsDir: join(blocker, 'records') }),
+    )
+    expect(result.answer).toBe('2')
+    expect(result.recordPath).toBeUndefined()
+    expect(result.warning?.reason).toBe('record_failed')
+    expect(result.warning?.transactionId).toBe(result.transactionId)
   })
 })
