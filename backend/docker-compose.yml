@@ -39,11 +39,17 @@ services:
       # Goes into the 402 as the resource URL. Set it in the shell or in a
       # .env next to this file when callers use another address.
       PROVIDER_GATEWAY_PUBLIC_URL: ${PROVIDER_GATEWAY_PUBLIC_URL:-http://127.0.0.1:8083}
+      PROVIDER_GATEWAY_RECEIPTS_DIR: /var/lib/provider-gateway/receipts
     volumes:
       - ./provider-gateway/prices.json:/etc/provider-gateway/prices.json:ro
+      # Receipts not yet on the receipt log; kept across restarts.
+      - receipts:/var/lib/provider-gateway/receipts
     ports:
       # Plain HTTP: put a TLS proxy in front before publishing it more widely.
       - "127.0.0.1:${PROVIDER_GATEWAY_PORT:-8083}:8083"
     depends_on:
       - simple-adapter
     restart: unless-stopped
+
+volumes:
+  receipts:

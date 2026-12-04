@@ -37,6 +37,7 @@ func TestLoadDefaults(t *testing.T) {
 		UpstreamTimeout:   75 * time.Second,
 		ConfirmTimeout:    30 * time.Second,
 		ModelsRefresh:     5 * time.Minute,
+		ReceiptsDir:       "receipts",
 	}
 	if cfg != want {
 		t.Errorf("Load = %+v\nwant   %+v", cfg, want)
@@ -113,6 +114,54 @@ func TestLoadReportsEveryError(t *testing.T) {
 	for _, want := range []string{"PROVIDER_GATEWAY_UPSTREAM_URL", "PROVIDER_GATEWAY_PAY_TO"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}
+
+func TestLoadReceipts(t *testing.T) {
+	on := maps.Clone(required)
+	maps.Copy(on, map[string]string{
+		"PROVIDER_GATEWAY_ACCOUNT_KEY":   " 0xabc123 ",
+		"PROVIDER_GATEWAY_PROVIDER_NAME": "node-1.probono.eth",
+		"PROVIDER_GATEWAY_RECEIPT_TOPIC": "0.0.11726414",
+		"PROVIDER_GATEWAY_RECEIPTS_DIR":  "/var/lib/receipts",
+	})
+	cfg, err := Load(env(on))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AccountKey != "0xabc123" || cfg.ProviderName != "node-1.probono.eth" ||
+		cfg.ReceiptTopic != "0.0.11726414" || cfg.ReceiptsDir != "/var/lib/receipts" {
+		t.Errorf("receipt settings = %q %q %q", cfg.ProviderName, cfg.ReceiptTopic, cfg.ReceiptsDir)
+	}
+
+	// Without the key the other settings are not checked: receipts are off.
+	off := maps.Clone(required)
+	off["PROVIDER_GATEWAY_PROVIDER_NAME"] = "Not A Name"
+	if _, err := Load(env(off)); err != nil {
+		t.Errorf("receipts off: %v", err)
+	}
+
+	tests := []struct {
+		name, key, value, want string
+	}{
+		{"no name", "PROVIDER_GATEWAY_PROVIDER_NAME", "", "PROVIDER_GATEWAY_PROVIDER_NAME"},
+		{"name not ENS", "PROVIDER_GATEWAY_PROVIDER_NAME", "node.example.org", "PROVIDER_GATEWAY_PROVIDER_NAME"},
+		{"upper-case name", "PROVIDER_GATEWAY_PROVIDER_NAME", "Node.eth", "PROVIDER_GATEWAY_PROVIDER_NAME"},
+		{"long name", "PROVIDER_GATEWAY_PROVIDER_NAME", strings.Repeat("a", 77) + ".eth", "PROVIDER_GATEWAY_PROVIDER_NAME"},
+		{"no topic", "PROVIDER_GATEWAY_RECEIPT_TOPIC", "", "PROVIDER_GATEWAY_RECEIPT_TOPIC"},
+		{"topic not an ID", "PROVIDER_GATEWAY_RECEIPT_TOPIC", "receipts", "PROVIDER_GATEWAY_RECEIPT_TOPIC"},
+		{"network without nodes", "PROVIDER_GATEWAY_NETWORK", "hedera:local", "PROVIDER_GATEWAY_NETWORK"},
+	}
+	for _, tt := range tests {
+		vars := maps.Clone(on)
+		vars[tt.key] = tt.value
+		_, err := Load(env(vars))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want one naming %s", tt.name, err, tt.want)
+		}
+		if err != nil && strings.Contains(err.Error(), "abc123") {
+			t.Errorf("%s: the error holds the key: %v", tt.name, err)
 		}
 	}
 }

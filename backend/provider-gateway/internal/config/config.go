@@ -53,7 +53,24 @@ type Config struct {
 	UpstreamTimeout time.Duration
 	ConfirmTimeout  time.Duration
 	ModelsRefresh   time.Duration
+
+	// AccountKey is the private key of PayTo. Receipts are posted only when
+	// it is set; never log it.
+	AccountKey string
+	// ProviderName is the ENS name receipts carry as their provider.
+	ProviderName string
+	// ReceiptTopic is the HCS topic receipts are posted to.
+	ReceiptTopic string
+	// ReceiptsDir holds the receipts that are not on the topic yet.
+	ReceiptsDir string
 }
+
+// providerName is the shared schema's agent name: lowercase ENS labels
+// ending in .eth.
+var providerName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+eth$`)
+
+// receiptNetworks are the networks the Hedera SDK has node lists for.
+var receiptNetworks = map[string]bool{"hedera:testnet": true, "hedera:mainnet": true, "hedera:previewnet": true}
 
 // Load reads the config through getenv, normally os.Getenv.
 func Load(getenv func(string) string) (Config, error) {
@@ -76,6 +93,10 @@ func Load(getenv func(string) string) (Config, error) {
 		FeePayer:       get("PROVIDER_GATEWAY_FEE_PAYER", ""),
 		FacilitatorURL: strings.TrimRight(get("PROVIDER_GATEWAY_FACILITATOR_URL", "https://api.testnet.blocky402.com"), "/"),
 		MirrorURL:      strings.TrimRight(get("PROVIDER_GATEWAY_MIRROR_URL", "https://testnet.mirrornode.hedera.com"), "/"),
+		AccountKey:     get("PROVIDER_GATEWAY_ACCOUNT_KEY", ""),
+		ProviderName:   get("PROVIDER_GATEWAY_PROVIDER_NAME", ""),
+		ReceiptTopic:   get("PROVIDER_GATEWAY_RECEIPT_TOPIC", ""),
+		ReceiptsDir:    get("PROVIDER_GATEWAY_RECEIPTS_DIR", "receipts"),
 	}
 	cfg.PublicURL = strings.TrimRight(get("PROVIDER_GATEWAY_PUBLIC_URL", "http://"+cfg.Addr), "/")
 
@@ -104,6 +125,19 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if !strings.HasPrefix(cfg.Network, "hedera:") {
 		errs = append(errs, errors.New("PROVIDER_GATEWAY_NETWORK must look like hedera:testnet"))
+	}
+
+	// Receipts are on when the key is set; the rest is then required.
+	if cfg.AccountKey != "" {
+		if len(cfg.ProviderName) > 80 || !providerName.MatchString(cfg.ProviderName) {
+			errs = append(errs, errors.New("PROVIDER_GATEWAY_PROVIDER_NAME must be a lowercase ENS name ending in .eth when PROVIDER_GATEWAY_ACCOUNT_KEY is set"))
+		}
+		if !entityID.MatchString(cfg.ReceiptTopic) || cfg.ReceiptTopic == HBAR {
+			errs = append(errs, errors.New("PROVIDER_GATEWAY_RECEIPT_TOPIC must be a topic ID like 0.0.1234 when PROVIDER_GATEWAY_ACCOUNT_KEY is set"))
+		}
+		if !receiptNetworks[cfg.Network] {
+			errs = append(errs, errors.New("PROVIDER_GATEWAY_NETWORK must be hedera:testnet, hedera:mainnet or hedera:previewnet when PROVIDER_GATEWAY_ACCOUNT_KEY is set"))
+		}
 	}
 
 	seconds, err := parseInt(get("PROVIDER_GATEWAY_MAX_TIMEOUT_SECONDS", "180"), 1, maxValidSeconds)

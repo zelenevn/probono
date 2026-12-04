@@ -18,6 +18,7 @@ import (
 
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/mirror"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/pricing"
+	"github.com/zelenevn/probono/backend/provider-gateway/internal/receipt"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/upstream"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/x402"
 )
@@ -120,6 +121,12 @@ type Upstream interface {
 	ChatCompletions(ctx context.Context, body []byte) (upstream.Result, error)
 }
 
+// Receipts takes the receipt of a served call. It must not block on the
+// network: the caller is waiting for its answer.
+type Receipts interface {
+	Record(call receipt.Call) error
+}
+
 type Config struct {
 	Network, Asset, PayTo, FeePayer string
 	PublicURL                       string // for Resource.URL
@@ -140,6 +147,8 @@ type Server struct {
 	u      Upstream
 	log    *slog.Logger
 	now    func() time.Time
+	// receipts is nil when the gateway posts no receipts.
+	receipts Receipts
 
 	catalog catalog
 	guard   guard
@@ -161,6 +170,12 @@ func New(cfg Config, prices pricing.Table, f Facilitator, m Confirmer, u Upstrea
 			txs:    make(map[string]time.Time),
 		},
 	}
+}
+
+// PostReceipts makes the server hand a receipt to r for every call it serves.
+// Call it before Handler.
+func (s *Server) PostReceipts(r Receipts) {
+	s.receipts = r
 }
 
 func (s *Server) Handler() http.Handler {
@@ -700,7 +715,27 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		return
 	}
 
-	x.done(slog.LevelInfo, "served", answer.Status)
+	// Queued before the answer is sent, so a served call always has its
+	// receipt on disk. A failure here does not withhold a paid answer.
+	level := slog.LevelInfo
+	if s.receipts != nil {
+		err := s.receipts.Record(receipt.Call{
+			Transaction: settled.Transaction,
+			Model:       req.Model,
+			Amount:      quote.Amount,
+			Request:     body,
+			Answer:      answer.Body,
+			ContentType: answer.ContentType,
+		})
+		if err != nil {
+			level = slog.LevelError
+			x.add("receipt_err", clip(err.Error(), maxLogError))
+		} else {
+			x.add("receipt", "queued")
+		}
+	}
+
+	x.done(level, "served", answer.Status)
 	x.w.Header().Set(headerCacheControl, "private")
 	writeUpstream(x.w, answer)
 }
