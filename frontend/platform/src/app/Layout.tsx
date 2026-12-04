@@ -1,5 +1,6 @@
+import { Suspense } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
-import planet from '../../../docs/design/assets/icon.png'
+import planet from '../../../docs/design/assets/planet-160.webp'
 import { env } from '../integrations/env'
 import s from './Layout.module.css'
 
@@ -47,7 +48,10 @@ export function Layout() {
           </div>
         </div>
       </header>
-      <Outlet />
+      {/* Screens load as separate chunks; the nav stays while one arrives. */}
+      <Suspense fallback={null}>
+        <Outlet />
+      </Suspense>
     </div>
   )
 }
