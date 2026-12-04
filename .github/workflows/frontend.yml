@@ -87,6 +87,19 @@ jobs:
           npx playwright install --with-deps chromium
           npm run e2e
 
+      - name: Show failed smoke tests
+        if: failure()
+        working-directory: frontend
+        run: |
+          # Artifacts need actions/upload-artifact, which this repository does not allow; print
+          # Playwright's page snapshots instead.
+          for f in test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
+
   preview:
     needs: check
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
