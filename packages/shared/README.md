@@ -9,7 +9,7 @@ The JSON files are the source of truth. Both languages read the same `schemas/`,
 | `schemas/messages/<type>.json` | One JSON Schema (2020-12) per message type |
 | `schemas/defs.json` | Shared definitions: amount, time, hash, account, agent name, transaction ID, IDs |
 | `schemas/inference-request.json` | The canonical inference request |
-| `config/probono.json` | Network, Mirror Node URL, topic IDs, USDC token, facilitator |
+| `config/probono.json` | Network, Mirror Node URL, topic IDs, USDC token, facilitator, ENS namespace (`ens`) |
 | `fixtures/<type>/valid/*.json` | Messages that must pass |
 | `fixtures/<type>/invalid/<reason_code>/*.json` | Messages that must fail with exactly that reason code |
 | `fixtures/expected-canonical.json` | Canonical string and hash of every valid fixture, generated; Go checks against it |
@@ -41,7 +41,7 @@ cd packages/shared && npm install && npm run build
 "dependencies": { "@probono/shared": "file:../../packages/shared" }
 ```
 
-`@probono/shared` runs in Node and in the browser. `@probono/shared/hedera` holds `postMessage` and needs `@hiero-ledger/sdk` 2.90.1 next to it.
+`@probono/shared` runs in Node and in the browser. `@probono/shared/hedera` holds `postMessage` and needs `@hiero-ledger/sdk` 2.90.1 next to it. `@probono/shared/ens` reads agents from ENS on Sepolia and brings viem 2.58.8; the `.` and `./browser` entries never load viem (a test bundles both and checks).
 
 A web app that only needs the message types and the config should import `@probono/shared/browser`. It exports `config` and types only, so the bundle has no Ajv and no `new Function`:
 
@@ -95,6 +95,31 @@ Other exports:
 - Types: one per message (`GrantRequest`, `UsageReceipt`, …), the union `Message`, `MessageByType`, `MessageType`, `ReasonCode`, `ValidationResult`, `Config`, `TopicConfig`, `ReadTopicOptions`, `TopicRead`, `TopicMessage`, `RejectedTopicMessage`, `InferenceRequest`, `ChatMessage`.
 
 The validator uses Ajv, which compiles schemas with `new Function`. That works in Node and browsers but not in Cloudflare Workers or under a CSP without `unsafe-eval`.
+
+## ENS
+
+`@probono/shared/ens` resolves Probono agents (`<label>.<namespace>.probono.eth`) through the Universal Resolver of viem's `sepolia` chain. Settings come from `config.ens`: chain ID, parent `probono.eth`, the operator address, namespaces `labs`, `donors`, `providers`, the index record `agent-index` and the endpoint protocols `openai`, `http`. No resolver or registry address is stored.
+
+```ts
+import { createEnsReader, providerResolver } from '@probono/shared/ens'
+
+const reader = createEnsReader({ rpcUrl: process.env.SEPOLIA_RPC_URL })
+const agent = await reader.resolveAgent('open-models.providers.probono.eth')
+// { name, account, status: 'active' | 'delisted' | 'unknown', endpoints, endpoint, models,
+//   context, block: bigint, readAt: 'block' | 'head' }
+const providers = await reader.resolveNamespace('providers') // agent-index + every agent, one block
+
+// For the policy signer: (name) => { account, status, block: number } | null
+const resolve = providerResolver(reader, { mapError: (e) => new MyError(e.message) })
+```
+
+- `createEnsReader({ rpcUrl?, client? })` → `blockNumber()`, `listAgents(namespace, { blockNumber? })`, `resolveAgent(name, { blockNumber? })`, `resolveNamespace(namespace, { blockNumber? })`, `readRecords(name, keys, { blockNumber? })`. Without `client` it builds a viem client on `rpcUrl` with `https://ethereum-sepolia-rpc.publicnode.com` as the fallback.
+- Every read is pinned to one block. If the RPC has pruned it (`isMissingState`), the read is repeated at the head and `readAt` is `head`.
+- Names are normalised and must be a namespace name or `<label>.<namespace>.probono.eth`, otherwise `EnsNameError`. Unset records are `null`; an account not shaped `0.0.123` is `null`; RPC and transport failures throw `EnsReadError`.
+- `providerResolver` answers `null` for names outside `providers` and for agents with no valid `hedera.account`.
+- Helpers: `parseAgentName`, `parseIndex`, `formatIndex`, `namespaceName`, `agentKeys`, `recordKeys`, `endpointKey`, `createSepoliaClient`, `PUBLIC_SEPOLIA_RPC`.
+
+The registrar (`npm run ens -- list|show|admit|update|delist|remove …`, with `--dry-run` and `--unsigned` for writes) is documented in [`ens/README.md`](../../ens/README.md#write-records-admit-update-delist-or-remove-an-agent). It needs `ENS_ADMIN_PRIVATE_KEY` in the repo-root `.env` only to send.
 
 ## Go
 
@@ -217,5 +242,7 @@ Tests fail if `src/generated.ts` or `expected-canonical.json` is stale, if a typ
 | `npm run go:test:network` | Reads that scratch topic with the Go reader and compares with the TypeScript result |
 | `npm run topics:create` | Creates the two topics. Refuses any network but testnet and does nothing if the config already holds IDs. |
 | `npm run generate` | Regenerates `src/generated.ts` and `fixtures/expected-canonical.json` |
+| `npm run ens -- <command>` | ENS registrar: `list`, `show` (read-only), `admit`, `update`, `delist`, `remove` (operator writes on Sepolia) |
+| `npm run test:network:ens` | Reads `open-models.providers.probono.eth` and the providers index live from Sepolia |
 
 The network commands read `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the repo-root `.env`. The key is never printed or written. A DER-encoded key (hex starting with `30`) carries its own type and is used as is. For a raw hex key, the account's key type is read from the Mirror Node and must be `ED25519` or `ECDSA_SECP256K1`; any other type, or none, stops the command.

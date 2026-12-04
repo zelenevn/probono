@@ -25,6 +25,14 @@ type Config struct {
 		URL      string `json:"url"`
 		FeePayer string `json:"feePayer"`
 	} `json:"facilitator"`
+	ENS struct {
+		ChainID           int      `json:"chainId"`
+		Parent            string   `json:"parent"`
+		Operator          string   `json:"operator"`
+		Namespaces        []string `json:"namespaces"`
+		IndexKey          string   `json:"indexKey"`
+		EndpointProtocols []string `json:"endpointProtocols"`
+	} `json:"ens"`
 }
 
 func LoadConfig() (Config, error) {

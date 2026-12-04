@@ -1,4 +1,4 @@
-export { type Config, config, type TopicConfig } from './config.ts'
+export { type Config, config, type EnsConfig, type TopicConfig } from './config.ts'
 export type * from './generated.ts'
 export type { RejectedTopicMessage, TopicMessage, TopicRead } from './mirror.ts'
 export type { ReasonCode } from './reasons.ts'

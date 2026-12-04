@@ -278,7 +278,8 @@ export const configSchema = {
     "mirrorNodeUrl",
     "topics",
     "usdc",
-    "facilitator"
+    "facilitator",
+    "ens"
   ],
   "properties": {
     "network": {
@@ -338,9 +339,58 @@ export const configSchema = {
           "$ref": "defs.json#/$defs/account"
         }
       }
+    },
+    "ens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chainId",
+        "parent",
+        "operator",
+        "namespaces",
+        "indexKey",
+        "endpointProtocols"
+      ],
+      "properties": {
+        "chainId": {
+          "const": 11155111
+        },
+        "parent": {
+          "type": "string",
+          "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+eth$"
+        },
+        "operator": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$"
+        },
+        "namespaces": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "indexKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "endpointProtocols": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        }
+      }
     }
   },
   "$defs": {
+    "label": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+    },
     "topic": {
       "type": "object",
       "additionalProperties": false,
@@ -987,5 +1037,20 @@ export const configDocument = {
   "facilitator": {
     "url": "https://api.testnet.blocky402.com",
     "feePayer": "0.0.7162784"
+  },
+  "ens": {
+    "chainId": 11155111,
+    "parent": "probono.eth",
+    "operator": "0xA166AB3eA874981B6758D110F7640aDa73974824",
+    "namespaces": [
+      "labs",
+      "donors",
+      "providers"
+    ],
+    "indexKey": "agent-index",
+    "endpointProtocols": [
+      "openai",
+      "http"
+    ]
   }
 }
