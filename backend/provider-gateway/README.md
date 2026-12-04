@@ -69,10 +69,13 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | `POST /v1/chat/completions` | yes | The upstream's answer, after payment |
 | `GET /v1/models` | no | `{"object": "list", "data": [...]}`: the upstream's models that have a price |
 | `GET /healthz` | no | `ok` |
+| `GET /openapi.json` | no | The OpenAPI 3.1 description, from [`internal/server/openapi.json`](./internal/server/openapi.json) |
+| `GET /docs` | no | Swagger UI for it |
 
-- Any other path is 404 `not_found`. A wrong method on these three paths is 405 `method_not_allowed` with `Allow`.
+- Any other path is 404 `not_found`. A wrong method on these paths is 405 `method_not_allowed` with `Allow`.
 - The request body is passed to the upstream as sent. The gateway reads only `model`, `max_tokens`, `max_completion_tokens`, `stream` and `n`, and adds `max_tokens` when the request has no output limit.
 - Streaming is buffered: with `"stream": true` the gateway reads the whole upstream stream, settles, waits for the Mirror Node, then sends every event at once.
+- Swagger UI cannot sign a payment: "Try it out" on the chat endpoint shows the 402 and the price, unless a `PAYMENT-SIGNATURE` built by an x402 client is pasted in. Swagger UI 5.35.0 loads from jsDelivr with integrity hashes, so the browser needs internet access. Tests check that the spec's paths, error codes, 402 reasons and schema fields match the code; update `openapi.json` along with them.
 - The model list is the upstream's `GET {upstream}/models`, cached. It is fetched on the first request that needs it and again when the copy is older than `PROVIDER_GATEWAY_MODELS_REFRESH`; there is no background refresh. If a refresh fails, the stale copy is used and the refresh is retried after 5 s at the earliest. With no copy at all, both endpoints answer 502 `upstream_unavailable`.
 
 ## Config

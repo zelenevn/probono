@@ -1,8 +1,10 @@
-// Package server serves the paid OpenAI-compatible endpoint.
+// Package server serves the paid OpenAI-compatible endpoint and its OpenAPI
+// description.
 package server
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +22,15 @@ import (
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/x402"
 )
 
-// Error codes in error responses.
+// openAPISpec describes the endpoints below; docsPage renders it with Swagger UI.
+var (
+	//go:embed openapi.json
+	openAPISpec []byte
+	//go:embed docs.html
+	docsPage []byte
+)
+
+// Error codes in error responses. openapi.json lists the same set.
 const (
 	codeInvalidRequest         = "invalid_request"
 	codeBodyTooLarge           = "body_too_large"
@@ -45,7 +55,8 @@ const (
 	typeAPI            = "api_error"
 )
 
-// Values of Required.Error on a 402. A facilitator's own reason is only logged.
+// Values of Required.Error on a 402; openapi.json lists the same set. A
+// facilitator's own reason is only logged.
 const (
 	reasonPaymentRequired = "payment_required"
 	reasonInvalidPayment  = "invalid_payment"
@@ -157,12 +168,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("POST "+chatPath, s.chatCompletions)
+	mux.HandleFunc("GET /openapi.json", serveStatic(contentTypeJSON, openAPISpec))
+	mux.HandleFunc("GET /docs", serveStatic("text/html; charset=utf-8", docsPage))
 	// Without these the catch-all would answer a wrong method with 404.
 	mux.HandleFunc("/healthz", methodNotAllowed(http.MethodGet))
 	mux.HandleFunc("/v1/models", methodNotAllowed(http.MethodGet))
 	mux.HandleFunc(chatPath, methodNotAllowed(http.MethodPost))
+	mux.HandleFunc("/openapi.json", methodNotAllowed(http.MethodGet))
+	mux.HandleFunc("/docs", methodNotAllowed(http.MethodGet))
 	mux.HandleFunc("/", notFound)
 	return mux
+}
+
+func serveStatic(contentType string, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(headerContentType, contentType)
+		w.Header().Set(headerNoSniff, "nosniff")
+		w.Write(body)
+	}
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {

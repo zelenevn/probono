@@ -11,3 +11,5 @@
 **/keys
 **/*.json
 **/*.md
+# The API description is built into the binary.
+!internal/server/openapi.json
