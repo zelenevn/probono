@@ -1,6 +1,8 @@
-import { signerDeps } from './app.ts'
+import { restoredReservations, signerDeps } from './app.ts'
+import { topicPublisher } from './decision-log.ts'
 import { errorMessage } from './errors.ts'
 import { hederaAccountCreator, testnetClient } from './hedera.ts'
+import { transferPreparer } from './payment-transfer.ts'
 import { openRegistryFromLedger } from './rebuild-command.ts'
 import { createSignerServer } from './server.ts'
 import { loadSettings } from './settings.ts'
@@ -16,14 +18,29 @@ async function start(): Promise<void> {
     console.error(`skipped ${entry.accountId} (${entry.grantId}): ${entry.reason}`)
   }
 
+  console.log('waiting for the receipt log to catch up before rebuilding reservations')
+  const reservations = await restoredReservations({ settings, registry })
+  const resolver = settings.providerDirectoryPath
+    ? `the stand-in provider directory ${settings.providerDirectoryPath}`
+    : 'no provider directory, so every payment is refused with resolver_failed'
+
   const client = testnetClient(settings)
   const server = createSignerServer(
-    signerDeps({ settings, registry, createAccount: hederaAccountCreator(client) }),
+    signerDeps({
+      settings,
+      registry,
+      reservations,
+      createAccount: hederaAccountCreator(client),
+      prepareTransfer: transferPreparer(client, settings.policyKey),
+      publish: topicPublisher(client, settings.receiptTopicId),
+    }),
   )
   server.listen(settings.port, settings.host, () => {
     console.log(
       `policy signer on http://${settings.host}:${settings.port}, ` +
-        `${registry.list().length} grants rebuilt from the ledger, cached in ${settings.registryPath}`,
+        `${registry.list().length} grants rebuilt from the ledger, cached in ${settings.registryPath}, ` +
+        `${reservations.all().length} open reservations rebuilt from the receipt log, ` +
+        `names resolved with ${resolver}`,
     )
   })
 

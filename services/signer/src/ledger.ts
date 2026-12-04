@@ -15,6 +15,7 @@ import {
   type MirrorOptions,
 } from './mirror.ts'
 import type { GrantRecord } from './registry.ts'
+import type { Reservation, Spendable } from './reservations.ts'
 
 export type LedgerSources = {
   mirror: MirrorOptions
@@ -143,7 +144,15 @@ function termsView(ledger: GrantLedger) {
   }
 }
 
-export function grantView(record: GrantRecord, ledger: GrantLedger, reserved: bigint) {
+function reservationView(reservation: Reservation) {
+  return {
+    transactionId: reservation.transactionId,
+    amount: reservation.amount.toString(),
+    lapsesAt: reservation.lapsesAt,
+  }
+}
+
+export function grantView(record: GrantRecord, ledger: GrantLedger, room: Spendable) {
   return {
     grantId: record.grantId,
     account: record.accountId,
@@ -159,7 +168,9 @@ export function grantView(record: GrantRecord, ledger: GrantLedger, reserved: bi
     refunded: ledger.refunded.toString(),
     unexpected: ledger.unexpected.toString(),
     balance: ledger.balance.toString(),
-    reserved: reserved.toString(),
+    reserved: room.reserved.toString(),
+    spendable: room.spendable.toString(),
+    reservations: room.open.map(reservationView),
     checkHolds: ledger.checkHolds,
     conserving: ledger.conserving,
     contributions: ledger.contributions.map(contributionView),

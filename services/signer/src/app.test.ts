@@ -1,10 +1,19 @@
+import { writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { PrivateKey } from '@hiero-ledger/sdk'
-import { config, encodeMessage, type GrantRequest } from '@probono/shared'
+import {
+  canonicalBytes,
+  config,
+  encodeMessage,
+  type GrantRequest,
+  type PolicyDecision,
+} from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import { tableFetch, tempRegistryPath } from '../test/support/fakes.ts'
-import { type AppSettings, signerDeps } from './app.ts'
+import { type AppSettings, restoredReservations, signerDeps } from './app.ts'
+import type { PreparedTransfer } from './payment-transfer.ts'
 import { GrantRegistry } from './registry.ts'
+import { ReservationStore } from './reservations.ts'
 import { createSignerServer } from './server.ts'
 
 const BASE = 'https://mirror.test'
@@ -16,6 +25,21 @@ const DONOR = '0.0.801'
 const CREATED = '100.000000000'
 const grantId = 'grant-app-0001'
 const TOKEN = 'app-test-token-0123456789abcdef0123456789'
+const PAYEE = '0.0.11718303'
+const RECEIPTS = config.topics.receipts.id
+const labKey = PrivateKey.generateED25519()
+
+function providerDirectory(): string {
+  const path = tempRegistryPath('app-providers').replace(/grants\.json$/, 'providers.json')
+  writeFileSync(
+    path,
+    JSON.stringify({
+      block: 7_123_456,
+      providers: { 'node-1.probono.eth': { account: PAYEE, status: 'active' } },
+    }),
+  )
+  return path
+}
 
 const settings: AppSettings = {
   policyKey: PrivateKey.generateED25519(),
@@ -25,6 +49,8 @@ const settings: AppSettings = {
   facilitatorFeePayer: config.facilitator.feePayer,
   usdcTokenId: USDC,
   requestTopicId: config.topics.requests.id,
+  receiptTopicId: RECEIPTS,
+  providerDirectoryPath: providerDirectory(),
   mirrorNodeUrl: BASE,
   grantsToken: TOKEN,
 }
@@ -102,18 +128,42 @@ afterEach(async () => {
   close = undefined
 })
 
-async function start(fetchImpl: typeof fetch) {
+function preparedAt(validStart: number, index: number): PreparedTransfer {
+  const transactionId = `${config.facilitator.feePayer}-${validStart}-${String(index).padStart(9, '0')}`
+  return {
+    transactionId,
+    lapsesAt: validStart + 136,
+    signedBase64: async () => Buffer.from(transactionId).toString('base64'),
+  }
+}
+
+async function start(fetchImpl: typeof fetch, reservations = new ReservationStore()) {
   const registry = GrantRegistry.open(tempRegistryPath('app'))
-  await registry.add({ grantId, accountId: GRANT, labGrantKey: 'cc'.repeat(32), labAccountId: LAB })
+  await registry.add({
+    grantId,
+    accountId: GRANT,
+    labGrantKey: labKey.publicKey.toStringRaw(),
+    labAccountId: LAB,
+  })
   let created = 0
+  let prepared = 0
+  const published: PolicyDecision[] = []
   const server = createSignerServer({
     ...signerDeps({
       settings,
       registry,
+      reservations,
       mirror: { fetch: fetchImpl },
       createAccount: async () => {
         created += 1
         return { accountId: '0.0.9001', transactionId: `${OPERATOR}-1-000000001` }
+      },
+      prepareTransfer: () => {
+        prepared += 1
+        return preparedAt(Math.floor(Date.now() / 1000) - 5, prepared)
+      },
+      publish: async (message) => {
+        published.push(message)
       },
     }),
     log: () => undefined,
@@ -132,8 +182,113 @@ async function start(fetchImpl: typeof fetch) {
     })
     return { status: response.status, body: await response.json() }
   }
-  return { call, created: () => created }
+  const pay = async (overrides: Record<string, unknown> = {}, signer = labKey) => {
+    const body = {
+      requestId: `req-${prepared}-${Math.random().toString(16).slice(2, 8)}`,
+      grantId,
+      provider: 'node-1.probono.eth',
+      model: 'm',
+      amount: '10000',
+      asset: USDC,
+      payTo: PAYEE,
+      feePayer: config.facilitator.feePayer,
+      requestedAt: Math.floor(Date.now() / 1000),
+      ...overrides,
+    }
+    const response = await fetch(`http://127.0.0.1:${port}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: {
+        'content-type': 'application/json',
+        'x-probono-signature': Buffer.from(signer.sign(canonicalBytes(body))).toString('hex'),
+      },
+    })
+    return { status: response.status, body: await response.json() }
+  }
+  return { call, pay, created: () => created, published, registry, reservations }
 }
+
+function withReceipts(fetchImpl: typeof fetch, published: PolicyDecision[]): typeof fetch {
+  return (async (input: URL | string, init?: RequestInit) => {
+    const url = new URL(input)
+    if (!url.pathname.startsWith(`/api/v1/topics/${RECEIPTS}/messages`)) {
+      return fetchImpl(input, init)
+    }
+    const now = Math.floor(Date.now() / 1000)
+    const messages = published.map((message, index) => ({
+      topic_id: RECEIPTS,
+      sequence_number: index + 1,
+      consensus_timestamp: `${now - 2}.00000000${index}`,
+      payer_account_id: OPERATOR,
+      message: Buffer.from(encodeMessage(message)).toString('base64'),
+    }))
+    return new Response(JSON.stringify({ messages, links: { next: null } }))
+  }) as typeof fetch
+}
+
+describe('payments through the wired signer', () => {
+  it('approves a signed payment, publishes it and shows it reserved on the grant', async () => {
+    const { pay, call, published } = await start(fakeMirror())
+    const answer = await pay()
+    expect(answer).toMatchObject({ status: 200, body: { approved: true } })
+    expect(published).toMatchObject([
+      { type: 'policy.decision', approved: true, txId: answer.body.transactionId },
+    ])
+    const view = await call('GET', `/grants/${grantId}`)
+    expect(view.body).toMatchObject({
+      reserved: '10000',
+      spendable: '10000',
+      reservations: [
+        {
+          transactionId: answer.body.transactionId,
+          amount: '10000',
+          lapsesAt: answer.body.lapsesAt,
+        },
+      ],
+    })
+  })
+
+  it('refuses a payee the provider directory does not give for the name', async () => {
+    const { pay } = await start(fakeMirror())
+    await expect(pay({ payTo: '0.0.11718304' })).resolves.toEqual({
+      status: 200,
+      body: { approved: false, reason: 'payee_mismatch' },
+    })
+  })
+
+  it('answers 401 to a request signed by another key and publishes nothing', async () => {
+    const { pay, published, reservations } = await start(fakeMirror())
+    await expect(pay({}, PrivateKey.generateED25519())).resolves.toMatchObject({
+      status: 401,
+      body: { error: 'unauthorized' },
+    })
+    expect(published).toEqual([])
+    expect(reservations.all()).toEqual([])
+  })
+
+  it('rebuilds after a restart the reservations it held before', async () => {
+    const before = await start(fakeMirror())
+    await before.pay()
+    await before.pay()
+    const held = before.reservations.all()
+    expect(held).toHaveLength(2)
+    let waited = 0
+    const restored = await restoredReservations({
+      settings,
+      registry: before.registry,
+      mirror: { fetch: withReceipts(fakeMirror(), before.published) },
+      wait: async (ms) => {
+        waited = ms
+      },
+    })
+    expect(waited).toBe(10_000)
+    expect(restored.all()).toEqual(held)
+    const after = await start(fakeMirror(), restored)
+    await expect(after.pay()).resolves.toMatchObject({
+      body: { approved: false, reason: 'over_budget' },
+    })
+  })
+})
 
 describe('the wired signer', () => {
   it('derives a grant from the Mirror Node and the request feed', async () => {
@@ -147,6 +302,8 @@ describe('the wired signer', () => {
       excess: '5000',
       balance: '25000',
       reserved: '0',
+      spendable: '20000',
+      reservations: [],
       checkHolds: true,
       terms: { budget: '20000' },
     })

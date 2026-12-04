@@ -1,4 +1,11 @@
-import { config, entityIdPattern, MIRROR_NODE_TIMEOUT_MS, MirrorNodeError } from '@probono/shared'
+import {
+  config,
+  decodeMessage,
+  entityIdPattern,
+  MIRROR_NODE_TIMEOUT_MS,
+  MirrorNodeError,
+  type TopicMessage,
+} from '@probono/shared'
 import { isRecord } from './records.ts'
 
 export type MirrorOptions = {
@@ -240,4 +247,49 @@ export async function fetchTokenBalance(
   })
   if (relations.length > 1) throw new MirrorNodeError(`more than one relation with ${tokenId}`)
   return relations[0] ?? 0n
+}
+
+type RawTopicEntry = {
+  sequenceNumber: number
+  consensusTimestamp: string
+  payer: string
+  bytes: Buffer
+}
+
+function parseTopicEntry(raw: unknown, topicId: string): RawTopicEntry {
+  if (!isRecord(raw)) throw new MirrorNodeError('topic message is not an object')
+  if (raw.topic_id !== topicId) {
+    throw new MirrorNodeError(`asked for topic ${topicId}, got ${String(raw.topic_id)}`)
+  }
+  const sequenceNumber = raw.sequence_number
+  if (typeof sequenceNumber !== 'number' || !Number.isSafeInteger(sequenceNumber)) {
+    throw new MirrorNodeError(`malformed sequence_number: ${String(sequenceNumber)}`)
+  }
+  return {
+    sequenceNumber,
+    consensusTimestamp: requireString(raw, 'consensus_timestamp', timestampPattern),
+    payer: requireString(raw, 'payer_account_id', entityIdPattern),
+    bytes: Buffer.from(requireString(raw, 'message'), 'base64'),
+  }
+}
+
+export async function fetchTopicMessagesSince(
+  topicId: string,
+  fromTimestamp: string,
+  options: MirrorOptions = {},
+): Promise<TopicMessage[]> {
+  checkAccountId(topicId)
+  checkTimestamp(fromTimestamp)
+  const query = `timestamp=gte:${fromTimestamp}&order=asc&limit=${PAGE_LIMIT}`
+  const first = new URL(`/api/v1/topics/${topicId}/messages?${query}`, baseUrl(options))
+  const entries = await collectPages(
+    first,
+    'messages',
+    (raw) => parseTopicEntry(raw, topicId),
+    options,
+  )
+  return entries.flatMap(({ bytes, ...meta }) => {
+    const decoded = decodeMessage(bytes)
+    return decoded.ok ? [{ ...meta, message: decoded.message }] : []
+  })
 }

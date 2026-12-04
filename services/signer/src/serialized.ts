@@ -8,3 +8,16 @@ export function oneAtATime<A, T>(task: (arg: A) => Promise<T>): (arg: A) => Prom
     return current
   }
 }
+
+export function oneAtATimePerKey(): <T>(key: string, task: () => Promise<T>) => Promise<T> {
+  const tails = new Map<string, Promise<void>>()
+  return (key, task) => {
+    const current = (tails.get(key) ?? Promise.resolve()).then(task)
+    const tail = current.then(whateverTheOutcome, whateverTheOutcome)
+    tails.set(key, tail)
+    tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key)
+    })
+    return current
+  }
+}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { tableFetch } from '../test/support/fakes.ts'
 import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
 import type { GrantRecord } from './registry.ts'
-import { reservedAmount } from './reservations.ts'
+import { spendable } from './reservations.ts'
 
 const USDC = '0.0.429274'
 const GRANT = '0.0.500'
@@ -227,14 +227,20 @@ describe('countOpenGrants', () => {
 })
 
 describe('grantView', () => {
-  it('turns every amount into a decimal string and takes reserved from the reservations', async () => {
+  it('turns every amount into a decimal string and shows what is reserved and spendable', async () => {
     const routes = mirrorRoutes(
       GRANT,
       [contribution(200, 10_000), contribution(300, 15_000)],
       25_000,
     )
     const ledger = await loadGrantLedger(record, sources(tableFetch(routes)))
-    const view = grantView(record, ledger, reservedAmount(record.grantId))
+    const held = {
+      grantId: record.grantId,
+      transactionId: '0.0.7162784-400-000000001',
+      amount: 4_000n,
+      lapsesAt: 535,
+    }
+    const view = grantView(record, ledger, spendable(ledger, [held], 500))
     expect(view).toEqual({
       grantId: 'grant-ledger-01',
       account: GRANT,
@@ -261,7 +267,9 @@ describe('grantView', () => {
       refunded: '0',
       unexpected: '0',
       balance: '25000',
-      reserved: '0',
+      reserved: '4000',
+      spendable: '16000',
+      reservations: [{ transactionId: '0.0.7162784-400-000000001', amount: '4000', lapsesAt: 535 }],
       checkHolds: true,
       conserving: true,
       contributions: [
@@ -296,12 +304,12 @@ describe('grantView', () => {
       record,
       sources(tableFetch(routes), async () => []),
     )
-    expect(grantView(record, ledger, 0n)).toMatchObject({ state: 'awaiting_request', terms: null })
-  })
-})
-
-describe('reservedAmount', () => {
-  it('is zero until reservations exist', () => {
-    expect(reservedAmount('grant-anything')).toBe(0n)
+    expect(grantView(record, ledger, spendable(ledger, [], 500))).toMatchObject({
+      state: 'awaiting_request',
+      terms: null,
+      reserved: '0',
+      spendable: '0',
+      reservations: [],
+    })
   })
 })

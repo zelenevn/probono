@@ -6,16 +6,20 @@ import { grantIdPattern } from './grant-id.ts'
 import type { SimpleKeyType } from './grant-key-check.ts'
 import type { GrantView } from './ledger.ts'
 import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
+import { PaymentRequestError } from './payment-request.ts'
+import { DecisionNotPublishedError, type PaymentDesk } from './payments.ts'
 
 export type ServerDeps = {
   policyKey: { type: SimpleKeyType; key: string }
   grantsToken: string
   openGrant: (body: unknown) => Promise<OpenedGrant>
   grantView: (grantId: string) => Promise<GrantView | null>
+  requestPayment: PaymentDesk
   log?: (line: string) => void
 }
 
 const MAX_BODY_BYTES = 16 * 1024
+export const SIGNATURE_HEADER = 'x-probono-signature'
 
 const refusalStatus: Record<OpenGrantRefusal, number> = {
   invalid_request: 400,
@@ -68,17 +72,32 @@ function authorize(request: IncomingMessage, token: string): void {
   }
 }
 
-function requireJson(request: IncomingMessage): void {
+function requireJson(request: IncomingMessage, pathname: string): void {
   const mediaType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase()
   if (mediaType !== 'application/json') {
-    throw new HttpError(415, 'unsupported_media_type', 'POST /grants accepts application/json only')
+    throw new HttpError(
+      415,
+      'unsupported_media_type',
+      `POST ${pathname} accepts application/json only`,
+    )
   }
+}
+
+function signatureHeader(request: IncomingMessage): string | undefined {
+  const value = request.headers[SIGNATURE_HEADER]
+  return Array.isArray(value) ? undefined : value
 }
 
 function asHttpError(error: unknown): HttpError {
   if (error instanceof HttpError) return error
   if (error instanceof OpenGrantError) {
     return new HttpError(refusalStatus[error.reason], error.reason, error.message)
+  }
+  if (error instanceof PaymentRequestError) {
+    return new HttpError(error.status, error.code, error.message)
+  }
+  if (error instanceof DecisionNotPublishedError) {
+    return new HttpError(502, 'decision_not_published', error.message)
   }
   if (error instanceof MirrorNodeError) {
     return new HttpError(502, 'mirror_unavailable', error.message)
@@ -105,8 +124,14 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
   if (pathname === '/grants') {
     allow(request, 'POST')
     authorize(request, deps.grantsToken)
-    requireJson(request)
+    requireJson(request, pathname)
     return send(response, 201, await deps.openGrant(await readJsonBody(request)))
+  }
+  if (pathname === '/payments') {
+    allow(request, 'POST')
+    requireJson(request, pathname)
+    const body = await readJsonBody(request)
+    return send(response, 200, await deps.requestPayment(body, signatureHeader(request)))
   }
   const grant = /^\/grants\/([^/]+)$/.exec(pathname)
   if (grant) {

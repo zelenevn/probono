@@ -44,6 +44,13 @@ describe('loadSettings', () => {
     expect(settings.facilitatorFeePayer).toBe(config.facilitator.feePayer)
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
     expect(settings.requestTopicId).toBe(config.topics.requests.id)
+    expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
+    expect(settings.providerDirectoryPath).toBeNull()
+  })
+
+  it('reads the stand-in provider directory path', async () => {
+    const settings = await loadSettings({ ...env, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' })
+    expect(settings.providerDirectoryPath).toBe('/tmp/providers.json')
   })
 
   it('reads the port, the registry path and the limit from the environment', async () => {
@@ -88,6 +95,7 @@ describe('loadSettings', () => {
     ],
     ['another USDC token', { HEDERA_USDC_TOKEN_ID: '0.0.456858' }, /HEDERA_USDC_TOKEN_ID/],
     ['another request feed', { REQUEST_FEED_TOPIC_ID: '0.0.1' }, /REQUEST_FEED_TOPIC_ID/],
+    ['another receipt log', { RECEIPT_LOG_TOPIC_ID: '0.0.2' }, /RECEIPT_LOG_TOPIC_ID/],
     ['a missing operator', { HEDERA_OPERATOR_ID: '0.0.xxxxx' }, /HEDERA_OPERATOR_ID/],
     ['a missing policy key', { POLICY_KEY: '' }, /POLICY_KEY/],
     ['a missing refund key', { REFUND_KEY: undefined }, /REFUND_KEY/],

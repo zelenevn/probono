@@ -1,8 +1,8 @@
 # Policy signer
 
-The service that holds the policy key and the refund key. This first half opens grant accounts and works out, from the public ledger alone, what state each grant is in. Deciding and signing payments is the next task.
+The service that holds the policy key and the refund key. It opens grant accounts, works out from the public ledger alone what state each grant is in, and decides whether one payment from a grant may happen; if so it builds the transfer and signs it with the policy key. There is no smart contract: `POST /payments` is the spending limit.
 
-Nothing here treats the service's memory or disk as the truth about money. Every answer about a grant is computed from the Mirror Node and the request feed on each request. The one file the service keeps, the grant registry, is an index and can be rebuilt from the ledger.
+Nothing here treats the service's memory or disk as the truth about money. Every answer about a grant is computed from the Mirror Node and the request feed on each request. The one file the service keeps, the grant registry, is an index and can be rebuilt from the ledger. The one thing held in memory, the open reservations, is rebuilt from the receipt log at startup.
 
 TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet only.
 
@@ -26,10 +26,11 @@ npm start
 | `POLICY_SIGNER_TOKEN` | yes, new | Bearer token for `POST /grants`, at least 32 characters |
 | `POLICY_SIGNER_URL` | no | Listen address, default `http://localhost:8081` |
 | `GRANT_REGISTRY_PATH` | no, new | Registry file, default `services/signer/.data/grants.json` (git-ignored) |
-| `MAX_OPEN_GRANTS` | no, new | Most grants that may count as open at once, default 50 |
-| `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID`, `REQUEST_FEED_TOPIC_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset |
+| `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
+| `PROVIDER_DIRECTORY_PATH` | no, new | The stand-in provider directory, see "Resolving the provider's name". Unset: every payment is refused with `resolver_failed` |
+| `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset. `RECEIPT_LOG_TOPIC_ID` is checked from this task on |
 
-The network, Mirror Node, USDC token, request feed and facilitator fee payer come from `@probono/shared`. Error messages never contain a key or the token.
+The network, Mirror Node, USDC token, request feed, receipt log and facilitator fee payer come from `@probono/shared`. Error messages never contain a key or the token.
 
 ## API
 
@@ -39,6 +40,7 @@ The network, Mirror Node, USDC token, request feed and facilitator fee payer com
 | `GET /policy-key` | `200 {"type":"ED25519","key":"<raw public key hex>"}` |
 | `POST /grants` | Needs `Authorization: Bearer <POLICY_SIGNER_TOKEN>` and `Content-Type: application/json`. Body `{"labGrantKey":"<public key>","labAccountId":"0.0.x"}`. `201 {grantId, accountId, transactionId, key}` |
 | `GET /grants/:id` | `200` with the grant's state, see below; `404` for a grant this service did not open |
+| `POST /payments` | Needs `Content-Type: application/json` and the lab's signature in `X-Probono-Signature`. `200` with a decision, see "Payments" |
 
 `labGrantKey` is raw ED25519 hex (64), compressed ECDSA hex (66) or DER hex. It must not be the policy or the refund key. Following decision 0001, the lab generates it per grant and uses it nowhere else; the service cannot check that.
 
@@ -47,14 +49,17 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `invalid_request`, `invalid_json` | Missing or unknown fields, a bad key or account ID, a body that is not JSON |
-| 401 | `unauthorized` | `POST /grants` without the bearer token, or with a wrong one |
+| 400 | `stale_request` | `POST /payments` whose `requestedAt` is more than 60 seconds from the signer's clock |
+| 401 | `unauthorized` | `POST /grants` without the bearer token, or with a wrong one; `POST /payments` without a valid signature by the grant's lab key, or for a grant this service did not open (the same answer, so it does not reveal whether the grant exists) |
 | 404 | `unknown_grant` | `GET /grants/:id` for a grant this service did not open |
 | 404 | `not_found` | Any other path |
 | 405 | `method_not_allowed` | A method a path does not serve, such as `GET /grants` or `POST /policy-key` |
 | 409 | `too_many_open_grants` | `MAX_OPEN_GRANTS` grants count as open, see below |
+| 409 | `request_id_reused` | `POST /payments` with a `requestId` already used for this grant with a different body |
 | 413 | `body_too_large` | Body over 16 KiB |
-| 415 | `unsupported_media_type` | `POST /grants` with a content type other than `application/json` |
+| 415 | `unsupported_media_type` | `POST /grants` or `POST /payments` with a content type other than `application/json` |
 | 502 | `mirror_unavailable` | Any Mirror Node failure, timeout or malformed answer |
+| 502 | `decision_not_published` | `POST /payments` whose decision could not be posted to the receipt log; nothing was signed and nothing stays reserved, so the same request can be sent again |
 | 500 | `internal_error` | Anything else, logged; the detail is not returned |
 
 ### Who may open a grant
@@ -146,7 +151,9 @@ npm run registry:rebuild -- --write # merge the ledger into the file
 
 `spendingAllowed` is true when the state is `active`, `spendBy` has not passed (equal is still allowed), no `grant.result` from the lab account names the grant, and the grant has no unexpected debit. A deadline passes when the time is strictly after it.
 
-`GET /grants/:id` returns the state, `spendingAllowed`, the terms, the account, `received`, `accepted`, `excess`, `spent`, `refunded`, `unexpected`, `balance`, `reserved`, `checkHolds`, `conserving`, and the lists `contributions`, `irregular`, `payments`, `refunds` and `unexpectedDebits`. Amounts are decimal strings in USDC's smallest unit; all arithmetic is BigInt, and Mirror Node amounts are parsed without passing through a JavaScript number. `reserved` is always `"0"` for now; it comes from `reservedAmount` in `src/reservations.ts`, which the next task fills in.
+`spendingRefusal` names why spending is not allowed, checked in this order: `grant_not_active` (not `active`, including no terms), `grant_past_spend_by`, `grant_result_posted`, `grant_unexpected_debit`; it is `null` exactly when `spendingAllowed` is true.
+
+`GET /grants/:id` returns the state, `spendingAllowed`, the terms, the account, `received`, `accepted`, `excess`, `spent`, `refunded`, `unexpected`, `balance`, `reserved`, `spendable`, `checkHolds`, `conserving`, and the lists `reservations`, `contributions`, `irregular`, `payments`, `refunds` and `unexpectedDebits`. Amounts are decimal strings in USDC's smallest unit; all arithmetic is BigInt, and Mirror Node amounts are parsed without passing through a JavaScript number. `reserved`, `spendable` and `reservations` (`{ transactionId, amount, lapsesAt }`, the open ones only) come from `spendable` in `src/reservations.ts`, the same function the payment decision uses.
 
 ### The check
 
@@ -154,12 +161,119 @@ npm run registry:rebuild -- --write # merge the ledger into the file
 
 **The check can be false for a few seconds without anything being wrong.** The transaction list and the balance are two Mirror Node requests. A transfer that lands between them, or that one endpoint shows before the other, makes the two sides differ until the Mirror Node catches up, usually within 2 to 5 seconds. A check that stays false is a real finding.
 
+## Payments
+
+The flow follows decision 0001 ("Recommended design"): the lab's agent gets a provider's 402, asks this service for the payment, the service checks it, builds the transfer itself and signs it with the policy key, the lab checks the bytes and countersigns with its grant key, and the provider hands the transfer to the facilitator. The service never signs bytes someone else built.
+
+### The request
+
+`POST /payments`, `Content-Type: application/json`, body:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `requestId` | string, `^[a-z0-9-]{4,40}$` | Chosen by the caller; makes the call safe to repeat |
+| `grantId` | string, same pattern | The grant to pay from |
+| `provider` | ENS name, `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+eth$`, at most 80 | The provider's name, as in the grant's plan |
+| `model` | string, 1 to 64 characters | The model, as named in the grant's plan |
+| `amount` | string, `^(0\|[1-9][0-9]{0,18})$` | USDC in the smallest unit, as the provider quoted it |
+| `asset` | account ID | Token ID from the quote |
+| `payTo` | account ID | Account from the quote |
+| `feePayer` | account ID | The facilitator's fee payer from the quote (`extra.feePayer`) |
+| `requestedAt` | integer | Unix seconds |
+
+Every field is required and no other field is allowed.
+
+**The signature.** Sign the canonical JSON bytes of the body (`canonicalBytes` from `@probono/shared`: keys sorted, no whitespace, UTF-8) with the lab grant key registered when the grant was opened, and send the signature as 128 hex characters in `X-Probono-Signature`. An ED25519 key signs the bytes directly; an ECDSA (secp256k1) key signs as the Hedera SDK's `PrivateKey.sign` does (keccak-256 of the bytes), as `r || s`. The service parses the body and checks the signature over the canonical form of what it parsed, so the order the caller writes the fields in does not matter.
+
+```ts
+const body = { requestId, grantId, provider, model, amount, asset, payTo, feePayer, requestedAt }
+const signature = Buffer.from(labGrantKey.sign(canonicalBytes(body))).toString('hex')
+await fetch(`${signer}/payments`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-probono-signature': signature },
+  body: JSON.stringify(body),
+})
+```
+
+A malformed body (400 `invalid_request`), a missing or wrong signature or an unknown grant (401 `unauthorized`), and a `requestedAt` more than 60 seconds from the service's clock (400 `stale_request`) get an error and nothing else: the ledger is not read, nothing is published and nothing is reserved.
+
+### The answer
+
+Both answers are `200`; a refusal is a decision, not an error.
+
+```json
+{ "approved": true, "transactionId": "0.0.7162784-1796395245-064640657", "transaction": "<Base64>", "lapsesAt": 1796395381 }
+{ "approved": false, "reason": "over_budget" }
+```
+
+`transactionId` is in Mirror Node form; `transaction` is the frozen transfer, signed with the policy key, ready for the lab to check and countersign (`Transaction.fromBytes`, `sign`, `toBytes`, without freezing again); `lapsesAt` is the Unix second after which the payment can no longer settle and its reservation ends.
+
+### The decision
+
+The checks run in this order and stop at the first that fails:
+
+| # | Check | Reason code |
+| --- | --- | --- |
+| 1 | The grant may spend now (`spendingRefusal`, see "A grant's state") | `grant_not_active`, `grant_past_spend_by`, `grant_result_posted`, `grant_unexpected_debit` |
+| 2 | `asset` is the configured USDC token | `wrong_asset` |
+| 2 | `feePayer` is the configured facilitator's fee payer | `wrong_fee_payer` |
+| 3 | The plan has a line for this `provider` and `model` (the first such line counts) | `not_in_plan` |
+| 4 | The resolver answers at all | `resolver_failed` |
+| 4 | The name resolves | `provider_not_found` |
+| 4 | It resolves to `payTo` | `payee_mismatch` |
+| 4 | Its status is not `delisted` | `provider_delisted` |
+| 5 | `amount` is positive | `amount_not_positive` |
+| 5 | `amount` is not above that plan line's unit price | `amount_above_unit_price` |
+| 6 | spent + reserved + `amount` is not above the budget | `over_budget` |
+
+The list is `paymentRefusals` in `src/decide-payment.ts`. Check 6 uses `spendable(ledger, reservations, now)` in `src/reservations.ts`, which `GET /grants/:id` also uses: budget minus spent minus the open reservations, never below zero.
+
+An approved payment is built from the checked values only: one debit of `amount` USDC from the grant account and one credit of the same to `payTo`, a transaction ID generated for `feePayer`, a 120-second validity, frozen for the testnet nodes and signed with the policy key (`src/payment-transfer.ts`).
+
+### Reservations
+
+Between signing a payment and seeing it on the ledger the money is promised but not yet spent. A reservation holds it: grant, amount, transaction ID and `lapsesAt`, the transaction's valid start plus 120 seconds (after which it cannot settle) plus 15 seconds for the Mirror Node, rounded up to a whole second.
+
+- A reservation counts until the ledger shows its transaction as a payment out of the grant, or until `lapsesAt` has passed. Both are judged against the same ledger read, so a payment is never counted both as reserved and as spent. It is counted as neither only if the Mirror Node shows it more than 15 seconds after it could last settle.
+- Decisions for one grant are taken one at a time, from reading the ledger through to making the reservation (`oneAtATimePerKey` in `src/serialized.ts`). Different grants do not wait for each other. Publishing and signing happen after the reservation is made, outside that turn.
+- The approved decision is published before the signed transfer exists. If publishing fails, the reservation is released and the answer is 502 `decision_not_published`; nothing signed is returned. A refusal that cannot be published is also a 502.
+
+### Repeating a request
+
+The same `requestId` with the same body for the same grant returns the first answer and reserves nothing more, also when the repeats arrive at the same time. An approval is remembered until it lapses, a refusal for 60 seconds after its `requestedAt` (after which the same body is stale anyway). The same `requestId` with a different body is 409 `request_id_reused`. A request that ended in an error (for example 502) is not remembered, so it can be sent again. The memory is per process; see "After a restart".
+
+### Publishing
+
+Every decision on an authenticated request is posted from the operator's account to the receipt log (`RECEIPT_LOG_TOPIC_ID`, the shared config's receipts topic) as a `policy.decision`: the grant, the provider's name, the amount, `approved`, and either `txId` or `reason`. `resolvedAccount` and `ensBlock` are present when the name was looked up and resolved (checks 4 to 6), and absent for refusals before that.
+
+### After a restart
+
+The receipt log is the durable record of promises. At startup, after the registry is rebuilt, the service waits ten seconds for the Mirror Node, reads the receipt log from 135 seconds ago onward, and rebuilds a reservation for each approved `policy.decision` posted by the operator for a grant in its registry whose payment has not lapsed. Only then does it listen. If the log cannot be read, it refuses to start. A rebuilt reservation whose payment is already on the ledger is not counted, by the same rule as above.
+
+What the restart does not keep: the memory of `requestId`s. A repeat of a request approved just before the restart is decided again and, if there is room, approved with a new transaction; both can then settle, each counted against the budget.
+
+### Resolving the provider's name
+
+The decision needs, for an ENS name, its account, its status and the Sepolia block the answer was read at (`ResolveProvider` in `src/provider-resolver.ts`). `@probono/shared` has no such resolver yet, so the service uses a stand-in, `providerDirectoryStandIn`, which reads a JSON file named by `PROVIDER_DIRECTORY_PATH` on every lookup:
+
+```json
+{
+  "block": 7123456,
+  "providers": {
+    "node-1.probono.eth": { "account": "0.0.11718303", "status": "active" },
+    "node-2.probono.eth": { "account": "0.0.11718304", "status": "delisted" }
+  }
+}
+```
+
+A name not in `providers` does not resolve (`provider_not_found`). A missing or malformed file, or no `PROVIDER_DIRECTORY_PATH`, is a resolver failure (`resolver_failed`), never an approval. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia. The real resolver replaces the stand-in in `providerResolver` in `src/app.ts` without touching the checks.
+
 ## Reading the Mirror Node
 
 - An account's transactions are read from its `created_timestamp` onward. Reading from the start of the ledger would cross many empty pages, because this endpoint returns empty pages that still carry a `next` link.
 - `links.next` is followed until it is null, including through empty pages, for at most 50 pages; past that the read fails. A `next` link to another host or another path fails the read.
 - Every request times out after 10 seconds. A failed request, a non-2xx status, a body that is not JSON or does not have the expected shape throws `MirrorNodeError`, which the API turns into 502. A failure is never read as "no transactions" or "zero balance".
-- The request feed is read with the shared `readTopic`.
+- The request feed is read with the shared `readTopic`. The receipt log is read from a consensus time onward with `fetchTopicMessagesSince`, which skips messages that are not valid shared messages.
 
 ## Tests
 
@@ -169,11 +283,13 @@ npm run registry:rebuild -- --write # merge the ledger into the file
 | `npm run test:coverage` | Unit tests with coverage |
 | `npm run test:network` | Runs against testnet with the root `.env` |
 
-`npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topic as the request feed, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config.
+`npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topics, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config. It runs two files; `npm run test:network -- test/network/payments.test.ts` runs one.
 
-It spends, from the operator: one lab account with 3 HBAR, one scratch topic, four grant accounts at about 1.5 HBAR in fees each, two `grant.request` messages on the scratch topic, and 0.025 USDC moved into one grant account, where it stays.
+`test/network/signer.test.ts` spends, from the operator: one lab account with 3 HBAR, one scratch topic, four grant accounts at about 1.5 HBAR in fees each, two `grant.request` messages on the scratch topic, and 0.025 USDC moved into one grant account, where it stays.
 
-It starts from a registry rebuilt from the ledger (empty, since the policy key is new), checks that `POST /grants` without the token gets 401, and opens four grants through the HTTP API. It checks the first account's key with `checkGrantKey` and shows an `awaiting_request`, an `active` (0.02 budget funded with 0.01 and 0.015) and an `expired` grant. Finally it rebuilds the registry from the ledger, which must equal the file and match what a startup rebuild gives. The IDs it used are written to `evidence.json` in the run's temporary directory, whose path it prints.
+`test/network/payments.test.ts` spends, from the operator: one lab account with 3 HBAR, one payee account with no HBAR, two scratch topics (request feed and receipt log), one grant account (about 1.5 HBAR in fees), one `grant.request` from the lab account, eleven `policy.decision` messages on the scratch receipt log, and 0.020002 USDC into the grant account. Of that, 0.01 USDC is paid to the payee through Blocky402, which pays that transaction's fee; the rest stays in the grant account. It also writes a throwaway provider directory. It opens and funds a grant, checks that malformed, unsigned, wrongly signed and stale requests get a 4xx and reserve nothing, gets eight refusals with their reasons, has one payment approved, countersigns it with the lab grant key and settles it through the facilitator's `/verify` and `/settle`, waits until the grant shows it as spent and no longer reserved, holds a second approval open and checks that the reservations rebuilt from the receipt log equal the open ones, gets `over_budget`, and finally reads the scratch receipt log: eleven valid `policy.decision` messages from the operator.
+
+The grant test starts from a registry rebuilt from the ledger (empty, since the policy key is new), checks that `POST /grants` without the token gets 401, and opens four grants through the HTTP API. It checks the first account's key with `checkGrantKey` and shows an `awaiting_request`, an `active` (0.02 budget funded with 0.01 and 0.015) and an `expired` grant. Finally it rebuilds the registry from the ledger, which must equal the file and match what a startup rebuild gives. The IDs it used are written to `evidence.json` in the run's temporary directory, whose path it prints.
 
 ## Files
 
@@ -189,7 +305,13 @@ It starts from a registry rebuilt from the ledger (empty, since the policy key i
 | `src/registry-rebuild.ts`, `src/rebuild-command.ts`, `scripts/rebuild-registry.ts` | Rebuilding the registry from the ledger |
 | `src/grant-state.ts` | `deriveGrantState`, pure |
 | `src/ledger.ts` | Fetches the inputs, counts grants toward the limit, shapes the response |
-| `src/reservations.ts` | Where `reserved` comes from |
+| `src/reservations.ts` | `spendable`, `lapseOf`, `ReservationStore` |
+| `src/payment-request.ts` | Parsing the payment request, the signature, the clock window |
+| `src/decide-payment.ts` | `decidePayment`, the checks and their reason codes |
+| `src/payment-transfer.ts` | Building, freezing and signing the transfer |
+| `src/payments.ts` | `POST /payments`: authentication, repeated requests, one decision per grant at a time, reservation, publishing, signing |
+| `src/decision-log.ts` | The `policy.decision` message, publishing it, rebuilding reservations from the log |
+| `src/provider-resolver.ts` | `ResolveProvider` and the stand-in provider directory |
 | `src/mirror.ts` | Mirror Node reads |
 | `src/settings.ts` | Environment |
-| `src/app.ts`, `src/main.ts` | Wiring; start with the registry rebuilt from the ledger |
+| `src/app.ts`, `src/main.ts` | Wiring; start with the registry rebuilt from the ledger and the reservations rebuilt from the receipt log |

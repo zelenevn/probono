@@ -1,10 +1,11 @@
-import { MirrorNodeError } from '@probono/shared'
+import { encodeMessage, type Message, MirrorNodeError } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
 import {
   fetchAccount,
   fetchAccountCreations,
   fetchAccountTransactions,
   fetchTokenBalance,
+  fetchTopicMessagesSince,
 } from './mirror.ts'
 
 const BASE = 'https://mirror.test'
@@ -286,5 +287,104 @@ describe('fetchTokenBalance', () => {
     await expect(
       fetchTokenBalance('0.0.11728634', USDC, { baseUrl: BASE, fetch: fetchImpl }),
     ).rejects.toBeInstanceOf(MirrorNodeError)
+  })
+})
+
+describe('fetchTopicMessagesSince', () => {
+  const TOPIC = '0.0.11726414'
+  const FROM = '1796375465.000000000'
+  const first = `/api/v1/topics/${TOPIC}/messages?timestamp=gte:${FROM}&order=asc&limit=100`
+  const second = `/api/v1/topics/${TOPIC}/messages?timestamp=gt:1796375470.000000000&order=asc&limit=100`
+  const decision: Message = {
+    v: 1,
+    type: 'policy.decision',
+    grantId: 'grant-0011223344556677',
+    provider: 'node-1.probono.eth',
+    amount: '1',
+    approved: false,
+    reason: 'over_budget',
+  }
+
+  function entry(sequence: number, seconds: number, bytes: Uint8Array | string) {
+    const message = typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('base64')
+    return {
+      topic_id: TOPIC,
+      sequence_number: sequence,
+      consensus_timestamp: `${seconds}.000000000`,
+      payer_account_id: '0.0.700',
+      message,
+    }
+  }
+
+  it('reads valid messages from a consensus time onward, across pages', async () => {
+    const { fetchImpl, requested } = fakeFetch({
+      [first]: {
+        body: {
+          messages: [entry(7, 1796375470, encodeMessage(decision))],
+          links: { next: second },
+        },
+      },
+      [second]: {
+        body: { messages: [entry(8, 1796375471, encodeMessage(decision))], links: { next: null } },
+      },
+    })
+    const read = await fetchTopicMessagesSince(TOPIC, FROM, { baseUrl: BASE, fetch: fetchImpl })
+    expect(requested).toEqual([first, second])
+    expect(read).toEqual([
+      {
+        sequenceNumber: 7,
+        consensusTimestamp: '1796375470.000000000',
+        payer: '0.0.700',
+        message: decision,
+      },
+      {
+        sequenceNumber: 8,
+        consensusTimestamp: '1796375471.000000000',
+        payer: '0.0.700',
+        message: decision,
+      },
+    ])
+  })
+
+  it('skips messages that are not valid shared messages', async () => {
+    const { fetchImpl } = fakeFetch({
+      [first]: {
+        body: {
+          messages: [
+            entry(7, 1796375470, Buffer.from('hello').toString('base64')),
+            entry(8, 1796375471, encodeMessage(decision)),
+          ],
+          links: { next: null },
+        },
+      },
+    })
+    const read = await fetchTopicMessagesSince(TOPIC, FROM, { baseUrl: BASE, fetch: fetchImpl })
+    expect(read.map((item) => item.sequenceNumber)).toEqual([8])
+  })
+
+  it('fails on an entry from another topic', async () => {
+    const { fetchImpl } = fakeFetch({
+      [first]: {
+        body: {
+          messages: [{ ...entry(7, 1796375470, encodeMessage(decision)), topic_id: '0.0.1' }],
+          links: { next: null },
+        },
+      },
+    })
+    await expect(
+      fetchTopicMessagesSince(TOPIC, FROM, { baseUrl: BASE, fetch: fetchImpl }),
+    ).rejects.toThrow(MirrorNodeError)
+  })
+
+  it('fails when the Mirror Node fails', async () => {
+    const { fetchImpl } = fakeFetch({ [first]: { status: 503, body: 'down' } })
+    await expect(
+      fetchTopicMessagesSince(TOPIC, FROM, { baseUrl: BASE, fetch: fetchImpl }),
+    ).rejects.toThrow(MirrorNodeError)
+  })
+
+  it('refuses a topic ID or timestamp that is not well formed', async () => {
+    await expect(fetchTopicMessagesSince('topic', FROM)).rejects.toThrow(RangeError)
+    await expect(fetchTopicMessagesSince(TOPIC, '17963')).rejects.toThrow(RangeError)
   })
 })

@@ -21,4 +21,4 @@ export {
 export { type GrantView, grantView, loadGrantLedger } from './ledger.ts'
 export { type GrantRecord, GrantRegistry } from './registry.ts'
 export { creationMemo, grantAccountMemo, rebuildRegistry } from './registry-rebuild.ts'
-export { reservedAmount } from './reservations.ts'
+export { type Reservation, type Spendable, spendable } from './reservations.ts'

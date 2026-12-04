@@ -17,6 +17,8 @@ export type Settings = {
   mirrorNodeUrl: string
   usdcTokenId: string
   requestTopicId: string
+  receiptTopicId: string
+  providerDirectoryPath: string | null
   facilitatorFeePayer: string
   grantsToken: string
 }
@@ -59,6 +61,7 @@ function checkTestnet(env: Env): void {
   mustMatch(env, 'HEDERA_MIRROR_URL', config.mirrorNodeUrl.replace(/\/+$/, ''))
   mustMatch(env, 'HEDERA_USDC_TOKEN_ID', config.usdc.tokenId)
   mustMatch(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id)
+  mustMatch(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id)
 }
 
 function derPrivateKey(name: string, text: string): PrivateKey {
@@ -150,10 +153,12 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     grantsToken: grantsToken(env),
     registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
     maxOpenGrants: maxOpenGrants(env),
+    providerDirectoryPath: optional(env, 'PROVIDER_DIRECTORY_PATH') ?? null,
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
     usdcTokenId: config.usdc.tokenId,
     requestTopicId: config.topics.requests.id,
+    receiptTopicId: config.topics.receipts.id,
     facilitatorFeePayer: config.facilitator.feePayer,
   }
   return { ...settings, ...(await loadOperator(env, mirror)) }

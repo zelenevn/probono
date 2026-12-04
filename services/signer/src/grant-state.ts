@@ -58,9 +58,16 @@ export type Debit = {
   credited: string[]
 }
 
+export type SpendingRefusal =
+  | 'grant_not_active'
+  | 'grant_past_spend_by'
+  | 'grant_result_posted'
+  | 'grant_unexpected_debit'
+
 export type GrantLedger = {
   state: GrantStateName
   spendingAllowed: boolean
+  spendingRefusal: SpendingRefusal | null
   terms: GrantTerms | null
   activatedAt: string | null
   received: bigint
@@ -264,6 +271,20 @@ function stateOf(
   return now > terms.fundBy ? 'expired' : 'open'
 }
 
+function spendingRefusal(
+  state: GrantStateName,
+  terms: GrantTerms | null,
+  resultPosted: boolean,
+  unexpected: bigint,
+  now: number,
+): SpendingRefusal | null {
+  if (state !== 'active' || terms === null) return 'grant_not_active'
+  if (now > terms.spendBy) return 'grant_past_spend_by'
+  if (resultPosted) return 'grant_result_posted'
+  if (unexpected !== 0n) return 'grant_unexpected_debit'
+  return null
+}
+
 export function deriveGrantState(input: GrantStateInput): GrantLedger {
   const { grant, parties, balance, now } = input
   const messages = inSequenceOrder(input.messages)
@@ -285,15 +306,12 @@ export function deriveGrantState(input: GrantStateInput): GrantLedger {
   const refunded = sum(spending.refunds.map((d) => d.amount))
   const unexpected = sum(spending.unexpectedDebits.map((d) => d.amount))
   const checkHolds = funding.received === spent + refunded + unexpected + balance
+  const refusal = spendingRefusal(state, terms, resultPosted, unexpected, now)
 
   return {
     state,
-    spendingAllowed:
-      state === 'active' &&
-      terms !== null &&
-      now <= terms.spendBy &&
-      !resultPosted &&
-      unexpected === 0n,
+    spendingAllowed: refusal === null,
+    spendingRefusal: refusal,
     terms,
     activatedAt: funding.activatedAt,
     received: funding.received,
