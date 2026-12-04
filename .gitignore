@@ -1,6 +1,8 @@
 # deps / build
 node_modules/
 dist/
+# The Claude Code plugin ships its bundled MCP server.
+!spikes/agent-mcp/plugin/dist/
 build/
 *.tsbuildinfo
 coverage/
@@ -26,3 +28,6 @@ keys/
 .serena/
 .claude/settings.local.json
 .playwright-mcp/
+
+# local price file for the provider gateway
+backend/provider-gateway/prices.json
