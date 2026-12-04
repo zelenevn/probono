@@ -349,7 +349,16 @@ describe('roles', () => {
       'post_result',
       'check_receipt',
     ],
-    donor: ['list_requests', 'verify_request', 'fund_grant', 'grant_status', 'donor_standing'],
+    donor: [
+      'list_requests',
+      'verify_request',
+      'quote_swap',
+      'propose_swap',
+      'execute_swap',
+      'fund_grant',
+      'grant_status',
+      'donor_standing',
+    ],
     buyer: ['quote_question', 'ask', 'budget'],
   }
 

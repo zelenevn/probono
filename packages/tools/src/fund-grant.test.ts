@@ -266,6 +266,16 @@ describe('fundGrant', () => {
     expect(await readDonations(join(dir, 'donations.json'))).toEqual([])
   })
 
+  it('refuses with the resolver failure itself when the name directory cannot be read', async () => {
+    const resolve = async () => {
+      throw new ToolsError('resolver_failed', 'directory unreadable')
+    }
+    const error = await failure(fundGrant({ grantId: GRANT_ID }, deps({ resolve })))
+    expect(error.reason).toBe('resolver_failed')
+    expect(submissions).toEqual([])
+    expect(await readDonations(join(dir, 'donations.json'))).toEqual([])
+  })
+
   it.each([0n, -1n])('refuses an amount of %s and records nothing', async (amount) => {
     const error = await failure(fundGrant({ grantId: GRANT_ID, amount }, deps()))
     expect(error.reason).toBe('request_invalid')

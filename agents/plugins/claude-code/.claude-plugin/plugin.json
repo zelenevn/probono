@@ -59,6 +59,11 @@
       "title": "Donor mandate file (donor only)",
       "description": "JSON with maxPerGrantUsdc, maxSharePercent and totalBudgetUsdc: the most this donor gives one grant, the largest share of a grant it covers, and its total."
     },
+    "treasury_policy": {
+      "type": "file",
+      "title": "Treasury policy file (donor only)",
+      "description": "JSON with maxSwapHbar, maxDailyHbar, maxSlippageBps, maxDeviationBps, maxQuoteAgeSeconds, minReserveHbar and verifiedGrantsOnly: the limits every HBAR-for-USDC swap is decided against."
+    },
     "request_topic": {
       "type": "string",
       "title": "Request feed topic",
@@ -74,6 +79,13 @@
       "title": "Most USDC per session",
       "description": "The most the agent may spend or give from the moment Claude Code starts the tools server.",
       "default": 0.1,
+      "min": 0
+    },
+    "session_max_hbar": {
+      "type": "number",
+      "title": "Most HBAR swapped per session (donor only)",
+      "description": "The most HBAR the donor may swap for USDC from the moment Claude Code starts the tools server.",
+      "default": 10,
       "min": 0
     },
     "session_max_calls": {

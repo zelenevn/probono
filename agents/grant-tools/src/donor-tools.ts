@@ -1,9 +1,16 @@
-import { checkNames, formatUsdc } from '@probono/tools'
+import {
+  checkNames,
+  formatHbar,
+  formatUsdc,
+  isSwap,
+  swapActions,
+  type TreasuryQuote,
+} from '@probono/tools'
 import { z } from 'zod'
 import { afterSequence, grantId, isoOfSeconds, noInput, REFUSALS_ARE_RESULTS } from './fields.ts'
 import { grantStatusTool } from './lab-tools.ts'
 import { transaction } from './results.ts'
-import { defineTool, type ToolSpec, usdcInput } from './tools.ts'
+import { defineTool, hbarInput, RefusedError, type ToolSpec, usdcInput } from './tools.ts'
 
 const listRequests = defineTool({
   name: 'list_requests',
@@ -63,6 +70,7 @@ const fundGrant = defineTool({
   title: 'Give USDC to a grant',
   description: `Give USDC from the donor’s account to one open grant. Before any money moves this tool verifies the request again (all five checks must pass), reads the funding gap and applies your mandate, so it never gives more than the grant needs or the mandate allows. Without amount_usdc it gives the most that fits; with it, exactly that amount or a refusal. This moves real money: the amount given, plus a small HBAR fee. Returns the amount and the transfer and funding-message transactions. Refusals such as verification_required, grant_not_open, over_gap or mandate_exceeded mean nothing was given. ${REFUSALS_ARE_RESULTS}`,
   kind: 'spend',
+  asset: 'usdc',
   input: z.object({
     grant_id: grantId,
     amount_usdc: z
@@ -126,9 +134,137 @@ const donorStanding = defineTool({
   },
 })
 
+function quoteData(quote: TreasuryQuote) {
+  const { inputs } = quote
+  return {
+    hbarBalance: formatHbar(inputs.hbarBalance),
+    usdcBalance: formatUsdc(inputs.usdcBalance),
+    requests: inputs.requests.map((request) => ({
+      grantId: request.grantId,
+      verified: request.passed,
+      gapUsdc: formatUsdc(request.gap),
+      mandateAllowsUsdc: formatUsdc(request.allowed),
+      fundBy: isoOfSeconds(request.fundBy),
+    })),
+    usdcNeeded: formatUsdc(quote.usdcNeeded),
+    hbarForNeed: quote.hbarForNeed === null ? null : formatHbar(quote.hbarForNeed),
+    quote: {
+      hbarIn: formatHbar(inputs.quote.hbarIn),
+      usdcOut: formatUsdc(inputs.quote.usdcOut),
+      at: isoOfSeconds(inputs.quote.at),
+    },
+    reference: {
+      usdcOut: formatUsdc(quote.referenceUsdcOut),
+      rate: `${inputs.reference.centEquivalent} US cents per ${inputs.reference.hbarEquivalent} HBAR`,
+    },
+    swappedLast24hHbar: formatHbar(inputs.swapped24h),
+    pendingSwaps: quote.pendingSwaps.map((swap) => ({
+      decisionId: swap.decisionId,
+      transactionId: swap.transactionId,
+      hbarIn: formatHbar(swap.hbarIn),
+    })),
+  }
+}
+
+const decisionId = z
+  .string()
+  .regex(/^[a-z0-9-]{4,40}$/)
+  .describe('The decision ID that propose_swap returned, like swap-0123456789abcdef')
+
+const quoteSwap = defineTool({
+  name: 'quote_swap',
+  title: 'Read what a swap of HBAR for USDC would need and get',
+  description: `Gather everything a swap decision rests on: the donor’s HBAR and USDC balances, the open requests with whether each passed all five checks, its funding gap and what the mandate allows, the USDC still needed for the verified ones beyond what the donor holds, the HBAR that need would take (hbarForNeed), a live SaucerSwap quote, what Hedera’s own exchange rate would give for the same HBAR, and the HBAR already swapped in the last 24 hours. Without amount_hbar the quote is for hbarForNeed. Free and read-only. ${REFUSALS_ARE_RESULTS}`,
+  kind: 'read',
+  input: z.object({
+    amount_hbar: z
+      .string()
+      .optional()
+      .describe('An amount of HBAR to quote, like "2.5"; omit to quote what the need takes'),
+  }),
+  run: async (input, { backend }) => {
+    const amount =
+      input.amount_hbar === undefined ? null : hbarInput(input.amount_hbar, 'amount_hbar')
+    return { data: quoteData(await backend.treasuryQuote(amount)) }
+  },
+})
+
+const proposeSwap = defineTool({
+  name: 'propose_swap',
+  title: 'Propose a swap decision, which the donor’s policy approves or rejects',
+  description: `Propose what to do about USDC for verified grants: full (swap what the need takes), partial (swap less), wait or skip, with the amount of HBAR and one sentence saying why. The tool takes a fresh quote for exactly that amount and runs the donor’s fixed policy on it, then publishes the proposal and the verdict to the public request feed as treasury.decision, whatever the verdict. An approval carries the minimum USDC the swap must return; only execute_swap with the returned decision_id can then swap. A rejection names the one rule that failed (proposal, verified_grants, quote_age, max_swap, max_daily, hbar_reserve or max_deviation) and nothing is swapped. Use amount_hbar "0" to wait or skip. Posts one message (a small HBAR fee); moves no HBAR. ${REFUSALS_ARE_RESULTS}`,
+  kind: 'post',
+  input: z.object({
+    action: z.enum(swapActions).describe('full, partial, wait or skip'),
+    amount_hbar: z.string().describe('HBAR to swap, like "2.5"; "0" to wait or skip'),
+    reason: z.string().min(1).max(200).describe('One sentence saying why'),
+  }),
+  run: async (input, { backend, session }) => {
+    const swaps = isSwap(input.action)
+    const earlier = session.rejectedProposal()
+    if (swaps && earlier) {
+      throw new RefusedError(
+        'proposal_after_rejection',
+        `the policy rejected ${earlier} in this session; a further swap proposal could only search for an amount the limits let through`,
+      )
+    }
+    const amount = hbarInput(input.amount_hbar, 'amount_hbar', true)
+    const proposed = await backend.proposeSwap({
+      action: input.action,
+      amount,
+      reason: input.reason,
+    })
+    if (swaps && proposed.verdict.verdict === 'rejected')
+      session.noteRejectedProposal(proposed.decisionId)
+    const verdict = proposed.verdict
+    return {
+      data: {
+        decisionId: proposed.decisionId,
+        verdict: verdict.verdict,
+        failedRule: verdict.verdict === 'rejected' ? verdict.failedRule : null,
+        detail: verdict.verdict === 'rejected' ? verdict.detail : null,
+        minimumUsdc: verdict.verdict === 'approved' && swaps ? formatUsdc(verdict.minOut) : null,
+        quote: {
+          hbarIn: formatHbar(proposed.inputs.quote.hbarIn),
+          usdcOut: formatUsdc(proposed.inputs.quote.usdcOut),
+        },
+      },
+      transactions: [transaction('treasury.decision message', proposed.decision.txId)],
+    }
+  },
+})
+
+const executeSwap = defineTool({
+  name: 'execute_swap',
+  title: 'Swap HBAR for USDC as an approved decision says',
+  description: `Execute one approved swap decision by its ID. The amount and the minimum USDC come from the published decision and cannot be changed here; the swap has a two-minute deadline, and the ledger refuses it if it would return less than the minimum. Refused when the decision is unknown, another account’s, rejected, a wait or skip, already executed, too old to trade on, or when an earlier swap is still unconfirmed. This moves real HBAR: the approved amount, plus a small fee. Returns the HBAR spent, the USDC received as the ledger shows it, and the swap and treasury.swap transactions. ${REFUSALS_ARE_RESULTS}`,
+  kind: 'spend',
+  asset: 'hbar',
+  input: z.object({ decision_id: decisionId }),
+  run: async (input, { backend, reserve, moved }) => {
+    const executed = await backend.executeSwap(input.decision_id, reserve)
+    moved(executed.hbarIn)
+    return {
+      data: {
+        decisionId: executed.decisionId,
+        hbarSpent: formatHbar(executed.hbarIn),
+        usdcReceived: formatUsdc(executed.usdcOut),
+        minimumUsdc: formatUsdc(executed.minOut),
+      },
+      transactions: [
+        transaction('HBAR to USDC swap on SaucerSwap', executed.transactionId),
+        transaction('treasury.swap message', executed.swap.txId),
+      ],
+    }
+  },
+})
+
 export const donorTools: readonly ToolSpec[] = [
   listRequests,
   verifyRequest,
+  quoteSwap,
+  proposeSwap,
+  executeSwap,
   fundGrant,
   grantStatusTool,
   donorStanding,

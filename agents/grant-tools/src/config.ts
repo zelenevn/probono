@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { usdcUnits } from '@probono/tools'
+import { hbarUnits, usdcUnits } from '@probono/tools'
 
 export const roles = ['lab', 'donor', 'buyer'] as const
 
@@ -15,12 +15,14 @@ export type ServerConfig = {
   pauseFile: string
   decisionLog: string
   sessionMaxUnits: bigint
+  sessionMaxTinybar: bigint
   sessionMaxCalls: number
   waitMaxSeconds: number
   secrets: string[]
 }
 
 export const DEFAULT_SESSION_MAX_USDC = '0.10'
+export const DEFAULT_SESSION_MAX_HBAR = '10'
 export const DEFAULT_SESSION_MAX_CALLS = 10
 export const DEFAULT_WAIT_MAX_SECONDS = 600
 
@@ -60,6 +62,14 @@ function sessionMaxUnits(env: Env): bigint {
   return units
 }
 
+function sessionMaxTinybar(env: Env): bigint {
+  const text = value(env, 'AGENT_SESSION_MAX_HBAR') ?? DEFAULT_SESSION_MAX_HBAR
+  const tinybar = hbarUnits(text)
+  if (tinybar === null)
+    throw new ConfigError('AGENT_SESSION_MAX_HBAR must be an HBAR amount, like 10')
+  return tinybar
+}
+
 function secretVariants(env: Env): string[] {
   return secretNames
     .map((name) => value(env, name))
@@ -76,6 +86,7 @@ export function loadConfig(env: Env): ServerConfig {
     pauseFile: resolve(value(env, 'AGENT_PAUSE_FILE') ?? join(dataDir, 'PAUSED')),
     decisionLog: resolve(value(env, 'AGENT_DECISION_LOG') ?? join(dataDir, 'decisions.jsonl')),
     sessionMaxUnits: sessionMaxUnits(env),
+    sessionMaxTinybar: sessionMaxTinybar(env),
     sessionMaxCalls: wholeNumber(env, 'AGENT_SESSION_MAX_CALLS', DEFAULT_SESSION_MAX_CALLS, 0),
     waitMaxSeconds: wholeNumber(env, 'AGENT_WAIT_MAX_SECONDS', DEFAULT_WAIT_MAX_SECONDS, 1),
     secrets: secretVariants(env),
@@ -89,6 +100,7 @@ export function toolsEnv(env: Env, config: ServerConfig): Env {
     PROBONO_GRANT_KEYS_DIR: inData('PROBONO_GRANT_KEYS_DIR', 'grant-keys'),
     PROBONO_DONATIONS_PATH: inData('PROBONO_DONATIONS_PATH', 'donations.json'),
     PROBONO_RECORDS_DIR: inData('PROBONO_RECORDS_DIR', 'records'),
+    PROBONO_SWAPS_PATH: inData('PROBONO_SWAPS_PATH', 'swaps.json'),
   }
 }
 

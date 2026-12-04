@@ -77,7 +77,6 @@ function deps(overrides: Partial<VerifyDeps> = {}): VerifyDeps {
       sampleQuote({ amount: prices[String(endpoint)] ?? 0n, payTo: payeeAt(String(endpoint)) }),
     fetch: (async () =>
       accountKey === 404 ? notFound() : json({ key: accountKey })) as typeof fetch,
-    accountReadAttempts: 1,
     policyKeyHex: policy.toStringRaw(),
     mandate: { maxPerGrant: 50_000n, maxSharePercent: 50, totalBudget: 120_000n },
     donations: [],
@@ -134,11 +133,9 @@ describe('verifyRequest', () => {
       expect(checks.labName.reason).toContain('0.0.9999')
     })
 
-    it('fails when the resolver fails', async () => {
+    it('raises a resolver failure instead of failing the check', async () => {
       names[LAB] = 'fail'
-      const { checks } = await verify()
-      expect(checks.labName.ok).toBe(false)
-      expect(checks.labName.reason).toContain('resolver_failed')
+      await expect(verify()).rejects.toMatchObject({ reason: 'resolver_failed' })
     })
   })
 
@@ -156,11 +153,18 @@ describe('verifyRequest', () => {
       expect(checks.accountKey.reason).toContain('policy_key_mismatch')
     })
 
-    it('fails when the Mirror Node does not show the account', async () => {
+    it('fails when the Mirror Node answers that the account does not exist', async () => {
       accountKey = 404
       const { checks } = await verify()
       expect(checks.accountKey.ok).toBe(false)
-      expect(checks.accountKey.reason).toContain('mirror_error')
+      expect(checks.accountKey.reason).toContain('does not show')
+    })
+
+    it('raises a Mirror Node failure instead of failing the check', async () => {
+      const unavailable = (async () => json({ _status: 'down' }, 503)) as typeof globalThis.fetch
+      await expect(verify({}, LAB_ACCOUNT, { fetch: unavailable })).rejects.toMatchObject({
+        reason: 'mirror_error',
+      })
     })
   })
 

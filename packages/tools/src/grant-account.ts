@@ -89,17 +89,24 @@ export async function readUsdcBalance(
   return balance
 }
 
-export async function readAccountKey(
+export async function readAccountKeyIfShown(
   accountId: string,
-  options: AccountReadOptions = {},
+  options: MirrorOptions = {},
 ): Promise<unknown> {
   if (!entityIdPattern.test(accountId)) {
     throw new ToolsError('request_invalid', `${accountId} is not an account ID`)
   }
+  return readOnce(accountId, options)
+}
+
+export async function readAccountKey(
+  accountId: string,
+  options: AccountReadOptions = {},
+): Promise<unknown> {
   const attempts = options.attempts ?? ACCOUNT_WAIT_ATTEMPTS
   const { sleep } = clockOf(options)
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const key = await readOnce(accountId, options)
+    const key = await readAccountKeyIfShown(accountId, options)
     if (key !== undefined) return key
     if (attempt < attempts) await sleep(ACCOUNT_WAIT_MS)
   }

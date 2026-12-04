@@ -4,6 +4,8 @@ export const serverReasonCodes = [
   'agent_paused',
   'session_spend_ceiling',
   'session_call_ceiling',
+  'session_hbar_ceiling',
+  'proposal_after_rejection',
   'input_invalid',
   'tool_not_in_role',
   'decision_log_failed',
@@ -40,6 +42,10 @@ const nextSteps: Record<ReasonCode, string> = {
     'This session may not spend or give that much more. Use a smaller amount if one fits, otherwise stop and report what was done.',
   session_call_ceiling:
     'This session has used all of its money-moving calls. Stop and report what was done.',
+  session_hbar_ceiling:
+    'This session may not swap that much more HBAR. Do not swap again in this session; report what was done.',
+  proposal_after_rejection:
+    'A swap proposal was already rejected in this session. Do not propose another swap; report the rejection and its rule.',
   input_invalid: 'Fix the input named in the detail and call the tool again.',
   tool_not_in_role: 'This tool does not exist for this agent’s role. Use only the tools listed.',
   decision_log_failed:
@@ -113,6 +119,33 @@ const nextSteps: Record<ReasonCode, string> = {
     'An earlier gift to this grant is still unconfirmed. Do not give again now; report it.',
   donations_locked:
     'Another run is giving right now. Do not retry in this run; report that the record was locked.',
+  swap_quote_failed:
+    'The exchange could not be quoted, so nothing can be decided now. Nothing moved; report it and try in a later run.',
+  decision_unknown:
+    'No decision with that ID is on the request feed. Use the decision ID that propose_swap returned.',
+  decision_not_ours:
+    'That decision was published by another account. Only this donor’s own decisions can be executed.',
+  decision_rejected:
+    'The policy rejected that decision, so it cannot be executed. Report the rule that failed.',
+  decision_not_a_swap: 'That decision was to wait or skip; there is nothing to execute.',
+  decision_stale:
+    'The decision’s quote is too old to trade on. Propose again with a fresh quote if a swap is still needed.',
+  decision_executed:
+    'That decision has already been executed. Do not swap again; check the swap on the feed.',
+  policy_changed:
+    'The owner changed the treasury policy after this decision. Propose again under the current policy.',
+  swap_pending:
+    'An earlier swap has no definite answer yet and counts as swapped. Do not swap again now; report it.',
+  swap_limit_exceeded:
+    'A swap limit no longer has room for this decision. Do not swap; report which limit the detail names.',
+  swap_failed:
+    'The ledger refused the swap, so no HBAR left the account but the fee. Report it; do not repeat at once.',
+  swap_unconfirmed:
+    'The swap is not visible yet and counts as swapped. Do not swap again; report the transaction.',
+  swaps_locked:
+    'Another run is swapping right now. Do not retry in this run; report that the record was locked.',
+  swap_unpublished:
+    'An earlier swap happened but its treasury.swap message could not be published, so no new swap is allowed. Report the transaction; do not swap again in this run.',
 }
 
 export function nextStep(reason: ReasonCode): string {

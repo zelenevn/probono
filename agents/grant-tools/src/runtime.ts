@@ -12,7 +12,11 @@ export function createRuntime(env: Env, backend?: Backend): Runtime {
     tools: toolsByRole[config.role],
     backend: backend ?? liveBackend({ env: toolsEnv(env, config) }),
     config,
-    session: new SessionLimits(config.sessionMaxUnits, config.sessionMaxCalls),
+    session: new SessionLimits(
+      config.sessionMaxUnits,
+      config.sessionMaxCalls,
+      config.sessionMaxTinybar,
+    ),
     isPaused: () => presentOrUnreadable(config.pauseFile),
     record: (decision) => appendDecision(config.decisionLog, decision, config.secrets),
   }

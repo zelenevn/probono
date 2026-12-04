@@ -68,6 +68,7 @@ export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts
 export {
   checkReceiptFor,
   donorStandingFor,
+  executeSwapFor,
   fundGrantFor,
   grantCallFor,
   grantStatusFor,
@@ -78,7 +79,9 @@ export {
   postRequestFor,
   postResultFor,
   priceOf,
+  proposeSwapFor,
   type ToolsContext,
+  treasuryQuoteFor,
   verifyRequestFor,
   waitForFundingFor,
 } from './operations.ts'
@@ -116,6 +119,17 @@ export {
 } from './records.ts'
 export { checkReceipt, postResult, type ReceiptDeps, type ResultInput } from './results.ts'
 export {
+  type AccountState,
+  evmAddressOf,
+  ledgerSwappedSince,
+  lookupSwap,
+  quoteHbarIn,
+  quoteUsdcOut,
+  readExchangeRate,
+  type SwapOutcome,
+  saucerswapTestnet,
+} from './saucerswap.ts'
+export {
   type GrantState,
   type GrantView,
   type PaymentDecision,
@@ -123,6 +137,51 @@ export {
   type SignerClient,
   signerClient,
 } from './signer-client.ts'
+export {
+  defaultSwapsPath,
+  readSwaps,
+  SWAPS_PATH_ENV,
+  type SwapEntry,
+  type SwapStatus,
+} from './swap-record.ts'
+export {
+  type Executed,
+  type ExecuteInput,
+  executeSwap,
+  mirrorLedger,
+  type Proposed,
+  proposeSwap,
+  type SwappedToday,
+  swappedToday,
+  type TreasuryDeps,
+  type TreasuryLedger,
+  type TreasuryQuote,
+  treasuryQuote,
+} from './treasury.ts'
+export {
+  decideSwap,
+  deviationBps,
+  type FundableRequest,
+  formatHbar,
+  hbarUnits,
+  inputsHash,
+  isSwap,
+  isSwapAction,
+  loadTreasuryPolicy,
+  type PolicyRule,
+  type Proposal,
+  parseTreasuryPolicy,
+  policyHash,
+  policyRules,
+  referenceOut,
+  type SwapAction,
+  type SwapQuote,
+  swapActions,
+  TREASURY_POLICY_ENV,
+  type TreasuryInputs,
+  type TreasuryPolicy,
+  type Verdict,
+} from './treasury-policy.ts'
 export { formatUsdc, usdcUnits } from './usdc.ts'
 export {
   type CheckName,

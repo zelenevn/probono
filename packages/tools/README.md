@@ -200,7 +200,7 @@ Returns five named results, each `{ ok, reason }`, plus `passed` (all five) and 
 | `budget` | The budget equals the BigInt sum of `calls × unitPrice`, and each unit price equals that provider's live quote of the price probe |
 | `mandate` | `allowed` is above zero: the smallest of the per-grant limit and the share of this budget (each less what this grant already got) and the total limit (less everything given) |
 
-A resolver or Mirror Node failure fails the check that needed it, with its reason code in `reason`; it never passes.
+A name that does not resolve, or an account the Mirror Node answers does not exist, fails the check that needed it. A failure to read is not an answer: when the name directory cannot be read (`resolver_failed`) or the Mirror Node fails, answers with an error or with something malformed (`mirror_error`), `verifyRequest` raises that error instead of returning a failed check. `fund-grant` then refuses with the same error, and the swap commands stop before publishing any `treasury.decision`.
 
 ### `fundGrant`
 
@@ -209,7 +209,7 @@ A resolver or Mirror Node failure fails the check that needed it, with its reaso
 1. Refuses an amount of zero or less (`request_invalid`).
 2. Reads the request feed from the start and takes the first `grant.request` for this grant ID (`request_invalid` if there is none). The grant ID is then used for the memo, the `grant.funding` message and, through that request, the account, so they cannot differ.
 3. Takes the lock. Settles this grant's pending gifts on the Mirror Node by the rules above, and refuses with `funding_pending`, carrying the gift's transaction ID, while any of them has no definite answer (including when the Mirror Node cannot be read).
-4. Runs `verifyRequest` with the current record and refuses unless all five checks pass (`verification_required`, naming each failed check and its reason).
+4. Runs `verifyRequest` with the current record and refuses unless all five checks pass (`verification_required`, naming each failed check and its reason). A failure to read the name directory or the Mirror Node ends with that error (`resolver_failed`, `mirror_error`), and nothing is recorded.
 5. Refuses a grant whose `fundBy` has passed by this clock, or that the signer does not show as `open` with exactly these terms (`grant_not_open`).
 6. Reads the gap immediately before sending: the smaller of the signer's gap and `budget − balance`, the grant account's USDC balance read from the Mirror Node. The balance includes any excess, so this never overstates the gap.
 7. Sends the smallest of the gap and the mandate's room, or the `--amount` given, refusing an amount above the gap (`over_gap`) or above any of the three limits (`mandate_exceeded`, naming the limit).
@@ -220,9 +220,103 @@ A resolver or Mirror Node failure fails the check that needed it, with its reaso
 10. Polls the Mirror Node every 3 s until the transfer shows or its validity and 15 s have passed. `SUCCESS` with the credit to the grant account marks the gift `confirmed`; another result marks it `failed` and ends with `funding_failed`. Not shown yet ends with `funding_unconfirmed`, naming the last submit error; a Mirror Node that keeps failing ends with `mirror_error`. In both cases the gift stays pending, counts as given, and the next `fund-grant` for this grant settles it first.
 11. Only then posts `grant.funding` with the amount, the transfer ID and the five results. If that post fails, the error is `post_failed`; if the record cannot be updated, `record_failed`. Every error after step 8 carries the transfer ID.
 
+## The donor's swap: HBAR for USDC
+
+A donor holds HBAR; grants are funded in USDC. When a verified grant needs USDC the donor does not have, the donor swaps HBAR for USDC on SaucerSwap, in four steps that are each recorded: read the inputs, propose an action with a reason, let a plain function approve or reject it against the donor's fixed limits, and execute only an approved decision. The model chooses; the policy function decides what is allowed; the ledger enforces the price. Testnet only. The route, the pool and what it proves are in [decision 0004](../../docs/decisions/0004-saucerswap.md): V1 router `0.0.19264`, WHBAR `0.0.15058` to USDC `0.0.429274`, through the pair `0.0.11735415` the team created, priced at creation by Hedera's exchange rate.
+
+### Configuration
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `PROBONO_TREASURY_POLICY` | all three commands | Path of the policy file, below. Required. |
+| `PROBONO_SWAPS_PATH` | all three commands | The local swap record. Default `packages/tools/.swaps/swaps.json`, git-ignored |
+| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME` | all three commands | The donor: it swaps, and publishes `treasury.decision` and `treasury.swap` to the request feed |
+| `PROBONO_DONOR_MANDATE`, `PROBONO_DONATIONS_PATH`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three commands | As for `fund-grant`: the requests are listed and verified the same way |
+
+The policy file:
+
+```json
+{
+  "maxSwapHbar": "25",
+  "maxDailyHbar": "50",
+  "maxSlippageBps": 100,
+  "maxDeviationBps": 800,
+  "maxQuoteAgeSeconds": 120,
+  "minReserveHbar": "2",
+  "verifiedGrantsOnly": true
+}
+```
+
+HBAR amounts are strings with at most 8 decimals, basis points and seconds whole numbers. Every field is required and no other is allowed; anything else is `config_invalid`. Its hash (`policyHash`) is the SHA-256 of the canonical JSON of these seven fields as written back from the parsed values, so `"25"` and `"25.0"` hash the same.
+
+### Command line
+
+```sh
+npm run probono -- swap-quote   [--hbar <amount>]
+npm run probono -- swap-propose --action full|partial|wait|skip --hbar <amount> --reason "<one sentence>"
+npm run probono -- swap-execute --decision <id>
+```
+
+`swap-propose` exits 1 when the proposal is rejected, after the decision is published. Use `--hbar 0` to wait or skip.
+
+### The inputs (`treasuryQuote`)
+
+The donor's HBAR balance (Mirror Node account) and USDC balance; every request on the feed with a gap and a `fundBy` still ahead, each verified with the five checks (`gap`, what the mandate `allowed`, `fundBy`, `passed`); the USDC still needed, `sum over passed requests of min(gap, allowed) − USDC held`; the HBAR the router asks for that amount (`getAmountsIn`); a live quote (`getAmountsOut` on the router through the Mirror Node's `contracts/call`, free) with its time; Hedera's exchange rate from the Mirror Node as the reference; and the HBAR swapped in the last 24 hours. Without `--hbar` the quote is for the HBAR the need takes, or 1 HBAR when nothing is needed.
+
+**The 24-hour total comes from the ledger and the feed, not from memory alone:** the larger of the HBAR in this donor's successful `swapExactETHForTokens` calls to the router in the last 24 hours (Mirror Node `/contracts/<router>/results?from=<donor>`; a row that cannot be read, such as one that is not an object, has no function parameters, an error message that is not text, or a swap whose amount is not a whole number, fails the read with `mirror_error` instead of being skipped) and the `hbarIn` of the `treasury.swap` messages this donor published in that time, plus every swap in the local record that is still pending. A pending swap already on the ledger is counted twice until it is settled, which errs on the side of the limit.
+
+### The policy function (`decideSwap`)
+
+Pure: no network, no clock. It takes the proposal (`action`, `amount` in tinybars, `reason`), the inputs and the policy, and returns `approved` with the minimum output, or `rejected` with the one rule that failed. The rules are checked in this order; the first that fails is the answer:
+
+| Rule | Passes when |
+| --- | --- |
+| `proposal` | The reason is 1 to 200 characters. A swap (`full`, `partial`) has an amount above 0 and the quote is for exactly that amount. `wait` and `skip` have an amount of 0 and are approved here, with no other rule. |
+| `verified_grants` | With `verifiedGrantsOnly`, the USDC still needed for requests that passed all five checks is above 0, and the quoted output is at most that need plus the slippage allowance (`need × maxSlippageBps / 10000`, rounded up), so a full swap can cover the gap after slippage. |
+| `quote_age` | The quote is at most `maxQuoteAgeSeconds` old and not dated in the future |
+| `max_swap` | The amount is at most `maxSwapHbar` |
+| `max_daily` | The 24-hour total plus the amount is at most `maxDailyHbar` |
+| `hbar_reserve` | The HBAR balance minus the amount is at least `minReserveHbar` |
+| `max_deviation` | The quoted output differs from what Hedera's exchange rate gives for the same HBAR (`hbarIn × cents / (hbars × 10000)` micro-USDC) by at most `maxDeviationBps`, either way. A large swap moves the pool's price, so this rule refuses swaps that are too big for the pool as well as pools that are mispriced. |
+
+An approval carries `minOut = usdcOut × (10000 − maxSlippageBps) / 10000`, rounded down. Nothing else sets the minimum.
+
+### Propose (`proposeSwap`)
+
+Refuses a malformed action, a negative amount or a reason that is empty or longer than 200 characters (`request_invalid`) before anything is read. Otherwise it gathers the inputs with a fresh quote for exactly the proposed amount, runs `decideSwap`, and publishes every outcome, approved or rejected, swap, wait or skip, to the request feed as `treasury.decision`: a new `decisionId` (`swap-` and 16 hex), the donor's name, `policyHash`, `inputsHash` (SHA-256 of the canonical JSON of the inputs, amounts as strings), the quote, `slippageLimit` (the policy's), the action, the amount, the reason, the verdict and, when rejected, `failedRule`. It returns the decision ID, the verdict and the published message.
+
+### Execute (`executeSwap`)
+
+Takes only a decision ID. It reads the request feed and refuses, in this order:
+
+| Refusal | When |
+| --- | --- |
+| `decision_unknown` | No `treasury.decision` with this ID is on the feed |
+| `decision_not_ours` | Decisions with this ID exist, but none was paid for by this donor's account |
+| `decision_executed` | The local swap record holds this decision, or this donor published a `treasury.swap` for it. Checked before the next ones, so a decision that was executed is reported as executed even after its quote has gone stale. |
+| `decision_rejected` | The verdict is `rejected` (or the decision's quote is for another amount than it approves) |
+| `decision_not_a_swap` | The action is `wait` or `skip` |
+| `policy_changed` | `policyHash` is not the hash of the policy configured now |
+| `decision_stale` | The quote is older than `maxQuoteAgeSeconds` |
+| `swap_unpublished` | An earlier confirmed swap's `treasury.swap` is not on the feed and could not be published now; carries that swap's transaction ID. Before every swap, confirmed swaps whose message failed are published first, once: one already on the feed is only marked as published. |
+| `swap_pending` | An earlier swap has no definite answer from the Mirror Node |
+| `swap_limit_exceeded` | Re-checked on fresh ledger state: the amount is above `maxSwapHbar`, the 24-hour total would pass `maxDailyHbar`, or the HBAR left would be under `minReserveHbar` |
+
+All of that, from settling earlier pending swaps to recording the new one, runs while `<swaps record>.lock` is held (`swaps_locked` after 2 s). A caller can pass `reserve(tinybar)`, called with the amount after every check and before signing; if it throws, nothing is signed or recorded and its error is rethrown. The agent tools server holds its HBAR session ceiling through it.
+
+Then it builds one `ContractExecuteTransaction` to the router: `swapExactETHForTokens(minOut, [WHBAR, USDC], donor's EVM address, now + 120 s)` with the approved amount as payable HBAR, a gas limit of 400 000, a transaction ID generated before the first attempt and a 120 s validity. The minimum is computed from the decision's own quote and slippage limit; the caller cannot change it or the amount. The recipient is the account's `evm_address` from the Mirror Node, which for an account with an EVM alias is the alias (decision 0004). It records the swap as `pending`, submits the same signed bytes up to three times (`DUPLICATE_TRANSACTION` means an earlier attempt arrived), and polls the Mirror Node every 3 s until the transaction shows or its validity and 15 s have passed:
+
+- `SUCCESS`: the USDC received is the sum of the credits of USDC to the donor in the transaction's records, the parent and its successful child records (the credit is in a child record). The answer must show at least one such credit and a total of at least the decision's minimum: the router reverts below the minimum, so anything else means the Mirror Node's answer cannot be trusted. That is `mirror_error`, and the swap stays pending until a later read shows a credit at or above the minimum. Otherwise the swap is marked `confirmed` with that amount, and `treasury.swap` is published with the decision ID, the HBAR spent, the USDC the ledger shows, the minimum and the transaction ID.
+- Any other result: marked `failed`, `swap_failed`. The router reverts below the minimum (`INSUFFICIENT_OUTPUT_AMOUNT`) and on a passed deadline, so nothing left the account but the fee.
+- Not shown in time: `swap_unconfirmed`. The swap stays `pending`, counts against the limits and blocks every further swap (`swap_pending`) until the Mirror Node gives an answer, as a pending gift does. The next `swap-execute` settles it first: `SUCCESS` marks it confirmed and publishes its `treasury.swap`; another result marks it failed; still not found five minutes after its validity ends marks it failed. Executing the same decision again then ends with `decision_executed`, so an unknown outcome never leads to a second swap.
+
+Every error after signing carries the transaction ID; those after which HBAR may have left the account (`swap_unconfirmed`, `post_failed`, `mirror_error`) also carry `amount`, in tinybars.
+
+The swap record (`{"version":1,"swaps":[{decisionId, transactionId, hbarIn, minOut, lapsesAt, status, usdcOut, published, at}]}`, amounts as strings in tinybars or micro-USDC, written atomically; a `confirmed` entry always carries `usdcOut` and a `pending` or `failed` one never does, so a record that breaks this is `config_invalid`) is local; the ledger and the feed are what the limits trust.
+
 ## Operations for agents and the command line
 
-`src/operations.ts` builds every grant command's dependencies from the environment (`ToolsContext`: `env` plus optional `fetch`, `signer`, `post`, `submit` and `readTopic` for tests) and calls the function. The `probono` commands and the agent tools server in [`agents/grant-tools`](../../agents/grant-tools) both go through it, so they read the same settings the same way: `priceOf`, `openGrantFor`, `postRequestFor`, `grantStatusFor`, `waitForFundingFor`, `grantCallFor`, `postResultFor`, `checkReceiptFor`, `listRequestsFor`, `verifyRequestFor`, `fundGrantFor`, `donorStandingFor`, `namedQuoteFor` and `namedCallFor`.
+`src/operations.ts` builds every grant command's dependencies from the environment (`ToolsContext`: `env` plus optional `fetch`, `signer`, `post`, `submit` and `readTopic` for tests) and calls the function. The `probono` commands and the agent tools server in [`agents/grant-tools`](../../agents/grant-tools) both go through it, so they read the same settings the same way: `priceOf`, `openGrantFor`, `postRequestFor`, `grantStatusFor`, `waitForFundingFor`, `grantCallFor`, `postResultFor`, `checkReceiptFor`, `listRequestsFor`, `verifyRequestFor`, `fundGrantFor`, `donorStandingFor`, `namedQuoteFor`, `namedCallFor`, `treasuryQuoteFor`, `proposeSwapFor` and `executeSwapFor`.
 
 - `grantCall(input, deps)` (`src/grant-call.ts`) is what `grant-call` does: resolve the provider's name (status `active`, an endpoint), load the grant key, pay through `grantPaymentSigner` and `paidCall`. It returns the paid call's result with `grantId` and `grantAccount`.
 - `waitForFunding(grantId, { grant, timeoutMs, pollMs? })` (`src/grant-status.ts`) reads the grant from the policy signer every `pollMs` (default 5 s) until it leaves `awaiting_request` and `open` or `timeoutMs` has passed, and returns `{ view, settled, waitedMs }`. It never sleeps past the time limit. An unreachable signer is read again until the time limit, then its error is thrown; any other signer error is thrown at once; a time limit that is not a whole number of milliseconds is `request_invalid`.
@@ -312,6 +406,12 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `funding_unconfirmed` | The Mirror Node does not show this run's funding transfer yet; it stays pending and counts as given; carries the transfer ID |
 | `funding_pending` | An earlier gift to this grant has no definite answer yet, so `fund-grant` refuses to give; carries that gift's transaction ID |
 | `donations_locked` | Another run holds the donation record's lock |
+| `swap_quote_failed` | The router could not be quoted through the Mirror Node (no pool, a revert, or an answer that is not a list of amounts) |
+| `decision_unknown`, `decision_not_ours`, `decision_executed`, `decision_rejected`, `decision_not_a_swap`, `policy_changed`, `decision_stale`, `swap_pending`, `swap_limit_exceeded` | An execute refusal, see "Execute" |
+| `swap_failed` | The swap reached consensus with a result other than `SUCCESS`; carries the transaction ID |
+| `swap_unconfirmed` | The Mirror Node does not show the swap yet; it stays pending and counts as swapped; carries the transaction ID and the amount |
+| `swaps_locked` | Another run holds the swap record's lock |
+| `swap_unpublished` | An earlier swap settled but its `treasury.swap` could not be published; no new swap until it is; carries that swap's transaction ID |
 
 ## Tests
 
@@ -321,5 +421,6 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `npm run test:coverage` | Unit tests with coverage |
 | `npm run test:network` | Runs every file in `test/network`, so it also runs the grant path below and spends what that row lists. `paid-call.test.ts` alone starts the test provider and makes three real 0.01 USDC payments: a `probono call`; a call whose first answer is lost after settlement (same transaction ID on the retry, one debit); and a call whose provider fails after settlement (`paid_but_no_answer`, one payment). Needs `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` and `PROVIDER_ACCOUNT_ID`. |
 | `npm run test:network -- test/network/grant-path.test.ts` | Stage 1: the lab's side from the command line, against a policy signer started in the test (from `services/signer`) with a throwaway policy key, refund key and token, scratch request and receipt topics, a throwaway lab account and payee, and the test provider. Opens a grant, opens a second one with another `PROBONO_POLICY_KEY` (refused, `policy_key_mismatch`), publishes the request, funds it with a plain 0.02 USDC transfer and pays 0.01 USDC for one call from the grant; checks `SUCCESS` on the Mirror Node and the payment as spent in the signer. Stage 2, against the same signer: with a throwaway donor account (5 HBAR and 0.02 USDC from the operator), the lab opens and publishes a second grant, the donor lists, verifies (five passes) and funds it with 0.02 USDC, the grant becomes `active`, `grant.funding` from the donor is on the scratch feed, and a second `fund-grant` is refused because the recorded gift used up the per-grant limit. Stage 3: `grant.result` for the first grant, and `check-receipt` for its paid call, first `missing`, then `matched` after the operator posts a matching `usage.receipt` on the scratch receipt log. In all, from `HEDERA_OPERATOR_ID`: three throwaway accounts (lab 5 HBAR, donor 5 HBAR, payee 0 HBAR), two scratch topics, three grant accounts (about 1.5 HBAR in fees each), 0.04 USDC (0.02 into the first grant, 0.02 to the donor, who gives it to the second grant), and six topic messages; 0.01 USDC is paid to the payee through Blocky402. Writes the IDs to `evidence.json` in a temporary directory and prints its path. |
+| `npm run test:network -- test/network/treasury.test.ts` | The donor's swap on testnet with a scratch topic and a throwaway donor (4 HBAR from the operator, associated with USDC; the verified need is given to the test as 0.03 USDC instead of coming from a grant): a quote, an approved proposal to swap 0.5 HBAR, its execution, the swap on the Mirror Node with the USDC the published `treasury.swap` states, a proposal the policy rejects (`verified_grants`) and one to wait, all valid `treasury.decision` messages from the donor on the scratch topic. Returns the USDC and the HBAR left to the operator at the end. Refuses to start if the operator holds less than 320 HBAR. |
 
 The test provider (`test/support/test-provider.ts`) follows the provider contract. It answers an unpaid request with a 402, settles through Blocky402, waits until the Mirror Node shows the payment as `SUCCESS`, and only then returns an OpenAI-style chat completion. It serves a retry that carries an already settled transaction ID without settling again. It can drop the connection or return 500 after settlement, to simulate failures.

@@ -29,6 +29,7 @@ const ask = defineTool({
   title: 'Buy one answer from a stronger model',
   description: `Buy inference: send one question to one model of a Probono provider and get its answer, paid in USDC from this account. You must give max_usdc, the most this question may cost; a higher price is refused before anything is paid. Costs the quoted price. Returns the answer, the amount and the payment transaction. ${REFUSALS_ARE_RESULTS}`,
   kind: 'spend',
+  asset: 'usdc',
   input: z.object({
     ...question,
     max_usdc: maxUsdc,

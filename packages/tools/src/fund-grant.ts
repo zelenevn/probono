@@ -1,18 +1,6 @@
-import {
-  AccountId,
-  Client,
-  type PrivateKey,
-  TokenId,
-  TransactionId,
-  TransferTransaction,
-} from '@hiero-ledger/sdk'
-import {
-  config,
-  type GrantFunding,
-  type GrantRequest,
-  type TopicRead,
-  toMirrorTxId,
-} from '@probono/shared'
+import { AccountId, type PrivateKey, TokenId, TransferTransaction } from '@hiero-ledger/sdk'
+import { config, type GrantFunding, type GrantRequest, type TopicRead } from '@probono/shared'
+import { shortfall, smallest } from './amounts.ts'
 import { clockOf, type Sleep } from './clock.ts'
 import {
   type Donation,
@@ -30,14 +18,20 @@ import { lookupPayment, type PaymentStatus } from './mirror.ts'
 import { hashscanUrl } from './paid-call.ts'
 import { PAYMENT_VALID_SECONDS } from './payer.ts'
 import { type PostMessage, type Published, publish, type SubmitTransfer } from './publish.ts'
+import {
+  errorText,
+  MS_PER_SECOND,
+  pollLedger,
+  type Signed,
+  signOnce,
+  submitWithRetries,
+  withTransaction,
+} from './settle-loop.ts'
 
 export type { SubmitTransfer } from './publish.ts'
 
 import { checkNames, type Verification, type VerifyDeps, verifyRequest } from './verify-request.ts'
 
-export const SUBMIT_ATTEMPTS = 3
-export const CONFIRM_POLL_MS = 3_000
-export const CONFIRM_GRACE_MS = 15_000
 export const PENDING_GRACE_MS = 5 * 60_000
 
 export type FundInput = {
@@ -67,13 +61,7 @@ export type Funded = {
   funding: Published<GrantFunding>
 }
 
-type SignedTransfer = { bytes: Uint8Array; transactionId: string; lapsesAt: number }
-
-type Prepared = { verification: Verification; amount: bigint; transfer: SignedTransfer }
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+type Prepared = { verification: Verification; amount: bigint; transfer: Signed }
 
 function expectedCredit(gift: Pick<Donation, 'account' | 'amount'>) {
   return { payTo: gift.account, asset: config.usdc.tokenId, amount: gift.amount }
@@ -95,7 +83,7 @@ async function settleGift(gift: Donation, deps: FundDeps): Promise<boolean> {
     )
     return true
   }
-  if (clockOf(deps).now() > gift.lapsesAt * 1_000 + PENDING_GRACE_MS) {
+  if (clockOf(deps).now() > gift.lapsesAt * MS_PER_SECOND + PENDING_GRACE_MS) {
     await markDonation(deps.donationsPath, gift.transactionId, 'failed')
     return true
   }
@@ -126,7 +114,7 @@ function assertPassed(verification: Verification): void {
 }
 
 async function fundingRoom(request: GrantRequest, deps: FundDeps, donations: Donation[]) {
-  if (clockOf(deps).now() > request.fundBy * 1_000) {
+  if (clockOf(deps).now() > request.fundBy * MS_PER_SECOND) {
     throw new ToolsError('grant_not_open', `fundBy ${request.fundBy} has passed`)
   }
   const view = await deps.grant(request.grantId)
@@ -139,19 +127,11 @@ async function fundingRoom(request: GrantRequest, deps: FundDeps, donations: Don
   }
   const balance = await readUsdcBalance(request.account, deps)
   const budget = BigInt(request.budget)
-  const ledgerGap = budget > balance ? budget - balance : 0n
+  const ledgerGap = shortfall(budget, balance)
   return {
-    gap: signerGap < ledgerGap ? signerGap : ledgerGap,
+    gap: smallest(signerGap, ledgerGap),
     room: mandateRoom(deps.mandate, budget, givenSoFar(donations, request.grantId)),
   }
-}
-
-function smallest(first: bigint, ...others: bigint[]): bigint {
-  let least = first
-  for (const amount of others) {
-    if (amount < least) least = amount
-  }
-  return least
 }
 
 function chooseAmount(input: FundInput, { gap, room }: { gap: bigint; room: MandateRoom }): bigint {
@@ -179,30 +159,14 @@ async function signTransfer(
   request: GrantRequest,
   amount: bigint,
   deps: FundDeps,
-): Promise<SignedTransfer> {
+): Promise<Signed> {
   const token = TokenId.fromString(config.usdc.tokenId)
   const donor = AccountId.fromString(deps.donor.accountId)
-  const transactionId = TransactionId.generate(donor)
-  const client = Client.forTestnet()
-  try {
-    const transfer = new TransferTransaction()
-      .addTokenTransfer(token, donor, -amount)
-      .addTokenTransfer(token, AccountId.fromString(request.account), amount)
-      .setTransactionId(transactionId)
-      .setTransactionMemo(request.grantId)
-      .setTransactionValidDuration(PAYMENT_VALID_SECONDS)
-      .freezeWith(client)
-    const signed = await transfer.sign(deps.donor.privateKey)
-    const validStart = transactionId.validStart
-    if (!validStart) throw new ToolsError('unexpected_error', 'the transfer has no valid start')
-    return {
-      bytes: signed.toBytes(),
-      transactionId: toMirrorTxId(transactionId.toString()),
-      lapsesAt: Number(validStart.seconds.toString()) + PAYMENT_VALID_SECONDS + 1,
-    }
-  } finally {
-    client.close()
-  }
+  const transfer = new TransferTransaction()
+    .addTokenTransfer(token, donor, -amount)
+    .addTokenTransfer(token, AccountId.fromString(request.account), amount)
+    .setTransactionMemo(request.grantId)
+  return signOnce(transfer, deps.donor, PAYMENT_VALID_SECONDS)
 }
 
 async function prepare(input: FundInput, deps: FundDeps): Promise<Prepared> {
@@ -229,46 +193,12 @@ async function prepare(input: FundInput, deps: FundDeps): Promise<Prepared> {
   })
 }
 
-async function submitWithRetries(transfer: SignedTransfer, deps: FundDeps): Promise<unknown> {
-  const { sleep } = clockOf(deps)
-  let lastError: unknown
-  for (let attempt = 1; attempt <= SUBMIT_ATTEMPTS; attempt += 1) {
-    try {
-      await deps.submit(transfer.bytes)
-      return undefined
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('DUPLICATE_TRANSACTION'))
-        return undefined
-      lastError = error
-      if (error instanceof ToolsError && error.reason === 'funding_failed') return lastError
-      if (attempt < SUBMIT_ATTEMPTS) await sleep(CONFIRM_POLL_MS * attempt)
-    }
-  }
-  return lastError
-}
-
-async function confirm(transfer: SignedTransfer, amount: bigint, account: string, deps: FundDeps) {
-  const { now, sleep } = clockOf(deps)
-  const deadline = transfer.lapsesAt * 1_000 + CONFIRM_GRACE_MS
-  let lastError: ToolsError | undefined
-  for (;;) {
-    try {
-      const status = await lookupPayment(
-        transfer.transactionId,
-        expectedCredit({ account, amount }),
-        deps,
-      )
-      lastError = undefined
-      if (status.found) return status
-    } catch (error) {
-      if (!(error instanceof ToolsError) || error.reason !== 'mirror_error') throw error
-      lastError = error
-    }
-    if (now() > deadline) break
-    await sleep(CONFIRM_POLL_MS)
-  }
-  if (lastError) throw lastError
-  return { found: false } as const
+function confirm(transfer: Signed, amount: bigint, account: string, deps: FundDeps) {
+  return pollLedger(
+    () => lookupPayment(transfer.transactionId, expectedCredit({ account, amount }), deps),
+    transfer.lapsesAt,
+    clockOf(deps),
+  )
 }
 
 function marked(deps: FundDeps, transactionId: string, status: 'confirmed' | 'failed') {
@@ -279,7 +209,7 @@ function marked(deps: FundDeps, transactionId: string, status: 'confirmed' | 'fa
 
 async function settleTransfer(prepared: Prepared, deps: FundDeps): Promise<void> {
   const { transfer, amount, verification } = prepared
-  const submitError = await submitWithRetries(transfer, deps)
+  const submitError = await submitWithRetries(transfer.bytes, deps.submit, clockOf(deps).sleep)
   const status = await confirm(transfer, amount, verification.request.account, deps)
   if (status.found && status.result === 'SUCCESS') {
     await marked(deps, transfer.transactionId, 'confirmed')
@@ -295,16 +225,6 @@ async function settleTransfer(prepared: Prepared, deps: FundDeps): Promise<void>
     `the Mirror Node does not show the transfer yet; it stays pending and counts as given until the Mirror Node answers${note}`,
     { cause: submitError },
   )
-}
-
-function withTransaction(
-  error: unknown,
-  transfer: { transactionId: string; amount: bigint },
-  prefix = '',
-): ToolsError {
-  const reason = error instanceof ToolsError ? error.reason : 'unexpected_error'
-  const detail = error instanceof ToolsError ? error.detail : errorText(error)
-  return new ToolsError(reason, `${prefix}${detail}`, { ...transfer, cause: error })
 }
 
 function fundingMessage(prepared: Prepared, deps: FundDeps): GrantFunding {
