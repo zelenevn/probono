@@ -1,5 +1,6 @@
 import { type GrantRequest, MirrorNodeError, type TopicMessage } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import { tableFetch } from '../test/support/fakes.ts'
 import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
 import type { GrantRecord } from './registry.ts'
 import { reservedAmount } from './reservations.ts'
@@ -63,16 +64,6 @@ function mirrorRoutes(accountId: string, transactions: unknown[], balance: numbe
   }
 }
 
-function fakeFetch(routes: Record<string, unknown>, failing: string[] = []) {
-  return (async (input: URL | string) => {
-    const url = new URL(input)
-    const key = `${url.pathname}${url.search}`
-    if (failing.some((part) => key.includes(part))) return new Response('busy', { status: 503 })
-    if (!(key in routes)) return new Response('missing', { status: 404 })
-    return new Response(JSON.stringify(routes[key]), { status: 200 })
-  }) as typeof fetch
-}
-
 function contribution(seconds: number, amount: number) {
   return {
     transaction_id: `${DONOR}-${seconds}-000000000`,
@@ -105,7 +96,7 @@ describe('loadGrantLedger', () => {
       [contribution(200, 10_000), contribution(300, 15_000)],
       25_000,
     )
-    const ledger = await loadGrantLedger(record, sources(fakeFetch(routes)))
+    const ledger = await loadGrantLedger(record, sources(tableFetch(routes)))
     expect(ledger).toMatchObject({
       state: 'active',
       accepted: 20_000n,
@@ -124,7 +115,7 @@ describe('loadGrantLedger', () => {
     async (_name, part) => {
       const routes = mirrorRoutes(GRANT, [contribution(200, 20_000)], 20_000)
       await expect(
-        loadGrantLedger(record, sources(fakeFetch(routes, [part]))),
+        loadGrantLedger(record, sources(tableFetch(routes, [part]))),
       ).rejects.toBeInstanceOf(MirrorNodeError)
     },
   )
@@ -134,7 +125,7 @@ describe('loadGrantLedger', () => {
     const failingFeed = async (): Promise<TopicMessage[]> => {
       throw new MirrorNodeError('feed unavailable')
     }
-    await expect(loadGrantLedger(record, sources(fakeFetch(routes), failingFeed))).rejects.toThrow(
+    await expect(loadGrantLedger(record, sources(tableFetch(routes), failingFeed))).rejects.toThrow(
       /feed unavailable/,
     )
   })
@@ -167,7 +158,7 @@ describe('countOpenGrants', () => {
       await expect(
         countOpenGrants(
           [record],
-          sources(fakeFetch(routes()), async () => [...messages], now),
+          sources(tableFetch(routes()), async () => [...messages], now),
         ),
       ).resolves.toBe(expected)
     },
@@ -181,14 +172,14 @@ describe('countOpenGrants', () => {
     await expect(
       countOpenGrants(
         [awaiting],
-        sources(fakeFetch(routes), async () => feed, now),
+        sources(tableFetch(routes), async () => feed, now),
       ),
     ).resolves.toBe(expected)
   })
 
   it('counts a grant whose state cannot be read as open and keeps counting', async () => {
     const routes = { ...funded(), ...mirrorRoutes('0.0.503', [], 0) }
-    const fetchImpl = fakeFetch(routes, ['0.0.503'])
+    const fetchImpl = tableFetch(routes, ['0.0.503'])
     await expect(countOpenGrants([record, broken], sources(fetchImpl))).resolves.toBe(2)
     await expect(
       countOpenGrants(
@@ -203,8 +194,24 @@ describe('countOpenGrants', () => {
       throw new MirrorNodeError('feed unavailable')
     }
     await expect(
-      countOpenGrants([record, awaiting], sources(fakeFetch(funded()), failingFeed, 5_000)),
+      countOpenGrants([record, awaiting], sources(tableFetch(funded()), failingFeed, 5_000)),
     ).resolves.toBe(2)
+  })
+
+  it('passes on a failure that is not a Mirror Node failure', async () => {
+    const brokenFeed = async (): Promise<TopicMessage[]> => {
+      throw new TypeError('a bug in the feed reader')
+    }
+    await expect(
+      countOpenGrants([record], sources(tableFetch(funded()), brokenFeed)),
+    ).rejects.toBeInstanceOf(TypeError)
+    const brokenClock = {
+      ...sources(tableFetch(funded())),
+      now: () => {
+        throw new TypeError('a bug in the clock')
+      },
+    }
+    await expect(countOpenGrants([record], brokenClock)).rejects.toBeInstanceOf(TypeError)
   })
 
   it('reads the feed once for all grants', async () => {
@@ -214,7 +221,7 @@ describe('countOpenGrants', () => {
       reads += 1
       return feed
     }
-    await countOpenGrants([record, awaiting], sources(fakeFetch(routes), readFeed))
+    await countOpenGrants([record, awaiting], sources(tableFetch(routes), readFeed))
     expect(reads).toBe(1)
   })
 })
@@ -226,7 +233,7 @@ describe('grantView', () => {
       [contribution(200, 10_000), contribution(300, 15_000)],
       25_000,
     )
-    const ledger = await loadGrantLedger(record, sources(fakeFetch(routes)))
+    const ledger = await loadGrantLedger(record, sources(tableFetch(routes)))
     const view = grantView(record, ledger, reservedAmount(record.grantId))
     expect(view).toEqual({
       grantId: 'grant-ledger-01',
@@ -287,7 +294,7 @@ describe('grantView', () => {
     const routes = mirrorRoutes(GRANT, [], 0)
     const ledger = await loadGrantLedger(
       record,
-      sources(fakeFetch(routes), async () => []),
+      sources(tableFetch(routes), async () => []),
     )
     expect(grantView(record, ledger, 0n)).toMatchObject({ state: 'awaiting_request', terms: null })
   })

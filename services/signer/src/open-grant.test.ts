@@ -1,10 +1,7 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { proto } from '@hiero-ledger/proto'
 import { type Key, PrivateKey } from '@hiero-ledger/sdk'
 import { MirrorNodeError } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { mirrorForm, tempRegistryPath } from '../test/support/fakes.ts'
 import { checkGrantKey } from './grant-key-check.ts'
 import {
   type AccountCreation,
@@ -20,17 +17,12 @@ const refund = PrivateKey.generateED25519().publicKey
 const lab = PrivateKey.generateED25519().publicKey
 const ecdsaLab = PrivateKey.generateECDSA().publicKey
 
-function mirrorForm(key: Key) {
-  const bytes = proto.Key.encode(key._toProtobufKey()).finish()
-  return { _type: 'ProtobufEncoded', key: Buffer.from(bytes).toString('hex') }
-}
-
 let registry: GrantRegistry
 let creations: AccountCreation[]
 let nextAccount: number
 
 beforeEach(() => {
-  registry = GrantRegistry.open(join(mkdtempSync(join(tmpdir(), 'signer-open-')), 'grants.json'))
+  registry = GrantRegistry.open(tempRegistryPath('open'))
   creations = []
   nextAccount = 9_000
 })
@@ -151,7 +143,7 @@ describe('grantOpener', () => {
   })
 
   it('logs the grant, account and transaction when registration fails after creation', async () => {
-    registry.add({
+    await registry.add({
       grantId: 'grant-taken',
       accountId: '0.0.9001',
       labGrantKey: lab.toStringRaw(),
@@ -183,6 +175,20 @@ describe('grantOpener', () => {
     )
     await expect(open(body)).rejects.toBeInstanceOf(MirrorNodeError)
     await expect(open(body)).resolves.toMatchObject({ accountId: '0.0.9001' })
+  })
+})
+
+describe('parseLabGrantKey failures', () => {
+  it('keeps the SDK error as the cause of a key it cannot read', () => {
+    const error = (() => {
+      try {
+        parseLabGrantKey('3000')
+      } catch (caught) {
+        return caught
+      }
+    })()
+    expect(error).toBeInstanceOf(OpenGrantError)
+    expect((error as OpenGrantError).cause).toBeInstanceOf(Error)
   })
 })
 

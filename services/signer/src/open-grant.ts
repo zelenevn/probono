@@ -1,9 +1,12 @@
 import { type Key, PublicKey } from '@hiero-ledger/sdk'
 import { entityIdPattern } from '@probono/shared'
+import { errorMessage } from './errors.ts'
 import { newGrantId as defaultNewGrantId } from './grant-id.ts'
 import { buildGrantKey, describeGrantKey, type GrantKeyDescription } from './grant-key.ts'
+import { isDerHex, withoutHexPrefix } from './hex.ts'
 import type { GrantRecord, GrantRegistry } from './registry.ts'
 import { creationMemo, grantAccountMemo } from './registry-rebuild.ts'
+import { oneAtATime } from './serialized.ts'
 
 export type OpenGrantRefusal = 'invalid_request' | 'too_many_open_grants'
 
@@ -11,8 +14,8 @@ export class OpenGrantError extends Error {
   override name = 'OpenGrantError'
   readonly reason: OpenGrantRefusal
 
-  constructor(reason: OpenGrantRefusal, detail: string) {
-    super(`${reason}: ${detail}`)
+  constructor(reason: OpenGrantRefusal, detail: string, options: { cause?: unknown } = {}) {
+    super(`${reason}: ${detail}`, options)
     this.reason = reason
   }
 }
@@ -40,25 +43,28 @@ export type OpenedGrant = {
 }
 
 const requestFields = ['labGrantKey', 'labAccountId']
+const rawEd25519Hex = /^[0-9a-fA-F]{64}$/
+const compressedEcdsaHex = /^0[23][0-9a-fA-F]{64}$/
+const MAX_GRANT_ID_ATTEMPTS = 5
 
-function invalid(detail: string): never {
-  throw new OpenGrantError('invalid_request', detail)
+function invalid(detail: string, cause?: unknown): never {
+  throw new OpenGrantError('invalid_request', detail, { cause })
 }
 
 export function parseLabGrantKey(value: unknown): PublicKey {
   if (typeof value !== 'string') invalid('labGrantKey must be a string')
-  const text = value.trim().replace(/^0x/i, '')
+  const text = withoutHexPrefix(value)
   try {
-    if (/^[0-9a-fA-F]{64}$/.test(text)) return PublicKey.fromStringED25519(text)
-    if (/^0[23][0-9a-fA-F]{64}$/.test(text)) return PublicKey.fromStringECDSA(text)
-    if (/^30[0-9a-fA-F]+$/.test(text)) return PublicKey.fromString(text)
-  } catch {
-    invalid('labGrantKey is not a valid public key')
+    if (rawEd25519Hex.test(text)) return PublicKey.fromStringED25519(text)
+    if (compressedEcdsaHex.test(text)) return PublicKey.fromStringECDSA(text)
+    if (isDerHex(text)) return PublicKey.fromString(text)
+  } catch (error) {
+    invalid('labGrantKey is not a valid public key', error)
   }
   return invalid('labGrantKey must be a raw ED25519, compressed ECDSA or DER public key in hex')
 }
 
-function parseRequest(body: unknown, deps: GrantOpenerDeps) {
+function validateOpenRequest(body: unknown, deps: GrantOpenerDeps) {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     invalid('the body must be a JSON object')
   }
@@ -78,7 +84,7 @@ function parseRequest(body: unknown, deps: GrantOpenerDeps) {
 
 function nextUnusedGrantId(deps: GrantOpenerDeps): string {
   const generate = deps.newGrantId ?? defaultNewGrantId
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < MAX_GRANT_ID_ATTEMPTS; attempt += 1) {
     const grantId = generate()
     if (!deps.registry.find(grantId)) return grantId
   }
@@ -86,7 +92,7 @@ function nextUnusedGrantId(deps: GrantOpenerDeps): string {
 }
 
 async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGrant> {
-  const { lab, labAccountId } = parseRequest(body, deps)
+  const { lab, labAccountId } = validateOpenRequest(body, deps)
   const open = await deps.countOpenGrants(deps.registry.list())
   if (open >= deps.maxOpenGrants) {
     throw new OpenGrantError(
@@ -102,7 +108,7 @@ async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGran
     transactionMemo: creationMemo(grantId, labAccountId),
   })
   try {
-    deps.registry.add({
+    await deps.registry.add({
       grantId,
       accountId: created.accountId,
       labGrantKey: lab.toStringRaw(),
@@ -112,7 +118,7 @@ async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGran
     const log = deps.log ?? ((line: string) => console.error(line))
     log(
       `registration failed after the account was created: grant ${grantId}, ` +
-        `account ${created.accountId}, transaction ${created.transactionId}: ${String((error as Error)?.message ?? error)}`,
+        `account ${created.accountId}, transaction ${created.transactionId}: ${errorMessage(error)}`,
     )
     throw error
   }
@@ -120,10 +126,5 @@ async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGran
 }
 
 export function grantOpener(deps: GrantOpenerDeps): (body: unknown) => Promise<OpenedGrant> {
-  let queue: Promise<unknown> = Promise.resolve()
-  return (body) => {
-    const run = queue.then(() => openOne(body, deps))
-    queue = run.catch(() => undefined)
-    return run
-  }
+  return oneAtATime((body: unknown) => openOne(body, deps))
 }

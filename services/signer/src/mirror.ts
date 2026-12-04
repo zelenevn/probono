@@ -1,4 +1,5 @@
 import { config, entityIdPattern, MIRROR_NODE_TIMEOUT_MS, MirrorNodeError } from '@probono/shared'
+import { isRecord } from './records.ts'
 
 export type MirrorOptions = {
   baseUrl?: string
@@ -27,7 +28,7 @@ export type MirrorAccount = {
   deleted: boolean
 }
 
-export const DEFAULT_MAX_PAGES = 50
+const DEFAULT_MAX_PAGES = 50
 
 const PAGE_LIMIT = 100
 const timestampPattern = /^[0-9]{1,19}\.[0-9]{9}$/
@@ -36,10 +37,6 @@ const integerSource = /^-?[0-9]+$/
 const bigintFields = new Set(['amount', 'balance'])
 
 type ReviverContext = { source?: string }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function parseWithExactIntegers(text: string): unknown {
   return JSON.parse(text, (key: string, value: unknown, context?: ReviverContext) => {
@@ -167,32 +164,34 @@ function checkTimestamp(timestamp: string): void {
     throw new RangeError(`not a consensus timestamp: ${timestamp}`)
 }
 
-function transactionsUrl(query: string, options: MirrorOptions): URL {
-  return new URL(`/api/v1/transactions?${query}`, baseUrl(options))
+async function listTransactions(
+  accountId: string,
+  fromTimestamp: string,
+  transactionType: string | null,
+  options: MirrorOptions,
+): Promise<LedgerTransaction[]> {
+  checkAccountId(accountId)
+  checkTimestamp(fromTimestamp)
+  const typeFilter = transactionType ? `&transactiontype=${transactionType}` : ''
+  const query = `account.id=${accountId}${typeFilter}&order=asc&limit=${PAGE_LIMIT}&timestamp=gte:${fromTimestamp}`
+  const first = new URL(`/api/v1/transactions?${query}`, baseUrl(options))
+  return collectPages(first, 'transactions', parseTransaction, options)
 }
 
-export async function fetchAccountTransactions(
+export function fetchAccountTransactions(
   accountId: string,
   fromTimestamp: string,
   options: MirrorOptions = {},
 ): Promise<LedgerTransaction[]> {
-  checkAccountId(accountId)
-  checkTimestamp(fromTimestamp)
-  const query = `account.id=${accountId}&order=asc&limit=${PAGE_LIMIT}&timestamp=gte:${fromTimestamp}`
-  return collectPages(transactionsUrl(query, options), 'transactions', parseTransaction, options)
+  return listTransactions(accountId, fromTimestamp, null, options)
 }
 
-export async function fetchAccountCreations(
+export function fetchAccountCreations(
   payerAccountId: string,
   fromTimestamp: string,
   options: MirrorOptions = {},
 ): Promise<LedgerTransaction[]> {
-  checkAccountId(payerAccountId)
-  checkTimestamp(fromTimestamp)
-  const query =
-    `account.id=${payerAccountId}&transactiontype=CRYPTOCREATEACCOUNT` +
-    `&order=asc&limit=${PAGE_LIMIT}&timestamp=gte:${fromTimestamp}`
-  return collectPages(transactionsUrl(query, options), 'transactions', parseTransaction, options)
+  return listTransactions(payerAccountId, fromTimestamp, 'CRYPTOCREATEACCOUNT', options)
 }
 
 export async function fetchAccount(

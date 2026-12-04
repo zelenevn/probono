@@ -1,8 +1,14 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { type GrantRecord, GrantRegistry, loadRegistry, sameRegistry } from './registry.ts'
+import { tempRegistryPath } from '../test/support/fakes.ts'
+import {
+  type GrantRecord,
+  GrantRegistry,
+  loadRegistry,
+  sameRegistry,
+  saveRegistry,
+} from './registry.ts'
 
 const first: GrantRecord = {
   grantId: 'grant-aaaa',
@@ -20,7 +26,7 @@ const second: GrantRecord = {
 let path: string
 
 beforeEach(() => {
-  path = join(mkdtempSync(join(tmpdir(), 'signer-registry-')), 'nested', 'grants.json')
+  path = join(dirname(tempRegistryPath('registry')), 'nested', 'grants.json')
 })
 
 describe('GrantRegistry', () => {
@@ -28,35 +34,60 @@ describe('GrantRegistry', () => {
     expect(GrantRegistry.open(path).list()).toEqual([])
   })
 
-  it('persists every grant it adds, so a new instance sees them', () => {
+  it('persists every grant it adds, so a new instance sees them', async () => {
     const registry = GrantRegistry.open(path)
-    registry.add(first)
-    registry.add(second)
+    await registry.add(first)
+    await registry.add(second)
     expect(GrantRegistry.open(path).list()).toEqual([first, second])
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 1, grants: [first, second] })
   })
 
-  it('finds a grant by its ID', () => {
+  it('finds a grant by its ID', async () => {
     const registry = GrantRegistry.open(path)
-    registry.add(first)
+    await registry.add(first)
     expect(registry.find('grant-aaaa')).toEqual(first)
     expect(registry.find('grant-zzzz')).toBeUndefined()
   })
 
-  it('refuses a second grant with the same ID or the same account', () => {
+  it('refuses a second grant with the same ID or the same account', async () => {
     const registry = GrantRegistry.open(path)
-    registry.add(first)
-    expect(() => registry.add({ ...second, grantId: first.grantId })).toThrow(/grant-aaaa/)
-    expect(() => registry.add({ ...second, accountId: first.accountId })).toThrow(/0\.0\.1001/)
+    await registry.add(first)
+    await expect(registry.add({ ...second, grantId: first.grantId })).rejects.toThrow(/grant-aaaa/)
+    await expect(registry.add({ ...second, accountId: first.accountId })).rejects.toThrow(
+      /0\.0\.1001/,
+    )
     expect(GrantRegistry.open(path).list()).toEqual([first])
   })
 
-  it('refuses a record that is not well formed', () => {
+  it('refuses a record that is not well formed', async () => {
     const registry = GrantRegistry.open(path)
-    expect(() => registry.add({ ...first, grantId: 'NO' })).toThrow(/grantId/)
-    expect(() => registry.add({ ...first, accountId: '1001' })).toThrow(/accountId/)
-    expect(() => registry.add({ ...first, labAccountId: '0.0.0' })).toThrow(/labAccountId/)
-    expect(() => registry.add({ ...first, labGrantKey: 'xyz' })).toThrow(/labGrantKey/)
+    await expect(registry.add({ ...first, grantId: 'NO' })).rejects.toThrow(/grantId/)
+    await expect(registry.add({ ...first, accountId: '1001' })).rejects.toThrow(/accountId/)
+    await expect(registry.add({ ...first, labAccountId: '0.0.0' })).rejects.toThrow(/labAccountId/)
+    await expect(registry.add({ ...first, labGrantKey: 'xyz' })).rejects.toThrow(/labGrantKey/)
+  })
+
+  it('refuses a record with a field it does not know', async () => {
+    const registry = GrantRegistry.open(path)
+    await expect(registry.add({ ...first, note: 'extra' } as GrantRecord)).rejects.toThrow(
+      /unknown fields/,
+    )
+  })
+
+  it('saves the records it is built from and serves them', async () => {
+    const registry = await GrantRegistry.fromRecordsAndSave(path, [first, second])
+    expect(registry.list()).toEqual([first, second])
+    expect(loadRegistry(path)).toEqual([first, second])
+  })
+})
+
+describe('saveRegistry', () => {
+  it('leaves no temporary file behind when the rename fails', async () => {
+    const target = tempRegistryPath('rename')
+    mkdirSync(target)
+    writeFileSync(join(target, 'occupied'), 'x')
+    await expect(saveRegistry(target, [first])).rejects.toThrow()
+    expect(readdirSync(dirname(target))).toEqual(['grants.json'])
   })
 })
 
@@ -68,7 +99,7 @@ describe('loadRegistry', () => {
     ['a malformed record', JSON.stringify({ version: 1, grants: [{ grantId: 'grant-aaaa' }] })],
     ['an extra field', JSON.stringify({ version: 1, grants: [{ ...first, note: 'x' }] })],
   ])('fails loudly on a file with %s', (_name, content) => {
-    const bad = join(mkdtempSync(join(tmpdir(), 'signer-bad-')), 'grants.json')
+    const bad = tempRegistryPath('bad')
     writeFileSync(bad, content)
     expect(() => loadRegistry(bad)).toThrow(/registry/)
   })

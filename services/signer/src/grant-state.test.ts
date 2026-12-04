@@ -1,9 +1,12 @@
 import type { GrantRequest, Message, TopicMessage } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
 import {
+  type Contribution,
+  type Debit,
   deriveGrantState,
   type GrantLedger,
   type GrantStateInput,
+  type IrregularCredit,
   type UsdcTransfer,
   usdcTransfers,
 } from './grant-state.ts'
@@ -39,16 +42,14 @@ function request(overrides: Partial<GrantRequest> = {}): GrantRequest {
   }
 }
 
-let sequence = 0
 function posted(message: Message, payer: string, seconds: number): TopicMessage {
-  sequence += 1
-  return { sequenceNumber: sequence, consensusTimestamp: `${seconds}.000000000`, payer, message }
+  return { sequenceNumber: seconds, consensusTimestamp: `${seconds}.000000000`, payer, message }
 }
 
-const theRequest = () => posted(request(), LAB, 100)
-const closed = (payer = OPERATOR) =>
+const theRequest = posted(request(), LAB, 100)
+const closedBy = (payer: string) =>
   posted({ v: 1, type: 'grant.closed', grantId: GRANT_ID, spent: '0', refunds: [] }, payer, 1_500)
-const result = (payer = LAB) =>
+const resultBy = (payer: string) =>
   posted(
     {
       v: 1,
@@ -60,7 +61,7 @@ const result = (payer = LAB) =>
     payer,
     1_400,
   )
-const funding = (donor: string, amount: string) =>
+const funding = (donor: string, amount: string, seconds: number) =>
   posted(
     {
       v: 1,
@@ -72,7 +73,7 @@ const funding = (donor: string, amount: string) =>
       checks: { labName: true, accountKey: true, providers: true, budget: true, mandate: true },
     },
     donor,
-    210,
+    seconds,
   )
 
 function txId(payer: string, seconds: number) {
@@ -101,16 +102,49 @@ function debit(payer: string, to: string, amount: bigint, seconds: number): Usdc
   }
 }
 
-function derive(overrides: Partial<Omit<GrantStateInput, 'grant' | 'parties'>> = {}): GrantLedger {
-  return deriveGrantState({
-    grant: { grantId: GRANT_ID, accountId: GRANT, labAccountId: LAB },
-    parties: { operatorAccountId: OPERATOR, facilitatorFeePayer: FEE_PAYER },
-    transfers: [],
-    messages: [theRequest()],
-    balance: 0n,
-    now: 500,
-    ...overrides,
-  })
+function grantMovement(transfer: UsdcTransfer): bigint {
+  return transfer.movements
+    .filter((movement) => movement.account === GRANT)
+    .reduce((total, movement) => total + movement.amount, 0n)
+}
+
+function counterparties(transfer: UsdcTransfer, debited: boolean): string[] {
+  return transfer.movements
+    .filter((m) => m.account !== GRANT && (debited ? m.amount < 0n : m.amount > 0n))
+    .map((m) => m.account)
+    .sort()
+}
+
+function contributionOf(transfer: UsdcTransfer, accepted: bigint): Contribution {
+  const amount = grantMovement(transfer)
+  return {
+    transactionId: transfer.transactionId,
+    consensusTimestamp: transfer.consensusTimestamp,
+    contributor: counterparties(transfer, true)[0] ?? '',
+    amount,
+    accepted,
+    excess: amount - accepted,
+  }
+}
+
+function irregularOf(transfer: UsdcTransfer, reason: IrregularCredit['reason']): IrregularCredit {
+  return {
+    transactionId: transfer.transactionId,
+    consensusTimestamp: transfer.consensusTimestamp,
+    amount: grantMovement(transfer),
+    debited: counterparties(transfer, true),
+    reason,
+  }
+}
+
+function debitOf(transfer: UsdcTransfer): Debit {
+  return {
+    transactionId: transfer.transactionId,
+    consensusTimestamp: transfer.consensusTimestamp,
+    amount: -grantMovement(transfer),
+    payer: transfer.transactionId.split('-')[0] ?? '',
+    credited: counterparties(transfer, false),
+  }
 }
 
 function reversed<T>(items: T[]): T[] {
@@ -122,32 +156,74 @@ function rotatedReversed<T>(items: T[]): T[] {
   return first === undefined ? [] : [...rest, first]
 }
 
-type Case = {
-  name: string
-  input: Partial<Omit<GrantStateInput, 'grant' | 'parties'>>
-  expected: Partial<{
-    state: GrantLedger['state']
-    spendingAllowed: boolean
-    accepted: bigint
-    excess: bigint
-    spent: bigint
-    refunded: bigint
-    unexpected: bigint
-    received: bigint
-    checkHolds: boolean
-    conserving: boolean
-    contributions: Array<Partial<GrantLedger['contributions'][number]>>
-    irregular: Array<Partial<GrantLedger['irregular'][number]>>
-    payments: Array<Partial<GrantLedger['payments'][number]>>
-    refunds: Array<Partial<GrantLedger['refunds'][number]>>
-    unexpectedDebits: Array<Partial<GrantLedger['unexpectedDebits'][number]>>
-  }>
+type CaseInput = Partial<Omit<GrantStateInput, 'grant' | 'parties'>>
+
+function derive(overrides: CaseInput = {}): GrantLedger {
+  return deriveGrantState({
+    grant: { grantId: GRANT_ID, accountId: GRANT, labAccountId: LAB },
+    parties: { operatorAccountId: OPERATOR, facilitatorFeePayer: FEE_PAYER },
+    transfers: [],
+    messages: [theRequest],
+    balance: 0n,
+    now: 500,
+    ...overrides,
+  })
 }
 
-const cases: Case[] = [
+type Case = {
+  name: string
+  input: CaseInput
+  expected: Partial<Omit<GrantLedger, 'terms'>>
+}
+
+const listFields = [
+  'contributions',
+  'irregular',
+  'payments',
+  'refunds',
+  'unexpectedDebits',
+] as const
+
+function checkCase({ input, expected }: Case): void {
+  const ledger = derive(input)
+  const scalars = Object.fromEntries(
+    Object.entries(expected).filter(
+      ([field]) => !(listFields as readonly string[]).includes(field),
+    ),
+  )
+  expect(ledger).toMatchObject(scalars)
+  for (const field of listFields) {
+    if (expected[field] !== undefined) expect(ledger[field]).toEqual(expected[field])
+  }
+}
+
+const a20 = credit(DONOR_A, 20_000n, 200)
+const a15 = credit(DONOR_A, 15_000n, 200)
+const a25 = credit(DONOR_A, 25_000n, 200)
+const a10 = credit(DONOR_A, 10_000n, 200)
+const b15 = credit(DONOR_B, 15_000n, 300)
+const b5 = credit(DONOR_B, 5_000n, 300)
+const bLate = credit(DONOR_B, 10_000n, FUND_BY, '000000001')
+const bOnTime = credit(DONOR_B, 10_000n, FUND_BY, '000000000')
+const aBeforeTerms = credit(DONOR_A, 20_000n, 50)
+const b20 = credit(DONOR_B, 20_000n, 200)
+const twoDebtors: UsdcTransfer = {
+  transactionId: txId(DONOR_A, 200),
+  consensusTimestamp: '200.000000001',
+  movements: [
+    { account: DONOR_A, amount: -6_000n },
+    { account: DONOR_B, amount: -4_000n },
+    { account: GRANT, amount: 10_000n },
+  ],
+}
+const payment = debit(FEE_PAYER, PROVIDER, 3_000n, 400)
+const refund = debit(OPERATOR, DONOR_A, 15_000n, 1_100)
+const strangerDebit = debit(STRANGER, STRANGER, 2_000n, 400)
+
+const fundingCases: Case[] = [
   {
     name: 'funded exactly',
-    input: { transfers: [credit(DONOR_A, 20_000n, 200)], balance: 20_000n },
+    input: { transfers: [a20], balance: 20_000n },
     expected: {
       state: 'active',
       spendingAllowed: true,
@@ -156,21 +232,89 @@ const cases: Case[] = [
       received: 20_000n,
       checkHolds: true,
       conserving: true,
-      contributions: [
-        {
-          contributor: DONOR_A,
-          amount: 20_000n,
-          accepted: 20_000n,
-          excess: 0n,
-          transactionId: txId(DONOR_A, 200),
-          consensusTimestamp: '200.000000001',
-        },
-      ],
+      contributions: [contributionOf(a20, 20_000n)],
+      irregular: [],
     },
   },
   {
+    name: 'one transfer that overshoots',
+    input: { transfers: [a25], balance: 25_000n },
+    expected: {
+      state: 'active',
+      accepted: 20_000n,
+      excess: 5_000n,
+      checkHolds: true,
+      contributions: [contributionOf(a25, 20_000n)],
+    },
+  },
+  {
+    name: 'two donors where the later one is partly excess',
+    input: { transfers: [a10, b15], balance: 25_000n },
+    expected: {
+      state: 'active',
+      accepted: 20_000n,
+      excess: 5_000n,
+      received: 25_000n,
+      checkHolds: true,
+      contributions: [contributionOf(a10, 10_000n), contributionOf(b15, 10_000n)],
+    },
+  },
+  {
+    name: 'contributions are ordered by consensus time, not by input order',
+    input: { transfers: [b15, a10], balance: 25_000n },
+    expected: { contributions: [contributionOf(a10, 10_000n), contributionOf(b15, 10_000n)] },
+  },
+  {
+    name: 'a contribution after activation',
+    input: { transfers: [a20, b5], balance: 25_000n },
+    expected: {
+      state: 'active',
+      accepted: 20_000n,
+      excess: 5_000n,
+      contributions: [contributionOf(a20, 20_000n), contributionOf(b5, 0n)],
+    },
+  },
+  {
+    name: 'an irregular credit that debits several accounts',
+    input: { transfers: [twoDebtors], balance: 10_000n },
+    expected: {
+      state: 'open',
+      accepted: 0n,
+      excess: 10_000n,
+      received: 10_000n,
+      checkHolds: true,
+      contributions: [],
+      irregular: [irregularOf(twoDebtors, 'not_one_debit')],
+    },
+  },
+  {
+    name: 'an irregular credit that arrives before the grant has terms',
+    input: { transfers: [aBeforeTerms, b20], balance: 40_000n },
+    expected: {
+      state: 'active',
+      accepted: 20_000n,
+      excess: 20_000n,
+      contributions: [contributionOf(b20, 20_000n)],
+      irregular: [irregularOf(aBeforeTerms, 'before_terms')],
+    },
+  },
+  {
+    name: 'a transaction listed twice is counted once',
+    input: { transfers: [a10, a10], balance: 10_000n },
+    expected: {
+      state: 'open',
+      accepted: 10_000n,
+      received: 10_000n,
+      checkHolds: true,
+      contributions: [contributionOf(a10, 10_000n)],
+    },
+  },
+]
+
+const deadlineCases: Case[] = [
+  {
     name: 'underfunded before the deadline',
-    input: { transfers: [credit(DONOR_A, 15_000n, 200)], balance: 15_000n, now: 900 },
+    input: { transfers: [a15], balance: 15_000n, now: 900 },
     expected: {
       state: 'open',
       spendingAllowed: false,
@@ -181,165 +325,54 @@ const cases: Case[] = [
   },
   {
     name: 'underfunded at the deadline',
-    input: { transfers: [credit(DONOR_A, 15_000n, 200)], balance: 15_000n, now: FUND_BY + 1 },
+    input: { transfers: [a15], balance: 15_000n, now: FUND_BY + 1 },
     expected: {
       state: 'expired',
       spendingAllowed: false,
       accepted: 15_000n,
       excess: 0n,
       checkHolds: true,
-      contributions: [{ contributor: DONOR_A, accepted: 15_000n, excess: 0n }],
+      contributions: [contributionOf(a15, 15_000n)],
     },
   },
   {
     name: 'exactly at fundBy the grant is still open',
-    input: { transfers: [credit(DONOR_A, 15_000n, 200)], balance: 15_000n, now: FUND_BY },
+    input: { transfers: [a15], balance: 15_000n, now: FUND_BY },
     expected: { state: 'open' },
   },
   {
-    name: 'one transfer that overshoots',
-    input: { transfers: [credit(DONOR_A, 25_000n, 200)], balance: 25_000n },
-    expected: {
-      state: 'active',
-      accepted: 20_000n,
-      excess: 5_000n,
-      checkHolds: true,
-      contributions: [{ contributor: DONOR_A, amount: 25_000n, accepted: 20_000n, excess: 5_000n }],
-    },
-  },
-  {
-    name: 'two donors where the later one is partly excess',
-    input: {
-      transfers: [credit(DONOR_A, 10_000n, 200), credit(DONOR_B, 15_000n, 300)],
-      balance: 25_000n,
-    },
-    expected: {
-      state: 'active',
-      accepted: 20_000n,
-      excess: 5_000n,
-      received: 25_000n,
-      checkHolds: true,
-      contributions: [
-        { contributor: DONOR_A, amount: 10_000n, accepted: 10_000n, excess: 0n },
-        { contributor: DONOR_B, amount: 15_000n, accepted: 10_000n, excess: 5_000n },
-      ],
-    },
-  },
-  {
-    name: 'contributions are ordered by consensus time, not by input order',
-    input: {
-      transfers: [credit(DONOR_B, 15_000n, 300), credit(DONOR_A, 10_000n, 200)],
-      balance: 25_000n,
-    },
-    expected: {
-      contributions: [
-        { contributor: DONOR_A, accepted: 10_000n, excess: 0n },
-        { contributor: DONOR_B, accepted: 10_000n, excess: 5_000n },
-      ],
-    },
-  },
-  {
-    name: 'a contribution after activation',
-    input: {
-      transfers: [credit(DONOR_A, 20_000n, 200), credit(DONOR_B, 5_000n, 300)],
-      balance: 25_000n,
-    },
-    expected: {
-      state: 'active',
-      accepted: 20_000n,
-      excess: 5_000n,
-      contributions: [
-        { contributor: DONOR_A, accepted: 20_000n, excess: 0n },
-        { contributor: DONOR_B, amount: 5_000n, accepted: 0n, excess: 5_000n },
-      ],
-    },
-  },
-  {
     name: 'a contribution after fundBy',
-    input: {
-      transfers: [credit(DONOR_A, 10_000n, 200), credit(DONOR_B, 10_000n, FUND_BY, '000000001')],
-      balance: 20_000n,
-      now: FUND_BY + 100,
-    },
+    input: { transfers: [a10, bLate], balance: 20_000n, now: FUND_BY + 100 },
     expected: {
       state: 'expired',
       spendingAllowed: false,
       accepted: 10_000n,
       excess: 10_000n,
       checkHolds: true,
-      contributions: [
-        { contributor: DONOR_A, accepted: 10_000n, excess: 0n },
-        {
-          contributor: DONOR_B,
-          accepted: 0n,
-          excess: 10_000n,
-          consensusTimestamp: '1000.000000001',
-        },
-      ],
+      contributions: [contributionOf(a10, 10_000n), contributionOf(bLate, 0n)],
     },
   },
   {
     name: 'a contribution exactly at fundBy still counts and activates',
-    input: {
-      transfers: [credit(DONOR_A, 10_000n, 200), credit(DONOR_B, 10_000n, FUND_BY, '000000000')],
-      balance: 20_000n,
-      now: FUND_BY + 100,
-    },
+    input: { transfers: [a10, bOnTime], balance: 20_000n, now: FUND_BY + 100 },
     expected: { state: 'active', accepted: 20_000n, excess: 0n },
   },
   {
-    name: 'an irregular credit that debits several accounts',
-    input: {
-      transfers: [
-        {
-          transactionId: txId(DONOR_A, 200),
-          consensusTimestamp: '200.000000001',
-          movements: [
-            { account: DONOR_A, amount: -6_000n },
-            { account: DONOR_B, amount: -4_000n },
-            { account: GRANT, amount: 10_000n },
-          ],
-        },
-      ],
-      balance: 10_000n,
-    },
-    expected: {
-      state: 'open',
-      accepted: 0n,
-      excess: 10_000n,
-      received: 10_000n,
-      checkHolds: true,
-      contributions: [],
-      irregular: [
-        {
-          transactionId: txId(DONOR_A, 200),
-          amount: 10_000n,
-          debited: [DONOR_A, DONOR_B],
-          reason: 'not_one_debit',
-        },
-      ],
-    },
+    name: 'spending stops once spendBy has passed',
+    input: { transfers: [a20], balance: 20_000n, now: SPEND_BY + 1 },
+    expected: { state: 'active', spendingAllowed: false },
   },
   {
-    name: 'an irregular credit that arrives before the grant has terms',
-    input: {
-      transfers: [credit(DONOR_A, 20_000n, 50), credit(DONOR_B, 20_000n, 200)],
-      balance: 40_000n,
-    },
-    expected: {
-      state: 'active',
-      accepted: 20_000n,
-      excess: 20_000n,
-      contributions: [{ contributor: DONOR_B, accepted: 20_000n, excess: 0n }],
-      irregular: [{ transactionId: txId(DONOR_A, 50), amount: 20_000n, reason: 'before_terms' }],
-    },
+    name: 'spending is still allowed at spendBy',
+    input: { transfers: [a20], balance: 20_000n, now: SPEND_BY },
+    expected: { state: 'active', spendingAllowed: true },
   },
+]
+
+const spendingCases: Case[] = [
   {
     name: 'a payment through the facilitator',
-    input: {
-      transfers: [credit(DONOR_A, 20_000n, 200), debit(FEE_PAYER, PROVIDER, 3_000n, 400)],
-      balance: 17_000n,
-    },
+    input: { transfers: [a20, payment], balance: 17_000n },
     expected: {
       state: 'active',
       spendingAllowed: true,
@@ -348,38 +381,28 @@ const cases: Case[] = [
       unexpected: 0n,
       checkHolds: true,
       conserving: true,
-      payments: [
-        {
-          transactionId: txId(FEE_PAYER, 400),
-          amount: 3_000n,
-          payer: FEE_PAYER,
-          credited: [PROVIDER],
-        },
-      ],
+      payments: [debitOf(payment)],
+      refunds: [],
+      unexpectedDebits: [],
     },
   },
   {
     name: 'a refund by the operator',
-    input: {
-      transfers: [credit(DONOR_A, 15_000n, 200), debit(OPERATOR, DONOR_A, 15_000n, 1_100)],
-      balance: 0n,
-      now: 1_200,
-    },
+    input: { transfers: [a15, refund], balance: 0n, now: 1_200 },
     expected: {
       state: 'expired',
+      spendingAllowed: false,
       spent: 0n,
       refunded: 15_000n,
       checkHolds: true,
       conserving: true,
-      refunds: [{ transactionId: txId(OPERATOR, 1_100), amount: 15_000n, credited: [DONOR_A] }],
+      payments: [],
+      refunds: [debitOf(refund)],
     },
   },
   {
     name: 'an unexpected debit',
-    input: {
-      transfers: [credit(DONOR_A, 20_000n, 200), debit(STRANGER, STRANGER, 2_000n, 400)],
-      balance: 18_000n,
-    },
+    input: { transfers: [a20, strangerDebit], balance: 18_000n },
     expected: {
       state: 'active',
       spendingAllowed: false,
@@ -388,44 +411,46 @@ const cases: Case[] = [
       unexpected: 2_000n,
       checkHolds: true,
       conserving: false,
-      unexpectedDebits: [{ transactionId: txId(STRANGER, 400), amount: 2_000n, payer: STRANGER }],
+      payments: [],
+      refunds: [],
+      unexpectedDebits: [debitOf(strangerDebit)],
     },
   },
   {
     name: 'a balance the ledger does not explain, which does not stop spending',
-    input: { transfers: [credit(DONOR_A, 20_000n, 200)], balance: 19_000n },
+    input: { transfers: [a20], balance: 19_000n },
     expected: { state: 'active', spendingAllowed: true, checkHolds: false, conserving: false },
   },
+]
+
+const messageCases: Case[] = [
   {
     name: 'a second grant.request with other terms',
     input: {
-      messages: [theRequest(), posted(request({ budget: '50000', fundBy: 5_000 }), LAB, 150)],
-      transfers: [credit(DONOR_A, 25_000n, 200)],
+      messages: [theRequest, posted(request({ budget: '50000', fundBy: 5_000 }), LAB, 150)],
+      transfers: [a25],
       balance: 25_000n,
     },
     expected: { state: 'active', accepted: 20_000n, excess: 5_000n },
   },
   {
     name: 'a grant.request from the wrong account',
-    input: {
-      messages: [posted(request(), STRANGER, 100)],
-      transfers: [credit(DONOR_A, 20_000n, 200)],
-      balance: 20_000n,
-    },
+    input: { messages: [posted(request(), STRANGER, 100)], transfers: [a20], balance: 20_000n },
     expected: {
       state: 'awaiting_request',
       spendingAllowed: false,
       accepted: 0n,
       excess: 20_000n,
       checkHolds: true,
-      irregular: [{ amount: 20_000n, reason: 'before_terms' }],
+      contributions: [],
+      irregular: [irregularOf(a20, 'before_terms')],
     },
   },
   {
     name: 'a grant.request from the wrong account before the right one',
     input: {
-      messages: [posted(request({ budget: '1' }), STRANGER, 90), theRequest()],
-      transfers: [credit(DONOR_A, 20_000n, 200)],
+      messages: [posted(request({ budget: '1' }), STRANGER, 90), theRequest],
+      transfers: [a20],
       balance: 20_000n,
     },
     expected: { state: 'active', accepted: 20_000n, excess: 0n },
@@ -443,47 +468,31 @@ const cases: Case[] = [
   {
     name: 'duplicate grant.funding messages, which change nothing',
     input: {
-      messages: [theRequest(), funding(DONOR_A, '20000'), funding(DONOR_A, '20000')],
-      transfers: [credit(DONOR_A, 10_000n, 200)],
+      messages: [theRequest, funding(DONOR_A, '20000', 210), funding(DONOR_A, '20000', 211)],
+      transfers: [a10],
       balance: 10_000n,
     },
     expected: {
       state: 'open',
       accepted: 10_000n,
       excess: 0n,
-      contributions: [{ contributor: DONOR_A, accepted: 10_000n }],
+      contributions: [contributionOf(a10, 10_000n)],
     },
-  },
-  {
-    name: 'a transaction listed twice is counted once',
-    input: {
-      transfers: [credit(DONOR_A, 10_000n, 200), credit(DONOR_A, 10_000n, 200)],
-      balance: 10_000n,
-    },
-    expected: { state: 'open', accepted: 10_000n, received: 10_000n, checkHolds: true },
   },
   {
     name: 'grant.closed from the operator closes an active grant',
-    input: {
-      messages: [theRequest(), closed()],
-      transfers: [credit(DONOR_A, 20_000n, 200)],
-      balance: 20_000n,
-    },
+    input: { messages: [theRequest, closedBy(OPERATOR)], transfers: [a20], balance: 20_000n },
     expected: { state: 'closed', spendingAllowed: false },
   },
   {
     name: 'grant.closed from anyone else is ignored',
-    input: {
-      messages: [theRequest(), closed(STRANGER)],
-      transfers: [credit(DONOR_A, 20_000n, 200)],
-      balance: 20_000n,
-    },
+    input: { messages: [theRequest, closedBy(STRANGER)], transfers: [a20], balance: 20_000n },
     expected: { state: 'active', spendingAllowed: true },
   },
   {
     name: 'grant.closed on a grant that was never activated leaves it expired',
     input: {
-      messages: [theRequest(), closed()],
+      messages: [theRequest, closedBy(OPERATOR)],
       transfers: [credit(DONOR_A, 5_000n, 200)],
       balance: 5_000n,
       now: 1_600,
@@ -492,61 +501,37 @@ const cases: Case[] = [
   },
   {
     name: 'grant.result from the lab stops spending',
-    input: {
-      messages: [theRequest(), result()],
-      transfers: [credit(DONOR_A, 20_000n, 200)],
-      balance: 20_000n,
-    },
+    input: { messages: [theRequest, resultBy(LAB)], transfers: [a20], balance: 20_000n },
     expected: { state: 'active', spendingAllowed: false },
   },
   {
     name: 'grant.result from anyone else does not stop spending',
-    input: {
-      messages: [theRequest(), result(STRANGER)],
-      transfers: [credit(DONOR_A, 20_000n, 200)],
-      balance: 20_000n,
-    },
-    expected: { state: 'active', spendingAllowed: true },
-  },
-  {
-    name: 'spending stops once spendBy has passed',
-    input: { transfers: [credit(DONOR_A, 20_000n, 200)], balance: 20_000n, now: SPEND_BY + 1 },
-    expected: { state: 'active', spendingAllowed: false },
-  },
-  {
-    name: 'spending is still allowed at spendBy',
-    input: { transfers: [credit(DONOR_A, 20_000n, 200)], balance: 20_000n, now: SPEND_BY },
+    input: { messages: [theRequest, resultBy(STRANGER)], transfers: [a20], balance: 20_000n },
     expected: { state: 'active', spendingAllowed: true },
   },
 ]
 
+const allCases = [...fundingCases, ...deadlineCases, ...spendingCases, ...messageCases]
+
 describe('deriveGrantState', () => {
-  it.each(cases)('$name', ({ input, expected }) => {
-    const ledger = derive(input)
-    const { contributions, irregular, payments, refunds, unexpectedDebits, ...scalars } = expected
-    expect(ledger).toMatchObject(scalars)
-    if (contributions) {
-      expect(ledger.contributions).toHaveLength(contributions.length)
-      contributions.forEach((entry, index) => {
-        expect(ledger.contributions[index]).toMatchObject(entry)
-      })
-    }
-    for (const [list, entries] of [
-      [ledger.irregular, irregular],
-      [ledger.payments, payments],
-      [ledger.refunds, refunds],
-      [ledger.unexpectedDebits, unexpectedDebits],
-    ] as const) {
-      if (!entries) continue
-      expect(list).toHaveLength(entries.length)
-      entries.forEach((entry, index) => {
-        expect(list[index]).toMatchObject(entry)
-      })
-    }
+  describe('funding', () => {
+    it.each(fundingCases)('$name', checkCase)
   })
 
-  it.each(cases)('$name gives the same result for shuffled input', ({ input }) => {
-    const messages = input.messages ?? [theRequest()]
+  describe('deadlines', () => {
+    it.each(deadlineCases)('$name', checkCase)
+  })
+
+  describe('money leaving the account', () => {
+    it.each(spendingCases)('$name', checkCase)
+  })
+
+  describe('topic messages', () => {
+    it.each(messageCases)('$name', checkCase)
+  })
+
+  it.each(allCases)('$name gives the same result for shuffled input', ({ input }) => {
+    const messages = input.messages ?? [theRequest]
     const transfers = input.transfers ?? []
     const sorted = derive({ ...input, messages, transfers })
     for (const shuffle of [reversed, rotatedReversed]) {
@@ -558,14 +543,15 @@ describe('deriveGrantState', () => {
 
   it('reports the terms of the first valid request', () => {
     const ledger = derive({
-      messages: [theRequest(), posted(request({ budget: '50000' }), LAB, 150)],
+      messages: [theRequest, posted(request({ budget: '50000' }), LAB, 150)],
     })
-    expect(ledger.terms).toMatchObject({
+    expect(ledger.terms).toEqual({
       budget: 20_000n,
       fundBy: FUND_BY,
       spendBy: SPEND_BY,
+      sequenceNumber: 100,
       consensusTimestamp: '100.000000000',
-      request: { budget: '20000' },
+      request: request(),
     })
   })
 
@@ -579,21 +565,15 @@ describe('deriveGrantState', () => {
   })
 
   it('records when the grant was activated', () => {
-    const ledger = derive({
-      transfers: [credit(DONOR_A, 10_000n, 200), credit(DONOR_B, 10_000n, 300)],
-      balance: 20_000n,
-    })
-    expect(ledger.activatedAt).toBe('300.000000001')
+    expect(derive({ transfers: [a10, b15], balance: 25_000n }).activatedAt).toBe('300.000000001')
   })
 
   it('returns the same answer however often the same funding message is repeated', () => {
-    const transfers = [credit(DONOR_A, 25_000n, 200)]
-    const requested = theRequest()
-    const without = derive({ transfers, balance: 25_000n, messages: [requested] })
+    const without = derive({ transfers: [a25], balance: 25_000n, messages: [theRequest] })
     const withDuplicates = derive({
-      transfers,
+      transfers: [a25],
       balance: 25_000n,
-      messages: [requested, funding(DONOR_A, '25000'), funding(DONOR_A, '25000')],
+      messages: [theRequest, funding(DONOR_A, '25000', 210), funding(DONOR_A, '25000', 211)],
     })
     expect(withDuplicates).toEqual(without)
   })

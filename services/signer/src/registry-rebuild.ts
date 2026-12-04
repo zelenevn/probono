@@ -73,9 +73,9 @@ export function rebuildRegistry(
     }
     const keyCheck = checkGrantKey(entry.account.key, policyPublicKeyHex)
     if (!keyCheck.ok) {
-      const entry = { accountId, grantId: memo.grantId, reason: keyCheck.reason }
-      if (keyCheck.reason === 'policy_key_mismatch') rebuilt.otherPolicy.push(entry)
-      else rebuilt.skipped.push(entry)
+      const refusal = { accountId, grantId: memo.grantId, reason: keyCheck.reason }
+      if (keyCheck.reason === 'policy_key_mismatch') rebuilt.otherPolicy.push(refusal)
+      else rebuilt.skipped.push(refusal)
       continue
     }
     if (rebuilt.grants.some((grant) => grant.grantId === memo.grantId)) {

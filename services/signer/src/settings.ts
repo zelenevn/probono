@@ -1,7 +1,9 @@
 import { resolve } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { config, entityIdPattern } from '@probono/shared'
+import { isDerHex, withoutHexPrefix } from './hex.ts'
 import { fetchAccount, type MirrorOptions } from './mirror.ts'
+import { isRecord } from './records.ts'
 
 export type Settings = {
   operatorAccountId: string
@@ -30,6 +32,7 @@ export class SettingsError extends Error {
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_MAX_OPEN_GRANTS = 50
 const MIN_TOKEN_LENGTH = 32
+const RAW_KEY_HEX_LENGTH = 64
 const defaultRegistryPath = resolve(import.meta.dirname, '..', '.data', 'grants.json')
 
 function optional(env: Env, name: string): string | undefined {
@@ -58,11 +61,8 @@ function checkTestnet(env: Env): void {
   mustMatch(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id)
 }
 
-function derPrivateKey(env: Env, name: string): PrivateKey {
-  const text = required(env, name).replace(/^0x/i, '')
-  if (!/^30[0-9a-fA-F]+$/.test(text)) {
-    throw new SettingsError(`${name} must be a DER-encoded private key in hex`)
-  }
+function derPrivateKey(name: string, text: string): PrivateKey {
+  if (!isDerHex(text)) throw new SettingsError(`${name} must be a DER-encoded private key in hex`)
   try {
     return PrivateKey.fromStringDer(text)
   } catch {
@@ -70,16 +70,21 @@ function derPrivateKey(env: Env, name: string): PrivateKey {
   }
 }
 
+function derPrivateKeyFromEnv(env: Env, name: string): PrivateKey {
+  return derPrivateKey(name, withoutHexPrefix(required(env, name)))
+}
+
 async function operatorKey(
   env: Env,
   accountId: string,
   mirror: MirrorOptions,
 ): Promise<PrivateKey> {
-  const text = required(env, 'HEDERA_OPERATOR_KEY').replace(/^0x/i, '')
-  if (/^30[0-9a-fA-F]+$/.test(text) && text.length > 64)
-    return derPrivateKey(env, 'HEDERA_OPERATOR_KEY')
+  const text = withoutHexPrefix(required(env, 'HEDERA_OPERATOR_KEY'))
+  if (isDerHex(text) && text.length > RAW_KEY_HEX_LENGTH) {
+    return derPrivateKey('HEDERA_OPERATOR_KEY', text)
+  }
   const { key } = await fetchAccount(accountId, mirror)
-  const keyType = (key as { _type?: unknown } | null)?._type
+  const keyType = isRecord(key) ? key._type : undefined
   try {
     if (keyType === 'ED25519') return PrivateKey.fromStringED25519(text)
     if (keyType === 'ECDSA_SECP256K1') return PrivateKey.fromStringECDSA(text)
@@ -134,8 +139,8 @@ export async function loadOperator(env: Env, mirror: MirrorOptions = {}): Promis
 
 export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promise<Settings> {
   checkTestnet(env)
-  const policyKey = derPrivateKey(env, 'POLICY_KEY')
-  const refundKey = derPrivateKey(env, 'REFUND_KEY')
+  const policyKey = derPrivateKeyFromEnv(env, 'POLICY_KEY')
+  const refundKey = derPrivateKeyFromEnv(env, 'REFUND_KEY')
   if (policyKey.publicKey.toStringRaw() === refundKey.publicKey.toStringRaw()) {
     throw new SettingsError('POLICY_KEY and REFUND_KEY must differ')
   }

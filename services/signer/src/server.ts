@@ -1,10 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { MirrorNodeError } from '@probono/shared'
+import { errorMessage } from './errors.ts'
 import { grantIdPattern } from './grant-id.ts'
 import type { SimpleKeyType } from './grant-key-check.ts'
 import type { GrantView } from './ledger.ts'
-import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
+import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
 
 export type ServerDeps = {
   policyKey: { type: SimpleKeyType; key: string }
@@ -16,7 +17,13 @@ export type ServerDeps = {
 
 const MAX_BODY_BYTES = 16 * 1024
 
+const refusalStatus: Record<OpenGrantRefusal, number> = {
+  invalid_request: 400,
+  too_many_open_grants: 409,
+}
+
 class HttpError extends Error {
+  override name = 'HttpError'
   readonly status: number
   readonly code: string
 
@@ -35,9 +42,9 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
-  for await (const chunk of request) {
-    size += (chunk as Buffer).length
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk as Buffer)
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.length
+    if (size <= MAX_BODY_BYTES) chunks.push(chunk)
   }
   if (size > MAX_BODY_BYTES) {
     throw new HttpError(413, 'body_too_large', `the body is larger than ${MAX_BODY_BYTES} bytes`)
@@ -71,8 +78,7 @@ function requireJson(request: IncomingMessage): void {
 function asHttpError(error: unknown): HttpError {
   if (error instanceof HttpError) return error
   if (error instanceof OpenGrantError) {
-    const status = error.reason === 'too_many_open_grants' ? 409 : 400
-    return new HttpError(status, error.reason, error.message)
+    return new HttpError(refusalStatus[error.reason], error.reason, error.message)
   }
   if (error instanceof MirrorNodeError) {
     return new HttpError(502, 'mirror_unavailable', error.message)
@@ -119,9 +125,7 @@ export function createSignerServer(deps: ServerDeps): Server {
     route(request, response, deps).catch((error: unknown) => {
       const failure = asHttpError(error)
       if (failure.status >= 500) {
-        log(
-          `${request.method} ${request.url} failed: ${String((error as Error)?.message ?? error)}`,
-        )
+        log(`${request.method} ${request.url} failed: ${errorMessage(error)}`)
       }
       send(response, failure.status, { error: failure.code, detail: failure.message })
     })

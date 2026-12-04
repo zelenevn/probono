@@ -34,7 +34,9 @@ const THRESHOLD_KEYS = 2
 
 const simpleKeyLengths: Record<SimpleKeyType, number> = { ED25519: 32, ECDSA_SECP256K1: 33 }
 
-class MalformedKeyError extends Error {}
+class MalformedKeyError extends Error {
+  override name = 'MalformedKeyError'
+}
 
 function malformed(detail: string): never {
   throw new MalformedKeyError(detail)

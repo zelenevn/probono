@@ -177,7 +177,7 @@ type Funding = {
   activatedAt: string | null
 }
 
-function creditedAmount(transfer: UsdcTransfer, accountId: string): bigint {
+function netMovement(transfer: UsdcTransfer, accountId: string): bigint {
   return sum(transfer.movements.filter((m) => m.account === accountId).map((m) => m.amount))
 }
 
@@ -196,7 +196,7 @@ function countFunding(
   const funding: Funding = { contributions: [], irregular: [], received: 0n, activatedAt: null }
   let accepted = 0n
   for (const transfer of credits) {
-    const amount = creditedAmount(transfer, accountId)
+    const amount = netMovement(transfer, accountId)
     const debited = otherAccounts(transfer, accountId, -1)
     const at = {
       transactionId: transfer.transactionId,
@@ -242,7 +242,7 @@ function classifyDebits(
     const debit: Debit = {
       transactionId: transfer.transactionId,
       consensusTimestamp: transfer.consensusTimestamp,
-      amount: -creditedAmount(transfer, accountId),
+      amount: -netMovement(transfer, accountId),
       payer,
       credited: otherAccounts(transfer, accountId, 1),
     }
@@ -269,8 +269,8 @@ export function deriveGrantState(input: GrantStateInput): GrantLedger {
   const messages = inSequenceOrder(input.messages)
   const terms = selectTerms(messages, grant)
   const transfers = uniqueInConsensusOrder(input.transfers)
-  const credits = transfers.filter((t) => creditedAmount(t, grant.accountId) > 0n)
-  const debits = transfers.filter((t) => creditedAmount(t, grant.accountId) < 0n)
+  const credits = transfers.filter((t) => netMovement(t, grant.accountId) > 0n)
+  const debits = transfers.filter((t) => netMovement(t, grant.accountId) < 0n)
 
   const funding = countFunding(credits, grant.accountId, terms)
   const spending = classifyDebits(debits, grant.accountId, parties)

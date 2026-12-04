@@ -14,7 +14,7 @@ import {
   type SkippedAccount,
 } from './registry-rebuild.ts'
 
-export type RebuildReport = {
+type RebuildReport = {
   rebuilt: GrantRecord[]
   skipped: SkippedAccount[]
   otherPolicy: SkippedAccount[]
@@ -39,7 +39,7 @@ export async function runRebuild(args: LedgerSource & { write: boolean }): Promi
   const { grants, skipped, otherPolicy } = await rebuildFromLedger(args)
   const file = loadRegistry(args.registryPath)
   const equal = sameRegistry(grants, file)
-  if (args.write) saveRegistry(args.registryPath, mergeRegistries(file, grants))
+  if (args.write) await saveRegistry(args.registryPath, mergeRegistries(file, grants))
   return { rebuilt: grants, skipped, otherPolicy, file, equal, written: args.write }
 }
 
@@ -47,5 +47,9 @@ export async function openRegistryFromLedger(
   source: LedgerSource,
 ): Promise<{ registry: GrantRegistry; skipped: SkippedAccount[]; otherPolicy: SkippedAccount[] }> {
   const { grants, skipped, otherPolicy } = await rebuildFromLedger(source)
-  return { registry: GrantRegistry.fromRecords(source.registryPath, grants), skipped, otherPolicy }
+  return {
+    registry: await GrantRegistry.fromRecordsAndSave(source.registryPath, grants),
+    skipped,
+    otherPolicy,
+  }
 }

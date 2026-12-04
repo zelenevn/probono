@@ -1,6 +1,6 @@
-import { proto } from '@hiero-ledger/proto'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { describe, expect, it } from 'vitest'
+import { mirrorForm } from '../test/support/fakes.ts'
 import { buildGrantKey } from './grant-key.ts'
 import type { LedgerTransaction, MirrorAccount } from './mirror.ts'
 import {
@@ -18,9 +18,7 @@ const lab = PrivateKey.generateED25519().publicKey
 const policyHex = policy.toStringRaw()
 
 function mirrorKey(labKey = lab, policyKey = policy) {
-  const key = buildGrantKey({ policy: policyKey, lab: labKey, refund })
-  const bytes = proto.Key.encode(key._toProtobufKey()).finish()
-  return { _type: 'ProtobufEncoded', key: Buffer.from(bytes).toString('hex') }
+  return mirrorForm(buildGrantKey({ policy: policyKey, lab: labKey, refund }))
 }
 
 function created(

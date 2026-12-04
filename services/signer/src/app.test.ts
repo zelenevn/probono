@@ -1,10 +1,8 @@
-import { mkdtempSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { config, encodeMessage, type GrantRequest } from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
+import { tableFetch, tempRegistryPath } from '../test/support/fakes.ts'
 import { type AppSettings, signerDeps } from './app.ts'
 import { GrantRegistry } from './registry.ts'
 import { createSignerServer } from './server.ts'
@@ -94,13 +92,7 @@ function routes(): Record<string, unknown> {
 
 function fakeMirror(failing = false) {
   const table = routes()
-  return (async (input: URL | string) => {
-    if (failing) return new Response('unavailable', { status: 503 })
-    const url = new URL(input)
-    const key = `${url.pathname}${url.search}`
-    if (!(key in table)) return new Response('missing', { status: 404 })
-    return new Response(JSON.stringify(table[key]))
-  }) as typeof fetch
+  return tableFetch(table, failing ? 'all' : [])
 }
 
 let close: (() => Promise<void>) | undefined
@@ -111,10 +103,8 @@ afterEach(async () => {
 })
 
 async function start(fetchImpl: typeof fetch) {
-  const registry = GrantRegistry.open(
-    join(mkdtempSync(join(tmpdir(), 'signer-app-')), 'grants.json'),
-  )
-  registry.add({ grantId, accountId: GRANT, labGrantKey: 'cc'.repeat(32), labAccountId: LAB })
+  const registry = GrantRegistry.open(tempRegistryPath('app'))
+  await registry.add({ grantId, accountId: GRANT, labGrantKey: 'cc'.repeat(32), labAccountId: LAB })
   let created = 0
   const server = createSignerServer({
     ...signerDeps({
@@ -184,7 +174,10 @@ describe('the wired signer', () => {
       labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
       labAccountId: LAB,
     })
-    expect(response).toMatchObject({ status: 409, body: { error: 'too_many_open_grants' } })
+    expect(response).toEqual({
+      status: 409,
+      body: { error: 'too_many_open_grants', detail: expect.stringContaining('limit is 1') },
+    })
     expect(created()).toBe(0)
   })
 
@@ -194,7 +187,10 @@ describe('the wired signer', () => {
       labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
       labAccountId: LAB,
     })
-    expect(response).toMatchObject({ status: 409, body: { error: 'too_many_open_grants' } })
+    expect(response).toEqual({
+      status: 409,
+      body: { error: 'too_many_open_grants', detail: expect.stringContaining('limit is 1') },
+    })
     expect(created()).toBe(0)
   })
 

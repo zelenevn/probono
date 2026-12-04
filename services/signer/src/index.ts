@@ -15,7 +15,6 @@ export {
   type GrantStateName,
   type GrantTerms,
   type IrregularCredit,
-  selectTerms,
   type UsdcTransfer,
   usdcTransfers,
 } from './grant-state.ts'

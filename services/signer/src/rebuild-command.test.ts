@@ -1,10 +1,7 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { proto } from '@hiero-ledger/proto'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { MirrorNodeError } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { mirrorForm, tableFetch, tempRegistryPath } from '../test/support/fakes.ts'
 import { buildGrantKey } from './grant-key.ts'
 import { openRegistryFromLedger, runRebuild } from './rebuild-command.ts'
 import { type GrantRecord, loadRegistry, saveRegistry } from './registry.ts'
@@ -25,8 +22,7 @@ const record: GrantRecord = {
 }
 
 function mirrorKey() {
-  const bytes = proto.Key.encode(buildGrantKey({ policy, lab, refund })._toProtobufKey()).finish()
-  return { _type: 'ProtobufEncoded', key: Buffer.from(bytes).toString('hex') }
+  return mirrorForm(buildGrantKey({ policy, lab, refund }))
 }
 
 const deletedGrant = 'grant-rebuild-02'
@@ -94,19 +90,13 @@ function fakeMirror(failing = false, withDeleted = false) {
       deleted: false,
     },
   }
-  return (async (input: URL | string) => {
-    if (failing) return new Response('busy', { status: 503 })
-    const url = new URL(input)
-    const key = `${url.pathname}${url.search}`
-    if (!(key in table)) return new Response('missing', { status: 404 })
-    return new Response(JSON.stringify(table[key]))
-  }) as typeof fetch
+  return tableFetch(table, failing ? 'all' : [])
 }
 
 let registryPath: string
 
 beforeEach(() => {
-  registryPath = join(mkdtempSync(join(tmpdir(), 'signer-rebuild-')), 'grants.json')
+  registryPath = tempRegistryPath('rebuild')
 })
 
 function run(write = false, failing = false, withDeleted = false) {
@@ -128,39 +118,66 @@ const fileOnly: GrantRecord = {
 
 describe('runRebuild', () => {
   it('reports the rebuilt registry equal to the file', async () => {
-    saveRegistry(registryPath, [record])
-    await expect(run()).resolves.toMatchObject({
+    await saveRegistry(registryPath, [record])
+    await expect(run()).resolves.toEqual({
       rebuilt: [record],
+      skipped: [],
+      otherPolicy: [],
       file: [record],
       equal: true,
       written: false,
-      skipped: [],
     })
   })
 
   it('reports a difference and leaves the file alone', async () => {
     const other = { ...record, labAccountId: '0.0.601' }
-    saveRegistry(registryPath, [other])
-    await expect(run()).resolves.toMatchObject({ equal: false, written: false })
+    await saveRegistry(registryPath, [other])
+    await expect(run()).resolves.toEqual({
+      rebuilt: [record],
+      skipped: [],
+      otherPolicy: [],
+      file: [other],
+      equal: false,
+      written: false,
+    })
     expect(loadRegistry(registryPath)).toEqual([other])
   })
 
   it('writes the rebuilt registry into a missing file when asked', async () => {
-    await expect(run(true)).resolves.toMatchObject({ equal: false, written: true })
+    await expect(run(true)).resolves.toEqual({
+      rebuilt: [record],
+      skipped: [],
+      otherPolicy: [],
+      file: [],
+      equal: false,
+      written: true,
+    })
     expect(loadRegistry(registryPath)).toEqual([record])
   })
 
   it('merges with the file on write and never drops an entry', async () => {
-    saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
-    await expect(run(true)).resolves.toMatchObject({ written: true })
+    await saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
+    const stale = { ...record, labAccountId: '0.0.601' }
+    await expect(run(true)).resolves.toEqual({
+      rebuilt: [record],
+      skipped: [],
+      otherPolicy: [],
+      file: [fileOnly, stale],
+      equal: false,
+      written: true,
+    })
     expect(loadRegistry(registryPath)).toEqual([fileOnly, record])
   })
 
   it('lists what it skipped', async () => {
-    saveRegistry(registryPath, [record])
-    await expect(run(false, false, true)).resolves.toMatchObject({
-      equal: true,
+    await saveRegistry(registryPath, [record])
+    await expect(run(false, false, true)).resolves.toEqual({
+      rebuilt: [record],
       skipped: [{ accountId: '0.0.1002', grantId: deletedGrant, reason: 'account_deleted' }],
+      otherPolicy: [],
+      file: [record],
+      equal: true,
+      written: false,
     })
   })
 
@@ -190,14 +207,14 @@ describe('openRegistryFromLedger', () => {
   })
 
   it('uses the ledger, not the file', async () => {
-    saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
+    await saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
     const { registry } = await open()
     expect(registry.list()).toEqual([record])
     expect(loadRegistry(registryPath)).toEqual([record])
   })
 
   it('refuses when the ledger cannot be read, and leaves the file alone', async () => {
-    saveRegistry(registryPath, [fileOnly])
+    await saveRegistry(registryPath, [fileOnly])
     await expect(open(true)).rejects.toBeInstanceOf(MirrorNodeError)
     expect(loadRegistry(registryPath)).toEqual([fileOnly])
   })

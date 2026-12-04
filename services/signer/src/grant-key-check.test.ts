@@ -1,18 +1,13 @@
 import { readFileSync } from 'node:fs'
-import { proto } from '@hiero-ledger/proto'
 import { type Key, KeyList, PrivateKey } from '@hiero-ledger/sdk'
 import { describe, expect, it } from 'vitest'
+import { mirrorForm } from '../test/support/fakes.ts'
 import { buildGrantKey, describeGrantKey } from './grant-key.ts'
 import { checkGrantKey } from './grant-key-check.ts'
 
 const fixtures = JSON.parse(
   readFileSync(new URL('../test/fixtures/mirror-keys.json', import.meta.url), 'utf8'),
 )
-
-function mirrorForm(key: Key) {
-  const bytes = proto.Key.encode(key._toProtobufKey()).finish()
-  return { _type: 'ProtobufEncoded', key: Buffer.from(bytes).toString('hex') }
-}
 
 const policy = PrivateKey.generateED25519().publicKey
 const lab = PrivateKey.generateED25519().publicKey

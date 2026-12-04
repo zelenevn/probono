@@ -18,6 +18,7 @@ import { buildAndSignAsPolicy } from "./policy-builder.js";
 
 const FUNDING_USDC = 50_000n;
 const PAYMENT_USDC = 10_000n;
+const BALANCE_POLL_ATTEMPTS = 30;
 const BLOCKY402 = HOSTED_FACILITATORS[0].url;
 
 type NestedGrant = { accountId: string; lab: PrivateKey; policy: PrivateKey; refund: PrivateKey };
@@ -26,6 +27,13 @@ const payer = await operator();
 const token = usdcTokenId();
 const operatorClient = Client.forTestnet().setOperator(payer.id, payer.key);
 const unsignedClient = Client.forTestnet();
+
+function present<T>(value: T | null | undefined, label: string): T {
+  if (value === null || value === undefined) {
+    throw new Error(`the SDK returned no ${label}`);
+  }
+  return value;
+}
 
 function nestedGrantKey(policy: PrivateKey, lab: PrivateKey, refund: PrivateKey): KeyList {
   return new KeyList([policy.publicKey, new KeyList([lab.publicKey, refund.publicKey], 1)]);
@@ -51,7 +59,7 @@ async function usdcBalance(accountId: string): Promise<bigint | null> {
 }
 
 async function waitForUsdcBalance(accountId: string, expected: bigint): Promise<void> {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  for (let attempt = 0; attempt < BALANCE_POLL_ATTEMPTS; attempt += 1) {
     if ((await usdcBalance(accountId)) === expected) {
       return;
     }
@@ -70,7 +78,7 @@ async function createNestedGrant(): Promise<NestedGrant> {
     .setMaxAutomaticTokenAssociations(1)
     .setAccountMemo("probono:spike:nested-key")
     .execute(operatorClient);
-  const accountId = (await created.getReceipt(operatorClient)).accountId!.toString();
+  const accountId = present((await created.getReceipt(operatorClient)).accountId, "created account ID").toString();
   saveSpikeEnv({
     NESTED_GRANT_ACCOUNT_ID: accountId,
     NESTED_GRANT_LAB_KEY: lab.toStringDer(),
@@ -79,7 +87,7 @@ async function createNestedGrant(): Promise<NestedGrant> {
   });
   console.log(`[step10] created ${accountId} with KeyList [policy, threshold 1 of (lab, refund)]; keys saved to .env.spike`);
   console.log(`[step10] public keys policy=${policy.publicKey.toStringRaw()} lab=${lab.publicKey.toStringRaw()} refund=${refund.publicKey.toStringRaw()}`);
-  await confirmOnMirror("step10-create", created.transactionId!.toString());
+  await confirmOnMirror("step10-create", present(created.transactionId, "creation transaction ID").toString());
   return { accountId, lab, policy, refund };
 }
 
@@ -102,7 +110,7 @@ async function fund(grant: NestedGrant): Promise<void> {
     .addTokenTransfer(TokenId.fromString(token), AccountId.fromString(grant.accountId), FUNDING_USDC)
     .execute(operatorClient);
   await funded.getReceipt(operatorClient);
-  await confirmOnMirror("step10-fund", funded.transactionId!.toString());
+  await confirmOnMirror("step10-fund", present(funded.transactionId, "funding transaction ID").toString());
   await waitForUsdcBalance(grant.accountId, FUNDING_USDC);
 }
 
@@ -152,8 +160,9 @@ async function refundToOperator(grant: NestedGrant, amount: bigint): Promise<str
   await refund.sign(grant.refund);
   const submitted = await refund.execute(operatorClient);
   await submitted.getReceipt(operatorClient);
-  await confirmOnMirror("step10-refund", submitted.transactionId!.toString());
-  return submitted.transactionId!.toString();
+  const refundId = present(submitted.transactionId, "refund transaction ID").toString();
+  await confirmOnMirror("step10-refund", refundId);
+  return refundId;
 }
 
 try {

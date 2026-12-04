@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { entityIdPattern } from '@probono/shared'
 import { grantIdPattern } from './grant-id.ts'
+import { isRecord } from './records.ts'
 
 export type GrantRecord = {
   grantId: string
@@ -11,6 +13,7 @@ export type GrantRecord = {
 }
 
 const REGISTRY_VERSION = 1
+const JSON_INDENT = 2
 const recordFields = ['grantId', 'accountId', 'labGrantKey', 'labAccountId'] as const
 const publicKeyHex = /^[0-9a-f]{64}$|^[0-9a-f]{66}$/
 
@@ -25,20 +28,25 @@ const fieldPatterns: Record<keyof GrantRecord, RegExp> = {
   labAccountId: entityIdPattern,
 }
 
-export function validateRecord(value: unknown): GrantRecord {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new RegistryError('registry record is not an object')
-  }
-  const fields = Object.keys(value)
-  const unknown = fields.filter((field) => !(recordFields as readonly string[]).includes(field))
+function validateRecord(value: unknown): GrantRecord {
+  if (!isRecord(value)) throw new RegistryError('registry record is not an object')
+  const unknown = Object.keys(value).filter(
+    (field) => !(recordFields as readonly string[]).includes(field),
+  )
   if (unknown.length > 0) throw new RegistryError(`registry record has unknown fields ${unknown}`)
-  for (const field of recordFields) {
-    const fieldValue = (value as Record<string, unknown>)[field]
+  const read = (field: keyof GrantRecord): string => {
+    const fieldValue = value[field]
     if (typeof fieldValue !== 'string' || !fieldPatterns[field].test(fieldValue)) {
       throw new RegistryError(`registry record has an invalid ${field}: ${String(fieldValue)}`)
     }
+    return fieldValue
   }
-  return value as GrantRecord
+  return {
+    grantId: read('grantId'),
+    accountId: read('accountId'),
+    labGrantKey: read('labGrantKey'),
+    labAccountId: read('labAccountId'),
+  }
 }
 
 function parseRegistry(text: string, path: string): GrantRecord[] {
@@ -48,9 +56,12 @@ function parseRegistry(text: string, path: string): GrantRecord[] {
   } catch (error) {
     throw new RegistryError(`registry ${path} is not JSON`, { cause: error })
   }
-  const { version, grants } = (document ?? {}) as { version?: unknown; grants?: unknown }
+  if (!isRecord(document)) throw new RegistryError(`registry ${path} is not an object`)
+  const { version, grants } = document
   if (version !== REGISTRY_VERSION) {
-    throw new RegistryError(`registry ${path} has version ${String(version)}, expected 1`)
+    throw new RegistryError(
+      `registry ${path} has version ${String(version)}, expected ${REGISTRY_VERSION}`,
+    )
   }
   if (!Array.isArray(grants)) throw new RegistryError(`registry ${path} has no grants list`)
   return grants.map(validateRecord)
@@ -61,12 +72,17 @@ export function loadRegistry(path: string): GrantRecord[] {
   return parseRegistry(readFileSync(path, 'utf8'), path)
 }
 
-export function saveRegistry(path: string, grants: readonly GrantRecord[]): void {
-  mkdirSync(dirname(path), { recursive: true })
+export async function saveRegistry(path: string, grants: readonly GrantRecord[]): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
   const temporary = `${path}.${process.pid}.tmp`
   const document = { version: REGISTRY_VERSION, grants }
-  writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`)
-  renameSync(temporary, path)
+  try {
+    await writeFile(temporary, `${JSON.stringify(document, null, JSON_INDENT)}\n`)
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
 }
 
 function sortKey(record: GrantRecord): string {
@@ -103,9 +119,12 @@ export class GrantRegistry {
     return new GrantRegistry(path, loadRegistry(path))
   }
 
-  static fromRecords(path: string, records: readonly GrantRecord[]): GrantRegistry {
-    const grants = records.map((record) => validateRecord({ ...record }))
-    saveRegistry(path, grants)
+  static async fromRecordsAndSave(
+    path: string,
+    records: readonly GrantRecord[],
+  ): Promise<GrantRegistry> {
+    const grants = records.map(validateRecord)
+    await saveRegistry(path, grants)
     return new GrantRegistry(path, grants)
   }
 
@@ -117,15 +136,16 @@ export class GrantRegistry {
     return this.#grants.find((grant) => grant.grantId === grantId)
   }
 
-  add(record: GrantRecord): void {
-    const valid = validateRecord({ ...record })
-    if (this.find(valid.grantId))
+  async add(record: GrantRecord): Promise<void> {
+    const valid = validateRecord(record)
+    if (this.find(valid.grantId)) {
       throw new RegistryError(`grant ${valid.grantId} is already registered`)
+    }
     if (this.#grants.some((grant) => grant.accountId === valid.accountId)) {
       throw new RegistryError(`account ${valid.accountId} is already registered`)
     }
     const next = [...this.#grants, valid]
-    saveRegistry(this.path, next)
+    await saveRegistry(this.path, next)
     this.#grants = next
   }
 }

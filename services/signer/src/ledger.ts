@@ -1,4 +1,4 @@
-import type { TopicMessage } from '@probono/shared'
+import { MirrorNodeError, type TopicMessage } from '@probono/shared'
 import {
   type Contribution,
   type Debit,
@@ -80,19 +80,12 @@ function countsTowardLimit({ ledger, createdTimestamp }: DerivedGrant, now: numb
   }
 }
 
-async function readFeedOrNull(sources: LedgerSources): Promise<TopicMessage[] | null> {
+async function orIfMirrorFails<T>(read: () => Promise<T>, fallback: T): Promise<T> {
   try {
-    return await sources.readFeed()
-  } catch {
-    return null
-  }
-}
-
-async function countsOrOpen(record: GrantRecord, feed: TopicMessage[], sources: LedgerSources) {
-  try {
-    return countsTowardLimit(await deriveFromLedger(record, feed, sources), sources.now())
-  } catch {
-    return true
+    return await read()
+  } catch (error) {
+    if (error instanceof MirrorNodeError) return fallback
+    throw error
   }
 }
 
@@ -101,11 +94,15 @@ export async function countOpenGrants(
   sources: LedgerSources,
 ): Promise<number> {
   if (records.length === 0) return 0
-  const feed = await readFeedOrNull(sources)
+  const feed = await orIfMirrorFails(() => sources.readFeed(), null)
   if (!feed) return records.length
   let open = 0
   for (const record of records) {
-    if (await countsOrOpen(record, feed, sources)) open += 1
+    const counts = await orIfMirrorFails(
+      async () => countsTowardLimit(await deriveFromLedger(record, feed, sources), sources.now()),
+      true,
+    )
+    if (counts) open += 1
   }
   return open
 }
