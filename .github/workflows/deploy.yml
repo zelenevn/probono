@@ -1,7 +1,7 @@
 name: deploy
 
 # Builds the images of the services that run on netcup (Coolify, project
-# probono), pushes them to GHCR as ghcr.io/zelenevn/probono-<component>:<commit>
+# probono: the provider gateway and the simple adapter), pushes them to GHCR as ghcr.io/zelenevn/probono-<component>:<commit>
 # and has netcup switch its Coolify services to them.
 #
 # Push to main: only the components whose files changed.
@@ -17,16 +17,14 @@ on:
     paths:
       - backend/simple-adapter/**
       - backend/provider-gateway/**
-      - spikes/agent-mcp/**
-      # Not part of any image: the Claude Code plugin and documentation.
-      - '!spikes/agent-mcp/plugin/**'
+      # Documentation is not part of any image.
       - '!**/*.md'
   workflow_dispatch:
     inputs:
       component:
         description: What to deploy
         type: choice
-        options: [all, provider-gateway, simple-adapter, agent-mcp]
+        options: [all, provider-gateway, simple-adapter]
         default: all
 
 permissions:
@@ -57,7 +55,7 @@ jobs:
           CHOICE: ${{ inputs.component }}
           BEFORE: ${{ github.event.before }}
         run: |
-          all='["simple-adapter","provider-gateway","agent-mcp"]'
+          all='["simple-adapter","provider-gateway"]'
           if [ "$EVENT" = workflow_dispatch ]; then
             if [ "$CHOICE" = all ]; then components=$all; else components="[\"$CHOICE\"]"; fi
           else
@@ -69,9 +67,9 @@ jobs:
               changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
               components=$(printf '%s\n' "$changed" | python3 -c '
           import json, sys
-          dirs = {"backend/simple-adapter/": "simple-adapter", "backend/provider-gateway/": "provider-gateway", "spikes/agent-mcp/": "agent-mcp"}
+          dirs = {"backend/simple-adapter/": "simple-adapter", "backend/provider-gateway/": "provider-gateway"}
           paths = sys.stdin.read().split()
-          paths = [p for p in paths if not p.startswith("spikes/agent-mcp/plugin/") and not p.endswith(".md")]
+          paths = [p for p in paths if not p.endswith(".md")]
           print(json.dumps([c for d, c in dirs.items() if any(p.startswith(d) for p in paths)]))')
             else
               echo "cannot diff against $BEFORE, deploying everything"
@@ -109,20 +107,14 @@ jobs:
           case $COMPONENT in
             simple-adapter) echo "DIR=backend/simple-adapter" >> "$GITHUB_ENV" ;;
             provider-gateway) echo "DIR=backend/provider-gateway" >> "$GITHUB_ENV" ;;
-            agent-mcp) echo "DIR=spikes/agent-mcp" >> "$GITHUB_ENV" ;;
             *) echo "unknown component $COMPONENT"; exit 1 ;;
           esac
 
       - name: Test
         run: |
           cd "$DIR"
-          if [ "$COMPONENT" = agent-mcp ]; then
-            npm ci --no-audit --no-fund
-            npm run typecheck
-          else
-            go vet ./...
-            go test -count=1 ./...
-          fi
+          go vet ./...
+          go test -count=1 ./...
 
       - name: Build and push
         env:
