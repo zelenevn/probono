@@ -8,6 +8,7 @@
     <link rel="icon" type="image/png" href="../docs/design/assets/favicon-64.png" />
     <link rel="preload" href="../styles/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="../styles/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="../styles/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../styles/tokens.css" />
     <link rel="stylesheet" href="../styles/base.css" />
     <link rel="stylesheet" href="../styles/components.css" />
@@ -24,7 +25,7 @@
               <li class="pb-brandbar__item"><a class="pb-brandbar__top" href="%VITE_PLATFORM_URL%/">Verify</a><div class="pb-brandbar__panel"><div class="pb-brandbar__panel-inner"><div class="pb-brandbar__group"><p class="pb-brandbar__label">Check it yourself</p><ul class="pb-brandbar__primary"><li><a href="%VITE_PLATFORM_URL%/">Check a payment</a></li><li><a href="%VITE_PLATFORM_URL%/">Check a receipt</a></li><li><a href="%VITE_PLATFORM_URL%/">Check a report hash</a></li></ul></div><div class="pb-brandbar__group"><p class="pb-brandbar__label">Explorers</p><ul class="pb-brandbar__secondary"><li><a class="pb-ext" href="https://hashscan.io/testnet">HashScan</a></li><li><a class="pb-ext" href="https://sepolia.app.ens.domains/probono.eth">ENS app</a></li></ul></div></div></div></li>
             </ul>
           </nav>
-          <a class="pb-lockup" href="/"><span class="pb-visually-hidden">probono, home</span><span class="pb-lockup__part pb-lockup__part--start" aria-hidden="true"><span>pr</span></span><img class="pb-lockup__planet" src="../docs/design/assets/planet-160.webp" alt="" width="160" height="160" /><span class="pb-lockup__part pb-lockup__part--end" aria-hidden="true"><span>bono</span></span></a>
+          <a class="pb-lockup" href="/"><span class="pb-visually-hidden">probono, home</span><span class="pb-lockup__part pb-lockup__part--start" aria-hidden="true"><span>pr</span></span><img class="pb-lockup__planet" src="../docs/design/assets/planet-64.webp" srcset="../docs/design/assets/planet-64.webp 64w, ../docs/design/assets/planet-160.webp 160w" sizes="32px" alt="" width="64" height="64" /><span class="pb-lockup__part pb-lockup__part--end" aria-hidden="true"><span>bono</span></span></a>
           <div class="pb-brandbar__actions">
             <a class="pb-btn pb-btn--primary pb-btn--sm" href="%VITE_PLATFORM_URL%/">Open the platform</a>
             <details class="pb-brandbar__menu"><summary>Menu</summary><div class="pb-brandbar__sheet">
@@ -115,7 +116,7 @@
 
       <footer class="lp-footer">
         <div class="lp-wrap lp-foot">
-          <a class="pb-wordmark lp-wordmark" href="/"><span class="pb-visually-hidden">probono, for science, home</span><span class="pb-lockup" aria-hidden="true"><span class="pb-lockup__part pb-lockup__part--start"><span>pr</span></span><img class="pb-lockup__planet" src="../docs/design/assets/planet-160.webp" alt="" width="160" height="160" /><span class="pb-lockup__part pb-lockup__part--end"><span>bono</span></span></span><span class="pb-wordmark__tag" aria-hidden="true">for science</span></a>
+          <a class="pb-wordmark lp-wordmark" href="/"><span class="pb-visually-hidden">probono, for science, home</span><span class="pb-lockup" aria-hidden="true"><span class="pb-lockup__part pb-lockup__part--start"><span>pr</span></span><img class="pb-lockup__planet" src="../docs/design/assets/planet-64.webp" srcset="../docs/design/assets/planet-64.webp 64w, ../docs/design/assets/planet-160.webp 160w" sizes="32px" alt="" width="64" height="64" /><span class="pb-lockup__part pb-lockup__part--end"><span>bono</span></span></span><span class="pb-wordmark__tag" aria-hidden="true">for science</span></a>
           <span>Runs on Hedera testnet and ENS on Sepolia. No real funds.</span>
         </div>
       </footer>
@@ -123,11 +124,26 @@
     <script>
       // Progressive enhancement: fold the lockup into the planet once the page scrolls.
       // Without JavaScript the full lockup simply stays.
+      // Reads happen in a frame callback and only when the state changes, so loading the page
+      // never forces a synchronous layout.
       (() => {
         const bar = document.querySelector('.pb-brandbar')
-        const update = () => bar.toggleAttribute('data-folded', window.scrollY > 24)
-        update()
-        window.addEventListener('scroll', update, { passive: true })
+        let folded = false
+        let queued = false
+        const update = () => {
+          queued = false
+          const next = window.scrollY > 24
+          if (next === folded) return
+          folded = next
+          bar.toggleAttribute('data-folded', folded)
+        }
+        const schedule = () => {
+          if (queued) return
+          queued = true
+          requestAnimationFrame(update)
+        }
+        schedule()
+        window.addEventListener('scroll', schedule, { passive: true })
       })()
     </script>
   </body>
