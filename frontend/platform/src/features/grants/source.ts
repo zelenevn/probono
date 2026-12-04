@@ -89,7 +89,7 @@ const tokenBalances = z.object({
   ),
 })
 
-async function mirrorGet<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
+export async function mirrorGet<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
   const res = await fetch(`${probono.mirrorNodeUrl}${path}`, {
     signal,
     headers: { accept: 'application/json' },
@@ -116,7 +116,8 @@ async function allPages<P extends { links?: { next: string | null } | null }>(
   return { pages, complete: path === null }
 }
 
-async function readTopic(topicId: string, signal?: AbortSignal) {
+/** Every message on a topic, oldest first. */
+export async function readTopic(topicId: string, signal?: AbortSignal) {
   const { pages } = await allPages(
     `/api/v1/topics/${topicId}/messages?order=asc&limit=100`,
     topicPage,
@@ -126,7 +127,10 @@ async function readTopic(topicId: string, signal?: AbortSignal) {
 }
 
 /** Lab, donor and plan provider names → hedera.account, read at one block, cached a minute. */
-async function ensAccounts(client: QueryClient, names: string[]): Promise<AccountRecords | null> {
+export async function ensAccounts(
+  client: QueryClient,
+  names: string[],
+): Promise<AccountRecords | null> {
   if (names.length === 0) return null
   const query = {
     queryKey: ['ens-accounts', names],

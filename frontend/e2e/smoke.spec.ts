@@ -51,3 +51,13 @@ test('the payments page shows live payments or its empty state', async ({ page }
   const empty = page.getByRole('heading', { name: /No payments yet|No provider accounts/ })
   await expect(row.or(empty)).toBeVisible({ timeout: 30_000 })
 })
+
+test('a sample decision renders its verdict', async ({ page }) => {
+  // dec-0031 is sample data: the local suite runs with VITE_MOCKS=1.
+  test.skip(!!process.env.PLATFORM_URL, 'sample decisions exist only with VITE_MOCKS=1')
+  await page.goto(`${platform}/decisions/dec-0031`)
+  const verdict = page.getByRole('region', { name: 'Verdict' })
+  await expect(verdict).toBeVisible()
+  await expect(verdict.getByText('Approved', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Swap transaction on HashScan' })).toBeVisible()
+})
