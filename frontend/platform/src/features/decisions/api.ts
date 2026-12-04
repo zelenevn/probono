@@ -7,6 +7,7 @@ import {
   hederaTxId,
   isoDate,
 } from '../../integrations/indexer'
+import { swapIssues, verdictIssues } from './rules'
 
 // Draft contract for one HCS `treasury.decision` record and its `treasury.swap` result.
 // The indexer owner must confirm field names, the action and verdict values, and the
@@ -69,23 +70,21 @@ export const decision = decisionRecord.superRefine((d, ctx) => {
   const issue = (path: (string | number)[], message: string) =>
     ctx.addIssue({ code: 'custom', path, message })
 
-  if (d.verdict === 'approved' && d.failedRule !== null) {
-    issue(['failedRule'], 'An approved decision cannot name a failed rule.')
-  }
-  if (d.verdict === 'rejected') {
-    if (d.failedRule === null) {
-      issue(['failedRule'], 'A rejected decision must name the rule that failed.')
-    } else if (!d.rules.some((r) => r.rule === d.failedRule && r.result === 'fail')) {
-      issue(['failedRule'], 'The failed rule must be listed among the rules as failed.')
-    }
+  for (const i of verdictIssues({ ...d, hasSwap: d.swap !== null })) issue(i.path, i.message)
+  if (
+    d.verdict === 'rejected' &&
+    d.failedRule !== null &&
+    !d.rules.some((r) => r.rule === d.failedRule && r.result === 'fail')
+  ) {
+    issue(['failedRule'], 'The failed rule must be listed among the rules as failed.')
   }
   if (d.swap === null) return
-  if (d.verdict !== 'approved') issue(['swap'], 'Only an approved decision can execute a swap.')
   const { usdcOut, minOut } = d.swap
   if (usdcOut.symbol !== minOut.symbol || usdcOut.decimals !== minOut.decimals) {
     issue(['swap', 'minOut'], 'The minimum out must be in the same asset as the output.')
-  } else if (usdcOut.value < minOut.value) {
-    issue(['swap', 'usdcOut'], 'The swap returned less than its minimum out.')
+  } else {
+    for (const i of swapIssues({ usdcOut: usdcOut.value, minOut: minOut.value }))
+      issue(['swap', ...i.path], i.message)
   }
 })
 
@@ -94,3 +93,6 @@ export type DecisionAction = z.infer<typeof decisionAction>
 
 export const fetchDecision = (decisionId: string, signal?: AbortSignal) =>
   get(`/decisions/${encodeURIComponent(decisionId)}`, decision, signal)
+
+/** Every sample decision (MSW only, VITE_MOCKS=1). */
+export const fetchDecisions = (signal?: AbortSignal) => get('/decisions', z.array(decision), signal)

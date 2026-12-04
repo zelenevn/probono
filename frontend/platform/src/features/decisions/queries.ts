@@ -1,24 +1,29 @@
-import { useQuery } from '@tanstack/react-query'
-import { IndexerError } from '../../integrations/indexer'
-import { fetchDecision } from './api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { fetchDecisionDetail, fetchDecisionList, isNotFound } from './source'
 
-/** The indexer has no record under this key: a definitive miss, not worth retrying. */
-export const isNotFound = (error: unknown) => error instanceof IndexerError && error.status === 404
+export { isNotFound }
 
-export const useDecision = (decisionId: string) =>
-  useQuery({
+/** Decisions are read live from HCS; both the page and the donor list poll every 10 s (T18). */
+export const DECISION_POLL_MS = 10_000
+
+export const useDecision = (decisionId: string) => {
+  const client = useQueryClient()
+  return useQuery({
     queryKey: ['decision', decisionId],
-    queryFn: ({ signal }) => fetchDecision(decisionId, signal),
+    queryFn: ({ signal }) => fetchDecisionDetail(client, decisionId, signal),
+    // A decision not on the feed yet may be posted by the donor's agent: keep polling, but
+    // retry only transient failures.
+    refetchInterval: DECISION_POLL_MS,
     retry: (count, error) => !isNotFound(error) && count < 2,
-    // An approved swap may still be executing: poll until its result is recorded.
-    refetchInterval: (query) => {
-      const data = query.state.data
-      return data &&
-        !isNotFound(query.state.error) &&
-        data.verdict === 'approved' &&
-        data.swap === null &&
-        data.action.startsWith('swap')
-        ? 15_000
-        : false
-    },
   })
+}
+
+/** Every decision, or one donor's when `donor` is set, newest first. */
+export const useDecisions = (donor: string | null) => {
+  const client = useQueryClient()
+  return useQuery({
+    queryKey: ['decisions', donor],
+    queryFn: ({ signal }) => fetchDecisionList(client, donor, signal),
+    refetchInterval: DECISION_POLL_MS,
+  })
+}

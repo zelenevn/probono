@@ -21,6 +21,9 @@ const txId = z.string().regex(/^0\.0\.[1-9][0-9]*-[0-9]{1,19}-[0-9]{9}$/)
 const id = z.string().regex(/^[a-z0-9-]{4,40}$/)
 const uri = z.string().min(1).max(200)
 
+/** Field schemas from packages/shared/schemas/defs.json, shared with the treasury messages. */
+export const wire = { amount, time, count, hash, account, agentName, txId, id, uri }
+
 export const grantRequest = z
   .strictObject({
     v: z.literal(1),
@@ -148,7 +151,8 @@ export type Decoded = {
 
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
-function decodeJson(raw: string): unknown {
+/** A Mirror Node message body (base64) as JSON; throws on bad base64, UTF-8 or JSON. */
+export function decodeJson(raw: string): unknown {
   const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0))
   return JSON.parse(utf8.decode(bytes))
 }
