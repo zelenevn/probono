@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="./landing.css" />
   </head>
   <body>
+    <div class="lp-fold-sentinel" aria-hidden="true"></div>
     <div class="lp">
       <header class="pb-brandbar">
         <div class="pb-brandbar__inner">
@@ -122,28 +123,16 @@
       </footer>
     </div>
     <script>
-      // Progressive enhancement: fold the lockup into the planet once the page scrolls.
-      // Without JavaScript the full lockup simply stays.
-      // Reads happen in a frame callback and only when the state changes, so loading the page
-      // never forces a synchronous layout.
+      // Progressive enhancement: fold the lockup into the planet once the page scrolls past the
+      // sentinel. IntersectionObserver reports asynchronously, so nothing here reads layout and
+      // loading never forces a reflow. Without JavaScript the full lockup simply stays.
       (() => {
         const bar = document.querySelector('.pb-brandbar')
-        let folded = false
-        let queued = false
-        const update = () => {
-          queued = false
-          const next = window.scrollY > 24
-          if (next === folded) return
-          folded = next
-          bar.toggleAttribute('data-folded', folded)
-        }
-        const schedule = () => {
-          if (queued) return
-          queued = true
-          requestAnimationFrame(update)
-        }
-        schedule()
-        window.addEventListener('scroll', schedule, { passive: true })
+        const sentinel = document.querySelector('.lp-fold-sentinel')
+        if (!bar || !sentinel || !('IntersectionObserver' in window)) return
+        new IntersectionObserver(([entry]) => {
+          bar.toggleAttribute('data-folded', !entry.isIntersecting)
+        }).observe(sentinel)
       })()
     </script>
   </body>
