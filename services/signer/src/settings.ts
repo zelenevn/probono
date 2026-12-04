@@ -1,0 +1,138 @@
+import { resolve } from 'node:path'
+import { PrivateKey } from '@hiero-ledger/sdk'
+import { config, entityIdPattern } from '@probono/shared'
+import { fetchAccount, type MirrorOptions } from './mirror.ts'
+
+export type Settings = {
+  operatorAccountId: string
+  operatorKey: PrivateKey
+  policyKey: PrivateKey
+  refundKey: PrivateKey
+  registryPath: string
+  maxOpenGrants: number
+  host: string
+  port: number
+  mirrorNodeUrl: string
+  usdcTokenId: string
+  requestTopicId: string
+  facilitatorFeePayer: string
+}
+
+type Env = Record<string, string | undefined>
+
+export class SettingsError extends Error {
+  override name = 'SettingsError'
+}
+
+const DEFAULT_SIGNER_URL = 'http://localhost:8081'
+const DEFAULT_MAX_OPEN_GRANTS = 5
+const defaultRegistryPath = resolve(import.meta.dirname, '..', '.data', 'grants.json')
+
+function optional(env: Env, name: string): string | undefined {
+  const value = env[name]?.trim()
+  return value && !value.includes('xxxxx') ? value : undefined
+}
+
+function required(env: Env, name: string): string {
+  const value = optional(env, name)
+  if (!value) throw new SettingsError(`environment variable ${name} is not set`)
+  return value
+}
+
+function mustMatch(env: Env, name: string, expected: string): void {
+  const value = optional(env, name)
+  if (value !== undefined && value.replace(/\/+$/, '') !== expected) {
+    throw new SettingsError(`${name} is ${value}, but the signer only runs against ${expected}`)
+  }
+}
+
+function checkTestnet(env: Env): void {
+  mustMatch(env, 'HEDERA_NETWORK', 'testnet')
+  if (config.network !== 'testnet') throw new SettingsError('the shared config is not testnet')
+  mustMatch(env, 'HEDERA_MIRROR_URL', config.mirrorNodeUrl.replace(/\/+$/, ''))
+  mustMatch(env, 'HEDERA_USDC_TOKEN_ID', config.usdc.tokenId)
+  mustMatch(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id)
+}
+
+function derPrivateKey(env: Env, name: string): PrivateKey {
+  const text = required(env, name).replace(/^0x/i, '')
+  if (!/^30[0-9a-fA-F]+$/.test(text)) {
+    throw new SettingsError(`${name} must be a DER-encoded private key in hex`)
+  }
+  try {
+    return PrivateKey.fromStringDer(text)
+  } catch {
+    throw new SettingsError(`${name} is not a valid DER-encoded private key`)
+  }
+}
+
+async function operatorKey(
+  env: Env,
+  accountId: string,
+  mirror: MirrorOptions,
+): Promise<PrivateKey> {
+  const text = required(env, 'HEDERA_OPERATOR_KEY').replace(/^0x/i, '')
+  if (/^30[0-9a-fA-F]+$/.test(text) && text.length > 64)
+    return derPrivateKey(env, 'HEDERA_OPERATOR_KEY')
+  const { key } = await fetchAccount(accountId, mirror)
+  const keyType = (key as { _type?: unknown } | null)?._type
+  try {
+    if (keyType === 'ED25519') return PrivateKey.fromStringED25519(text)
+    if (keyType === 'ECDSA_SECP256K1') return PrivateKey.fromStringECDSA(text)
+  } catch {
+    throw new SettingsError('HEDERA_OPERATOR_KEY is not a valid private key')
+  }
+  throw new SettingsError(
+    `operator ${accountId} has key type ${String(keyType)}; a raw HEDERA_OPERATOR_KEY needs ED25519 or ECDSA_SECP256K1`,
+  )
+}
+
+function listenAddress(env: Env): { host: string; port: number } {
+  const text = optional(env, 'POLICY_SIGNER_URL') ?? DEFAULT_SIGNER_URL
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new SettingsError(`POLICY_SIGNER_URL ${text} is not a URL`)
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (url.port) return { host, port: Number(url.port) }
+  if (url.protocol === 'http:') return { host, port: 80 }
+  throw new SettingsError(`POLICY_SIGNER_URL ${text} has no port to listen on`)
+}
+
+function maxOpenGrants(env: Env): number {
+  const text = optional(env, 'MAX_OPEN_GRANTS')
+  if (text === undefined) return DEFAULT_MAX_OPEN_GRANTS
+  const value = Number(text)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new SettingsError(`MAX_OPEN_GRANTS must be a positive integer, got ${text}`)
+  }
+  return value
+}
+
+export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promise<Settings> {
+  checkTestnet(env)
+  const operatorAccountId = required(env, 'HEDERA_OPERATOR_ID')
+  if (!entityIdPattern.test(operatorAccountId)) {
+    throw new SettingsError(`HEDERA_OPERATOR_ID ${operatorAccountId} is not an account ID`)
+  }
+  const policyKey = derPrivateKey(env, 'POLICY_KEY')
+  const refundKey = derPrivateKey(env, 'REFUND_KEY')
+  if (policyKey.publicKey.toStringRaw() === refundKey.publicKey.toStringRaw()) {
+    throw new SettingsError('POLICY_KEY and REFUND_KEY must differ')
+  }
+  const settings = {
+    operatorAccountId,
+    policyKey,
+    refundKey,
+    registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
+    maxOpenGrants: maxOpenGrants(env),
+    ...listenAddress(env),
+    mirrorNodeUrl: config.mirrorNodeUrl,
+    usdcTokenId: config.usdc.tokenId,
+    requestTopicId: config.topics.requests.id,
+    facilitatorFeePayer: config.facilitator.feePayer,
+  }
+  return { ...settings, operatorKey: await operatorKey(env, operatorAccountId, mirror) }
+}
