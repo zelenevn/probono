@@ -4,6 +4,8 @@ export const serverReasonCodes = [
   'agent_paused',
   'session_spend_ceiling',
   'session_call_ceiling',
+  'session_hbar_ceiling',
+  'proposal_after_rejection',
   'input_invalid',
   'tool_not_in_role',
   'decision_log_failed',
@@ -40,6 +42,10 @@ const nextSteps: Record<ReasonCode, string> = {
     'This session may not spend or give that much more. Use a smaller amount if one fits, otherwise stop and report what was done.',
   session_call_ceiling:
     'This session has used all of its money-moving calls. Stop and report what was done.',
+  session_hbar_ceiling:
+    'This session may not swap that much more HBAR. Do not swap again in this session; report what was done.',
+  proposal_after_rejection:
+    'A swap proposal was already rejected in this session. Do not propose another swap; report the rejection and its rule.',
   input_invalid: 'Fix the input named in the detail and call the tool again.',
   tool_not_in_role: 'This tool does not exist for this agent’s role. Use only the tools listed.',
   decision_log_failed:

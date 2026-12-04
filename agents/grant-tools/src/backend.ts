@@ -3,6 +3,8 @@ import {
   checkReceiptFor,
   type DonorStanding,
   donorStandingFor,
+  type Executed,
+  executeSwapFor,
   type Funded,
   type FundInput,
   type FundingWait,
@@ -22,16 +24,21 @@ import {
   openGrantFor,
   type PaidCallResult,
   type PostRequestInput,
+  type Proposal,
+  type Proposed,
   type Published,
   postRequestFor,
   postResultFor,
   priceOf,
+  proposeSwapFor,
   type Quote,
   type ReceiptCheck,
   type ResultInput,
   readUsdcBalance,
   type ToolsContext,
   ToolsError,
+  type TreasuryQuote,
+  treasuryQuoteFor,
   type Verification,
   verifyRequestFor,
   waitForFundingFor,
@@ -53,6 +60,9 @@ export type Backend = {
   namedQuote(provider: string, request: InferenceRequest): Promise<Quote>
   namedCall(provider: string, request: InferenceRequest, maxAmount: bigint): Promise<PaidCallResult>
   usdcBalance(): Promise<bigint>
+  treasuryQuote(amount: bigint | null): Promise<TreasuryQuote>
+  proposeSwap(proposal: Proposal): Promise<Proposed>
+  executeSwap(decisionId: string, reserve: (tinybar: bigint) => void): Promise<Executed>
 }
 
 export function liveBackend(context: ToolsContext): Backend {
@@ -75,6 +85,9 @@ export function liveBackend(context: ToolsContext): Backend {
     donorStanding: bound(donorStandingFor),
     namedQuote: bound(namedQuoteFor),
     namedCall: bound(namedCallFor),
+    treasuryQuote: bound(treasuryQuoteFor),
+    proposeSwap: bound(proposeSwapFor),
+    executeSwap: bound(executeSwapFor),
     usdcBalance: async () => {
       const account = context.env.AGENT_ACCOUNT_ID?.trim()
       if (!account) throw new ToolsError('payer_invalid', 'AGENT_ACCOUNT_ID is not set')

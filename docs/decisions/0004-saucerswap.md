@@ -99,3 +99,11 @@ Every testnet pool named HBAR/USDC uses another USDC (`0.0.5449`, `0.0.2256364`,
 | SaucerSwapV2Factory, QuoterV2, SwapRouter | `0.0.1197038`, `0.0.1390002`, `0.0.1414040` |
 
 From SaucerSwap's [contract deployments page](https://docs.saucerswap.finance/developers/contracts.md) and the V1 pages on quoting, swapping HBAR for tokens, creating a pool and removing liquidity.
+
+## The donor agent on testnet
+
+`npm run proof -- --only swap-pass,swap-deviation` in `agents/grant-tools`, 2026-12-04, model `sonnet`, unattended (`--permission-mode dontAsk`, no prompt answered). Scratch request feed `0.0.11735808`.
+
+**swap-pass, passed.** A throwaway donor `0.0.11735815` with 4 HBAR and no USDC, and a verified grant `grant-6850e116e9e8a788` (account `0.0.11735812`) of one 0.01 USDC call. The agent called `donor_standing`, `list_requests`, `verify_request`, `quote_swap`, then proposed `full` 0.21986671 HBAR (decision `swap-3fc736873c0b78ca`, approved, minimum 9 900 micro-USDC; the quote was 358 bps from Hedera's rate), executed it (`0.0.11735815-1796423267-725436779`, 10 000 micro-USDC received, the `treasury.swap` message states the same), and funded the grant (`0.0.11735815-1796423278-957346619`); the grant became `active`. Exit 0, 9 turns, about $0.08.
+
+**swap-deviation, not run.** Live quotes put a 0.30 USDC grant's swap (6.81 HBAR) at 661 bps from the reference, above the 650 the stage needs, but lending the donor 10 HBAR would have left the operator under the 300 HBAR floor, so the stage stopped itself before creating anything.

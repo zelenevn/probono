@@ -1,14 +1,16 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { GrantRequest } from '@probono/shared'
+import type { GrantRequest, TreasuryDecision } from '@probono/shared'
 import {
   type GrantView,
   type ListedRequest,
   type PaidCallResult,
   type Quote,
+  type SwapAction,
   ToolsError,
   type ToolsReasonCode,
+  type TreasuryInputs,
   type Verification,
 } from '@probono/tools'
 import type { Backend } from '../src/backend.ts'
@@ -23,6 +25,9 @@ export const PAY_TO = '0.0.11718303'
 export const PAY_TX = '0.0.7162784-1796375000-000000001'
 export const POST_TX = '0.0.5005-1796375001-000000002'
 export const CREATE_TX = '0.0.6006-1796375002-000000003'
+export const SWAP_TX = '0.0.8008-1796375003-000000004'
+export const DECISION_ID = 'swap-0123456789abcdef'
+export const HBAR = 100_000_000n
 export const SECRET =
   '302e020100300506032b657004220420aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 
@@ -207,6 +212,80 @@ export function successes(): Backend {
     namedQuote: async () => quote,
     namedCall: async () => paid,
     usdcBalance: async () => 250_000n,
+    treasuryQuote: async () => ({
+      inputs: treasuryInputs,
+      usdcNeeded: 100_000n,
+      hbarForNeed: 2n * HBAR,
+      referenceUsdcOut: 93_657n,
+      deviationBps: 390n,
+      swapped: { ledger: 0n, published: 0n, pending: 0n, counted: 0n },
+      pendingSwaps: [],
+    }),
+    proposeSwap: async (proposal) => ({
+      decisionId: DECISION_ID,
+      verdict:
+        proposal.amount > 5n * HBAR
+          ? {
+              verdict: 'rejected',
+              failedRule: 'max_deviation',
+              detail: 'too far from the reference',
+            }
+          : { verdict: 'approved', minOut: 89_100n },
+      inputs: { ...treasuryInputs, quote: { ...treasuryInputs.quote, hbarIn: proposal.amount } },
+      decision: posted(decisionMessage(proposal.action, proposal.amount), 10),
+    }),
+    executeSwap: async (decisionId, reserve) => {
+      await reserve(2n * HBAR)
+      return {
+        decisionId,
+        transactionId: SWAP_TX,
+        hashscanUrl: '',
+        hbarIn: 2n * HBAR,
+        usdcOut: 89_500n,
+        minOut: 89_100n,
+        swap: posted(
+          {
+            v: 1 as const,
+            type: 'treasury.swap' as const,
+            decisionId,
+            hbarIn: (2n * HBAR).toString(),
+            usdcOut: '89500',
+            minOut: '89100',
+            txId: SWAP_TX,
+          },
+          11,
+        ),
+      }
+    },
+  }
+}
+
+const treasuryInputs: TreasuryInputs = {
+  now: 1_796_375_000,
+  hbarBalance: 20n * HBAR,
+  usdcBalance: 0n,
+  requests: [
+    { grantId: GRANT_ID, gap: 15_000n, allowed: 15_000n, fundBy: 1_796_400_000, passed: true },
+  ],
+  quote: { hbarIn: 2n * HBAR, usdcOut: 90_000n, at: 1_796_375_000 },
+  reference: { centEquivalent: 140_486, hbarEquivalent: 30_000 },
+  swapped24h: 0n,
+}
+
+function decisionMessage(action: SwapAction, amount: bigint): TreasuryDecision {
+  return {
+    v: 1,
+    type: 'treasury.decision',
+    decisionId: DECISION_ID,
+    donor: 'donor-a.probono.eth',
+    policyHash: 'aa'.repeat(32),
+    inputsHash: 'bb'.repeat(32),
+    quote: { hbarIn: amount.toString(), usdcOut: '90000', at: 1_796_375_000 },
+    slippageLimit: 100,
+    action,
+    amount: amount.toString(),
+    reason: 'Fund the verified grant.',
+    verdict: 'approved',
   }
 }
 
@@ -242,6 +321,9 @@ export function untouchable(): Backend {
     namedQuote: touched,
     namedCall: touched,
     usdcBalance: touched,
+    treasuryQuote: touched,
+    proposeSwap: touched,
+    executeSwap: touched,
   }
 }
 
@@ -253,6 +335,7 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     pauseFile: join(dataDir, 'PAUSED'),
     decisionLog: join(dataDir, 'decisions.jsonl'),
     sessionMaxUnits: 50_000n,
+    sessionMaxTinybar: 5n * HBAR,
     sessionMaxCalls: 3,
     waitMaxSeconds: 60,
     secrets: [SECRET],
@@ -276,7 +359,11 @@ export function testRuntime(
     tools,
     backend: { ...successes(), ...backend },
     config,
-    session: new SessionLimits(config.sessionMaxUnits, config.sessionMaxCalls),
+    session: new SessionLimits(
+      config.sessionMaxUnits,
+      config.sessionMaxCalls,
+      config.sessionMaxTinybar,
+    ),
     isPaused: () => options.paused === true,
     record: async (decision) => {
       if (options.logFails?.(decision)) throw new Error('disk full')

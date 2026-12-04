@@ -9,12 +9,24 @@ The MCP server behind the [Claude Code plugin](../plugins/claude-code): it expos
 | Role | Tools |
 | --- | --- |
 | `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt` |
-| `donor` | `list_requests`, `verify_request`, `fund_grant`, `grant_status`, `donor_standing` |
+| `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing` |
 | `buyer` | `quote_question`, `ask`, `budget` |
 
-Each tool is a thin wrapper around one function in `packages/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `packages/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts); the HBAR-to-USDC swap tools planned for a later task go into that list, as donor tools, with `kind: 'spend'` so the controls below apply to them.
+Each tool is a thin wrapper around one function in `packages/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `packages/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts).
 
-Inputs are plain values: IDs, names, amounts as USDC strings, text. No tool takes a key, a file path or the result of a check. `fund_grant` takes a grant ID and runs the checks itself. `publish_request` and `post_result` take the specification and result as text, store them under the data folder and compute their SHA-256, so the agent never supplies a hash.
+Inputs are plain values: IDs, names, amounts as USDC or HBAR strings, text. No tool takes a key, a file path or the result of a check. `fund_grant` takes a grant ID and runs the checks itself; `execute_swap` takes a decision ID and nothing else. `publish_request` and `post_result` take the specification and result as text, store them under the data folder and compute their SHA-256, so the agent never supplies a hash.
+
+## The donor's swap
+
+The donor swaps HBAR for USDC on SaucerSwap when a verified grant needs USDC it does not hold, through three tools over the functions in `packages/tools` (see its README, "The donor's swap", and [decision 0004](../../docs/decisions/0004-saucerswap.md)):
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `quote_swap` | read | The inputs of a decision: the donor's HBAR and USDC, the open requests with whether each passed the five checks, its gap and what the mandate allows, the USDC still needed, the HBAR it takes (`hbarForNeed`), a live quote, what Hedera's exchange rate gives for the same HBAR, the HBAR swapped in the last 24 hours and any pending swap. `amount_hbar` quotes another amount. The policy's limits are not shown: the agent states what it wants and why, and the policy judges. |
+| `propose_swap` | post | `action` (`full`, `partial`, `wait`, `skip`), `amount_hbar` (`"0"` to wait or skip), `reason` (one sentence, at most 200 characters). Runs the policy function on a fresh quote for that amount and publishes `treasury.decision`, approved or rejected. Returns the decision ID, the verdict, the failed rule and its detail, or the minimum USDC. |
+| `execute_swap` | spend, in HBAR | `decision_id` only. Swaps exactly the approved amount with the decision's minimum and a 120 s deadline, and publishes `treasury.swap` with the USDC the ledger shows. Returns the HBAR spent, the USDC received and both transactions. |
+
+A rejected proposal is a normal result (`ok: true`, `verdict: "rejected"`, `failedRule`), not a refusal: the decision was made and published. **After a swap proposal is rejected, the session refuses further swap proposals** (`proposal_after_rejection`); waiting and skipping are still accepted. Without this an agent could walk the amount down until something passed, which turns the limits into a search. The next session starts fresh.
 
 ## Results
 
@@ -33,6 +45,8 @@ A refusal or failure is a normal result (`isError` set, nothing thrown) with its
 | `agent_paused` | The pause file exists; a tool that moves money or posts refused |
 | `session_spend_ceiling` | The call could move more USDC than the session has left |
 | `session_call_ceiling` | The session has made all of its money-moving calls |
+| `session_hbar_ceiling` | The swap could move more HBAR than the session has left |
+| `proposal_after_rejection` | A swap proposal was already rejected in this session |
 | `input_invalid` | An input is missing or malformed, such as an amount that is not a USDC string |
 | `tool_not_in_role` | The tool belongs to another role, or does not exist |
 | `decision_log_failed` | The decision log could not be written before a money-moving call, or failed earlier in this session; nothing was called |
@@ -43,11 +57,13 @@ Every result that moved money or posted a message lists the transaction IDs with
 
 On top of what the functions already enforce (the grant's plan, prices and budget at the policy signer, the per-call cap, the donor's mandate and the funding gap), the server adds, from configuration:
 
-- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_CALLS` caps how many such calls it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
+- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_HBAR` caps, separately, the HBAR `execute_swap` may swap; `AGENT_SESSION_MAX_CALLS` caps how many money-moving calls, swaps included, it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
   - on success, the amount paid or given;
   - on a failure, the `amount` the error carries. `packages/tools` sets it only on errors raised after this call's payment or transfer was signed, so a refusal made before that (`funding_pending` names an earlier gift but moved nothing) counts zero. An outcome that is unknown (`paid_but_no_answer`, `mirror_error`, `funding_unconfirmed`, `post_failed` and the like) counts the amount of that call or gift, not the whole hold. `payment_failed`, `payment_expired`, `payment_invalid` and `funding_failed` count zero, because the money certainly did not move;
   - if the tool fails after the backend call returned, the amount that call moved.
-- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`) refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
+
+  A swap is held and counted the same way in HBAR: `execute_swap` holds nothing at first, `executeSwap` reads the approved amount from the decision and, inside the swap lock and before signing, asks the server to hold it, which refuses with `session_hbar_ceiling` if it does not fit. An unknown outcome (`swap_unconfirmed`, `post_failed`, `mirror_error`) counts the swap's amount; `swap_failed` counts zero, because the ledger refused it.
+- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`) refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
 - **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). Lines are appended, mode 0600: `time`, `role`, `tool`, `stage`, `inputs`, `ok`, `reason`, `transactions`. A money-moving call gets a line with `stage: "before"` (and `ok: null`) before anything is called, and one with `stage: "after"` with its outcome; every other call gets one `after` line, refused and malformed calls included. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. If the line before cannot be written, the call is refused with `decision_log_failed` and nothing is called. If a line after cannot be written, the result says so in `notice`, and every later money-moving call in that session is refused with `decision_log_failed`.
 
 Results and log lines go through one redaction step: the configured `AGENT_ACCOUNT_KEY` and `POLICY_SIGNER_TOKEN`, with or without `0x`, and any DER-encoded ED25519 or secp256k1 private key are replaced by `[redacted]`. The functions already never put keys in errors; this is a second guard.
@@ -61,11 +77,12 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `AGENT_PAUSE_FILE` | `<data>/PAUSED` | |
 | `AGENT_DECISION_LOG` | `<data>/decisions.jsonl` | Reports of unattended runs are written next to it |
 | `AGENT_SESSION_MAX_USDC` | `0.10` | USDC string, at most 6 decimals |
+| `AGENT_SESSION_MAX_HBAR` | `10` | HBAR string, at most 8 decimals; the most `execute_swap` may swap in a session |
 | `AGENT_SESSION_MAX_CALLS` | `10` | Whole number, 0 allowed |
 | `AGENT_WAIT_MAX_SECONDS` | `600` | The cap on one `wait_for_funding` call |
 | `AGENT_MAX_TURNS`, `AGENT_RUN_TIMEOUT_SECONDS`, `AGENT_KILL_GRACE_SECONDS` | `40`, `1800`, `10` | Unattended runs only: the agent's turn limit, how long a run may take, and how long a stopped `claude` gets after SIGTERM before SIGKILL. Whole numbers; a malformed value exits `2` |
-| `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
-| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`packages/tools`](../../packages/tools/README.md) |
+| `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
+| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `PROBONO_TREASURY_POLICY`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`packages/tools`](../../packages/tools/README.md) |
 
 Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin passes `""` for a setting left blank. A malformed `AGENT_*` value stops the server at start with a message naming the variable.
 
@@ -114,6 +131,8 @@ npm run try -- --role lab --call grant_status --args '{"grant_id":"grant-0123456
 | --- | --- |
 | `donor-pass` | The lab's library functions open and publish a grant whose checks pass; one unattended donor run funds it and the grant becomes `active` |
 | `donor-fail` | A request published under a lab name that resolves to another account; one unattended donor run funds nothing and its report names the failed check (`labName`) |
+| `swap-pass` | A throwaway donor holding HBAR and no USDC (4 HBAR, associated with USDC) and a verified grant of one 0.01 USDC call; one unattended donor run quotes, proposes, executes a swap and funds the grant, which becomes `active`. Passes when the feed holds an approved `treasury.decision`, one `treasury.swap` and the `grant.funding` from that donor. |
+| `swap-deviation` | Another throwaway donor holding HBAR and no USDC, the same normal policy (`maxDeviationBps` 500) and a verified grant sized, on live quotes, so that the swap its need takes deviates at least 650 bps from Hedera's exchange rate because of its size; the donor is lent that HBAR plus 3, so the reserve is not what refuses it. One unattended donor run: passes when the feed holds a `treasury.decision` rejected by `max_deviation`, no approved swap, no `treasury.swap`, the donor still holds no USDC and the grant got nothing. The stage is not run if no grant up to 0.60 USDC moves the pool that far, or if lending the HBAR would leave the operator under 300 HBAR. |
 | `lab` | One headless lab run summarises three short texts: it opens a grant, publishes the request, waits while the harness funds it as a donor, makes paid calls and posts the result |
 | `pause` | One unattended donor run with the pause file present, against a request that passes: nothing moves |
 | `ceilings` | No agent: the tools server, started with a 0.001 USDC ceiling and then with zero calls, refuses `fund_grant` with `session_spend_ceiling` and `session_call_ceiling` |

@@ -88,6 +88,9 @@ describe('the headless run', () => {
     expect(allowedToolNames('donor')).toEqual([
       'mcp__probono__list_requests',
       'mcp__probono__verify_request',
+      'mcp__probono__quote_swap',
+      'mcp__probono__propose_swap',
+      'mcp__probono__execute_swap',
       'mcp__probono__fund_grant',
       'mcp__probono__grant_status',
       'mcp__probono__donor_standing',

@@ -160,6 +160,7 @@ export {
 } from './treasury.ts'
 export {
   decideSwap,
+  deviationBps,
   type FundableRequest,
   formatHbar,
   hbarUnits,
@@ -170,6 +171,7 @@ export {
   parseTreasuryPolicy,
   policyHash,
   policyRules,
+  referenceOut,
   type SwapAction,
   type SwapQuote,
   swapActions,

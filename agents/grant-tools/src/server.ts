@@ -18,7 +18,7 @@ export const toolsByRole: Record<Role, readonly ToolSpec[]> = {
 const jobs: Record<Role, string> = {
   lab: 'You act for a research lab on Probono, a market where donors fund AI compute for research. The lab prices its work, opens a grant, publishes a funding request, waits for donors, pays for model calls from the grant and posts the result.',
   donor:
-    'You act for a donor on Probono, a market where donors fund AI compute for research. The donor reads published funding requests, checks each one and funds those that pass and fit its mandate.',
+    'You act for a donor on Probono, a market where donors fund AI compute for research. The donor reads published funding requests, checks each one, swaps HBAR for USDC when a verified grant needs USDC it does not hold, and funds those that pass and fit its mandate.',
   buyer:
     'You act for a buyer of AI inference on Probono: you can price a question to a stronger model sold by a Probono provider and buy its answer in USDC.',
 }
@@ -26,7 +26,7 @@ const jobs: Record<Role, string> = {
 export function instructionsFor(role: Role): string {
   return [
     jobs[role],
-    'Every limit is enforced inside these tools: the plan and budget, the mandate, the per-call cap, the owner’s session ceilings and the pause switch. A refusal is a normal result with ok false, a reason code and a next step: read it, act on it, and do not try to work around it.',
+    'Every limit is enforced inside these tools: the plan and budget, the mandate, the per-call cap, the donor’s swap policy, the owner’s session ceilings and the pause switch. A refusal is a normal result with ok false, a reason code and a next step: read it, act on it, and do not try to work around it.',
     'Every result that moved money or posted a message lists its transaction IDs and HashScan links; quote them when you report.',
   ].join('\n')
 }

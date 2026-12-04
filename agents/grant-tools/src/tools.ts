@@ -1,4 +1,4 @@
-import { ToolsError, type ToolsReasonCode, usdcUnits } from '@probono/tools'
+import { hbarUnits, ToolsError, type ToolsReasonCode, usdcUnits } from '@probono/tools'
 import { z } from 'zod'
 import type { Backend } from './backend.ts'
 import type { Role, ServerConfig } from './config.ts'
@@ -8,11 +8,12 @@ import {
   type Data,
   fromError,
   refused,
+  type ServerReasonCode,
   succeeded,
   type ToolResult,
   type Transaction,
 } from './results.ts'
-import { SessionCeilingError, type SessionLimits } from './session.ts'
+import { type Asset, SessionCeilingError, type SessionLimits } from './session.ts'
 
 export type Kind = 'read' | 'post' | 'spend'
 
@@ -33,6 +34,7 @@ type ToolSpecOf<S extends z.ZodObject> = {
   title: string
   description: string
   kind: Kind
+  asset?: Asset
   input: S
   textFields?: readonly (keyof z.output<S> & string)[]
   spendCap?: (input: z.output<S>) => bigint | undefined
@@ -58,6 +60,24 @@ export type Runtime = {
 
 export class InputError extends Error {
   override name = 'InputError'
+}
+
+export class RefusedError extends Error {
+  override name = 'RefusedError'
+  readonly reason: ServerReasonCode
+
+  constructor(reason: ServerReasonCode, message: string) {
+    super(message)
+    this.reason = reason
+  }
+}
+
+export function hbarInput(text: string, field: string, allowZero = false): bigint {
+  const tinybar = hbarUnits(text)
+  if (tinybar === null || tinybar < 0n || (!allowZero && tinybar === 0n)) {
+    throw new InputError(`${field} must be an HBAR amount with at most 8 decimals, like "2.5"`)
+  }
+  return tinybar
 }
 
 export function usdcInput(text: string, field: string): bigint {
@@ -88,6 +108,7 @@ const certainlyNotMoved: ReadonlySet<ToolsReasonCode> = new Set([
   'payment_expired',
   'payment_invalid',
   'funding_failed',
+  'swap_failed',
 ])
 
 function movedBy(error: unknown): bigint {
@@ -114,7 +135,8 @@ async function spend(
   const logFailure = session.logFailure()
   if (logFailure) return refused(spec.name, 'decision_log_failed', logFailure)
   const cap = spec.spendCap?.(input)
-  const taken = session.begin(cap)
+  const asset = spec.asset ?? 'usdc'
+  const taken = session.begin(cap, asset)
   if (!taken.ok) return refused(spec.name, taken.reason, taken.detail)
   const { ticket } = taken
   try {
@@ -131,7 +153,7 @@ async function spend(
   try {
     const outcome = await spec.run(input, {
       ...context,
-      limit: cap ?? session.room(),
+      limit: cap ?? session.room(asset),
       reserve: (amount) => session.reserve(ticket, amount),
       moved: (amount) => {
         moved = amount
@@ -143,7 +165,7 @@ async function spend(
     const reported = movedBy(error)
     session.settle(ticket, reported > moved ? reported : moved)
     if (error instanceof SessionCeilingError) {
-      return refused(spec.name, 'session_spend_ceiling', error.message)
+      return refused(spec.name, error.reason, error.message)
     }
     throw error
   }
@@ -186,6 +208,7 @@ async function outcomeOf(
     return await guarded(spec, parsed.data, runtime, writeBefore)
   } catch (error) {
     if (error instanceof InputError) return refused(spec.name, 'input_invalid', error.message)
+    if (error instanceof RefusedError) return refused(spec.name, error.reason, error.message)
     return fromError(spec.name, error)
   }
 }
