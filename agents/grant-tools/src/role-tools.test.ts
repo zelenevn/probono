@@ -1,11 +1,12 @@
 import type { ToolsReasonCode } from '@probono/tools'
 import { describe, expect, it } from 'vitest'
-import { type FakeBackend, failing, GRANT_ID, PAY_TX, testRuntime } from '../test/fakes.ts'
+import { failing, GRANT_ID, PAY_TX, testRuntime } from '../test/fakes.ts'
+import type { Backend } from './backend.ts'
 import { buyerTools } from './buyer-tools.ts'
 import type { Role } from './config.ts'
 import { donorTools } from './donor-tools.ts'
 import { labTools } from './lab-tools.ts'
-import { toolsByRole } from './server.ts'
+import { toolListing, toolsByRole } from './server.ts'
 import { callTool, type ToolSpec } from './tools.ts'
 
 type Case = {
@@ -13,7 +14,7 @@ type Case = {
   tools: readonly ToolSpec[]
   args: Record<string, unknown>
   bad: Record<string, unknown>
-  method: keyof FakeBackend
+  method: keyof Backend
   refusals: ToolsReasonCode[]
   check: (data: Record<string, unknown>) => void
 }
@@ -370,5 +371,14 @@ describe('roles', () => {
       tools.flatMap((tool) => Object.keys(tool.input.shape)),
     )
     for (const name of names) expect(name).not.toMatch(/key|path|file|verification|checks|passed/)
+  })
+})
+
+describe('the listed input schemas', () => {
+  it('do not ask for fields that have a default', () => {
+    const paidCall = toolsByRole.lab.find((tool) => tool.name === 'paid_call')
+    if (!paidCall) throw new Error('no paid_call')
+    const schema = toolListing(paidCall).inputSchema as { required?: string[] }
+    expect(schema.required).toEqual(['grant_id', 'provider', 'model', 'prompt', 'max_usdc'])
   })
 })

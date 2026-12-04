@@ -37,6 +37,15 @@ import { verifyRequest } from './verify-request.ts'
 
 export type { ToolsContext } from './cli-support.ts'
 
+function testnetOnly<A extends unknown[], R>(
+  operation: (context: ToolsContext, ...args: A) => Promise<R>,
+) {
+  return async (context: ToolsContext, ...args: A): Promise<R> => {
+    assertTestnet(context.env)
+    return operation(context, ...args)
+  }
+}
+
 function verifyDepsFrom(context: ToolsContext) {
   return {
     resolve: nameResolverFrom(context.env),
@@ -46,173 +55,152 @@ function verifyDepsFrom(context: ToolsContext) {
   }
 }
 
-function donationsPathOf(context: ToolsContext): string {
-  return defaultDonationsPath(context.env)
+function mandateFrom(context: ToolsContext) {
+  return loadMandate(configured(context.env, MANDATE_ENV))
 }
 
-export async function priceOf(context: ToolsContext, provider: string, model: string) {
-  assertTestnet(context.env)
-  return livePrice(provider, model, {
+function donationsFrom(context: ToolsContext) {
+  return readDonations(defaultDonationsPath(context.env))
+}
+
+function assertPaysTo(providerName: string, account: string, payTo: string): void {
+  if (payTo !== account) {
+    throw new ToolsError(
+      'quote_invalid',
+      `${providerName} quotes payment to ${payTo}, but its name resolves to ${account}`,
+    )
+  }
+}
+
+export const priceOf = testnetOnly(async (context, provider: string, model: string) =>
+  livePrice(provider, model, {
     resolve: nameResolverFrom(context.env),
     quote: quoterFrom(context),
-  })
-}
+  }),
+)
 
-export async function openGrantFor(context: ToolsContext) {
-  assertTestnet(context.env)
-  return openGrant({
+export const openGrantFor = testnetOnly(async (context) =>
+  openGrant({
     signer: signerFrom(context),
     keysDir: defaultGrantKeysDir(context.env),
     labAccountId: setting(context.env, PAYER_ID_ENV),
     policyKeyHex: policyKeyHexFrom(context.env),
     fetch: context.fetch,
-  })
-}
+  }),
+)
 
-export async function postRequestFor(context: ToolsContext, input: PostRequestInput) {
-  assertTestnet(context.env)
-  return postRequest(input, {
+export const postRequestFor = testnetOnly(async (context, input: PostRequestInput) =>
+  postRequest(input, {
     keysDir: defaultGrantKeysDir(context.env),
     labName: setting(context.env, AGENT_NAME_ENV),
     resolve: nameResolverFrom(context.env),
     quote: quoterFrom(context),
     post: await requestFeedPoster(context),
-  })
-}
+  }),
+)
 
-export async function grantStatusFor(context: ToolsContext, grantId: string) {
-  assertTestnet(context.env)
-  return signerFrom(context).grant(grantId)
-}
+export const grantStatusFor = testnetOnly(async (context, grantId: string) =>
+  signerFrom(context).grant(grantId),
+)
 
-export async function waitForFundingFor(
-  context: ToolsContext,
-  grantId: string,
-  timeoutMs: number,
-  pollMs?: number,
-) {
-  assertTestnet(context.env)
-  return waitForFunding(grantId, { ...grantReaderFrom(context), timeoutMs, pollMs })
-}
+export const waitForFundingFor = testnetOnly(
+  async (context, grantId: string, timeoutMs: number, pollMs?: number) =>
+    waitForFunding(grantId, { ...grantReaderFrom(context), timeoutMs, pollMs }),
+)
 
-export async function grantCallFor(context: ToolsContext, input: GrantCallInput) {
-  assertTestnet(context.env)
-  return grantCall(input, {
+export const grantCallFor = testnetOnly(async (context, input: GrantCallInput) =>
+  grantCall(input, {
     signer: signerFrom(context),
     keysDir: defaultGrantKeysDir(context.env),
     resolve: nameResolverFrom(context.env),
     policyKey: parsePolicyPublicKey(configured(context.env, POLICY_KEY_ENV)),
     recordsDir: recordsDirOf(context.env),
     fetch: context.fetch,
-  })
-}
+  }),
+)
 
-export async function postResultFor(context: ToolsContext, input: ResultInput) {
-  assertTestnet(context.env)
-  return postResult(input, {
+export const postResultFor = testnetOnly(async (context, input: ResultInput) =>
+  postResult(input, {
     keysDir: defaultGrantKeysDir(context.env),
     post: await requestFeedPoster(context),
-  })
-}
+  }),
+)
 
-export async function checkReceiptFor(context: ToolsContext, transactionId: string, after = 0) {
-  assertTestnet(context.env)
-  return checkReceipt(transactionId, {
-    recordsDir: recordsDirOf(context.env),
-    readReceipts: topicReaderFrom(context, receiptTopic(context.env)),
-    fromSequence: after + 1,
-  })
-}
+export const checkReceiptFor = testnetOnly(
+  async (context, transactionId: string, after: number = 0) =>
+    checkReceipt(transactionId, {
+      recordsDir: recordsDirOf(context.env),
+      readReceipts: topicReaderFrom(context, receiptTopic(context.env)),
+      fromSequence: after + 1,
+    }),
+)
 
-export async function listRequestsFor(context: ToolsContext, after = 0) {
-  assertTestnet(context.env)
-  return listRequests(after, {
+export const listRequestsFor = testnetOnly(async (context, after: number = 0) =>
+  listRequests(after, {
     readFeed: topicReaderFrom(context, requestTopic(context.env)),
     ...grantReaderFrom(context),
-  })
-}
+  }),
+)
 
-export async function verifyRequestFor(context: ToolsContext, grantId: string) {
-  assertTestnet(context.env)
+export const verifyRequestFor = testnetOnly(async (context, grantId: string) => {
   const entry = await findRequest(grantId, topicReaderFrom(context, requestTopic(context.env)))
   const verification = await verifyRequest(
     { sequenceNumber: entry.sequenceNumber, payer: entry.payer, request: entry.message },
     {
       ...verifyDepsFrom(context),
-      mandate: await loadMandate(configured(context.env, MANDATE_ENV)),
-      donations: await readDonations(donationsPathOf(context)),
+      mandate: await mandateFrom(context),
+      donations: await donationsFrom(context),
     },
   )
   return { listed: await describeRequest(entry, grantReaderFrom(context)), verification }
-}
+})
 
-export async function fundGrantFor(context: ToolsContext, input: FundInput) {
-  assertTestnet(context.env)
+export const fundGrantFor = testnetOnly(async (context, input: FundInput) => {
   const donor = await loadPayerAccount(context.env, { fetch: context.fetch })
   return fundGrant(input, {
     ...verifyDepsFrom(context),
     ...grantReaderFrom(context),
-    mandate: await loadMandate(configured(context.env, MANDATE_ENV)),
+    mandate: await mandateFrom(context),
     donor,
     donorName: setting(context.env, AGENT_NAME_ENV),
     readFeed: topicReaderFrom(context, requestTopic(context.env)),
     submit: context.submit ?? hederaSubmitter(donor),
     post: await requestFeedPoster(context),
-    donationsPath: donationsPathOf(context),
+    donationsPath: defaultDonationsPath(context.env),
   })
-}
+})
 
-export async function donorStandingFor(context: ToolsContext) {
-  return donorStanding(
-    await loadMandate(configured(context.env, MANDATE_ENV)),
-    await readDonations(donationsPathOf(context)),
-  )
-}
+export const donorStandingFor = testnetOnly(async (context) =>
+  donorStanding(await mandateFrom(context), await donationsFrom(context)),
+)
 
-function payingOnlyTo(account: string, inner: PaymentSigner): PaymentSigner {
+function payingOnlyTo(providerName: string, account: string, inner: PaymentSigner): PaymentSigner {
   return {
     async signPayment(quote) {
-      if (quote.payTo !== account) {
-        throw new ToolsError(
-          'quote_invalid',
-          `the provider quotes payment to ${quote.payTo}, but its name resolves to ${account}`,
-        )
-      }
+      assertPaysTo(providerName, account, quote.payTo)
       return inner.signPayment(quote)
     },
   }
 }
 
-export async function namedQuoteFor(
-  context: ToolsContext,
-  providerName: string,
-  request: InferenceRequest,
-) {
-  assertTestnet(context.env)
-  const provider = await payableProvider(providerName, nameResolverFrom(context.env))
-  const quote = await quoteProvider(provider.endpoint, request, { fetch: context.fetch })
-  if (quote.payTo !== provider.account) {
-    throw new ToolsError(
-      'quote_invalid',
-      `${providerName} quotes payment to ${quote.payTo}, but resolves to ${provider.account}`,
-    )
-  }
-  return quote
-}
+export const namedQuoteFor = testnetOnly(
+  async (context, providerName: string, request: InferenceRequest) => {
+    const provider = await payableProvider(providerName, nameResolverFrom(context.env))
+    const quote = await quoteProvider(provider.endpoint, request, { fetch: context.fetch })
+    assertPaysTo(providerName, provider.account, quote.payTo)
+    return quote
+  },
+)
 
-export async function namedCallFor(
-  context: ToolsContext,
-  providerName: string,
-  request: InferenceRequest,
-  maxAmount: bigint,
-) {
-  assertTestnet(context.env)
-  const provider = await payableProvider(providerName, nameResolverFrom(context.env))
-  const account = await loadPayerAccount(context.env, { fetch: context.fetch })
-  return paidCall(
-    provider.endpoint,
-    request,
-    payingOnlyTo(provider.account, singleKeyPaymentSigner(account)),
-    { maxAmount, fetch: context.fetch, recordsDir: recordsDirOf(context.env) },
-  )
-}
+export const namedCallFor = testnetOnly(
+  async (context, providerName: string, request: InferenceRequest, maxAmount: bigint) => {
+    const provider = await payableProvider(providerName, nameResolverFrom(context.env))
+    const account = await loadPayerAccount(context.env, { fetch: context.fetch })
+    return paidCall(
+      provider.endpoint,
+      request,
+      payingOnlyTo(providerName, provider.account, singleKeyPaymentSigner(account)),
+      { maxAmount, fetch: context.fetch, recordsDir: recordsDirOf(context.env) },
+    )
+  },
+)

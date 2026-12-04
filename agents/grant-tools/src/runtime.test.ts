@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GRANT_ID, successes } from '../test/fakes.ts'
-import type { Backend } from './backend.ts'
 import { loadConfig, presentOrUnreadable } from './config.ts'
 import { createRuntime } from './runtime.ts'
 import { callTool } from './tools.ts'
@@ -19,7 +18,7 @@ function dataDir(): string {
 }
 
 function labRuntime(env: Record<string, string>) {
-  return createRuntime({ AGENT_ROLE: 'lab', ...env }, successes() as unknown as Backend)
+  return createRuntime({ AGENT_ROLE: 'lab', ...env }, successes())
 }
 
 const call = {

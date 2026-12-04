@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SECRET } from '../test/fakes.ts'
+import { SECRET, testConfig } from '../test/fakes.ts'
 import { allowedToolNames, claudeArgs, mcpConfig, roleInstructions } from './headless.ts'
 
 const script = resolve(import.meta.dirname, 'run-donor.ts')
@@ -32,21 +32,21 @@ function fakeClaude(dir: string, behaviour: Behaviour): string {
     `#!/usr/bin/env node
 const fs = require('node:fs')
 const { dirname, join } = require('node:path')
-const b = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 'behaviour.json'))}, 'utf8'))
+const behaviour = JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, 'behaviour.json'))}, 'utf8'))
 fs.writeFileSync(${JSON.stringify(join(dir, 'args.json'))}, JSON.stringify(process.argv.slice(2)))
 const log = process.env.AGENT_DECISION_LOG || join(process.env.AGENT_DATA_DIR, 'decisions.jsonl')
 const say = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
-if (b.ignoreTerm) process.on('SIGTERM', () => {})
-say({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'probono', status: b.connected === false ? 'failed' : 'connected' }] })
-for (const d of b.decisions || []) {
+if (behaviour.ignoreTerm) process.on('SIGTERM', () => {})
+say({ type: 'system', subtype: 'init', mcp_servers: [{ name: 'probono', status: behaviour.connected === false ? 'failed' : 'connected' }] })
+for (const d of behaviour.decisions || []) {
   fs.mkdirSync(dirname(log), { recursive: true })
   fs.appendFileSync(log, JSON.stringify({ time: '', role: 'donor', tool: d.tool, stage: 'after', inputs: {}, ok: d.ok, reason: null, transactions: [] }) + '\\n')
 }
-if (b.lockLogFolder) fs.chmodSync(dirname(log), 0o500)
+if (behaviour.lockLogFolder) fs.chmodSync(dirname(log), 0o500)
 setTimeout(() => {
-  say({ type: 'result', subtype: b.subtype || 'success', is_error: false, num_turns: 3, total_cost_usd: 0.01, result: b.result || 'done' })
+  say({ type: 'result', subtype: behaviour.subtype || 'success', is_error: false, num_turns: 3, total_cost_usd: 0.01, result: behaviour.result || 'done' })
   process.exit(0)
-}, b.sleepMs || 0)
+}, behaviour.sleepMs || 0)
 `,
   )
   chmodSync(path, 0o755)
@@ -115,7 +115,7 @@ describe('the headless run', () => {
   })
 
   it('removes built-in tools, denies anything not allowed and asks nobody', async () => {
-    const config = { secrets: [], decisionLog: '/tmp/x/decisions.jsonl' } as never
+    const config = testConfig()
     const args = await claudeArgs({ role: 'donor', prompt: 'go', env: {}, config })
     expect(args).toEqual(
       expect.arrayContaining(['--strict-mcp-config', '--permission-mode', 'dontAsk']),

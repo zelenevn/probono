@@ -1,23 +1,18 @@
 import { checkNames, formatUsdc } from '@probono/tools'
 import { z } from 'zod'
+import { afterSequence, grantId, isoOfSeconds, noInput, REFUSALS_ARE_RESULTS } from './fields.ts'
 import { grantStatusTool } from './lab-tools.ts'
 import { transaction } from './results.ts'
-import { type ToolSpec, usdcInput } from './tools.ts'
+import { defineTool, type ToolSpec, usdcInput } from './tools.ts'
 
-const grantId = z.string().min(4).max(40).describe('The grant ID, like grant-0123456789abcdef')
-
-const REFUSALS_ARE_RESULTS =
-  'A refusal is a normal result with ok false, a reason code and a next step; read them before acting.'
-
-const listRequests: ToolSpec = {
+const listRequests = defineTool({
   name: 'list_requests',
   title: 'List open funding requests',
   description: `List the research grants that labs have published for funding, newest included, each with its title, lab, budget, deadlines, state and funding gap (how much it still needs). Only requests whose state is open and whose gap is above zero can be funded. Free and read-only. Pass after_sequence to see only requests after one you have already seen. ${REFUSALS_ARE_RESULTS}`,
   kind: 'read',
-  input: z.object({ after_sequence: z.number().int().min(0).optional() }),
+  input: z.object({ after_sequence: afterSequence }),
   run: async (input, { backend }) => {
-    const after = typeof input.after_sequence === 'number' ? input.after_sequence : 0
-    const listing = await backend.listRequests(after)
+    const listing = await backend.listRequests(input.after_sequence)
     return {
       data: {
         requests: listing.requests.map((item) => ({
@@ -29,24 +24,24 @@ const listRequests: ToolSpec = {
           budgetUsdc: formatUsdc(BigInt(item.request.budget)),
           gapUsdc: formatUsdc(item.gap),
           state: item.view?.state ?? 'unknown',
-          fundBy: new Date(item.request.fundBy * 1000).toISOString(),
-          spendBy: new Date(item.request.spendBy * 1000).toISOString(),
+          fundBy: isoOfSeconds(item.request.fundBy),
+          spendBy: isoOfSeconds(item.request.spendBy),
           note: item.note,
         })),
         nextSequence: listing.nextSequence,
       },
     }
   },
-}
+})
 
-const verifyRequest: ToolSpec = {
+const verifyRequest = defineTool({
   name: 'verify_request',
   title: 'Check a funding request before giving',
   description: `Run the five checks on one published request: labName (the lab’s name resolves to the account that published it), accountKey (the grant account can only spend through the policy signer), providers (every provider in the plan is active), budget (the budget equals the plan priced at live quotes) and mandate (your mandate still allows a gift to it). Returns each check with its reason, passed (all five) and allowedUsdc, what the mandate allows for this grant. Free and read-only. fund_grant runs the same checks again itself, so a result from here cannot be passed on. ${REFUSALS_ARE_RESULTS}`,
   kind: 'read',
   input: z.object({ grant_id: grantId }),
   run: async (input, { backend }) => {
-    const { listed, verification } = await backend.verifyRequest(String(input.grant_id))
+    const { listed, verification } = await backend.verifyRequest(input.grant_id)
     return {
       data: {
         grantId: verification.grantId,
@@ -61,9 +56,9 @@ const verifyRequest: ToolSpec = {
       },
     }
   },
-}
+})
 
-const fundGrant: ToolSpec = {
+const fundGrant = defineTool({
   name: 'fund_grant',
   title: 'Give USDC to a grant',
   description: `Give USDC from the donor’s account to one open grant. Before any money moves this tool verifies the request again (all five checks must pass), reads the funding gap and applies your mandate, so it never gives more than the grant needs or the mandate allows. Without amount_usdc it gives the most that fits; with it, exactly that amount or a refusal. This moves real money: the amount given, plus a small HBAR fee. Returns the amount and the transfer and funding-message transactions. Refusals such as verification_required, grant_not_open, over_gap or mandate_exceeded mean nothing was given. ${REFUSALS_ARE_RESULTS}`,
@@ -76,12 +71,13 @@ const fundGrant: ToolSpec = {
       .describe('An exact amount to give, like "0.02"; omit to give the most that fits'),
   }),
   spendCap: (input) =>
-    typeof input.amount_usdc === 'string' ? usdcInput(input.amount_usdc, 'amount_usdc') : undefined,
+    input.amount_usdc === undefined ? undefined : usdcInput(input.amount_usdc, 'amount_usdc'),
   run: async (input, { backend, limit, reserve, moved }) => {
-    const grantId = String(input.grant_id)
-    const exact = typeof input.amount_usdc === 'string'
+    const grantId = input.grant_id
     const funded = await backend.fundGrant(
-      exact ? { grantId, amount: limit, reserve } : { grantId, limit, reserve },
+      input.amount_usdc === undefined
+        ? { grantId, limit, reserve }
+        : { grantId, amount: limit, reserve },
     )
     moved(funded.amount)
     return {
@@ -97,14 +93,14 @@ const fundGrant: ToolSpec = {
       ],
     }
   },
-}
+})
 
-const donorStanding: ToolSpec = {
+const donorStanding = defineTool({
   name: 'donor_standing',
   title: 'What this donor has given and may still give',
   description: `Show this donor’s mandate (the most per grant, the largest share of one grant’s budget, the total budget), what it has given so far (confirmed and still pending), how much of the total budget is left, and what this session may still give under the owner’s session ceiling. Free and read-only. Use it at the start to plan, and at the end for the report. ${REFUSALS_ARE_RESULTS}`,
   kind: 'read',
-  input: z.object({}),
+  input: noInput,
   run: async (_input, { backend, session }) => {
     const standing = await backend.donorStanding()
     return {
@@ -128,7 +124,7 @@ const donorStanding: ToolSpec = {
       },
     }
   },
-}
+})
 
 export const donorTools: readonly ToolSpec[] = [
   listRequests,

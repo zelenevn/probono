@@ -31,13 +31,16 @@ export function instructionsFor(role: Role): string {
   ].join('\n')
 }
 
-function listing(spec: ToolSpec) {
+export function toolListing(spec: ToolSpec) {
   const readOnly = spec.kind === 'read'
   return {
     name: spec.name,
     title: spec.title,
     description: spec.description,
-    inputSchema: z.toJSONSchema(spec.input) as { type: 'object'; [key: string]: unknown },
+    inputSchema: z.toJSONSchema(spec.input, { io: 'input' }) as {
+      type: 'object'
+      [key: string]: unknown
+    },
     annotations: {
       title: spec.title,
       readOnlyHint: readOnly,
@@ -51,10 +54,10 @@ function listing(spec: ToolSpec) {
 export function createToolServer(runtime: Runtime): Server {
   const server = new Server(
     { name: 'probono', version: SERVER_VERSION },
-    { capabilities: { tools: {} }, instructions: instructionsFor(runtime.role as Role) },
+    { capabilities: { tools: {} }, instructions: instructionsFor(runtime.role) },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: runtime.tools.map(listing),
+    tools: runtime.tools.map(toolListing),
   }))
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const result = await callTool(request.params.name, request.params.arguments, runtime)

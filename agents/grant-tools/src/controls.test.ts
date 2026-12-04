@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto'
-import { ToolsError } from '@probono/tools'
+import { type FundInput, ToolsError } from '@probono/tools'
 import { describe, expect, it, vi } from 'vitest'
-import { failing, GRANT_ID, PAY_TX, SECRET, successes, testRuntime } from '../test/fakes.ts'
+import {
+  failing,
+  GRANT_ID,
+  grantCallResult,
+  PAY_TX,
+  SECRET,
+  successes,
+  testRuntime,
+  untouchable,
+} from '../test/fakes.ts'
 import { donorTools } from './donor-tools.ts'
 import { labTools } from './lab-tools.ts'
 import { callTool } from './tools.ts'
@@ -30,14 +39,9 @@ describe('the pause file', () => {
     ['paid_call', { ...call, max_usdc: '0.01' }],
     ['post_result', { grant_id: GRANT_ID, result: 'R' }],
   ])('refuses %s while it exists, and moves nothing', async (name, args) => {
-    const backend = successes()
-    const spies = Object.fromEntries(
-      Object.entries(backend).map(([key, fn]) => [key, vi.fn(fn)]),
-    ) as unknown as typeof backend
-    const { runtime, decisions } = testRuntime(labTools, spies, { paused: true })
+    const { runtime, decisions } = testRuntime(labTools, untouchable(), { paused: true })
     const result = await callTool(name, args, runtime)
     expect(result).toMatchObject({ ok: false, reason: 'agent_paused' })
-    for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled()
     expect(decisions.map((entry) => entry.reason)).toEqual(['agent_paused'])
   })
 
@@ -81,7 +85,7 @@ describe('the session ceilings', () => {
     })
     const slow = async () => {
       await gate
-      return successes().grantCall()
+      return grantCallResult
     }
     const { runtime } = testRuntime(labTools, { grantCall: slow })
     const first = callTool('paid_call', { ...call, max_usdc: '0.03' }, runtime)
@@ -152,8 +156,7 @@ describe('the session ceilings', () => {
 
   it('counts what moved when the tool fails after the backend call succeeded', async () => {
     const grantCall = async () => {
-      const result = await successes().grantCall()
-      return Object.defineProperty({ ...result }, 'resHash', {
+      return Object.defineProperty({ ...grantCallResult }, 'resHash', {
         get: () => {
           throw new Error('broken result')
         },
@@ -176,13 +179,11 @@ describe('the session ceilings', () => {
 
   it('holds only what a gift without an amount will give', async () => {
     const held: bigint[] = []
-    const fundGrant = vi.fn(
-      async (input: Parameters<ReturnType<typeof successes>['fundGrant']>[0]) => {
-        const funded = await successes().fundGrant(input)
-        held.push(runtime.session.held)
-        return funded
-      },
-    )
+    const fundGrant = vi.fn(async (input: FundInput) => {
+      const funded = await successes().fundGrant(input)
+      held.push(runtime.session.held)
+      return funded
+    })
     const { runtime } = testRuntime(donorTools, { fundGrant }, { config: { role: 'donor' } })
     await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
     expect(held).toEqual([15_000n])
@@ -205,13 +206,17 @@ describe('the session ceilings', () => {
   })
 
   it('refuses a gift whose amount, once known, is above what the session has left', async () => {
-    const fundGrant = async (input: { reserve?: (amount: bigint) => void | Promise<void> }) => {
+    const fundGrant = async (input: FundInput): Promise<never> => {
       await input.reserve?.(60_000n)
       throw new Error('must not be reached')
     }
-    const { runtime } = testRuntime(donorTools, { fundGrant } as never, {
-      config: { role: 'donor' },
-    })
+    const { runtime } = testRuntime(
+      donorTools,
+      { fundGrant },
+      {
+        config: { role: 'donor' },
+      },
+    )
     const result = await callTool('fund_grant', { grant_id: GRANT_ID }, runtime)
     expect(result).toMatchObject({ ok: false, reason: 'session_spend_ceiling' })
     expect(runtime.session.spent).toBe(0n)

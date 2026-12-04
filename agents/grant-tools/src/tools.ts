@@ -1,7 +1,7 @@
 import { ToolsError, type ToolsReasonCode, usdcUnits } from '@probono/tools'
 import { z } from 'zod'
 import type { Backend } from './backend.ts'
-import type { ServerConfig } from './config.ts'
+import type { Role, ServerConfig } from './config.ts'
 import { type Decision, decisionOf, intentOf, loggedInputs } from './decision-log.ts'
 import { redactValue } from './redact.ts'
 import {
@@ -28,19 +28,25 @@ export type ToolContext = {
   moved: (amount: bigint) => void
 }
 
-export type ToolSpec = {
+type ToolSpecOf<S extends z.ZodObject> = {
   name: string
   title: string
   description: string
   kind: Kind
-  input: z.ZodObject
-  textFields?: readonly string[]
-  spendCap?: (input: Record<string, unknown>) => bigint | undefined
-  run: (input: Record<string, unknown>, context: ToolContext) => Promise<Outcome>
+  input: S
+  textFields?: readonly (keyof z.output<S> & string)[]
+  spendCap?: (input: z.output<S>) => bigint | undefined
+  run: (input: z.output<S>, context: ToolContext) => Promise<Outcome>
+}
+
+export type ToolSpec = ToolSpecOf<z.ZodObject>
+
+export function defineTool<S extends z.ZodObject>(spec: ToolSpecOf<S>): ToolSpec {
+  return spec as unknown as ToolSpec
 }
 
 export type Runtime = {
-  role: string
+  role: Role
   tools: readonly ToolSpec[]
   backend: Backend
   config: ServerConfig
@@ -64,14 +70,16 @@ export function usdcInput(text: string, field: string): bigint {
   return units
 }
 
-export function promptRequest(input: Record<string, unknown>) {
+export type PromptInput = { model: string; prompt: string; template: string; max_tokens: number }
+
+export function promptRequest(input: PromptInput) {
   return {
-    model: String(input.model),
-    template: typeof input.template === 'string' ? input.template : 'chatml',
-    messages: [{ role: 'user' as const, content: String(input.prompt) }],
+    model: input.model,
+    template: input.template,
+    messages: [{ role: 'user' as const, content: input.prompt }],
     seed: 0,
     temperature: 0 as const,
-    maxTokens: typeof input.max_tokens === 'number' ? input.max_tokens : 256,
+    maxTokens: input.max_tokens,
   }
 }
 

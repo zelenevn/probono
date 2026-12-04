@@ -103,11 +103,17 @@ export {
   type PostRequestInput,
   postRequest,
 } from './post-request.ts'
-export { livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
+export { type LivePrice, livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
 export { resolveProvider } from './provider.ts'
 export { type PostMessage, type Published, publish } from './publish.ts'
 export { type Quote, quoteProvider } from './quote.ts'
-export { type CallRecord, defaultRecordsDir, RECORDS_DIR_ENV, saveCallRecord } from './records.ts'
+export {
+  type CallRecord,
+  defaultRecordsDir,
+  RECORDS_DIR_ENV,
+  type ReceiptCheck,
+  saveCallRecord,
+} from './records.ts'
 export { checkReceipt, postResult, type ReceiptDeps, type ResultInput } from './results.ts'
 export {
   type GrantState,

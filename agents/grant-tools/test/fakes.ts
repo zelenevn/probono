@@ -1,7 +1,16 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ToolsError, type ToolsReasonCode } from '@probono/tools'
+import type { GrantRequest } from '@probono/shared'
+import {
+  type GrantView,
+  type ListedRequest,
+  type PaidCallResult,
+  type Quote,
+  ToolsError,
+  type ToolsReasonCode,
+  type Verification,
+} from '@probono/tools'
 import type { Backend } from '../src/backend.ts'
 import type { ServerConfig } from '../src/config.ts'
 import type { Decision } from '../src/decision-log.ts'
@@ -10,24 +19,28 @@ import type { Runtime, ToolSpec } from '../src/tools.ts'
 
 export const GRANT_ID = 'grant-0123456789abcdef'
 export const GRANT_ACCOUNT = '0.0.9001'
+export const PAY_TO = '0.0.11718303'
 export const PAY_TX = '0.0.7162784-1796375000-000000001'
 export const POST_TX = '0.0.5005-1796375001-000000002'
 export const CREATE_TX = '0.0.6006-1796375002-000000003'
 export const SECRET =
   '302e020100300506032b657004220420aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 
-const view = {
+const ENDPOINT = 'http://127.0.0.1:8090/v1/inference'
+const USDC = '0.0.429274'
+
+const view: GrantView = {
   grantId: GRANT_ID,
   account: GRANT_ACCOUNT,
-  state: 'open' as const,
+  state: 'open',
   accepted: 5_000n,
   spent: 0n,
   terms: { budget: 20_000n, fundBy: 1_796_400_000, spendBy: 1_796_500_000 },
 }
 
-const request = {
-  v: 1 as const,
-  type: 'grant.request' as const,
+const request: GrantRequest = {
+  v: 1,
+  type: 'grant.request',
   grantId: GRANT_ID,
   lab: 'lab-a.probono.eth',
   account: GRANT_ACCOUNT,
@@ -40,44 +53,85 @@ const request = {
   spendBy: 1_796_500_000,
 }
 
-const passing = { ok: true, reason: 'fine' }
-const checks = {
-  labName: passing,
-  accountKey: passing,
-  providers: passing,
-  budget: passing,
-  mandate: passing,
+const listed: ListedRequest = {
+  sequenceNumber: 4,
+  consensusTimestamp: '1',
+  payer: '0.0.4004',
+  request,
+  view,
+  gap: 15_000n,
+  note: null,
 }
 
-const verification = {
+const passing = { ok: true, reason: 'fine' }
+
+const verification: Verification = {
   sequenceNumber: 4,
   payer: '0.0.4004',
   request,
   grantId: GRANT_ID,
   checkedAt: 0,
-  checks,
+  checks: {
+    labName: passing,
+    accountKey: passing,
+    providers: passing,
+    budget: passing,
+    mandate: passing,
+  },
   passed: true,
   allowed: 15_000n,
 }
 
-const paid = {
+const paid: PaidCallResult = {
   answer: 'Three summaries.',
   transactionId: PAY_TX,
-  hashscanUrl: 'https://hashscan.io/testnet/transaction/x',
+  hashscanUrl: `https://hashscan.io/testnet/transaction/${PAY_TX}`,
   amount: 10_000n,
-  asset: '0.0.429274',
-  payTo: '0.0.11718303',
-  endpoint: 'http://127.0.0.1:8090/v1/inference',
+  asset: USDC,
+  payTo: PAY_TO,
+  endpoint: ENDPOINT,
   reqHash: 'cd'.repeat(32),
   resHash: 'ef'.repeat(32),
-  usage: undefined,
+  usage: { promptTokens: 12, completionTokens: 30 },
   recordPath: undefined,
   warning: undefined,
 }
 
-export function successes() {
+const requirements = {
+  scheme: 'exact',
+  network: 'hedera:testnet' as const,
+  asset: USDC,
+  amount: '10000',
+  payTo: PAY_TO,
+  maxTimeoutSeconds: 60,
+  extra: { feePayer: '0.0.7162784' },
+}
+
+const quote: Quote = {
+  endpoint: ENDPOINT,
+  network: 'hedera:testnet',
+  asset: USDC,
+  amount: 10_000n,
+  payTo: PAY_TO,
+  feePayer: '0.0.7162784',
+  maxTimeoutSeconds: 60,
+  paymentRequired: {
+    x402Version: 2,
+    resource: { url: ENDPOINT, description: 'inference', mimeType: 'application/json' },
+    accepts: [requirements],
+  },
+  requirements,
+}
+
+export const grantCallResult = { ...paid, grantId: GRANT_ID, grantAccount: GRANT_ACCOUNT }
+
+function posted<M>(message: M, sequenceNumber: number) {
+  return { message, txId: POST_TX, sequenceNumber, hashscanUrl: '' }
+}
+
+export function successes(): Backend {
   return {
-    priceOf: async () => ({ unitPrice: 10_000n, account: '0.0.11718303', endpoint: 'http://x' }),
+    priceOf: async () => ({ unitPrice: 10_000n, account: PAY_TO, endpoint: ENDPOINT }),
     openGrant: async () => ({
       grantId: GRANT_ID,
       accountId: GRANT_ACCOUNT,
@@ -85,68 +139,34 @@ export function successes() {
       hashscanUrl: '',
       keyPath: '/keys/grant.json',
     }),
-    postRequest: async () => ({
-      message: request,
-      txId: POST_TX,
-      sequenceNumber: 7,
-      hashscanUrl: '',
-    }),
+    postRequest: async () => posted(request, 7),
     grantStatus: async () => view,
     waitForFunding: async () => ({
-      view: { ...view, state: 'active' as const, accepted: 20_000n },
+      view: { ...view, state: 'active', accepted: 20_000n },
       settled: true,
       waitedMs: 12_000,
     }),
-    grantCall: async () => ({ ...paid, grantId: GRANT_ID, grantAccount: GRANT_ACCOUNT }),
-    postResult: async () => ({
-      message: {
-        v: 1,
-        type: 'grant.result',
-        grantId: GRANT_ID,
-        resultUri: 'urn:sha256:01',
-        resultHash: '01'.repeat(32),
-      },
-      txId: POST_TX,
-      sequenceNumber: 9,
-      hashscanUrl: '',
-    }),
+    grantCall: async () => grantCallResult,
+    postResult: async () =>
+      posted(
+        {
+          v: 1,
+          type: 'grant.result',
+          grantId: GRANT_ID,
+          resultUri: 'urn:sha256:01',
+          resultHash: '01'.repeat(32),
+        },
+        9,
+      ),
     checkReceipt: async () => ({
-      status: 'matched' as const,
+      status: 'matched',
       checkedAt: '',
       sequenceNumber: 3,
       mismatches: [],
     }),
-    listRequests: async () => ({
-      requests: [
-        {
-          sequenceNumber: 4,
-          consensusTimestamp: '1',
-          payer: '0.0.4004',
-          request,
-          view,
-          gap: 15_000n,
-          note: null,
-        },
-      ],
-      nextSequence: 5,
-    }),
-    verifyRequest: async () => ({
-      listed: {
-        sequenceNumber: 4,
-        consensusTimestamp: '1',
-        payer: '0.0.4004',
-        request,
-        view,
-        gap: 15_000n,
-        note: null,
-      },
-      verification,
-    }),
-    fundGrant: async (input: {
-      amount?: bigint
-      limit?: bigint
-      reserve?: (amount: bigint) => void | Promise<void>
-    }) => {
+    listRequests: async () => ({ requests: [listed], nextSequence: 5 }),
+    verifyRequest: async () => ({ listed, verification }),
+    fundGrant: async (input) => {
       const fits = input.limit !== undefined && input.limit < 15_000n ? input.limit : 15_000n
       const amount = input.amount ?? fits
       await input.reserve?.(amount)
@@ -156,7 +176,24 @@ export function successes() {
         transactionId: PAY_TX,
         hashscanUrl: '',
         verification,
-        funding: { txId: POST_TX, sequenceNumber: 8, hashscanUrl: '', message: {} },
+        funding: posted(
+          {
+            v: 1,
+            type: 'grant.funding',
+            grantId: GRANT_ID,
+            donor: 'donor-a.probono.eth',
+            amount: amount.toString(),
+            txId: PAY_TX,
+            checks: {
+              labName: true,
+              accountKey: true,
+              providers: true,
+              budget: true,
+              mandate: true,
+            },
+          },
+          8,
+        ),
       }
     },
     donorStanding: async () => ({
@@ -167,25 +204,44 @@ export function successes() {
       totalRoom: 90_000n,
       grants: [{ grantId: GRANT_ID, account: GRANT_ACCOUNT, confirmed: 10_000n, pending: 0n }],
     }),
-    namedQuote: async () => ({ amount: 10_000n, payTo: '0.0.11718303' }),
+    namedQuote: async () => quote,
     namedCall: async () => paid,
     usdcBalance: async () => 250_000n,
   }
 }
 
-export type FakeBackend = ReturnType<typeof successes>
-
 export function failing(
-  method: keyof FakeBackend,
+  method: keyof Backend,
   reason: ToolsReasonCode,
   transactionId?: string,
   amount?: bigint,
-) {
+): Backend {
+  const fail = async (): Promise<never> => {
+    throw new ToolsError(reason, `failed with ${reason}`, { transactionId, amount })
+  }
+  return { ...successes(), [method]: fail }
+}
+
+export function untouchable(): Backend {
+  const touched = async (): Promise<never> => {
+    throw new Error('the backend must not be called')
+  }
   return {
-    ...successes(),
-    [method]: async () => {
-      throw new ToolsError(reason, `failed with ${reason}`, { transactionId, amount })
-    },
+    priceOf: touched,
+    openGrant: touched,
+    postRequest: touched,
+    grantStatus: touched,
+    waitForFunding: touched,
+    grantCall: touched,
+    postResult: touched,
+    checkReceipt: touched,
+    listRequests: touched,
+    verifyRequest: touched,
+    fundGrant: touched,
+    donorStanding: touched,
+    namedQuote: touched,
+    namedCall: touched,
+    usdcBalance: touched,
   }
 }
 
@@ -206,7 +262,7 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
 
 export function testRuntime(
   tools: readonly ToolSpec[],
-  backend: Partial<FakeBackend> = successes(),
+  backend: Partial<Backend> = successes(),
   options: {
     paused?: boolean
     config?: Partial<ServerConfig>
@@ -218,7 +274,7 @@ export function testRuntime(
   const runtime: Runtime = {
     role: config.role,
     tools,
-    backend: { ...successes(), ...backend } as unknown as Backend,
+    backend: { ...successes(), ...backend },
     config,
     session: new SessionLimits(config.sessionMaxUnits, config.sessionMaxCalls),
     isPaused: () => options.paused === true,
