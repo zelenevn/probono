@@ -9,7 +9,7 @@ const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   envDir: frontendDir,
-  publicDir: false,
+  publicDir: 'public',
   plugins: [sharedAssets(frontendDir), minifyHtml()],
   server: { port: 5173, strictPort: true, fs: { allow: [frontendDir] } },
   preview: { port: 5173, strictPort: true },
