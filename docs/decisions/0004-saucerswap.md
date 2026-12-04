@@ -1,67 +1,101 @@
-# SaucerSwap testnet has no route from HBAR to the project's USDC
+# The donor swaps HBAR for USDC on a SaucerSwap V1 pool the team created
 
 **Date:** 2026-12-04
 
-**Status:** blocked at stage 0 of T04/T17. Stages 1 to 3 wait for a decision by Nikolay.
+## Decision
 
-## Finding
+- The donor swaps HBAR for USDC `0.0.429274` on SaucerSwap testnet through the **V1 router**, `swapExactETHForTokens`, along the path WHBAR → USDC, in the V1 pair `0.0.11735415`.
+- **The team created that pair.** SaucerSwap testnet had no route from HBAR to `0.0.429274` (see "Before the pool"), so on 2026-12-04 the operator `0.0.11700642` created a V1 pair for WHBAR and that token, with Nikolay's approval, and holds its whole liquidity position.
+- **The pool's price is ours.** It was seeded at Hedera's exchange rate from the Mirror Node at the moment of creation. Closeness to the reference price therefore holds by construction, and the price impact is what we chose to deposit. Neither proves anything about a market.
+- **The proof that counts is the ledger refusing a swap below its minimum output.** The router compares the output with `amountOutMin` on the ledger and reverts the whole transaction when it is lower; nothing moves except the network fee. That holds whoever owns the pool, and it is what the donor's policy relies on: the agent decides, the policy function sets the minimum, the ledger enforces it.
+- The pool is open: anyone on testnet can trade against it and move its price. Every donor swap also moves it further below the reference, since nothing swaps the other way. The deviation limit in the donor's policy is what notices.
 
-There is no route on SaucerSwap testnet from HBAR to USDC `0.0.429274`, the token grants and providers use. Steps 2 to 5 of stage 0 (quotes, a swap, a refused swap) could therefore not be run for that token, and no HBAR or USDC was spent.
+## The pool
 
-What was checked, on 2026-12-04, with the scripts in [`spikes/saucerswap`](../../spikes/saucerswap):
+| What | Value |
+| --- | --- |
+| Pair (contract) | `0.0.11735415`, EVM `0xF25a66c45C9bc839127eF51Fb157180aFCCde45f` |
+| LP token | `0.0.11735416`; the operator holds 463 197 275 of 463 198 275 (the rest is the pair's permanent minimum) |
+| Created by | `0.0.11700642-1796421224-097846332`, `addLiquidityETHNewPool` on the V1 router `0.0.19264` |
+| Rate at creation | 140 486 cents per 30 000 HBAR (Mirror Node `GET /api/v1/network/exchangerate`, rate valid until 1796421600), so 46 828 micro-USDC per HBAR |
+| Deposited | 214.26158969 HBAR and 10.013584 USDC: 46 735 micro-USDC per HBAR, 20 bps below the reference. The plan was 213.83 HBAR; the router also deposited the 1 % margin sent on top of the creation fee instead of returning it. |
+| Creation fee | `pairCreateFee` 20 000 000 000 tinycent ($2) = 42.70888202 HBAR, paid to the factory inside the same call |
+| Spent by the operator on the pool | 295.79 HBAR and 10.013584 USDC, within the approved 300 HBAR and 12 USDC, the failed attempts below included. The operator kept 340.18 HBAR. |
 
-| Check | How | Result |
+Scripts in [`spikes/saucerswap`](../../spikes/saucerswap): `npm run create-pool` (refuses without `--confirm`, refuses if the operator could end below 300 HBAR), `npm run reserves` (reserves and price against Hedera's rate), `npm run withdraw` (removes the operator's liquidity with `removeLiquidityETH`; written and checked as a plan, never run).
+
+### What creating it took
+
+The documented gas limit of 3 200 000 is mainnet's. On testnet the call needs about 6.8 million, and an account with an EVM alias (the operator's key is ECDSA) must receive the LP tokens at its alias, not at its long-zero address. Four attempts:
+
+| Transaction | Outcome | Fee (HBAR) |
 | --- | --- | --- |
-| A V2 pool WHBAR/USDC at fee 500, 1500, 3000 or 10000 | `getPool(WHBAR, USDC, fee)` on the V2 factory through the Mirror Node's `contracts/call` (`npm run routes`) | None at any fee |
-| A V1 pair WHBAR/USDC | `getPair(WHBAR, USDC)` on the V1 factory | None |
-| The same with the deprecated WHBAR token `0.0.2230359` | Both factories | None |
-| Any pool that holds `0.0.429274` | SaucerSwap's testnet REST API: `GET /v2/pools`, `GET /pools`, `GET /tokens/associated-pools/0.0.429274` | One V2 pool, `0.0.11720262`: USDC/tSTOCK (`0.0.11720127`, "MakerMind Test Stock"), fee 3000, about 4.3 of each, created 2026-12-03. No V1 pool. |
-| A two-hop route through tSTOCK | tSTOCK against WHBAR and the deprecated WHBAR on both factories | None |
-| A quote | `quoteExactInput(WHBAR → fee 3000 → USDC, 1 / 5 / 20 HBAR)` on QuoterV2 (`npm run quote`) | `CONTRACT_REVERT_EXECUTED` for every size |
-| The V3 order book | `GET https://testnet-orderbook-api.saucerswap.finance/books` | `503 Service Temporarily Unavailable` |
+| `0.0.11700642-1796421068-818387570` | USDC allowance for the router, 11.643711 USDC | 1.07 |
+| `0.0.11700642-1796421069-957055088` | Reverted, gas limit 3.2 M: `Safe multiple associations failed!` (`INSUFFICIENT_GAS`) | 5.68 |
+| `0.0.11700642-1796421127-734331637` | Reverted, gas limit 5 M: `Safe single association failed!` (`INSUFFICIENT_GAS`) | 8.89 |
+| `0.0.11700642-1796421166-737568746` | Reverted, gas limit 8 M: LP tokens to the long-zero address, `INVALID_ALIAS_KEY`, `Safe token transfer failed!` | 10.91 |
+| `0.0.11700642-1796421224-097846332` | Created, 6 776 513 gas, LP tokens to the operator's EVM alias | 37.71 |
 
-The factory probe was checked against pools that do exist: WHBAR with SaucerSwap's own testnet USDC `0.0.5449` returns a pool on both factories, and USDC `0.0.429274` with tSTOCK returns pool `0.0.11720262`.
+A revert returns the HBAR sent with the call; only the fee is lost. The gas figure came from two pool creations by others on the same router (`0.0.7314364-1796388357-787200573`, 6 776 775 gas of 8 000 000), and the alias from the recipient those used. 1.630127 USDC of the allowance is unused and still granted to the router; the router only ever pulls from the caller, so it lets no one else take it.
 
-Every pool on testnet named HBAR/USDC uses another USDC: `0.0.5449`, `0.0.2256364`, `0.0.2202688`, `0.0.4385062`, `0.0.11692678` and others. None of them counts.
+## Stage 0 results
 
-## For comparison: a pool that exists but does not count
+### Route
 
-WHBAR → fee 3000 → `0.0.5449`, V2 pool `0.0.9283328`, quoted the same way:
+V1, WHBAR `0.0.15058` → USDC `0.0.429274`, pair `0.0.11735415`, fee 0.30 % (V1 has one fee). Quote: `getAmountsOut(amountIn, [WHBAR, USDC])` on the router through the Mirror Node's `contracts/call`, free. Swap: `swapExactETHForTokens(amountOutMin, [WHBAR, USDC], recipient, deadline)` as a `ContractExecuteTransaction` to `0.0.19264` with the HBAR as payable amount and a gas limit of 400 000 (a swap uses about 144 000). The recipient must be associated with USDC; for an account with an EVM alias the recipient is the alias.
 
-| HBAR in | Out (micro-USDC) | Per HBAR | Moved from the 1 HBAR quote | From the reference price |
+### Quotes and price impact
+
+`npm run quote`, right after creation (reserves 214.26 HBAR / 10.013584 USDC; reference 46 828):
+
+| HBAR in | Out (micro-USDC) | Per HBAR | Below the 1 HBAR quote | Below the reference |
 | --- | --- | --- | --- | --- |
-| 1 | 1 968 921 | 1 968 921 | 0 | 410 458 bps |
-| 5 | 9 840 522 | 1 968 104 | 4 bps | 410 283 bps |
-| 20 | 39 300 943 | 1 965 047 | 19 bps | 409 630 bps |
+| 1 | 46 379 | 46 379 | — | 95 bps |
+| 5 | 227 678 | 45 535 | 181 bps | 276 bps |
+| 20 | 852 559 | 42 627 | 808 bps | 897 bps |
 
-The reference price is Hedera's exchange rate from the Mirror Node (`GET /api/v1/network/exchangerate`): 140 486 cents per 30 000 HBAR, so 46 828 micro-USDC per HBAR. Testnet pools are priced by whoever filled them, so this pool pays about 42 times the reference. It is deep enough, but a deviation limit would rightly refuse it.
+5 HBAR moves the price by 1.81 % against the 1 HBAR quote, under the 2 % of the decision rule. Against the pool's own price before the swap (46 735), the 5 HBAR quote is 2.57 % lower, of which 0.30 % is the fee. The pool holds what the budget allowed; a deeper pool would move less.
 
-## IDs used
+### The swap and the refusal
+
+`npm run swap`: a throwaway account `0.0.11735456` (ED25519, 6 HBAR from the operator, associated with USDC `0.0.11735456-1796421453-302292865`), then two swaps of 1 HBAR:
+
+| | Transaction | Quote | `amountOutMin` | Result | Moved for the account |
+| --- | --- | --- | --- | --- | --- |
+| Minimum from the quote, 50 bps slippage | `0.0.11735456-1796421457-938767279` | 45 951 | 45 721 | `SUCCESS` | −1.26000831 HBAR (1 HBAR + 0.26 fee), +45 951 micro-USDC |
+| Minimum one unit above the quote | `0.0.11735456-1796421462-301864376` | 45 528 | 45 529 | `CONTRACT_REVERT_EXECUTED`, `UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT` | −0.05609914 HBAR (the fee only), no token moved |
+
+Both read on the Mirror Node, the parent record and its child records together: the USDC credit is in a child record, not in the parent. The USDC was returned (`0.0.11735456-1796421464-784513098`) and the account deleted into the operator (`0.0.11735456-1796421468-082096526`).
+
+An earlier run of the same script made the same two swaps from `0.0.11735450` (`0.0.11735450-1796421389-395220309`, `SUCCESS`, 46 379 micro-USDC for a minimum of 46 147; `0.0.11735450-1796421391-181740018`, refused), but read only the parent record, saw no USDC, returned none, and its account deletion failed with `TRANSACTION_REQUIRES_ZERO_TOKEN_BALANCES`. That account keeps 3.43 HBAR and 0.046379 USDC; its key lived only in that process, so they are lost.
+
+### Time to the Mirror Node
+
+From signing to the Mirror Node showing the transaction: 3.7 s for the swap, 4.4 s for the refusal, 4.6 s for the pool creation (the receipt from the network came after 1.3 s). Polling every second.
+
+## Before the pool
+
+Checked on 2026-12-04, before anything was created (`npm run routes`, `npm run quote -- --v2 <token> <fee>`):
+
+| Check | Result |
+| --- | --- |
+| V2 pool WHBAR/USDC at fee 500, 1500, 3000, 10000 (`getPool` on the V2 factory `0.0.1197038`) | None |
+| V1 pair WHBAR/USDC (`getPair` on the V1 factory `0.0.9959`), also with the deprecated WHBAR `0.0.2230359` | None |
+| Pools holding `0.0.429274` (SaucerSwap's testnet REST API) | One V2 pool, `0.0.11720262`, USDC/tSTOCK (`0.0.11720127`), about 4.3 of each; tSTOCK has no HBAR pool |
+| QuoterV2 `0.0.1390002`, WHBAR → 3000 → USDC | `CONTRACT_REVERT_EXECUTED` |
+| V3 order book, `GET https://testnet-orderbook-api.saucerswap.finance/books` | 503 |
+
+Every testnet pool named HBAR/USDC uses another USDC (`0.0.5449`, `0.0.2256364`, `0.0.2202688`, …). The deepest, V2 `0.0.9283328` with `0.0.5449`, quoted 1 968 921, 1 968 104 and 1 965 047 micro per HBAR for 1, 5 and 20 HBAR: about 42 times the reference, because testnet pools are priced by whoever filled them.
+
+## IDs
 
 | What | ID |
 | --- | --- |
 | Project USDC | `0.0.429274` (6 decimals) |
-| WHBAR token (HBAR in a path) | `0.0.15058` (8 decimals); deprecated `0.0.2230359` |
-| SaucerSwapV2Factory | `0.0.1197038` |
-| SaucerSwapV2QuoterV2 | `0.0.1390002` |
-| SaucerSwapV2SwapRouter | `0.0.1414040` |
+| WHBAR token | `0.0.15058` (8 decimals), contract `0.0.15057` |
 | SaucerSwapV1Factory | `0.0.9959` |
 | SaucerSwapV1RouterV3 | `0.0.19264` |
+| WHBAR/USDC pair, LP token | `0.0.11735415`, `0.0.11735416` |
+| SaucerSwapV2Factory, QuoterV2, SwapRouter | `0.0.1197038`, `0.0.1390002`, `0.0.1414040` |
 
-From the [contract deployments page](https://docs.saucerswap.finance/developers/contracts.md). The calls follow the documentation: a V2 path is `token (20 bytes) · fee (3 bytes) · token`; HBAR enters a path as WHBAR; the swap would be `multicall([exactInput({path, recipient, deadline, amountIn, amountOutMinimum}), refundETH()])` sent as a `ContractExecuteTransaction` with the HBAR as payable amount, and the router reverts with `Too little received` when the output is below `amountOutMinimum`.
-
-## Options
-
-1. **Create a pool for WHBAR and `0.0.429274` ourselves on testnet**, seeded at the reference price. This uses Nikolay's funds, so it waits for his approval. Read on 2026-12-04 (`npm run pool-cost`):
-   - V1 pair: the factory's `pairCreateFee` is 20 000 000 000 tinycent ($2), 42.7 HBAR at the current rate. For a 5 HBAR swap to move the price by less than 2 percent, the pool needs about 245 HBAR or more and the matching 11.5 USDC. In all about 290 HBAR and 11.5 USDC from the operator, of which all but the creation fee and the network fees can be taken out again with the LP tokens. The operator holds about 636 HBAR and 40.18 USDC.
-   - V2 pool with one concentrated position (for example ±20 % around the reference): the mint fee is 500 000 000 tinycent ($0.05), about 1.07 HBAR, and the same depth needs roughly a tenth of the capital (about 25 HBAR and 1.2 USDC). The setup is more work: the pool's starting `sqrtPriceX96` for 8 and 6 decimals, ticks on the fee tier's spacing, and the position manager's calls, all to be taken from the documentation and tried.
-   - Either way the pool would be priced by us, so the deviation check would pass by construction and the price impact would be what we chose to deposit. The ledger would still enforce the minimum output, which is the point of step 5, and anyone on testnet could trade against the pool and move its price.
-2. **Use a USDC that already has a pool**, such as `0.0.5449`. Ruled out by the brief: grants and providers use `0.0.429274`, and Blocky402 and the provider gateway are set up for it. Its price is also 42 times the reference.
-3. **Wait for the V3 order book on testnet.** Its API answers 503 today, and there is no sign of a book for `0.0.429274`.
-4. **Simulate the exchange.** Stages 1 and 2 could be built against a fake router, but nothing would be proved on the ledger, which is what the prize asks for.
-
-Recommendation: option 1 with a V1 pair, because it is the simplest to build and to explain, the documentation covers it fully, and most of the money comes back. If 290 HBAR is too much, a V2 position.
-
-## Not measured
-
-No swap was made, so there are no transaction IDs, no confirmed output, no refused swap and no time from signing to the Mirror Node.
+From SaucerSwap's [contract deployments page](https://docs.saucerswap.finance/developers/contracts.md) and the V1 pages on quoting, swapping HBAR for tokens, creating a pool and removing liquidity.

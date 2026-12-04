@@ -22,9 +22,66 @@ export const abi = new Interface([
   'function exactInput((bytes path, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)',
   'function refundETH() payable',
   'function multicall(bytes[] data) payable returns (bytes[] results)',
+  'function addLiquidityETHNewPool(address token, uint amountTokenDesired, uint amountTokenMin, uint amountETHMin, address to, uint deadline) payable returns (uint amountToken, uint amountETH, uint liquidity)',
+  'function removeLiquidityETH(address token, uint liquidity, uint amountTokenMin, uint amountETHMin, address to, uint deadline) returns (uint amountToken, uint amountETH)',
+  'function swapExactETHForTokens(uint amountOutMin, address[] path, address to, uint deadline) payable returns (uint[] amounts)',
+  'function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)',
+  'function token0() view returns (address)',
+  'function lpToken() view returns (address)',
+  'function totalSupply() view returns (uint256)',
+  'function pairCreateFee() view returns (uint256)',
 ])
 
+export async function view<T>(contract: string, name: string, args: readonly unknown[] = []): Promise<T> {
+  const result = await mirrorCall(contract, abi.encodeFunctionData(name, args))
+  return abi.decodeFunctionResult(name, result) as unknown as T
+}
+
+export async function v1Pair(): Promise<string | undefined> {
+  const [pair] = await view<[string]>(ids.v1Factory, 'getPair', [evmAddress(ids.whbarToken), evmAddress(ids.usdc)])
+  return BigInt(pair) === 0n ? undefined : pair
+}
+
+export async function contractIdOf(address: string): Promise<string> {
+  const contract = await mirrorGet<{ contract_id?: string }>(`/api/v1/contracts/${address}`)
+  if (!contract.contract_id) throw new Error(`no contract at ${address}`)
+  return contract.contract_id
+}
+
+export type PoolState = { pair: string; pairAddress: string; lpToken: string; tinybar: bigint; usdc: bigint; lpSupply: bigint }
+
+export async function v1Pool(): Promise<PoolState | undefined> {
+  const pairAddress = await v1Pair()
+  if (!pairAddress) return undefined
+  const [token0] = await view<[string]>(pairAddress, 'token0')
+  const [reserve0, reserve1] = await view<[bigint, bigint]>(pairAddress, 'getReserves')
+  const [lpToken] = await view<[string]>(pairAddress, 'lpToken')
+  const [lpSupply] = await view<[bigint]>(pairAddress, 'totalSupply')
+  const usdcFirst = BigInt(token0) === BigInt(evmAddress(ids.usdc))
+  return {
+    pair: await contractIdOf(pairAddress),
+    pairAddress,
+    lpToken: entityFromEvm(lpToken),
+    usdc: usdcFirst ? reserve0 : reserve1,
+    tinybar: usdcFirst ? reserve1 : reserve0,
+    lpSupply,
+  }
+}
+
+export async function v1AmountOut(tinybarIn: bigint): Promise<bigint> {
+  const path = [evmAddress(ids.whbarToken), evmAddress(ids.usdc)]
+  const [amounts] = await view<[bigint[]]>(ids.v1Router, 'getAmountsOut', [tinybarIn, path])
+  const out = amounts[amounts.length - 1]
+  if (out === undefined) throw new Error('getAmountsOut returned no amounts')
+  return out
+}
+
+export function microUsdcFor(tinybar: bigint, rate: ExchangeRate): bigint {
+  return (tinybar * BigInt(rate.cent_equivalent)) / (BigInt(rate.hbar_equivalent) * 10_000n)
+}
+
 export function evmAddress(entityId: string): string {
+  if (entityId.startsWith('0x')) return entityId
   const num = BigInt(entityId.split('.')[2] ?? '0')
   return `0x${num.toString(16).padStart(40, '0')}`
 }
