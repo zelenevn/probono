@@ -1,0 +1,51 @@
+# The indexer and its Postgres for local runs. Run from this folder:
+#
+#   docker-compose up -d --build     (with Colima: docker-compose --context colima up -d --build)
+#   docker-compose up -d postgres    (only the database, for go run and go test)
+#
+# The indexer needs .env; see .env.example.
+
+name: probono-indexer
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: indexer
+      # Local only: the port below is published on 127.0.0.1.
+      POSTGRES_PASSWORD: ${INDEXER_POSTGRES_PASSWORD:-indexer}
+      POSTGRES_DB: indexer
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${INDEXER_POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U indexer -d indexer"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+  indexer:
+    build:
+      context: .
+    image: indexer:dev
+    env_file:
+      # Not required, so that the database can be started alone without it.
+      - path: ./.env
+        required: false
+    environment:
+      # These win over .env, which may hold go run values.
+      INDEXER_ADDR: 0.0.0.0:8084
+      INDEXER_DATABASE_URL: postgres://indexer:${INDEXER_POSTGRES_PASSWORD:-indexer}@postgres:5432/indexer
+    ports:
+      # Plain HTTP: put a TLS proxy in front before publishing it more widely.
+      - "127.0.0.1:${INDEXER_PORT:-8084}:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  # Everything in it can be read again from the Mirror Node.
+  pgdata:
