@@ -1,5 +1,5 @@
 import { KeyList, type PublicKey } from '@hiero-ledger/sdk'
-import type { SimpleKeyType } from './grant-key-check.ts'
+import type { SimpleKeyType } from '@probono/shared'
 
 export type GrantPublicKeys = { policy: PublicKey; lab: PublicKey; refund: PublicKey }
 

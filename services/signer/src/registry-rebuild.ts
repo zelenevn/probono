@@ -1,6 +1,5 @@
-import { entityIdPattern } from '@probono/shared'
+import { checkGrantKey, entityIdPattern } from '@probono/shared'
 import { grantIdPattern } from './grant-id.ts'
-import { checkGrantKey } from './grant-key-check.ts'
 import {
   fetchAccount,
   fetchAccountCreations,

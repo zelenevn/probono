@@ -1,8 +1,7 @@
 import { type Key, PrivateKey } from '@hiero-ledger/sdk'
-import { MirrorNodeError } from '@probono/shared'
+import { checkGrantKey, MirrorNodeError } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mirrorForm, tempRegistryPath } from '../test/support/fakes.ts'
-import { checkGrantKey } from './grant-key-check.ts'
 import {
   type AccountCreation,
   type GrantOpenerDeps,

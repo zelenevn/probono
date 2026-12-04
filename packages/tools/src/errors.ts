@@ -16,6 +16,23 @@ export const toolsReasonCodes = [
   'record_failed',
   'aborted',
   'unexpected_error',
+  'config_invalid',
+  'key_store_failed',
+  'grant_unknown',
+  'grant_key_invalid',
+  'signer_unreachable',
+  'signer_error',
+  'signer_refused',
+  'node_copies_differ',
+  'transfer_mismatch',
+  'fee_payer_mismatch',
+  'valid_start_in_future',
+  'validity_too_short',
+  'policy_signature_missing',
+  'unexpected_signature',
+  'post_failed',
+  'resolver_failed',
+  'name_unresolved',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

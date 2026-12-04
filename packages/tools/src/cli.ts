@@ -1,51 +1,29 @@
-import { readFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
-import { config, type InferenceRequest } from '@probono/shared'
 import { loadPayerAccount } from './account.ts'
-import { ToolsError } from './errors.ts'
+import { grantUsage, labCommands, parseLabArgs, runLabCommand } from './cli-grants.ts'
+import {
+  assertTestnet,
+  buildRequest,
+  type CliContext,
+  checkRequestSource,
+  formatUsdc,
+  parseUsdc,
+  reportFailure,
+  UsageError,
+} from './cli-support.ts'
 import { paidCall } from './paid-call.ts'
 import { singleKeyPaymentSigner } from './payer.ts'
 import { quoteProvider } from './quote.ts'
 import { RECORDS_DIR_ENV } from './records.ts'
 
-export type CliContext = {
-  env: Record<string, string | undefined>
-  fetch?: typeof fetch
-  stdout: (line: string) => void
-  stderr: (line: string) => void
-}
-
-class UsageError extends Error {
-  override name = 'UsageError'
-}
+export { type CliContext, formatUsdc, parseUsdc } from './cli-support.ts'
 
 const usage = `usage:
   probono quote --provider <url> (--prompt <text> --model <id> --template <id> | --request <file>)
   probono call  --provider <url> (--prompt <text> --model <id> --template <id> | --request <file>) --max-usdc <amount>
+${grantUsage}
 
 options for --prompt: --seed <int> (default 0), --max-tokens <int> (default 256)`
-
-const usdcText = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/
-
-export function parseUsdc(text: string): bigint {
-  if (!usdcText.test(text)) throw new UsageError(`not a USDC amount: ${JSON.stringify(text)}`)
-  const [whole = '0', fraction = ''] = text.split('.')
-  const scale = 10n ** BigInt(config.usdc.decimals)
-  return BigInt(whole) * scale + BigInt(fraction.padEnd(config.usdc.decimals, '0'))
-}
-
-export function formatUsdc(units: bigint): string {
-  const scale = 10n ** BigInt(config.usdc.decimals)
-  const fraction = (units % scale).toString().padStart(config.usdc.decimals, '0').replace(/0+$/, '')
-  const whole = (units / scale).toString()
-  return fraction ? `${whole}.${fraction}` : whole
-}
-
-function integerOption(text: string | undefined, name: string, fallback: number): number {
-  if (text === undefined) return fallback
-  if (!/^(0|[1-9][0-9]*)$/.test(text)) throw new UsageError(`--${name} must be an integer`)
-  return Number(text)
-}
 
 type Parsed = ReturnType<typeof parseCommand>
 
@@ -69,36 +47,11 @@ function parseCommand(args: string[]) {
   if (command !== 'quote' && command !== 'call') throw new UsageError('unknown command')
   if (rest.length > 0) throw new UsageError(`unexpected argument ${rest[0]}`)
   if (!values.provider) throw new UsageError('--provider is required')
-  if ((values.prompt === undefined) === (values.request === undefined)) {
-    throw new UsageError('give exactly one of --prompt and --request')
-  }
+  checkRequestSource(values)
   if (command === 'call' && values['max-usdc'] === undefined) {
     throw new UsageError('--max-usdc is required: the most this call may pay')
   }
   return { command, values }
-}
-
-async function buildRequest(values: Parsed['values']): Promise<InferenceRequest> {
-  if (values.request !== undefined) {
-    return JSON.parse(await readFile(values.request, 'utf8')) as InferenceRequest
-  }
-  if (!values.model) throw new UsageError('--model is required with --prompt')
-  if (!values.template) throw new UsageError('--template is required with --prompt')
-  return {
-    model: values.model,
-    template: values.template,
-    messages: [{ role: 'user', content: values.prompt ?? '' }],
-    seed: integerOption(values.seed, 'seed', 0),
-    temperature: 0,
-    maxTokens: integerOption(values['max-tokens'], 'max-tokens', 256),
-  }
-}
-
-function assertTestnet(env: CliContext['env']): void {
-  const network = env.HEDERA_NETWORK
-  if (network !== undefined && network !== '' && network !== 'testnet') {
-    throw new ToolsError('quote_invalid', `HEDERA_NETWORK is ${network}; only testnet is allowed`)
-  }
 }
 
 async function execute(parsed: Parsed, context: CliContext): Promise<void> {
@@ -135,33 +88,38 @@ async function execute(parsed: Parsed, context: CliContext): Promise<void> {
   }
 }
 
+function isParseError(error: unknown): error is Error {
+  return error instanceof Error && 'code' in error && /^ERR_PARSE_ARGS/.test(String(error.code))
+}
+
+type Run = (context: CliContext) => Promise<void>
+
+function parse(args: string[]): Run {
+  const command = args[0] ?? ''
+  if (labCommands.has(command)) {
+    const values = parseLabArgs(args)
+    return (context) => runLabCommand(command, values, context)
+  }
+  const parsed = parseCommand(args)
+  return (context) => execute(parsed, context)
+}
+
+function asUsageError(error: unknown): UsageError {
+  if (error instanceof UsageError) return error
+  return new UsageError(isParseError(error) ? error.message : String(error))
+}
+
 export async function runCli(args: string[], context: CliContext): Promise<number> {
-  let parsed: Parsed
+  let run: Run
   try {
-    parsed = parseCommand(args)
+    run = parse(args)
   } catch (error) {
-    context.stderr(`error: ${error instanceof Error ? error.message : String(error)}`)
-    context.stderr(usage)
-    return 2
+    return reportFailure(asUsageError(error), context, usage)
   }
   try {
-    await execute(parsed, context)
+    await run(context)
     return 0
   } catch (error) {
-    if (error instanceof UsageError) {
-      context.stderr(`error: ${error.message}`)
-      context.stderr(usage)
-      return 2
-    }
-    if (error instanceof ToolsError) {
-      context.stderr(`error ${error.reason}: ${error.detail}`)
-      if (error.transactionId) {
-        context.stderr(`transaction ${error.transactionId}`)
-        context.stderr(`hashscan    https://hashscan.io/testnet/transaction/${error.transactionId}`)
-      }
-      return 1
-    }
-    context.stderr(`error: ${error instanceof Error ? error.message : String(error)}`)
-    return 1
+    return reportFailure(error, context, usage)
   }
 }

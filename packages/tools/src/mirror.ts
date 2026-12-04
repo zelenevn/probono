@@ -32,7 +32,7 @@ function integerAmount(value: unknown): bigint | undefined {
   return undefined
 }
 
-function isNotFoundBody(body: unknown): boolean {
+export function isNotFoundBody(body: unknown): boolean {
   if (!isRecord(body) || !isRecord(body._status)) return false
   const { messages } = body._status
   return (
