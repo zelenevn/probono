@@ -1,18 +1,16 @@
 import { errorMessage } from './errors.ts'
-import type { GrantLedger } from './grant-state.ts'
+import { type GrantLedger, spendingRefusals } from './grant-state.ts'
 import type { PaymentRequest } from './payment-request.ts'
 import {
   ProviderResolverError,
+  type ProviderStatus,
   type ResolvedProvider,
   type ResolveProvider,
 } from './provider-resolver.ts'
 import { type Reservation, spendable } from './reservations.ts'
 
 export const paymentRefusals = [
-  'grant_not_active',
-  'grant_past_spend_by',
-  'grant_result_posted',
-  'grant_unexpected_debit',
+  ...spendingRefusals,
   'wrong_asset',
   'wrong_fee_payer',
   'not_in_plan',
@@ -40,12 +38,11 @@ export type DecisionContext = {
   log: (line: string) => void
 }
 
-export type Decision =
-  | { approved: true; amount: bigint; resolved: ResolvedProvider }
-  | { approved: false; reason: PaymentRefusal; resolved: ResolvedProvider | null }
+export type Approval = { approved: true; amount: bigint; resolved: ResolvedProvider }
 
-const ACTIVE = 'active'
-const DELISTED = 'delisted'
+export type Refusal = { approved: false; reason: PaymentRefusal; resolved: ResolvedProvider | null }
+
+export type Decision = Approval | Refusal
 
 function refuse(reason: PaymentRefusal, resolved: ResolvedProvider | null = null): Decision {
   return { approved: false, reason, resolved }
@@ -75,9 +72,9 @@ async function resolveProvider(
   }
 }
 
-function statusRefusal(status: string): PaymentRefusal | null {
-  if (status === ACTIVE) return null
-  return status === DELISTED ? 'provider_delisted' : 'provider_status_unknown'
+function statusRefusal(status: ProviderStatus): PaymentRefusal | null {
+  if (status === 'active') return null
+  return status === 'delisted' ? 'provider_delisted' : 'provider_status_unknown'
 }
 
 export async function decidePayment(

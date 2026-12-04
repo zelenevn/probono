@@ -1,39 +1,14 @@
 import { PrivateKey } from '@hiero-ledger/sdk'
-import { canonicalBytes } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import { labSignature, paymentRequest, requestRefusal } from '../test/support/payments.ts'
 import {
   isStale,
   type PaymentRequest,
-  PaymentRequestError,
   parsePaymentRequest,
   verifyLabSignature,
 } from './payment-request.ts'
 
-const valid: PaymentRequest = {
-  requestId: 'req-0001',
-  grantId: 'grant-0011223344556677',
-  provider: 'node-1.probono.eth',
-  model: 'test-model',
-  amount: '10000',
-  asset: '0.0.429274',
-  payTo: '0.0.11718303',
-  feePayer: '0.0.7162784',
-  requestedAt: 1_796_375_473,
-}
-
-function refusalOf(body: unknown): { status: number; code: string } {
-  try {
-    parsePaymentRequest(body)
-  } catch (error) {
-    if (error instanceof PaymentRequestError) return { status: error.status, code: error.code }
-    throw error
-  }
-  throw new Error('the body was accepted')
-}
-
-function hexSignature(key: PrivateKey, body: unknown): string {
-  return Buffer.from(key.sign(canonicalBytes(body))).toString('hex')
-}
+const valid: PaymentRequest = paymentRequest()
 
 describe('parsePaymentRequest', () => {
   it('accepts a well-formed request', () => {
@@ -72,8 +47,8 @@ describe('parsePaymentRequest', () => {
     ['a negative requestedAt', { ...valid, requestedAt: -1 }],
   ]
 
-  it.each(malformed)('refuses %s with 400 invalid_request', (_name, body) => {
-    expect(refusalOf(body)).toEqual({ status: 400, code: 'invalid_request' })
+  it.each(malformed)('refuses %s with invalid_request', async (_name, body) => {
+    await expect(requestRefusal(() => parsePaymentRequest(body))).resolves.toBe('invalid_request')
   })
 })
 
@@ -83,20 +58,20 @@ describe('verifyLabSignature', () => {
 
   it('accepts an ED25519 signature over the canonical JSON of the body', () => {
     expect(
-      verifyLabSignature(valid, hexSignature(ed25519, valid), ed25519.publicKey.toStringRaw()),
+      verifyLabSignature(valid, labSignature(valid, ed25519), ed25519.publicKey.toStringRaw()),
     ).toBe(true)
   })
 
   it('accepts an ECDSA signature from a compressed key', () => {
     expect(
-      verifyLabSignature(valid, hexSignature(ecdsa, valid), ecdsa.publicKey.toStringRaw()),
+      verifyLabSignature(valid, labSignature(valid, ecdsa), ecdsa.publicKey.toStringRaw()),
     ).toBe(true)
   })
 
   it('does not depend on the order the caller wrote the fields in', () => {
     const reordered = Object.fromEntries(Object.entries(valid).reverse()) as PaymentRequest
     expect(
-      verifyLabSignature(reordered, hexSignature(ed25519, valid), ed25519.publicKey.toStringRaw()),
+      verifyLabSignature(reordered, labSignature(valid, ed25519), ed25519.publicKey.toStringRaw()),
     ).toBe(true)
   })
 
@@ -111,12 +86,12 @@ describe('verifyLabSignature', () => {
   it('refuses a signature by another key', () => {
     const other = PrivateKey.generateED25519()
     expect(
-      verifyLabSignature(valid, hexSignature(other, valid), ed25519.publicKey.toStringRaw()),
+      verifyLabSignature(valid, labSignature(valid, other), ed25519.publicKey.toStringRaw()),
     ).toBe(false)
   })
 
   it('refuses a signature over a different body', () => {
-    const signature = hexSignature(ed25519, { ...valid, amount: '1' })
+    const signature = labSignature({ ...valid, amount: '1' }, ed25519)
     expect(verifyLabSignature(valid, signature, ed25519.publicKey.toStringRaw())).toBe(false)
   })
 })

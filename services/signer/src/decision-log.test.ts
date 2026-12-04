@@ -1,5 +1,14 @@
 import { type Message, type TopicMessage, validateMessage } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import {
+  ENS_BLOCK,
+  FEE_PAYER,
+  mirrorTxId,
+  NODE_1,
+  PAYEE,
+  paymentRequest,
+  topicMessage,
+} from '../test/support/payments.ts'
 import { paymentRefusals } from './decide-payment.ts'
 import {
   decisionMessage,
@@ -9,36 +18,31 @@ import {
   restoreReservations,
 } from './decision-log.ts'
 import type { PaymentRequest } from './payment-request.ts'
+import type { ResolvedProvider } from './provider-resolver.ts'
 
 const OPERATOR = '0.0.700'
 const STRANGER = '0.0.999'
-const FEE_PAYER = '0.0.7162784'
 const GRANT_ID = 'grant-log-0001'
 const OTHER_GRANT = 'grant-log-0002'
 const NOW = 1_796_375_600
-const resolved = { account: '0.0.11718303', status: 'active', block: 7_123_456 }
+const resolved: ResolvedProvider = { account: PAYEE, status: 'active', block: ENS_BLOCK }
 
-const request: PaymentRequest = {
-  requestId: 'req-0001',
-  grantId: GRANT_ID,
-  provider: 'node-1.probono.eth',
-  model: 'small',
-  amount: '10000',
-  asset: '0.0.429274',
-  payTo: resolved.account,
-  feePayer: FEE_PAYER,
-  requestedAt: NOW,
-}
+const request: PaymentRequest = paymentRequest({ grantId: GRANT_ID, requestedAt: NOW })
 
 describe('decisionMessage', () => {
   it('describes an approval with the resolved account, its block and the transaction', () => {
-    const txId = `${FEE_PAYER}-1796375473-285836711`
-    const message = decisionMessage(request, { approved: true, amount: 10_000n, resolved }, txId)
+    const txId = mirrorTxId(FEE_PAYER, 1_796_375_473, 285_836_711)
+    const message = decisionMessage(request, {
+      approved: true,
+      amount: 10_000n,
+      resolved,
+      transactionId: txId,
+    })
     expect(message).toEqual({
       v: 1,
       type: 'policy.decision',
       grantId: GRANT_ID,
-      provider: 'node-1.probono.eth',
+      provider: NODE_1,
       resolvedAccount: resolved.account,
       ensBlock: resolved.block,
       amount: '10000',
@@ -58,7 +62,7 @@ describe('decisionMessage', () => {
       v: 1,
       type: 'policy.decision',
       grantId: GRANT_ID,
-      provider: 'node-1.probono.eth',
+      provider: NODE_1,
       amount: '10000',
       approved: false,
       reason: 'wrong_asset',
@@ -84,7 +88,7 @@ describe('decisionMessage', () => {
 })
 
 function logged(message: Message, payer = OPERATOR, at = NOW - 10): TopicMessage {
-  return { sequenceNumber: at, consensusTimestamp: `${at}.000000000`, payer, message }
+  return topicMessage(message, payer, at)
 }
 
 function approval(grantId: string, txId: string, amount = '10000'): Message {
@@ -92,7 +96,7 @@ function approval(grantId: string, txId: string, amount = '10000'): Message {
     v: 1,
     type: 'policy.decision',
     grantId,
-    provider: 'node-1.probono.eth',
+    provider: NODE_1,
     resolvedAccount: resolved.account,
     ensBlock: resolved.block,
     amount,
@@ -101,7 +105,7 @@ function approval(grantId: string, txId: string, amount = '10000'): Message {
   }
 }
 
-const recentTx = `${FEE_PAYER}-${NOW - 20}-000000001`
+const recentTx = mirrorTxId(FEE_PAYER, NOW - 20, 1)
 const isOurs = (grantId: string) => grantId === GRANT_ID
 
 describe('reservationsFromLog', () => {
@@ -118,19 +122,19 @@ describe('reservationsFromLog', () => {
   })
 
   it('ignores refusals, other payers, other grants, other types and lapsed payments', () => {
-    const lapsedTx = `${FEE_PAYER}-${NOW - 136}-000000000`
+    const lapsedTx = mirrorTxId(FEE_PAYER, NOW - 136, 0)
     const entries = [
       logged({
         v: 1,
         type: 'policy.decision',
         grantId: GRANT_ID,
-        provider: 'node-1.probono.eth',
+        provider: NODE_1,
         amount: '1',
         approved: false,
         reason: 'over_budget',
       }),
-      logged(approval(GRANT_ID, `${FEE_PAYER}-${NOW - 20}-000000002`), STRANGER),
-      logged(approval(OTHER_GRANT, `${FEE_PAYER}-${NOW - 20}-000000003`)),
+      logged(approval(GRANT_ID, mirrorTxId(FEE_PAYER, NOW - 20, 2)), STRANGER),
+      logged(approval(OTHER_GRANT, mirrorTxId(FEE_PAYER, NOW - 20, 3))),
       logged({
         v: 1,
         type: 'grant.result',
@@ -146,8 +150,8 @@ describe('reservationsFromLog', () => {
   })
 
   it.each([
-    ['whose lapsesAt equals now', `${FEE_PAYER}-${NOW - 135}-000000000`, NOW],
-    ['with nanoseconds in its valid start', `${FEE_PAYER}-${NOW - 135}-000000001`, NOW + 1],
+    ['whose lapsesAt equals now', mirrorTxId(FEE_PAYER, NOW - 135, 0), NOW],
+    ['with nanoseconds in its valid start', mirrorTxId(FEE_PAYER, NOW - 135, 1), NOW + 1],
   ])('keeps a payment %s', (_name, txId, lapsesAt) => {
     expect(
       reservationsFromLog([logged(approval(GRANT_ID, txId))], {
@@ -159,7 +163,7 @@ describe('reservationsFromLog', () => {
   })
 
   it('drops a payment one second after it lapsed', () => {
-    const txId = `${FEE_PAYER}-${NOW - 136}-000000000`
+    const txId = mirrorTxId(FEE_PAYER, NOW - 136, 0)
     expect(
       reservationsFromLog([logged(approval(GRANT_ID, txId))], {
         operatorAccountId: OPERATOR,

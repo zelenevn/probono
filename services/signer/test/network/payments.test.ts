@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AccountCreateTransaction, Client, Hbar, PrivateKey, Transaction } from '@hiero-ledger/sdk'
-import { canonicalBytes, config, type GrantRequest, readTopic } from '@probono/shared'
+import { config, type GrantRequest, readTopic } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type AppSettings, restoredReservations, signerDeps } from '../../src/app.ts'
@@ -17,6 +17,7 @@ import type { GrantRegistry } from '../../src/registry.ts'
 import type { ReservationStore } from '../../src/reservations.ts'
 import { createSignerServer, SIGNATURE_HEADER } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
+import { labSignature, NODE_1, writeProviderDirectory } from '../support/payments.ts'
 import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
 
 const SPENDS = [
@@ -31,13 +32,11 @@ const SPENDS = [
   'never POLICY_KEY, REFUND_KEY or the configured topics.',
 ].join(' ')
 
-const NODE_1 = 'node-1.probono.eth'
 const DELISTED = 'node-2.probono.eth'
 const UNLISTED = 'node-9.probono.eth'
 const MODEL = 'test-model'
 const UNIT_PRICE = 10_000n
 const BUDGET = 2n * UNIT_PRICE + 2n
-const STAND_IN_BLOCK = 7_123_456
 const EXPECTED_DECISIONS = 11
 
 const runDir = mkdtempSync(join(tmpdir(), 'signer-payments-'))
@@ -79,17 +78,11 @@ async function createAccount(key: PrivateKey, hbar: number, memo: string): Promi
   return accountId
 }
 
-function writeProviderDirectory(): string {
-  const path = join(runDir, 'providers.json')
-  const directory = {
-    block: STAND_IN_BLOCK,
-    providers: {
-      [NODE_1]: { account: payeeAccountId, status: 'active' },
-      [DELISTED]: { account: payeeAccountId, status: 'delisted' },
-    },
-  }
-  writeFileSync(path, `${JSON.stringify(directory, null, 2)}\n`)
-  return path
+function providerDirectory(): string {
+  return writeProviderDirectory(join(runDir, 'providers.json'), {
+    [NODE_1]: { account: payeeAccountId, status: 'active' },
+    [DELISTED]: { account: payeeAccountId, status: 'delisted' },
+  })
 }
 
 function grantRequest(fundBy: number): GrantRequest {
@@ -129,7 +122,7 @@ function paymentBody(overrides: Record<string, unknown> = {}) {
 }
 
 function signatureOf(body: unknown, key = labGrantKey): string {
-  return Buffer.from(key.sign(canonicalBytes(body))).toString('hex')
+  return labSignature(body, key)
 }
 
 async function post(body: unknown, signature?: string) {
@@ -209,7 +202,7 @@ beforeAll(async () => {
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
     receiptTopicId,
-    providerDirectoryPath: writeProviderDirectory(),
+    providerDirectoryPath: providerDirectory(),
     perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
   }

@@ -1,7 +1,7 @@
 import type { Client } from '@hiero-ledger/sdk'
 import type { PolicyDecision, TopicMessage } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
-import type { Decision } from './decide-payment.ts'
+import type { Approval, Refusal } from './decide-payment.ts'
 import type { PaymentRequest } from './payment-request.ts'
 import {
   lapseOf,
@@ -15,16 +15,14 @@ export const RESTORE_LOOKBACK_SECONDS = SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH
 
 export type PublishDecision = (message: PolicyDecision) => Promise<void>
 
-export function decisionMessage(
-  request: PaymentRequest,
-  decision: Decision,
-  transactionId?: string,
-): PolicyDecision {
+export type LoggedDecision = Refusal | (Approval & { transactionId: string })
+
+export function decisionMessage(request: PaymentRequest, decision: LoggedDecision): PolicyDecision {
   const resolved = decision.resolved
     ? { resolvedAccount: decision.resolved.account, ensBlock: decision.resolved.block }
     : {}
   const outcome = decision.approved
-    ? { approved: true, txId: transactionId }
+    ? { approved: true, txId: decision.transactionId }
     : { approved: false, reason: decision.reason }
   return {
     v: 1,

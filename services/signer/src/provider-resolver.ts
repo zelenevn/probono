@@ -3,7 +3,9 @@ import { entityIdPattern } from '@probono/shared'
 import { errorMessage } from './errors.ts'
 import { isRecord } from './records.ts'
 
-export type ResolvedProvider = { account: string; status: string; block: number }
+export type ProviderStatus = 'active' | 'delisted' | 'unknown'
+
+export type ResolvedProvider = { account: string; status: ProviderStatus; block: number }
 
 export type ResolveProvider = (name: string) => Promise<ResolvedProvider | null>
 
@@ -33,6 +35,10 @@ async function readDirectory(path: string): Promise<Record<string, unknown>> {
   return broken(path, 'not an object')
 }
 
+function knownStatus(status: string): ProviderStatus {
+  return status === 'active' || status === 'delisted' ? status : 'unknown'
+}
+
 function readEntry(path: string, name: string, entry: unknown, block: number): ResolvedProvider {
   if (!isRecord(entry)) broken(path, `${name} is not an object`)
   const { account, status } = entry
@@ -40,7 +46,7 @@ function readEntry(path: string, name: string, entry: unknown, block: number): R
     broken(path, `${name} has no valid account`)
   }
   if (typeof status !== 'string' || status.length === 0) broken(path, `${name} has no status`)
-  return { account, status, block }
+  return { account, status: knownStatus(status), block }
 }
 
 export function providerDirectoryStandIn(path: string): ResolveProvider {

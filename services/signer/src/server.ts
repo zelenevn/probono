@@ -6,7 +6,7 @@ import { grantIdPattern } from './grant-id.ts'
 import type { SimpleKeyType } from './grant-key-check.ts'
 import type { GrantView } from './ledger.ts'
 import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
-import { PaymentRequestError } from './payment-request.ts'
+import { PaymentRequestError, type PaymentRequestRefusal } from './payment-request.ts'
 import { DecisionNotPublishedError, type PaymentDesk } from './payments.ts'
 
 export type ServerDeps = {
@@ -21,9 +21,17 @@ export type ServerDeps = {
 const MAX_BODY_BYTES = 16 * 1024
 export const SIGNATURE_HEADER = 'x-probono-signature'
 
-const refusalStatus: Record<OpenGrantRefusal, number> = {
+const openGrantStatus: Record<OpenGrantRefusal, number> = {
   invalid_request: 400,
   too_many_open_grants: 409,
+}
+
+const paymentRequestStatus: Record<PaymentRequestRefusal, number> = {
+  invalid_request: 400,
+  unauthorized: 401,
+  stale_request: 400,
+  request_id_reused: 409,
+  too_many_requests: 429,
 }
 
 class HttpError extends Error {
@@ -91,10 +99,10 @@ function signatureHeader(request: IncomingMessage): string | undefined {
 function asHttpError(error: unknown): HttpError {
   if (error instanceof HttpError) return error
   if (error instanceof OpenGrantError) {
-    return new HttpError(refusalStatus[error.reason], error.reason, error.message)
+    return new HttpError(openGrantStatus[error.reason], error.reason, error.message)
   }
   if (error instanceof PaymentRequestError) {
-    return new HttpError(error.status, error.code, error.message)
+    return new HttpError(paymentRequestStatus[error.code], error.code, error.message)
   }
   if (error instanceof DecisionNotPublishedError) {
     return new HttpError(502, 'decision_not_published', error.message)

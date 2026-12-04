@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { tempRegistryPath } from '../test/support/fakes.ts'
+import { ENS_BLOCK } from '../test/support/payments.ts'
 import {
   ProviderResolverError,
   providerDirectoryStandIn,
@@ -8,7 +9,7 @@ import {
 } from './provider-resolver.ts'
 
 const directory = {
-  block: 7_123_456,
+  block: ENS_BLOCK,
   providers: {
     'node-1.probono.eth': { account: '0.0.11718303', status: 'active' },
     'node-2.probono.eth': { account: '0.0.11718304', status: 'delisted' },
@@ -27,13 +28,20 @@ describe('providerDirectoryStandIn', () => {
     await expect(resolve('node-1.probono.eth')).resolves.toEqual({
       account: '0.0.11718303',
       status: 'active',
-      block: 7_123_456,
+      block: ENS_BLOCK,
     })
   })
 
   it('reports a delisted provider as delisted', async () => {
     const resolve = providerDirectoryStandIn(directoryFile(directory))
     await expect(resolve('node-2.probono.eth')).resolves.toMatchObject({ status: 'delisted' })
+  })
+
+  it.each(['paused', 'Delisted', 'removed'])('reads the status %s as unknown', async (status) => {
+    const resolve = providerDirectoryStandIn(
+      directoryFile({ block: 1, providers: { 'a.eth': { account: '0.0.5', status } } }),
+    )
+    await expect(resolve('a.eth')).resolves.toMatchObject({ status: 'unknown' })
   })
 
   it('answers null for a name the directory does not list', async () => {

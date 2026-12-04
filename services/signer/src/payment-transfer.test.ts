@@ -1,12 +1,9 @@
 import { Client, PrivateKey, Transaction, TransferTransaction } from '@hiero-ledger/sdk'
 import { afterAll, describe, expect, it } from 'vitest'
+import { FEE_PAYER, PAYEE, USDC } from '../test/support/payments.ts'
 import { transferPreparer } from './payment-transfer.ts'
-import { lapseOf } from './reservations.ts'
 
-const USDC = '0.0.429274'
 const GRANT = '0.0.500'
-const PAYEE = '0.0.11718303'
-const FEE_PAYER = '0.0.7162784'
 
 const client = Client.forTestnet()
 const policyKey = PrivateKey.generateED25519()
@@ -60,9 +57,11 @@ describe('transferPreparer', () => {
     )
   })
 
-  it('lapses 135 seconds after the valid start', () => {
+  it('lapses 135 seconds after the valid start, rounded up to a whole second', async () => {
     const prepared = prepare(spec)
-    expect(prepared.lapsesAt).toBe(lapseOf(prepared.transactionId))
+    const validStart = decode(await prepared.signedBase64()).transactionId?.validStart
+    const partialSecond = Number(validStart?.nanos) > 0 ? 1 : 0
+    expect(prepared.lapsesAt).toBe(Number(validStart?.seconds) + 135 + partialSecond)
   })
 
   it('is frozen and signed by the policy key', async () => {

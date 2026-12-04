@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { FEE_PAYER } from '../test/support/payments.ts'
 import type { Debit, GrantLedger, GrantTerms } from './grant-state.ts'
 import { lapseOf, type Reservation, ReservationStore, spendable } from './reservations.ts'
 
 const GRANT_ID = 'grant-res-0001'
-const FEE_PAYER = '0.0.7162784'
 
 function terms(budget: bigint): GrantTerms {
   return { budget } as GrantTerms

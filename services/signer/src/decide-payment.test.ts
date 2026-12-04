@@ -1,10 +1,21 @@
-import type { GrantRequest, Message, TopicMessage } from '@probono/shared'
+import type { GrantRequest, TopicMessage } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import {
+  ENS_BLOCK,
+  FEE_PAYER,
+  mirrorTxId,
+  PAYEE,
+  paymentRequest,
+  topicMessage,
+  USDC,
+  usdcTransfer,
+} from '../test/support/payments.ts'
 import { type DecisionContext, decidePayment, paymentRefusals } from './decide-payment.ts'
 import { deriveGrantState, type GrantLedger, type UsdcTransfer } from './grant-state.ts'
 import type { PaymentRequest } from './payment-request.ts'
 import {
   ProviderResolverError,
+  type ProviderStatus,
   type ResolvedProvider,
   type ResolveProvider,
 } from './provider-resolver.ts'
@@ -15,9 +26,6 @@ const LAB = '0.0.600'
 const OPERATOR = '0.0.700'
 const DONOR = '0.0.801'
 const STRANGER = '0.0.999'
-const FEE_PAYER = '0.0.7162784'
-const USDC = '0.0.429274'
-const PAYEE = '0.0.11718303'
 const GRANT_ID = 'grant-decide-01'
 const SPEND_BY = 2_000
 const NOW = 500
@@ -40,23 +48,8 @@ const terms: GrantRequest = {
   account: GRANT,
 }
 
-function posted(message: Message, payer: string, seconds: number): TopicMessage {
-  return { sequenceNumber: seconds, consensusTimestamp: `${seconds}.000000000`, payer, message }
-}
-
-function transfer(payer: string, from: string, to: string, amount: bigint, at: number) {
-  return {
-    transactionId: `${payer}-${at}-000000000`,
-    consensusTimestamp: `${at}.000000001`,
-    movements: [
-      { account: from, amount: -amount },
-      { account: to, amount },
-    ],
-  } satisfies UsdcTransfer
-}
-
-const funded = transfer(DONOR, DONOR, GRANT, 50_000n, 200)
-const resultPosted = posted(
+const funded = usdcTransfer(DONOR, DONOR, GRANT, 50_000n, 200)
+const resultPosted = topicMessage(
   {
     v: 1,
     type: 'grant.result',
@@ -76,29 +69,19 @@ function ledger(
     grant: { grantId: GRANT_ID, accountId: GRANT, labAccountId: LAB },
     parties: { operatorAccountId: OPERATOR, facilitatorFeePayer: FEE_PAYER },
     transfers,
-    messages: options.messages ?? [posted(terms, LAB, 100)],
+    messages: options.messages ?? [topicMessage(terms, LAB, 100)],
     balance: 0n,
     now: options.now ?? NOW,
   })
 }
 
-const listed: ResolvedProvider = { account: PAYEE, status: 'active', block: 7_123_456 }
+const listed: ResolvedProvider = { account: PAYEE, status: 'active', block: ENS_BLOCK }
 
 function resolverFor(answer: ResolvedProvider | null): ResolveProvider {
   return async () => answer
 }
 
-const request: PaymentRequest = {
-  requestId: 'req-0001',
-  grantId: GRANT_ID,
-  provider: 'node-1.probono.eth',
-  model: 'small',
-  amount: '10000',
-  asset: USDC,
-  payTo: PAYEE,
-  feePayer: FEE_PAYER,
-  requestedAt: NOW,
-}
+const request: PaymentRequest = paymentRequest({ grantId: GRANT_ID, requestedAt: NOW })
 
 function context(overrides: Partial<DecisionContext> = {}): DecisionContext {
   return {
@@ -117,7 +100,7 @@ function context(overrides: Partial<DecisionContext> = {}): DecisionContext {
 function reserved(amount: bigint, index: number): Reservation {
   return {
     grantId: GRANT_ID,
-    transactionId: `${FEE_PAYER}-${400 + index}-000000000`,
+    transactionId: mirrorTxId(FEE_PAYER, 400 + index),
     amount,
     lapsesAt: NOW + 100,
   }
@@ -159,7 +142,7 @@ describe('decidePayment', () => {
     {
       reason: 'grant_not_active',
       name: 'a grant that is not funded yet',
-      context: { ledger: ledger({ transfers: [transfer(DONOR, DONOR, GRANT, 1_000n, 200)] }) },
+      context: { ledger: ledger({ transfers: [usdcTransfer(DONOR, DONOR, GRANT, 1_000n, 200)] }) },
       resolved: null,
     },
     {
@@ -171,14 +154,14 @@ describe('decidePayment', () => {
     {
       reason: 'grant_result_posted',
       name: 'a grant whose lab posted its result',
-      context: { ledger: ledger({ messages: [posted(terms, LAB, 100), resultPosted] }) },
+      context: { ledger: ledger({ messages: [topicMessage(terms, LAB, 100), resultPosted] }) },
       resolved: null,
     },
     {
       reason: 'grant_unexpected_debit',
       name: 'a grant with an unexpected debit',
       context: {
-        ledger: ledger({ transfers: [funded, transfer(STRANGER, GRANT, STRANGER, 1n, 300)] }),
+        ledger: ledger({ transfers: [funded, usdcTransfer(STRANGER, GRANT, STRANGER, 1n, 300)] }),
       },
       resolved: null,
     },
@@ -226,15 +209,15 @@ describe('decidePayment', () => {
     },
     {
       reason: 'provider_status_unknown',
-      name: 'a provider whose status is neither active nor delisted',
-      context: { resolve: resolverFor({ ...listed, status: 'paused' }) },
-      resolved: { ...listed, status: 'paused' },
+      name: 'a provider whose status is unknown',
+      context: { resolve: resolverFor({ ...listed, status: 'unknown' }) },
+      resolved: { ...listed, status: 'unknown' },
     },
     {
       reason: 'provider_status_unknown',
-      name: 'a status that only differs from delisted in case',
-      context: { resolve: resolverFor({ ...listed, status: 'Delisted' }) },
-      resolved: { ...listed, status: 'Delisted' },
+      name: 'a status from a resolver that ignores the type',
+      context: { resolve: resolverFor({ ...listed, status: 'paused' as ProviderStatus }) },
+      resolved: { ...listed, status: 'paused' as ProviderStatus },
     },
     {
       reason: 'resolver_failed',
@@ -277,7 +260,9 @@ describe('decidePayment', () => {
       name: 'an amount above what is left after payments on the ledger',
       request: { model: 'large', amount: '30000' },
       context: {
-        ledger: ledger({ transfers: [funded, transfer(FEE_PAYER, GRANT, PAYEE, 20_001n, 300)] }),
+        ledger: ledger({
+          transfers: [funded, usdcTransfer(FEE_PAYER, GRANT, PAYEE, 20_001n, 300)],
+        }),
       },
       resolved: listed,
     },

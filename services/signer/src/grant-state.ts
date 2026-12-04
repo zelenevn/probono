@@ -58,11 +58,14 @@ export type Debit = {
   credited: string[]
 }
 
-export type SpendingRefusal =
-  | 'grant_not_active'
-  | 'grant_past_spend_by'
-  | 'grant_result_posted'
-  | 'grant_unexpected_debit'
+export const spendingRefusals = [
+  'grant_not_active',
+  'grant_past_spend_by',
+  'grant_result_posted',
+  'grant_unexpected_debit',
+] as const
+
+export type SpendingRefusal = (typeof spendingRefusals)[number]
 
 export type GrantLedger = {
   state: GrantStateName

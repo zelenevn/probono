@@ -1,23 +1,25 @@
-import { writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { PrivateKey } from '@hiero-ledger/sdk'
-import {
-  canonicalBytes,
-  config,
-  encodeMessage,
-  type GrantRequest,
-  type PolicyDecision,
-} from '@probono/shared'
+import { config, encodeMessage, type GrantRequest, type PolicyDecision } from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import { tableFetch, tempRegistryPath } from '../test/support/fakes.ts'
+import {
+  FEE_PAYER,
+  labSignature,
+  mirrorTxId,
+  NODE_1,
+  PAYEE,
+  paymentRequest,
+  USDC,
+  writeProviderDirectory,
+} from '../test/support/payments.ts'
 import { type AppSettings, restoredReservations, signerDeps } from './app.ts'
 import type { PreparedTransfer } from './payment-transfer.ts'
 import { GrantRegistry } from './registry.ts'
-import { ReservationStore } from './reservations.ts'
+import { lapseOf, ReservationStore } from './reservations.ts'
 import { createSignerServer } from './server.ts'
 
 const BASE = 'https://mirror.test'
-const USDC = config.usdc.tokenId
 const GRANT = '0.0.500'
 const LAB = '0.0.600'
 const OPERATOR = '0.0.700'
@@ -25,20 +27,12 @@ const DONOR = '0.0.801'
 const CREATED = '100.000000000'
 const grantId = 'grant-app-0001'
 const TOKEN = 'app-test-token-0123456789abcdef0123456789'
-const PAYEE = '0.0.11718303'
 const RECEIPTS = config.topics.receipts.id
 const labKey = PrivateKey.generateED25519()
 
 function providerDirectory(): string {
   const path = tempRegistryPath('app-providers').replace(/grants\.json$/, 'providers.json')
-  writeFileSync(
-    path,
-    JSON.stringify({
-      block: 7_123_456,
-      providers: { 'node-1.probono.eth': { account: PAYEE, status: 'active' } },
-    }),
-  )
-  return path
+  return writeProviderDirectory(path, { [NODE_1]: { account: PAYEE, status: 'active' } })
 }
 
 const settings: AppSettings = {
@@ -130,10 +124,10 @@ afterEach(async () => {
 })
 
 function preparedAt(validStart: number, index: number): PreparedTransfer {
-  const transactionId = `${config.facilitator.feePayer}-${validStart}-${String(index).padStart(9, '0')}`
+  const transactionId = mirrorTxId(FEE_PAYER, validStart, index)
   return {
     transactionId,
-    lapsesAt: validStart + 136,
+    lapsesAt: lapseOf(transactionId),
     signedBase64: async () => Buffer.from(transactionId).toString('base64'),
   }
 }
@@ -189,15 +183,12 @@ async function start(
   }
   const pay = async (overrides: Record<string, unknown> = {}, signer = labKey) => {
     const body = {
-      requestId: `req-${prepared}-${Math.random().toString(16).slice(2, 8)}`,
-      grantId,
-      provider: 'node-1.probono.eth',
-      model: 'm',
-      amount: '10000',
-      asset: USDC,
-      payTo: PAYEE,
-      feePayer: config.facilitator.feePayer,
-      requestedAt: Math.floor(Date.now() / 1000),
+      ...paymentRequest({
+        requestId: `req-${prepared}-${Math.random().toString(16).slice(2, 8)}`,
+        grantId,
+        model: 'm',
+        requestedAt: Math.floor(Date.now() / 1000),
+      }),
       ...overrides,
     }
     const response = await fetch(`http://127.0.0.1:${port}/payments`, {
@@ -205,7 +196,7 @@ async function start(
       body: JSON.stringify(body),
       headers: {
         'content-type': 'application/json',
-        'x-probono-signature': Buffer.from(signer.sign(canonicalBytes(body))).toString('hex'),
+        'x-probono-signature': labSignature(body, signer),
       },
     })
     return { status: response.status, body: await response.json() }

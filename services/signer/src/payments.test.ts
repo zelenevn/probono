@@ -1,15 +1,23 @@
 import { PrivateKey } from '@hiero-ledger/sdk'
 import {
-  canonicalBytes,
   type GrantRequest,
   type PolicyDecision,
   type TopicMessage,
   validateMessage,
 } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import {
+  ENS_BLOCK,
+  FEE_PAYER,
+  labSignature,
+  mirrorTxId,
+  PAYEE,
+  paymentRequest,
+  requestRefusal,
+  USDC,
+} from '../test/support/payments.ts'
 import { deriveGrantState, type GrantLedger, type UsdcTransfer } from './grant-state.ts'
-import type { PaymentRequest } from './payment-request.ts'
-import { PaymentRequestError } from './payment-request.ts'
+import type { PaymentRequest, PaymentRequestRefusal } from './payment-request.ts'
 import type { PreparedTransfer, TransferSpec } from './payment-transfer.ts'
 import { DecisionNotPublishedError, type PaymentAnswer, paymentDesk } from './payments.ts'
 import type { GrantRecord } from './registry.ts'
@@ -19,9 +27,6 @@ const GRANT = '0.0.500'
 const LAB = '0.0.600'
 const OPERATOR = '0.0.700'
 const DONOR = '0.0.801'
-const FEE_PAYER = '0.0.7162784'
-const USDC = '0.0.429274'
-const PAYEE = '0.0.11718303'
 const GRANT_ID = 'grant-pay-0001'
 const OTHER_GRANT_ID = 'grant-pay-0002'
 const START = 1_796_375_000
@@ -109,11 +114,11 @@ function fixture() {
       return ledgerOf(record, settled, clock)
     },
     reservations,
-    resolve: async () => ({ account: PAYEE, status: 'active', block: 7_123_456 }),
+    resolve: async () => ({ account: PAYEE, status: 'active', block: ENS_BLOCK }),
     prepareTransfer: (spec: TransferSpec): PreparedTransfer => {
       specs.push(spec)
       counter += 1
-      const transactionId = `${FEE_PAYER}-${clock - 5}-${String(counter).padStart(9, '0')}`
+      const transactionId = mirrorTxId(FEE_PAYER, clock - 5, counter)
       events.push(`prepare ${transactionId}`)
       return {
         transactionId,
@@ -163,40 +168,28 @@ function fixture() {
 }
 
 function body(f: Fixture, overrides: Partial<PaymentRequest> = {}): PaymentRequest {
-  return {
+  return paymentRequest({
     requestId: `req-${Math.random().toString(16).slice(2, 10)}`,
     grantId: GRANT_ID,
-    provider: 'node-1.probono.eth',
-    model: 'small',
-    amount: '10000',
-    asset: USDC,
-    payTo: PAYEE,
-    feePayer: FEE_PAYER,
     requestedAt: f.now(),
     ...overrides,
-  }
+  })
 }
 
 function signed(request: unknown, key = labKey): string {
-  return Buffer.from(key.sign(canonicalBytes(request))).toString('hex')
+  return labSignature(request, key)
 }
 
 function ask(f: Fixture, request: PaymentRequest): Promise<PaymentAnswer> {
   return f.desk(request, signed(request))
 }
 
-async function refusal(promise: Promise<unknown>): Promise<{ status: number; code: string }> {
-  try {
-    await promise
-  } catch (error) {
-    if (error instanceof PaymentRequestError) return { status: error.status, code: error.code }
-    throw error
-  }
-  throw new Error('the request was answered')
+function refusal(promise: Promise<unknown>): Promise<PaymentRequestRefusal> {
+  return requestRefusal(() => promise)
 }
 
 describe('paymentDesk', () => {
-  it('approves, reserves, publishes and then returns the signed transfer', async () => {
+  it('approves, reserves, signs, publishes and then returns the signed transfer', async () => {
     const f = fixture()
     const answer = await ask(f, body(f))
     const transactionId = `${FEE_PAYER}-${START - 5}-000000001`
@@ -216,7 +209,7 @@ describe('paymentDesk', () => {
         grantId: GRANT_ID,
         provider: 'node-1.probono.eth',
         resolvedAccount: PAYEE,
-        ensBlock: 7_123_456,
+        ensBlock: ENS_BLOCK,
         amount: '10000',
         approved: true,
         txId: transactionId,
@@ -283,44 +276,40 @@ describe('paymentDesk', () => {
   })
 
   describe('requests that are not authenticated', () => {
-    const cases: [string, (f: Fixture) => Promise<unknown>, { status: number; code: string }][] = [
+    const cases: [string, (f: Fixture) => Promise<unknown>, PaymentRequestRefusal][] = [
       [
         'a malformed body',
         (f) => f.desk({ ...body(f), amount: 1 }, signed({ ...body(f), amount: 1 })),
-        { status: 400, code: 'invalid_request' },
+        'invalid_request',
       ],
-      [
-        'an unsigned request',
-        (f) => f.desk(body(f), undefined),
-        { status: 401, code: 'unauthorized' },
-      ],
+      ['an unsigned request', (f) => f.desk(body(f), undefined), 'unauthorized'],
       [
         'a request signed by another key',
         (f) => {
           const request = body(f)
           return f.desk(request, signed(request, PrivateKey.generateED25519()))
         },
-        { status: 401, code: 'unauthorized' },
+        'unauthorized',
       ],
       [
         'a signature over another body',
         (f) => f.desk(body(f), signed(body(f, { amount: '1' }))),
-        { status: 401, code: 'unauthorized' },
+        'unauthorized',
       ],
       [
         'a grant this service did not open',
         (f) => ask(f, body(f, { grantId: 'grant-unknown-01' })),
-        { status: 401, code: 'unauthorized' },
+        'unauthorized',
       ],
       [
         'a request from more than 60 seconds ago',
         (f) => ask(f, body(f, { requestedAt: f.now() - 61 })),
-        { status: 400, code: 'stale_request' },
+        'stale_request',
       ],
       [
         'a request from more than 60 seconds ahead',
         (f) => ask(f, body(f, { requestedAt: f.now() + 61 })),
-        { status: 400, code: 'stale_request' },
+        'stale_request',
       ],
     ]
 
@@ -430,10 +419,7 @@ describe('paymentDesk', () => {
       const f = fixture()
       const request = body(f)
       await ask(f, request)
-      expect(await refusal(ask(f, { ...request, amount: '9000' }))).toEqual({
-        status: 409,
-        code: 'request_id_reused',
-      })
+      expect(await refusal(ask(f, { ...request, amount: '9000' }))).toBe('request_id_reused')
       expect(f.reservations.all()).toHaveLength(1)
       expect(f.published).toHaveLength(1)
     })
@@ -443,7 +429,7 @@ describe('paymentDesk', () => {
       const request = body(f)
       await ask(f, request)
       f.advance(140)
-      expect(await refusal(ask(f, request))).toEqual({ status: 400, code: 'stale_request' })
+      expect(await refusal(ask(f, request))).toBe('stale_request')
     })
   })
 
@@ -492,7 +478,7 @@ describe('paymentDesk', () => {
       const f = fixture()
       await decideMany(f, GRANT_ID, 120)
       expect(f.published).toHaveLength(120)
-      expect(await refusal(ask(f, body(f)))).toEqual({ status: 429, code: 'too_many_requests' })
+      expect(await refusal(ask(f, body(f)))).toBe('too_many_requests')
       expect(f.published).toHaveLength(120)
       expect(f.reservations.all()).toEqual([])
     })

@@ -23,23 +23,13 @@ export type PaymentRequestRefusal =
   | 'request_id_reused'
   | 'too_many_requests'
 
-const refusalStatus: Record<PaymentRequestRefusal, number> = {
-  invalid_request: 400,
-  unauthorized: 401,
-  stale_request: 400,
-  request_id_reused: 409,
-  too_many_requests: 429,
-}
-
 export class PaymentRequestError extends Error {
   override name = 'PaymentRequestError'
   readonly code: PaymentRequestRefusal
-  readonly status: number
 
   constructor(code: PaymentRequestRefusal, detail: string) {
     super(detail)
     this.code = code
-    this.status = refusalStatus[code]
   }
 }
 

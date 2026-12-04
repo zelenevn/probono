@@ -1,6 +1,11 @@
 import { canonicalize } from '@probono/shared'
-import { type Decision, decidePayment } from './decide-payment.ts'
-import { decisionMessage, type PublishDecision } from './decision-log.ts'
+import {
+  type Approval,
+  decidePayment,
+  type PaymentRefusal,
+  type Refusal,
+} from './decide-payment.ts'
+import { decisionMessage, type LoggedDecision, type PublishDecision } from './decision-log.ts'
 import type { GrantLedger } from './grant-state.ts'
 import {
   isStale,
@@ -14,12 +19,13 @@ import type { PreparedTransfer, PrepareTransfer } from './payment-transfer.ts'
 import type { ResolveProvider } from './provider-resolver.ts'
 import { slidingWindowLimit } from './rate-limit.ts'
 import type { GrantRecord } from './registry.ts'
+import { RequestMemory } from './request-memory.ts'
 import { type ReservationStore, spendable } from './reservations.ts'
 import { oneAtATimePerKey } from './serialized.ts'
 
 export type PaymentAnswer =
   | { approved: true; transactionId: string; transaction: string; lapsesAt: number }
-  | { approved: false; reason: string }
+  | { approved: false; reason: PaymentRefusal }
 
 export type PaymentDeps = {
   findGrant: (grantId: string) => GrantRecord | undefined
@@ -36,7 +42,7 @@ export type PaymentDeps = {
 }
 
 export const MAX_DECISIONS_PER_GRANT = 120
-export const DECISION_WINDOW_SECONDS = 60
+const DECISION_WINDOW_SECONDS = 60
 
 export type PaymentDesk = (body: unknown, signature: string | undefined) => Promise<PaymentAnswer>
 
@@ -44,14 +50,7 @@ export class DecisionNotPublishedError extends Error {
   override name = 'DecisionNotPublishedError'
 }
 
-type Remembered = { body: string; answer: Promise<PaymentAnswer>; keepUntil: number }
-
-type Approval = Extract<Decision, { approved: true }>
-type Refusal = Extract<Decision, { approved: false }>
-
-type Reached =
-  | { decision: Approval; prepared: PreparedTransfer }
-  | { decision: Refusal; prepared: null }
+type Outcome = { decision: Refusal } | { decision: Approval; prepared: PreparedTransfer }
 
 function authenticate(deps: PaymentDeps, request: PaymentRequest, signature: string | undefined) {
   const record = deps.findGrant(request.grantId)
@@ -68,7 +67,7 @@ async function reachDecision(
   deps: PaymentDeps,
   record: GrantRecord,
   request: PaymentRequest,
-): Promise<Reached> {
+): Promise<Outcome> {
   const ledger = await deps.loadLedger(record)
   const now = deps.now()
   const { open } = spendable(ledger, deps.reservations.forGrant(record.grantId), now)
@@ -83,7 +82,7 @@ async function reachDecision(
     perCallCap: deps.perCallCap,
     log: deps.log,
   })
-  if (!decision.approved) return { decision, prepared: null }
+  if (!decision.approved) return { decision }
   const prepared = deps.prepareTransfer({
     grantAccountId: record.accountId,
     payTo: request.payTo,
@@ -100,70 +99,55 @@ async function reachDecision(
   return { decision, prepared }
 }
 
-async function signOrRelease(deps: PaymentDeps, grantId: string, prepared: PreparedTransfer) {
+async function publish(deps: PaymentDeps, request: PaymentRequest, decision: LoggedDecision) {
   try {
-    return await prepared.signedBase64()
+    await deps.publish(decisionMessage(request, decision))
   } catch (error) {
-    deps.reservations.release(grantId, prepared.transactionId)
-    throw error
-  }
-}
-
-async function publishOrRelease(deps: PaymentDeps, request: PaymentRequest, reached: Reached) {
-  const { decision, prepared } = reached
-  try {
-    await deps.publish(decisionMessage(request, decision, prepared?.transactionId))
-  } catch (error) {
-    if (prepared) deps.reservations.release(request.grantId, prepared.transactionId)
     throw new DecisionNotPublishedError('the decision could not be published to the receipt log', {
       cause: error,
     })
   }
 }
 
-export function paymentDesk(deps: PaymentDeps): PaymentDesk {
-  const inTurnPerGrant = oneAtATimePerKey()
-  const admitDecision = slidingWindowLimit(MAX_DECISIONS_PER_GRANT, DECISION_WINDOW_SECONDS)
-  const remembered = new Map<string, Remembered>()
-
-  const forget = (now: number) => {
-    for (const [key, entry] of remembered) if (now > entry.keepUntil) remembered.delete(key)
+async function settle(
+  deps: PaymentDeps,
+  request: PaymentRequest,
+  outcome: Outcome,
+): Promise<PaymentAnswer> {
+  if (!('prepared' in outcome)) {
+    await publish(deps, request, outcome.decision)
+    return { approved: false, reason: outcome.decision.reason }
   }
-
-  const decide = async (record: GrantRecord, request: PaymentRequest): Promise<PaymentAnswer> => {
-    const reached = await inTurnPerGrant(record.grantId, () => reachDecision(deps, record, request))
-    if (!reached.prepared) {
-      await publishOrRelease(deps, request, reached)
-      return { approved: false, reason: reached.decision.reason }
-    }
-    const { prepared } = reached
-    const transaction = await signOrRelease(deps, record.grantId, prepared)
-    await publishOrRelease(deps, request, reached)
+  const { decision, prepared } = outcome
+  try {
+    const transaction = await prepared.signedBase64()
+    await publish(deps, request, { ...decision, transactionId: prepared.transactionId })
     return {
       approved: true,
       transactionId: prepared.transactionId,
       transaction,
       lapsesAt: prepared.lapsesAt,
     }
+  } catch (error) {
+    deps.reservations.release(request.grantId, prepared.transactionId)
+    throw error
   }
+}
 
-  return async (body, signature) => {
-    const request = parsePaymentRequest(body)
-    const record = authenticate(deps, request, signature)
-    const now = deps.now()
-    forget(now)
-    const key = `${request.grantId}\u0000${request.requestId}`
-    const canonical = canonicalize(request)
-    const earlier = remembered.get(key)
-    if (earlier) {
-      if (earlier.body !== canonical) {
-        throw new PaymentRequestError(
-          'request_id_reused',
-          'this requestId was used for another body',
-        )
-      }
-      return earlier.answer
-    }
+function memoryKey(request: PaymentRequest): string {
+  return JSON.stringify([request.grantId, request.requestId])
+}
+
+function keptUntil(answer: PaymentAnswer): number {
+  return answer.approved ? answer.lapsesAt : 0
+}
+
+export function paymentDesk(deps: PaymentDeps): PaymentDesk {
+  const inTurnPerGrant = oneAtATimePerKey()
+  const admitDecision = slidingWindowLimit(MAX_DECISIONS_PER_GRANT, DECISION_WINDOW_SECONDS)
+  const memory = new RequestMemory<PaymentAnswer>()
+
+  const admit = (request: PaymentRequest, now: number): void => {
     if (isStale(request.requestedAt, now)) {
       throw new PaymentRequestError(
         'stale_request',
@@ -176,21 +160,24 @@ export function paymentDesk(deps: PaymentDeps): PaymentDesk {
         `at most ${MAX_DECISIONS_PER_GRANT} decisions per grant every ${DECISION_WINDOW_SECONDS} seconds`,
       )
     }
+  }
+
+  const decide = async (record: GrantRecord, request: PaymentRequest) => {
+    const outcome = await inTurnPerGrant(record.grantId, () => reachDecision(deps, record, request))
+    return settle(deps, request, outcome)
+  }
+
+  return async (body, signature) => {
+    const request = parsePaymentRequest(body)
+    const record = authenticate(deps, request, signature)
+    const now = deps.now()
+    const key = memoryKey(request)
+    const canonical = canonicalize(request)
+    const earlier = memory.recall(key, canonical, now)
+    if (earlier) return earlier
+    admit(request, now)
     const answer = decide(record, request)
-    const entry: Remembered = {
-      body: canonical,
-      answer,
-      keepUntil: request.requestedAt + MAX_CLOCK_SKEW_SECONDS,
-    }
-    remembered.set(key, entry)
-    answer.then(
-      (settled) => {
-        if (settled.approved) entry.keepUntil = Math.max(entry.keepUntil, settled.lapsesAt)
-      },
-      () => {
-        if (remembered.get(key) === entry) remembered.delete(key)
-      },
-    )
+    memory.remember(key, canonical, answer, request.requestedAt + MAX_CLOCK_SKEW_SECONDS, keptUntil)
     return answer
   }
 }
