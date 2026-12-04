@@ -301,6 +301,7 @@ describe('POST /payments', () => {
       409,
       'request_id_reused',
     ],
+    ['the rate limit', new PaymentRequestError('too_many_requests', 'x'), 429, 'too_many_requests'],
     [
       'an unpublished decision',
       new DecisionNotPublishedError('the decision could not be published'),

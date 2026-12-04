@@ -28,6 +28,7 @@ npm start
 | `GRANT_REGISTRY_PATH` | no, new | Registry file, default `services/signer/.data/grants.json` (git-ignored) |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
 | `PROVIDER_DIRECTORY_PATH` | no, new | The stand-in provider directory, see "Resolving the provider's name". Unset: every payment is refused with `resolver_failed` |
+| `PER_CALL_CAP_USDC` | no, new | Most one payment may move, in whole USDC with at most 6 decimals (`1.00` is 1,000,000 units). Unset: no cap beyond the plan's unit price. Zero, negative or more than 6 decimals: the service refuses to start |
 | `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset. `RECEIPT_LOG_TOPIC_ID` is checked from this task on |
 
 The network, Mirror Node, USDC token, request feed, receipt log and facilitator fee payer come from `@probono/shared`. Error messages never contain a key or the token.
@@ -57,6 +58,7 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | 409 | `too_many_open_grants` | `MAX_OPEN_GRANTS` grants count as open, see below |
 | 409 | `request_id_reused` | `POST /payments` with a `requestId` already used for this grant with a different body |
 | 413 | `body_too_large` | Body over 16 KiB |
+| 429 | `too_many_requests` | `POST /payments` for a grant that already had 120 decisions in the last 60 seconds, see "The rate limit" |
 | 415 | `unsupported_media_type` | `POST /grants` or `POST /payments` with a content type other than `application/json` |
 | 502 | `mirror_unavailable` | Any Mirror Node failure, timeout or malformed answer |
 | 502 | `decision_not_published` | `POST /payments` whose decision could not be posted to the receipt log; nothing was signed and nothing stays reserved, so the same request can be sent again |
@@ -218,12 +220,13 @@ The checks run in this order and stop at the first that fails:
 | 2 | `asset` is the configured USDC token | `wrong_asset` |
 | 2 | `feePayer` is the configured facilitator's fee payer | `wrong_fee_payer` |
 | 3 | The plan has a line for this `provider` and `model` (the first such line counts) | `not_in_plan` |
-| 4 | The resolver answers at all | `resolver_failed` |
+| 4 | The resolver answers without a resolver error | `resolver_failed` |
 | 4 | The name resolves | `provider_not_found` |
 | 4 | It resolves to `payTo` | `payee_mismatch` |
-| 4 | Its status is not `delisted` | `provider_delisted` |
+| 4 | Its status is exactly `active`: `delisted` has its own reason, any other value is refused | `provider_delisted`, `provider_status_unknown` |
 | 5 | `amount` is positive | `amount_not_positive` |
 | 5 | `amount` is not above that plan line's unit price | `amount_above_unit_price` |
+| 5 | `amount` is not above `PER_CALL_CAP_USDC`, when that is set | `amount_above_call_cap` |
 | 6 | spent + reserved + `amount` is not above the budget | `over_budget` |
 
 The list is `paymentRefusals` in `src/decide-payment.ts`. Check 6 uses `spendable(ledger, reservations, now)` in `src/reservations.ts`, which `GET /grants/:id` also uses: budget minus spent minus the open reservations, never below zero.
@@ -235,12 +238,16 @@ An approved payment is built from the checked values only: one debit of `amount`
 Between signing a payment and seeing it on the ledger the money is promised but not yet spent. A reservation holds it: grant, amount, transaction ID and `lapsesAt`, the transaction's valid start plus 120 seconds (after which it cannot settle) plus 15 seconds for the Mirror Node, rounded up to a whole second.
 
 - A reservation counts until the ledger shows its transaction as a payment out of the grant, or until `lapsesAt` has passed. Both are judged against the same ledger read, so a payment is never counted both as reserved and as spent. It is counted as neither only if the Mirror Node shows it more than 15 seconds after it could last settle.
-- Decisions for one grant are taken one at a time, from reading the ledger through to making the reservation (`oneAtATimePerKey` in `src/serialized.ts`). Different grants do not wait for each other. Publishing and signing happen after the reservation is made, outside that turn.
-- The approved decision is published before the signed transfer exists. If publishing fails, the reservation is released and the answer is 502 `decision_not_published`; nothing signed is returned. A refusal that cannot be published is also a 502.
+- Decisions for one grant are taken one at a time, from reading the ledger through to making the reservation (`oneAtATimePerKey` in `src/serialized.ts`). Different grants do not wait for each other. Signing and publishing happen after the reservation is made, outside that turn.
+- An approved transfer is signed first and returned only after its decision is published. If signing fails, the reservation is released, nothing is published, and the answer is 500. If publishing fails, the reservation is released and the answer is 502 `decision_not_published`; the signed bytes are dropped, never returned. A refusal that cannot be published is also a 502. In both failures the same `requestId` can be sent again.
 
 ### Repeating a request
 
 The same `requestId` with the same body for the same grant returns the first answer and reserves nothing more, also when the repeats arrive at the same time. An approval is remembered until it lapses, a refusal for 60 seconds after its `requestedAt` (after which the same body is stale anyway). The same `requestId` with a different body is 409 `request_id_reused`. A request that ended in an error (for example 502) is not remembered, so it can be sent again. The memory is per process; see "After a restart".
+
+### The rate limit
+
+A grant gets at most 120 decisions in any 60 seconds (`MAX_DECISIONS_PER_GRANT` in `src/payments.ts`). Each new authenticated request that is not stale counts, whether it ends approved, refused or in an error. The 121st gets 429 `too_many_requests`: the ledger is not read, nothing is published and nothing is reserved. The limit exists because every decision costs a Mirror Node read and an HCS message the operator pays for. A repeated `requestId` answered from memory does not count, other grants are not affected, and the count is per process, so a restart starts it again.
 
 ### Publishing
 
@@ -250,7 +257,7 @@ Every decision on an authenticated request is posted from the operator's account
 
 The receipt log is the durable record of promises. At startup, after the registry is rebuilt, the service waits ten seconds for the Mirror Node, reads the receipt log from 135 seconds ago onward, and rebuilds a reservation for each approved `policy.decision` posted by the operator for a grant in its registry whose payment has not lapsed. Only then does it listen. If the log cannot be read, it refuses to start. A rebuilt reservation whose payment is already on the ledger is not counted, by the same rule as above.
 
-What the restart does not keep: the memory of `requestId`s. A repeat of a request approved just before the restart is decided again and, if there is room, approved with a new transaction; both can then settle, each counted against the budget.
+**Request IDs are not rebuilt after a restart.** The memory of `requestId`s lives only in the process; the receipt log does not carry them. A repeat of a request approved just before the restart is therefore decided again and, if there is room, approved with a new transaction. Both transfers can then settle. Each is counted against the budget, so the budget still holds, but the lab can pay twice for one call; its tool should not resend a request after it has received an approval.
 
 ### Resolving the provider's name
 
@@ -266,7 +273,9 @@ The decision needs, for an ENS name, its account, its status and the Sepolia blo
 }
 ```
 
-A name not in `providers` does not resolve (`provider_not_found`). A missing or malformed file, or no `PROVIDER_DIRECTORY_PATH`, is a resolver failure (`resolver_failed`), never an approval. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia. The real resolver replaces the stand-in in `providerResolver` in `src/app.ts` without touching the checks.
+A name not in `providers` does not resolve (`provider_not_found`). A missing or malformed file, or no `PROVIDER_DIRECTORY_PATH`, is a resolver failure (`resolver_failed`), never an approval. Statuses are read as written: only exactly `active` can be approved, `delisted` is refused as `provider_delisted`, and anything else (`Delisted`, `paused`) as `provider_status_unknown`. This is checked in the decision, so it holds for any resolver.
+
+A resolver reports a failure by throwing `ProviderResolverError`. The decision refuses with `resolver_failed` and logs the cause with the grant and the provider. Any other error is treated as a bug: it is not turned into a refusal, nothing is published or reserved, and the answer is 500. The real resolver must wrap its own failures (an RPC timeout, a bad answer) in `ProviderResolverError`. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia. The real resolver replaces the stand-in in `providerResolver` in `src/app.ts` without touching the checks.
 
 ## Reading the Mirror Node
 

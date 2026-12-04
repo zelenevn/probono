@@ -12,6 +12,7 @@ import {
 } from './payment-request.ts'
 import type { PreparedTransfer, PrepareTransfer } from './payment-transfer.ts'
 import type { ResolveProvider } from './provider-resolver.ts'
+import { slidingWindowLimit } from './rate-limit.ts'
 import type { GrantRecord } from './registry.ts'
 import { type ReservationStore, spendable } from './reservations.ts'
 import { oneAtATimePerKey } from './serialized.ts'
@@ -30,7 +31,12 @@ export type PaymentDeps = {
   now: () => number
   usdcTokenId: string
   facilitatorFeePayer: string
+  perCallCap: bigint | null
+  log: (line: string) => void
 }
+
+export const MAX_DECISIONS_PER_GRANT = 120
+export const DECISION_WINDOW_SECONDS = 60
 
 export type PaymentDesk = (body: unknown, signature: string | undefined) => Promise<PaymentAnswer>
 
@@ -74,6 +80,8 @@ async function reachDecision(
     usdcTokenId: deps.usdcTokenId,
     facilitatorFeePayer: deps.facilitatorFeePayer,
     resolve: deps.resolve,
+    perCallCap: deps.perCallCap,
+    log: deps.log,
   })
   if (!decision.approved) return { decision, prepared: null }
   const prepared = deps.prepareTransfer({
@@ -92,6 +100,15 @@ async function reachDecision(
   return { decision, prepared }
 }
 
+async function signOrRelease(deps: PaymentDeps, grantId: string, prepared: PreparedTransfer) {
+  try {
+    return await prepared.signedBase64()
+  } catch (error) {
+    deps.reservations.release(grantId, prepared.transactionId)
+    throw error
+  }
+}
+
 async function publishOrRelease(deps: PaymentDeps, request: PaymentRequest, reached: Reached) {
   const { decision, prepared } = reached
   try {
@@ -106,6 +123,7 @@ async function publishOrRelease(deps: PaymentDeps, request: PaymentRequest, reac
 
 export function paymentDesk(deps: PaymentDeps): PaymentDesk {
   const inTurnPerGrant = oneAtATimePerKey()
+  const admitDecision = slidingWindowLimit(MAX_DECISIONS_PER_GRANT, DECISION_WINDOW_SECONDS)
   const remembered = new Map<string, Remembered>()
 
   const forget = (now: number) => {
@@ -114,13 +132,17 @@ export function paymentDesk(deps: PaymentDeps): PaymentDesk {
 
   const decide = async (record: GrantRecord, request: PaymentRequest): Promise<PaymentAnswer> => {
     const reached = await inTurnPerGrant(record.grantId, () => reachDecision(deps, record, request))
-    await publishOrRelease(deps, request, reached)
-    if (!reached.prepared) return { approved: false, reason: reached.decision.reason }
+    if (!reached.prepared) {
+      await publishOrRelease(deps, request, reached)
+      return { approved: false, reason: reached.decision.reason }
+    }
     const { prepared } = reached
+    const transaction = await signOrRelease(deps, record.grantId, prepared)
+    await publishOrRelease(deps, request, reached)
     return {
       approved: true,
       transactionId: prepared.transactionId,
-      transaction: await prepared.signedBase64(),
+      transaction,
       lapsesAt: prepared.lapsesAt,
     }
   }
@@ -146,6 +168,12 @@ export function paymentDesk(deps: PaymentDeps): PaymentDesk {
       throw new PaymentRequestError(
         'stale_request',
         `requestedAt must be within ${MAX_CLOCK_SKEW_SECONDS} seconds of the signer's clock`,
+      )
+    }
+    if (!admitDecision(request.grantId, now)) {
+      throw new PaymentRequestError(
+        'too_many_requests',
+        `at most ${MAX_DECISIONS_PER_GRANT} decisions per grant every ${DECISION_WINDOW_SECONDS} seconds`,
       )
     }
     const answer = decide(record, request)

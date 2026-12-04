@@ -21,12 +21,14 @@ export type PaymentRequestRefusal =
   | 'unauthorized'
   | 'stale_request'
   | 'request_id_reused'
+  | 'too_many_requests'
 
 const refusalStatus: Record<PaymentRequestRefusal, number> = {
   invalid_request: 400,
   unauthorized: 401,
   stale_request: 400,
   request_id_reused: 409,
+  too_many_requests: 429,
 }
 
 export class PaymentRequestError extends Error {
@@ -43,15 +45,20 @@ export class PaymentRequestError extends Error {
 
 const { $defs } = defsSchema
 const MAX_MODEL_LENGTH = 64
-const stringFields: Record<Exclude<keyof PaymentRequest, 'requestedAt'>, RegExp> = {
-  requestId: new RegExp($defs.id.pattern),
-  grantId: new RegExp($defs.id.pattern),
-  provider: new RegExp($defs.agentName.pattern),
-  model: new RegExp(`^[\\s\\S]{1,${MAX_MODEL_LENGTH}}$`),
-  amount: new RegExp($defs.amount.pattern),
-  asset: new RegExp($defs.account.pattern),
-  payTo: new RegExp($defs.account.pattern),
-  feePayer: new RegExp($defs.account.pattern),
+const anyText = /^[\s\S]+$/
+
+type StringField = Exclude<keyof PaymentRequest, 'requestedAt'>
+type FieldRule = { pattern: RegExp; maxLength?: number }
+
+const stringFields: Record<StringField, FieldRule> = {
+  requestId: { pattern: new RegExp($defs.id.pattern) },
+  grantId: { pattern: new RegExp($defs.id.pattern) },
+  provider: { pattern: new RegExp($defs.agentName.pattern), maxLength: $defs.agentName.maxLength },
+  model: { pattern: anyText, maxLength: MAX_MODEL_LENGTH },
+  amount: { pattern: new RegExp($defs.amount.pattern) },
+  asset: { pattern: new RegExp($defs.account.pattern) },
+  payTo: { pattern: new RegExp($defs.account.pattern) },
+  feePayer: { pattern: new RegExp($defs.account.pattern) },
 }
 const requestFields = [...Object.keys(stringFields), 'requestedAt']
 const signatureHex = /^[0-9a-fA-F]{128}$/
@@ -61,9 +68,13 @@ function invalid(detail: string): never {
   throw new PaymentRequestError('invalid_request', detail)
 }
 
-function readString(body: Record<string, unknown>, field: keyof typeof stringFields): string {
+function followsRule(value: string, { pattern, maxLength }: FieldRule): boolean {
+  return pattern.test(value) && (maxLength === undefined || value.length <= maxLength)
+}
+
+function readString(body: Record<string, unknown>, field: StringField): string {
   const value = body[field]
-  if (typeof value !== 'string' || !stringFields[field].test(value)) {
+  if (typeof value !== 'string' || !followsRule(value, stringFields[field])) {
     invalid(`${field} is missing or malformed`)
   }
   return value

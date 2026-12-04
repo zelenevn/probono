@@ -40,6 +40,11 @@ describe('parsePaymentRequest', () => {
     expect(parsePaymentRequest(valid)).toEqual(valid)
   })
 
+  it('accepts a provider name of exactly 80 characters', () => {
+    const provider = `${'a'.repeat(76)}.eth`
+    expect(parsePaymentRequest({ ...valid, provider }).provider).toBe(provider)
+  })
+
   it('accepts a zero amount, which the decision refuses', () => {
     expect(parsePaymentRequest({ ...valid, amount: '0' }).amount).toBe('0')
   })
@@ -52,6 +57,7 @@ describe('parsePaymentRequest', () => {
     ['a bad requestId', { ...valid, requestId: 'Req 1' }],
     ['a bad grantId', { ...valid, grantId: 'G' }],
     ['a provider that is not an ENS name', { ...valid, provider: 'node-1' }],
+    ['a provider name over 80 characters', { ...valid, provider: `${'a'.repeat(77)}.eth` }],
     ['an empty model', { ...valid, model: '' }],
     ['a model over 64 characters', { ...valid, model: 'm'.repeat(65) }],
     ['a numeric amount', { ...valid, amount: 10_000 }],

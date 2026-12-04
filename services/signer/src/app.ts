@@ -28,6 +28,7 @@ export type AppSettings = Pick<
   | 'requestTopicId'
   | 'receiptTopicId'
   | 'providerDirectoryPath'
+  | 'perCallCap'
   | 'mirrorNodeUrl'
   | 'grantsToken'
 >
@@ -95,6 +96,7 @@ export function signerDeps(args: {
   prepareTransfer: PrepareTransfer
   publish: PublishDecision
   mirror?: MirrorOptions
+  log?: (line: string) => void
 }): ServerDeps {
   const { settings, registry, reservations, createAccount } = args
   const sources = ledgerSources(settings, args.mirror)
@@ -127,6 +129,8 @@ export function signerDeps(args: {
       now: sources.now,
       usdcTokenId: settings.usdcTokenId,
       facilitatorFeePayer: settings.facilitatorFeePayer,
+      perCallCap: settings.perCallCap,
+      log: args.log ?? ((line) => console.error(line)),
     }),
   }
 }

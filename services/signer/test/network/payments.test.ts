@@ -135,12 +135,14 @@ function signatureOf(body: unknown, key = labGrantKey): string {
 async function post(body: unknown, signature?: string) {
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   if (signature !== undefined) headers[SIGNATURE_HEADER] = signature
+  const started = performance.now()
   const response = await fetch(`${baseUrl}/payments`, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
   })
-  return { status: response.status, body: await response.json() }
+  const answer = await response.json()
+  return { status: response.status, body: answer, ms: Math.round(performance.now() - started) }
 }
 
 async function pay(overrides: Record<string, unknown> = {}) {
@@ -208,6 +210,7 @@ beforeAll(async () => {
     requestTopicId,
     receiptTopicId,
     providerDirectoryPath: writeProviderDirectory(),
+    perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
   }
   const opened = await openRegistryFromLedger({
@@ -298,7 +301,7 @@ describe('payments from a grant on testnet', () => {
     for (const [overrides, reason] of cases) {
       const answer = await pay(overrides)
       answers.push({ overrides, answer })
-      expect(answer).toEqual({ status: 200, body: { approved: false, reason } })
+      expect(answer).toMatchObject({ status: 200, body: { approved: false, reason } })
     }
     record('refused', answers)
     expect(await grantView()).toMatchObject({ reserved: '0' })
@@ -325,7 +328,13 @@ describe('payments from a grant on testnet', () => {
         ),
       'the payment on the ledger',
     )
-    record('settled', { answer: answer.body, verify: verify.body, settle: settle.body, view })
+    record('settled', {
+      answer: answer.body,
+      postPaymentsMs: answer.ms,
+      verify: verify.body,
+      settle: settle.body,
+      view,
+    })
     expect(view).toMatchObject({
       spent: UNIT_PRICE.toString(),
       reserved: '0',
@@ -347,6 +356,7 @@ describe('payments from a grant on testnet', () => {
       .forGrant(grant.grantId)
       .filter((reservation) => reservation.transactionId !== settledTransactionId)
     record('restart', {
+      postPaymentsMs: held.ms,
       before: before.map((r) => ({ ...r, amount: r.amount.toString() })),
       restored: restored.all().map((r) => ({ ...r, amount: r.amount.toString() })),
       view,
@@ -356,7 +366,7 @@ describe('payments from a grant on testnet', () => {
   })
 
   it('refuses a payment that, with what is spent and reserved, exceeds the budget', async () => {
-    await expect(pay()).resolves.toEqual({
+    await expect(pay()).resolves.toMatchObject({
       status: 200,
       body: { approved: false, reason: 'over_budget' },
     })

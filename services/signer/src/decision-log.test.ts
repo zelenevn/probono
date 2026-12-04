@@ -145,6 +145,30 @@ describe('reservationsFromLog', () => {
     ).toEqual([])
   })
 
+  it.each([
+    ['whose lapsesAt equals now', `${FEE_PAYER}-${NOW - 135}-000000000`, NOW],
+    ['with nanoseconds in its valid start', `${FEE_PAYER}-${NOW - 135}-000000001`, NOW + 1],
+  ])('keeps a payment %s', (_name, txId, lapsesAt) => {
+    expect(
+      reservationsFromLog([logged(approval(GRANT_ID, txId))], {
+        operatorAccountId: OPERATOR,
+        isOurGrant: isOurs,
+        now: NOW,
+      }),
+    ).toEqual([{ grantId: GRANT_ID, transactionId: txId, amount: 10_000n, lapsesAt }])
+  })
+
+  it('drops a payment one second after it lapsed', () => {
+    const txId = `${FEE_PAYER}-${NOW - 136}-000000000`
+    expect(
+      reservationsFromLog([logged(approval(GRANT_ID, txId))], {
+        operatorAccountId: OPERATOR,
+        isOurGrant: isOurs,
+        now: NOW,
+      }),
+    ).toEqual([])
+  })
+
   it('counts a transaction logged twice once', () => {
     const entries = [logged(approval(GRANT_ID, recentTx)), logged(approval(GRANT_ID, recentTx))]
     expect(

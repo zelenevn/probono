@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { type DecisionContext, decidePayment, paymentRefusals } from './decide-payment.ts'
 import { deriveGrantState, type GrantLedger, type UsdcTransfer } from './grant-state.ts'
 import type { PaymentRequest } from './payment-request.ts'
-import type { ResolvedProvider, ResolveProvider } from './provider-resolver.ts'
+import {
+  ProviderResolverError,
+  type ResolvedProvider,
+  type ResolveProvider,
+} from './provider-resolver.ts'
 import type { Reservation } from './reservations.ts'
 
 const GRANT = '0.0.500'
@@ -104,6 +108,8 @@ function context(overrides: Partial<DecisionContext> = {}): DecisionContext {
     usdcTokenId: USDC,
     facilitatorFeePayer: FEE_PAYER,
     resolve: resolverFor(listed),
+    perCallCap: null,
+    log: () => undefined,
     ...overrides,
   }
 }
@@ -219,11 +225,23 @@ describe('decidePayment', () => {
       resolved: { ...listed, status: 'delisted' },
     },
     {
+      reason: 'provider_status_unknown',
+      name: 'a provider whose status is neither active nor delisted',
+      context: { resolve: resolverFor({ ...listed, status: 'paused' }) },
+      resolved: { ...listed, status: 'paused' },
+    },
+    {
+      reason: 'provider_status_unknown',
+      name: 'a status that only differs from delisted in case',
+      context: { resolve: resolverFor({ ...listed, status: 'Delisted' }) },
+      resolved: { ...listed, status: 'Delisted' },
+    },
+    {
       reason: 'resolver_failed',
       name: 'a resolver that fails',
       context: {
         resolve: async () => {
-          throw new Error('Sepolia RPC timed out')
+          throw new ProviderResolverError('Sepolia RPC timed out')
         },
       },
       resolved: null,
@@ -238,6 +256,13 @@ describe('decidePayment', () => {
       reason: 'amount_above_unit_price',
       name: 'an amount one unit above the unit price',
       request: { amount: '10001' },
+      resolved: listed,
+    },
+    {
+      reason: 'amount_above_call_cap',
+      name: 'an amount within the unit price but above the per-call cap',
+      request: { amount: '10000' },
+      context: { perCallCap: 9_999n },
       resolved: listed,
     },
     {
@@ -272,6 +297,41 @@ describe('decidePayment', () => {
 
   it('has a unit test for every reason code', () => {
     expect(new Set(refusals.map((refusal) => refusal.reason))).toEqual(new Set(paymentRefusals))
+  })
+
+  it('approves an amount exactly at the per-call cap', async () => {
+    await expect(decidePayment(request, context({ perCallCap: 10_000n }))).resolves.toMatchObject({
+      approved: true,
+    })
+  })
+
+  it('logs the cause of a resolver failure with the grant and provider', async () => {
+    const logged: string[] = []
+    await decidePayment(
+      request,
+      context({
+        resolve: async () => {
+          throw new ProviderResolverError('provider directory /x: not JSON')
+        },
+        log: (line) => logged.push(line),
+      }),
+    )
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain(GRANT_ID)
+    expect(logged[0]).toContain('node-1.probono.eth')
+    expect(logged[0]).toContain('provider directory /x: not JSON')
+  })
+
+  it('does not turn a programming error in the resolver into a refusal', async () => {
+    const decision = decidePayment(
+      request,
+      context({
+        resolve: async () => {
+          throw new TypeError('cannot read properties of undefined')
+        },
+      }),
+    )
+    await expect(decision).rejects.toThrow(TypeError)
   })
 
   it('stops at the first check that fails', async () => {

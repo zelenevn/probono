@@ -51,6 +51,7 @@ const settings: AppSettings = {
   requestTopicId: config.topics.requests.id,
   receiptTopicId: RECEIPTS,
   providerDirectoryPath: providerDirectory(),
+  perCallCap: null,
   mirrorNodeUrl: BASE,
   grantsToken: TOKEN,
 }
@@ -137,7 +138,11 @@ function preparedAt(validStart: number, index: number): PreparedTransfer {
   }
 }
 
-async function start(fetchImpl: typeof fetch, reservations = new ReservationStore()) {
+async function start(
+  fetchImpl: typeof fetch,
+  reservations = new ReservationStore(),
+  appSettings: AppSettings = settings,
+) {
   const registry = GrantRegistry.open(tempRegistryPath('app'))
   await registry.add({
     grantId,
@@ -150,7 +155,7 @@ async function start(fetchImpl: typeof fetch, reservations = new ReservationStor
   const published: PolicyDecision[] = []
   const server = createSignerServer({
     ...signerDeps({
-      settings,
+      settings: appSettings,
       registry,
       reservations,
       mirror: { fetch: fetchImpl },
@@ -253,6 +258,17 @@ describe('payments through the wired signer', () => {
     await expect(pay({ payTo: '0.0.11718304' })).resolves.toEqual({
       status: 200,
       body: { approved: false, reason: 'payee_mismatch' },
+    })
+  })
+
+  it('refuses an amount above PER_CALL_CAP_USDC with its own reason', async () => {
+    const { pay } = await start(fakeMirror(), new ReservationStore(), {
+      ...settings,
+      perCallCap: 9_999n,
+    })
+    await expect(pay()).resolves.toEqual({
+      status: 200,
+      body: { approved: false, reason: 'amount_above_call_cap' },
     })
   })
 

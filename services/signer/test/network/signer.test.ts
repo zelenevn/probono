@@ -117,6 +117,7 @@ beforeAll(async () => {
     requestTopicId,
     receiptTopicId: requestTopicId,
     providerDirectoryPath: null,
+    perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
     registryPath: join(runDir, 'grants.json'),
   }

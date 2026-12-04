@@ -97,6 +97,8 @@ function fixture() {
   const settled: UsdcTransfer[] = []
   const reservations = new ReservationStore()
   let publishFails = false
+  let signingFails = false
+  const specs: TransferSpec[] = []
   let ledgerGate: Promise<void> | null = null
   let ledgerLoads = 0
   const desk = paymentDesk({
@@ -109,6 +111,7 @@ function fixture() {
     reservations,
     resolve: async () => ({ account: PAYEE, status: 'active', block: 7_123_456 }),
     prepareTransfer: (spec: TransferSpec): PreparedTransfer => {
+      specs.push(spec)
       counter += 1
       const transactionId = `${FEE_PAYER}-${clock - 5}-${String(counter).padStart(9, '0')}`
       events.push(`prepare ${transactionId}`)
@@ -116,6 +119,7 @@ function fixture() {
         transactionId,
         lapsesAt: clock - 5 + 136,
         signedBase64: async () => {
+          if (signingFails) throw new Error('signing failed')
           events.push(`sign ${transactionId}`)
           return Buffer.from(`${transactionId} ${spec.amount}`).toString('base64')
         },
@@ -131,9 +135,12 @@ function fixture() {
     now: () => clock,
     usdcTokenId: USDC,
     facilitatorFeePayer: FEE_PAYER,
+    perCallCap: null,
+    log: () => undefined,
   })
   return {
     desk,
+    specs,
     published,
     events,
     reservations,
@@ -144,6 +151,9 @@ function fixture() {
     now: () => clock,
     failPublishing: (fails: boolean) => {
       publishFails = fails
+    },
+    failSigning: (fails: boolean) => {
+      signingFails = fails
     },
     holdLedger: (gate: Promise<void> | null) => {
       ledgerGate = gate
@@ -214,9 +224,52 @@ describe('paymentDesk', () => {
     ])
     expect(f.events).toEqual([
       `prepare ${transactionId}`,
-      `publish ${transactionId}`,
       `sign ${transactionId}`,
+      `publish ${transactionId}`,
     ])
+  })
+
+  it.each([
+    [GRANT_ID, '0.0.500'],
+    [OTHER_GRANT_ID, '0.0.501'],
+  ])(
+    'builds the transfer for %s from its own account and the checked values',
+    async (grantId, account) => {
+      const f = fixture()
+      await expect(ask(f, body(f, { grantId, amount: '7000' }))).resolves.toMatchObject({
+        approved: true,
+      })
+      expect(f.specs).toEqual([
+        {
+          grantAccountId: account,
+          payTo: PAYEE,
+          amount: 7_000n,
+          tokenId: USDC,
+          feePayer: FEE_PAYER,
+        },
+      ])
+    },
+  )
+
+  describe('when the transfer cannot be signed', () => {
+    it('returns an error, publishes nothing and keeps nothing reserved', async () => {
+      const f = fixture()
+      f.failSigning(true)
+      await expect(ask(f, body(f))).rejects.toThrow('signing failed')
+      expect(f.published).toEqual([])
+      expect(f.reservations.all()).toEqual([])
+    })
+
+    it('lets the same requestId be decided again', async () => {
+      const f = fixture()
+      const request = body(f)
+      f.failSigning(true)
+      await expect(ask(f, request)).rejects.toThrow('signing failed')
+      f.failSigning(false)
+      await expect(ask(f, request)).resolves.toMatchObject({ approved: true })
+      expect(f.reservations.all()).toHaveLength(1)
+      expect(f.published).toHaveLength(1)
+    })
   })
 
   it('refuses with a reason code, publishes the refusal and reserves nothing', async () => {
@@ -295,8 +348,15 @@ describe('paymentDesk', () => {
     expect(answers.filter((answer) => !answer.approved)).toEqual(
       Array.from({ length: 3 }, () => ({ approved: false, reason: 'over_budget' })),
     )
-    expect(f.reservations.forGrant(GRANT_ID)).toHaveLength(2)
     expect(f.published).toHaveLength(5)
+    const approvedIds = answers.flatMap((answer) => (answer.approved ? [answer.transactionId] : []))
+    const reservedIds = f.reservations.forGrant(GRANT_ID).map((held) => held.transactionId)
+    const publishedIds = f.published.flatMap((message) => (message.approved ? [message.txId] : []))
+    expect(new Set(approvedIds).size).toBe(2)
+    expect(new Set(reservedIds)).toEqual(new Set(approvedIds))
+    expect(new Set(publishedIds)).toEqual(new Set(approvedIds))
+    expect(reservedIds).toHaveLength(2)
+    expect(publishedIds).toHaveLength(2)
   })
 
   it('does not make one grant wait for another', async () => {
@@ -388,12 +448,11 @@ describe('paymentDesk', () => {
   })
 
   describe('when the decision cannot be published', () => {
-    it('returns an error, signs nothing and keeps nothing reserved', async () => {
+    it('returns an error, no transfer, and keeps nothing reserved', async () => {
       const f = fixture()
       f.failPublishing(true)
       await expect(ask(f, body(f))).rejects.toThrow(DecisionNotPublishedError)
       expect(f.reservations.all()).toEqual([])
-      expect(f.events.some((event) => event.startsWith('sign'))).toBe(false)
     })
 
     it('returns an error for a refusal too', async () => {
@@ -422,6 +481,46 @@ describe('paymentDesk', () => {
     })
   })
 
+  describe('the rate limit', () => {
+    async function decideMany(f: Fixture, grantId: string, count: number) {
+      for (let index = 0; index < count; index += 1) {
+        await ask(f, body(f, { grantId, amount: '0' }))
+      }
+    }
+
+    it('answers 429 to the 121st decision for a grant within a minute', async () => {
+      const f = fixture()
+      await decideMany(f, GRANT_ID, 120)
+      expect(f.published).toHaveLength(120)
+      expect(await refusal(ask(f, body(f)))).toEqual({ status: 429, code: 'too_many_requests' })
+      expect(f.published).toHaveLength(120)
+      expect(f.reservations.all()).toEqual([])
+    })
+
+    it('does not count one grant against another', async () => {
+      const f = fixture()
+      await decideMany(f, GRANT_ID, 120)
+      await expect(ask(f, body(f, { grantId: OTHER_GRANT_ID }))).resolves.toMatchObject({
+        approved: true,
+      })
+    })
+
+    it('allows decisions again once the minute has passed', async () => {
+      const f = fixture()
+      await decideMany(f, GRANT_ID, 120)
+      f.advance(60)
+      await expect(ask(f, body(f))).resolves.toMatchObject({ approved: true })
+    })
+
+    it('still answers a repeated requestId from memory at the limit', async () => {
+      const f = fixture()
+      const first = body(f)
+      const answer = await ask(f, first)
+      await decideMany(f, GRANT_ID, 119)
+      await expect(ask(f, first)).resolves.toEqual(answer)
+    })
+  })
+
   it('publishes nothing and reserves nothing when the ledger cannot be read', async () => {
     const f = fixture()
     const failing = paymentDesk({
@@ -440,6 +539,8 @@ describe('paymentDesk', () => {
       now: f.now,
       usdcTokenId: USDC,
       facilitatorFeePayer: FEE_PAYER,
+      perCallCap: null,
+      log: () => undefined,
     })
     const request = body(f)
     await expect(failing(request, signed(request))).rejects.toThrow('Mirror Node down')
