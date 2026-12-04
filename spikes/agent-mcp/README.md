@@ -2,7 +2,7 @@
 
 Question: can a weak model in an ordinary agent client choose a model, see its price and pay a provider gateway for a stronger model's answer, through tools alone? Yes: Claude Code on Haiku, with only this server's tools, listed the models, picked the cheapest price, paid 0.01 HBAR and reported the answer, the cost and the transaction.
 
-Proof of concept. Testnet only, HBAR only, one provider gateway, one lab account.
+Proof of concept. Testnet only, one provider gateway, one lab account. The gateway names the asset in its 402, HBAR or USDC (`0.0.429274`), and the server pays in that asset.
 
 The server signs every payment with the lab's key, so it runs on the lab's machine: the Claude Code plugin in [`plugin/`](./plugin) starts it over stdio and asks the user for the account and the key when the plugin is installed. The key never leaves that machine. The model calls `ask`; quoting, the checks, signing and paying happen inside the server, so the model never handles transaction bytes or the key.
 
@@ -11,12 +11,12 @@ The server signs every payment with the lab's key, so it runs on the lab's machi
 | Tool | Paid | What it does |
 | --- | --- | --- |
 | `list_models` | no | `GET /v1/models` on the gateway, then one unpaid request per model at 256, 1024 and 4096 tokens to read the price from the 402 |
-| `ask` | yes | `model`, `prompt`, `max_tokens` (default 1024): reads the price, checks the limits, signs the HBAR transfer, sends the paid request, returns the answer, the price and the HashScan link |
-| `budget` | no | Spent since start, budget left, per-question limit, the lab account's balance from the Mirror Node |
+| `ask` | yes | `model`, `prompt`, `max_tokens` (default 1024): reads the price, checks the limits, signs the transfer, sends the paid request, returns the answer, the price and the HashScan link |
+| `budget` | no | Per asset: spent since start, budget left, per-question limit, and the lab account's balance from the Mirror Node |
 
 The server also sends instructions to the client at connect time: what each tool costs and that the stronger model sees only the prompt.
 
-Limits are set by the user in the plugin settings, never by the model: the most one question may cost and the budget since the server started (one Claude Code session), held in memory. An answer cut by `max_tokens`, an empty answer and an answer over 12,000 characters are marked as such. A failure says whether money may have moved (the gateway withheld the answer after a settle, or the paid request got no answer) and asks the model not to repeat the question without telling the user.
+Limits are set by the user in the plugin settings, never by the model: the most one question may cost and the budget since the server started (one Claude Code session), held in memory. HBAR and USDC have separate limits; the asset is the gateway's choice, not the model's. An answer cut by `max_tokens`, an empty answer and an answer over 12,000 characters are marked as such. A failure says whether money may have moved (the gateway withheld the answer after a settle, or the paid request got no answer) and asks the model not to repeat the question without telling the user.
 
 ## Run
 
@@ -38,12 +38,14 @@ Run `npm run bundle` after changing `src/` and commit the bundle: the plugin run
 | `PROVIDER_GATEWAY_URL` | `https://api.fluffyliberta.com` | The provider gateway to buy from. Empty counts as unset, for every variable here: the plugin passes `""` for a blank setting |
 | `AGENT_MAX_PER_CALL_HBAR` or `AGENT_MAX_PER_CALL_TINYBARS` | 0.2 HBAR | Most one question may cost |
 | `AGENT_BUDGET_HBAR` or `AGENT_BUDGET_TINYBARS` | 2 HBAR | Most this process may spend; resets on restart |
+| `AGENT_MAX_PER_CALL_USDC` | 0.1 USDC | Most one question may cost when the gateway charges USDC |
+| `AGENT_BUDGET_USDC` | 1 USDC | Most this process may spend in USDC; resets on restart |
 | `AGENT_MCP_TOKEN` | required over HTTP | Clients send `Authorization: Bearer <token>`; not used over stdio |
 | `AGENT_MCP_HOST`, `AGENT_MCP_PORT` | `127.0.0.1`, `8090` | HTTP only; the endpoint is `/mcp` |
 
 ## Claude Code plugin
 
-[`plugin/`](./plugin) runs `dist/probono-mcp.mjs --stdio` with `node` and passes it the plugin settings (`userConfig` in `plugin.json`): the lab account, its private key (`sensitive`, kept in the system keychain), the gateway and the two limits. The repository is a plugin marketplace ([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
+[`plugin/`](./plugin) runs `dist/probono-mcp.mjs --stdio` with `node` and passes it the plugin settings (`userConfig` in `plugin.json`): the lab account, its private key (`sensitive`, kept in the system keychain), the gateway and the limits. The repository is a plugin marketplace ([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
 
 ```
 /plugin install probono --marketplace zelenevn/probono
@@ -61,5 +63,5 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 
 ## Not built
 
-- Several gateways or labs, ENS lookup, USDC, the grant account with two signatures, spending kept across restarts.
+- Several gateways or labs, ENS lookup, a choice of asset when a gateway offers more than one (the first known one is taken), the grant account with two signatures, spending kept across restarts.
 - `@probono/tools` (T08) is the real client; this spike does not use it because T08 pays only in USDC and sends the canonical request body. See [`docs/decisions/0001-x402-payer.md`](../../docs/decisions/0001-x402-payer.md) for the wire format.

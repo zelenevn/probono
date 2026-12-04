@@ -1,5 +1,6 @@
 // One provider gateway over x402: read the price of a request from its 402,
-// then pay for it in testnet HBAR and return the model's answer.
+// then pay for it in testnet HBAR or USDC, whichever the gateway asks for, and
+// return the model's answer.
 
 import type { PrivateKey } from "@hiero-ledger/sdk";
 import { x402Client, x402HTTPClient } from "@x402/core/client";
@@ -8,7 +9,14 @@ import { createClientHederaSigner } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
 
 export const NETWORK = "hedera:testnet";
-export const HBAR = "0.0.0";
+
+/** An asset this server can pay in; amounts are in its smallest unit. */
+export type Asset = { id: string; symbol: string; decimals: number };
+
+export const HBAR: Asset = { id: "0.0.0", symbol: "HBAR", decimals: 8 };
+// Circle's USDC on Hedera testnet.
+export const USDC: Asset = { id: "0.0.429274", symbol: "USDC", decimals: 6 };
+export const ASSETS = [HBAR, USDC];
 
 const QUOTE_TIMEOUT_MS = 20_000;
 // Verify + model + settle + Mirror Node wait on the gateway's side.
@@ -31,7 +39,7 @@ export class GatewayError extends Error {
 
 export type Payer = { id: string; key: PrivateKey };
 
-export type Quote = { required: PaymentRequired; offer: PaymentRequirements; amount: bigint };
+export type Quote = { required: PaymentRequired; offer: PaymentRequirements; asset: Asset; amount: bigint };
 
 export type Answer = { text: string; transaction: string; cutByLimit: boolean };
 
@@ -92,11 +100,12 @@ export async function quote(gateway: string, body: string): Promise<Quote> {
   const text = await response.text();
   if (response.status !== 402) throw new GatewayError(describe(response.status, text));
   const required = new x402HTTPClient(new x402Client()).getPaymentRequiredResponse((name) => response.headers.get(name), parseJson(text));
-  const offer = required.accepts.find((entry) => entry.scheme === "exact" && entry.network === NETWORK && entry.asset === HBAR);
-  if (required.x402Version !== 2 || !offer || !/^[1-9]\d*$/.test(offer.amount) || typeof offer.extra?.feePayer !== "string") {
-    throw new GatewayError("the gateway offers no x402 v2 HBAR payment on Hedera testnet");
+  const offer = required.accepts.find((entry) => entry.scheme === "exact" && entry.network === NETWORK && ASSETS.some((asset) => asset.id === entry.asset));
+  const asset = ASSETS.find((known) => known.id === offer?.asset);
+  if (required.x402Version !== 2 || !offer || !asset || !/^[1-9]\d*$/.test(offer.amount) || typeof offer.extra?.feePayer !== "string") {
+    throw new GatewayError("the gateway offers no x402 v2 payment in HBAR or USDC on Hedera testnet");
   }
-  return { required, offer, amount: BigInt(offer.amount) };
+  return { required, offer, asset, amount: BigInt(offer.amount) };
 }
 
 /** Signs exactly the quoted offer and sends the same body bytes with it. */
@@ -105,7 +114,7 @@ export async function pay(gateway: string, body: string, quoted: Quote, payer: P
   const client = new x402HTTPClient(
     x402Client.fromConfig({
       schemes: [{ network: NETWORK, client: new ExactHederaScheme(createClientHederaSigner(payer.id, payer.key, { network: NETWORK })) }],
-      spendControls: { allowedAssets: [{ network: NETWORK, asset: HBAR, maxAmountPerPayment: quoted.offer.amount }] },
+      spendControls: { allowedAssets: [{ network: NETWORK, asset: quoted.asset.id, maxAmountPerPayment: quoted.offer.amount }] },
     }),
   );
   const payload = await client.createPaymentPayload({ ...quoted.required, accepts: [quoted.offer] });

@@ -9,7 +9,9 @@
         "AGENT_ACCOUNT_KEY": "${user_config.private_key}",
         "PROVIDER_GATEWAY_URL": "${user_config.gateway_url}",
         "AGENT_MAX_PER_CALL_HBAR": "${user_config.max_per_question_hbar}",
-        "AGENT_BUDGET_HBAR": "${user_config.budget_hbar}"
+        "AGENT_BUDGET_HBAR": "${user_config.budget_hbar}",
+        "AGENT_MAX_PER_CALL_USDC": "${user_config.max_per_question_usdc}",
+        "AGENT_BUDGET_USDC": "${user_config.budget_usdc}"
       }
     }
   }

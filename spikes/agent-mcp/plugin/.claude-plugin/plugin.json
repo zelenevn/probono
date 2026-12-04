@@ -1,6 +1,6 @@
 {
   "name": "probono",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Hand tasks to stronger AI models from Probono providers, paid per question from the lab's Hedera account. Payments are signed on this machine.",
   "author": {
     "name": "Probono"
@@ -29,7 +29,7 @@
     "max_per_question_hbar": {
       "type": "number",
       "title": "Most one question may cost, HBAR",
-      "description": "The server refuses to pay a higher price.",
+      "description": "The server refuses to pay a higher price. Used when the gateway charges HBAR.",
       "default": 0.2,
       "min": 0.00000001
     },
@@ -39,6 +39,20 @@
       "description": "Most the server pays from the moment Claude Code starts it.",
       "default": 2,
       "min": 0.00000001
+    },
+    "max_per_question_usdc": {
+      "type": "number",
+      "title": "Most one question may cost, USDC",
+      "description": "The server refuses to pay a higher price. Used when the gateway charges USDC.",
+      "default": 0.1,
+      "min": 0.000001
+    },
+    "budget_usdc": {
+      "type": "number",
+      "title": "Budget per session, USDC",
+      "description": "Most the server pays in USDC from the moment Claude Code starts it.",
+      "default": 1,
+      "min": 0.000001
     }
   }
 }

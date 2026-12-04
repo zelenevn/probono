@@ -194,7 +194,7 @@ Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code"
 | 404 | `model_not_found` | The model is not listed by the upstream or has no price |
 | 404 | `not_found` | No such endpoint |
 | 405 | `method_not_allowed` | Wrong method on a known path |
-| 409 | `payment_replayed` | The payment is in flight or was already presented; or the settled transaction was already used here |
+| 409 | `payment_replayed` | The payment is in flight, was already presented without being served, or was served for another request body; or the settled transaction was already used here. A served payment sent again with the same body gets its answer again instead (see "Replay"). |
 | 413 | `body_too_large` | Body over `PROVIDER_GATEWAY_MAX_BODY_BYTES` |
 | 503 | `overloaded` | `PROVIDER_GATEWAY_MAX_IN_FLIGHT` paid requests are already in progress. Sent with `Retry-After`. Not charged; the payment can be sent again. |
 | 500 | `internal_error` | The 402 could not be encoded |
@@ -221,9 +221,11 @@ Types are `invalid_request_error` (400, 405, 409, 413), `not_found_error` (404) 
 - A payment is identified by the SHA-256 of its decoded transaction bytes. Only canonical standard Base64 is accepted, so one transaction has one fingerprint.
 - While a payment is in flight, the same payment gets 409.
 - If settle is never attempted (bad request, rejected payment, upstream failure), the payment is released and the caller may send it again while it is still valid.
-- Once settle has been attempted, the payment is refused for 5 minutes.
+- Once settle has been attempted, the payment is kept for 5 minutes.
+- If it was served, the same payment with the same request body (byte for byte) gets the stored answer again in those 5 minutes: the same status, body and `PAYMENT-RESPONSE`. Nothing is charged, the model is not asked and no second receipt is written. A caller that lost the answer can therefore retry safely. The log line has `outcome` `served_again`.
+- Otherwise it gets 409: another body under a served payment, or a payment whose answer was withheld after the settle.
 - Each settled transaction ID is kept for 10 minutes and accepted once. A settled transaction whose valid start is more than 5 minutes back or 1 minute ahead is not accepted, so it cannot come back after it is forgotten.
-- The guard is in memory, in one process. It is lost on restart and not shared between replicas. What still holds then: the Mirror Node must show the payment reaching consensus no earlier than 30 s before this gateway asked for its settle, so a payment that another gateway or an earlier run served more than 30 s ago is not accepted again. Inside those 30 s, two gateways with the same payee and price depend on the facilitator refusing to settle one transaction twice. Keep the host's clock in sync: one running more than 30 s ahead of the network withholds every answer.
+- The guard is in memory, in one process, and so are the stored answers: up to 5 minutes of served bodies. It is lost on restart and not shared between replicas. What still holds then: the Mirror Node must show the payment reaching consensus no earlier than 30 s before this gateway asked for its settle, so a payment that another gateway or an earlier run served more than 30 s ago is not accepted again. Inside those 30 s, two gateways with the same payee and price depend on the facilitator refusing to settle one transaction twice. Keep the host's clock in sync: one running more than 30 s ahead of the network withholds every answer.
 
 ## Log
 
@@ -233,7 +235,7 @@ One `chat completion` line per chat request:
 
 | Field | Value |
 | --- | --- |
-| `outcome` | `served`, `payment_required`, or what stopped the request, such as `upstream_timeout` or `confirm_failed` |
+| `outcome` | `served`, `served_again`, `payment_required`, or what stopped the request, such as `upstream_timeout` or `confirm_failed` |
 | `status` | HTTP status sent |
 | `model`, `amount` | Requested model; price in smallest units |
 | `payment` | First 12 hex characters of the payment fingerprint |
