@@ -1,0 +1,49 @@
+# A provider node for local runs: the provider gateway in front of the simple
+# adapter. Run from this folder:
+#
+#   docker-compose up -d --build     (with Colima: docker-compose --context colima up -d --build)
+#
+# Needs simple-adapter/.env, provider-gateway/.env and provider-gateway/prices.json;
+# see each folder's .env.example. In provider-gateway/.env,
+# PROVIDER_GATEWAY_UPSTREAM_KEY must equal the adapter's SIMPLE_ADAPTER_SECRET.
+
+name: probono
+
+services:
+  simple-adapter:
+    build:
+      context: ./simple-adapter
+      args:
+        # One compile job at a time: the vendor SDKs need about 2.5 GB each.
+        GOFLAGS: ${GOFLAGS:--p=1}
+    image: simple-adapter:dev
+    env_file: ./simple-adapter/.env
+    environment:
+      # Wins over a .env that sets the address for go run.
+      SIMPLE_ADAPTER_ADDR: 0.0.0.0:8085
+    ports:
+      # Local only: the adapter holds the vendor keys and takes no payment.
+      - "127.0.0.1:${SIMPLE_ADAPTER_PORT:-8085}:8085"
+    restart: unless-stopped
+
+  provider-gateway:
+    build:
+      context: ./provider-gateway
+    image: provider-gateway:dev
+    env_file: ./provider-gateway/.env
+    environment:
+      # These win over provider-gateway/.env, which may hold go run values.
+      PROVIDER_GATEWAY_ADDR: 0.0.0.0:8083
+      PROVIDER_GATEWAY_PRICES_FILE: /etc/provider-gateway/prices.json
+      PROVIDER_GATEWAY_UPSTREAM_URL: http://simple-adapter:8085/v1
+      # Goes into the 402 as the resource URL. Set it in the shell or in a
+      # .env next to this file when callers use another address.
+      PROVIDER_GATEWAY_PUBLIC_URL: ${PROVIDER_GATEWAY_PUBLIC_URL:-http://127.0.0.1:8083}
+    volumes:
+      - ./provider-gateway/prices.json:/etc/provider-gateway/prices.json:ro
+    ports:
+      # Plain HTTP: put a TLS proxy in front before publishing it more widely.
+      - "127.0.0.1:${PROVIDER_GATEWAY_PORT:-8083}:8083"
+    depends_on:
+      - simple-adapter
+    restart: unless-stopped
