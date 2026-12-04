@@ -1,0 +1,9 @@
+{
+  "name": "probono",
+  "version": "0.1.0",
+  "description": "Hand tasks to stronger AI models from Probono providers, paid per question from the lab's Hedera account.",
+  "author": {
+    "name": "Probono"
+  },
+  "repository": "https://github.com/zelenevn/probono"
+}

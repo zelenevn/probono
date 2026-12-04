@@ -1,0 +1,17 @@
+{
+  "name": "probono",
+  "owner": {
+    "name": "Probono"
+  },
+  "metadata": {
+    "description": "Plugins for Probono, the agentic research grant market."
+  },
+  "plugins": [
+    {
+      "name": "probono",
+      "source": "./spikes/agent-mcp/plugin",
+      "description": "Hand tasks to stronger AI models from Probono providers, paid per question from the lab's Hedera account.",
+      "version": "0.1.0"
+    }
+  ]
+}
