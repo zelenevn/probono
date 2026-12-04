@@ -42,6 +42,7 @@ The network, Mirror Node, USDC token, request feed, receipt log and facilitator 
 | `GET /healthz` | `200 {"status":"ok"}` |
 | `GET /policy-key` | `200 {"type":"ED25519","key":"<raw public key hex>"}` |
 | `POST /grants` | Needs `Authorization: Bearer <POLICY_SIGNER_TOKEN>` and `Content-Type: application/json`. Body `{"labGrantKey":"<public key>","labAccountId":"0.0.x"}`. `201 {grantId, accountId, transactionId, key}` |
+| `GET /grants?limit=&after=` | `200 {grants, next}`: the registry as a list, see "Listing the grants" |
 | `GET /grants/:id` | `200` with the grant's state, see below; `404` for a grant this service did not open |
 | `POST /payments` | Needs `Content-Type: application/json` and the lab's signature in `X-Probono-Signature`. `200` with a decision, see "Payments" |
 
@@ -52,11 +53,12 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `invalid_request`, `invalid_json` | Missing or unknown fields, a bad key or account ID, a body that is not JSON |
+| 400 | `invalid_query` | `GET /grants` with a `limit` that is not a whole number from 1 to 50, an `after` that is not a grant ID, or an `after` that names no grant in the registry |
 | 400 | `stale_request` | `POST /payments` whose `requestedAt` is more than 60 seconds from the signer's clock |
 | 401 | `unauthorized` | `POST /grants` without the bearer token, or with a wrong one; `POST /payments` without a valid signature by the grant's lab key, or for a grant this service did not open (the same answer, so it does not reveal whether the grant exists) |
 | 404 | `unknown_grant` | `GET /grants/:id` for a grant this service did not open |
 | 404 | `not_found` | Any other path |
-| 405 | `method_not_allowed` | A method a path does not serve, such as `GET /grants` or `POST /policy-key` |
+| 405 | `method_not_allowed` | A method a path does not serve, such as `DELETE /grants` or `POST /policy-key` |
 | 409 | `too_many_open_grants` | `MAX_OPEN_GRANTS` grants count as open, see below |
 | 409 | `request_id_reused` | `POST /payments` with a `requestId` already used for this grant with a different body |
 | 413 | `body_too_large` | Body over 16 KiB |
@@ -68,7 +70,15 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 
 ### Who may open a grant
 
-`POST /grants` makes the operator pay for an account, so it needs the bearer token from `POLICY_SIGNER_TOKEN`. The token is compared in constant time (both sides are hashed with SHA-256 and compared with `timingSafeEqual`); a missing, wrong or non-Bearer header gets 401, and nothing is created. Only `application/json` bodies are accepted (a `charset` parameter is fine); anything else gets 415, which also stops a browser form or a `text/plain` request from another site. The reads (`/healthz`, `/policy-key`, `GET /grants/:id`) need no token. The token proves the caller knows the secret, not which lab it is: `labAccountId` is taken as given.
+`POST /grants` makes the operator pay for an account, so it needs the bearer token from `POLICY_SIGNER_TOKEN`. The token is compared in constant time (both sides are hashed with SHA-256 and compared with `timingSafeEqual`); a missing, wrong or non-Bearer header gets 401, and nothing is created. Only `application/json` bodies are accepted (a `charset` parameter is fine); anything else gets 415, which also stops a browser form or a `text/plain` request from another site. The reads (`/healthz`, `/policy-key`, `GET /grants`, `GET /grants/:id`) need no token: everything they show is public on the ledger. The token proves the caller knows the secret, not which lab it is: `labAccountId` is taken as given.
+
+### Listing the grants
+
+`GET /grants` returns the registry in the order the grants were opened, one page at a time: `{"grants": [...], "next": "<grantId>" | null}`. Each grant is `{grantId, account, state, spendingAllowed}`, derived from the ledger as for `GET /grants/:id`. `limit` sets the page size, 20 by default and at most 50; `after` is the `next` of the previous page, and `next` is `null` on the last page.
+
+The request feed is read once per page and each grant's ledger from it, four grants at a time. A Mirror Node failure for one grant does not fail the list: that grant is `{grantId, account, error: "mirror_unavailable"}` and the others are listed as usual. If the request feed itself cannot be read, every grant on the page carries the marker. Any other failure is a 500.
+
+The endpoint needs no token, and one page can take a feed read and about three Mirror Node requests per grant, so each page is kept for 10 seconds per `limit` and `after`, and identical requests that arrive together share one read. Without that, anyone repeating the request could use up the Mirror Node's rate limit that the payments and the closing job depend on. A read that fails is not kept; a page with `mirror_unavailable` markers is, for those 10 seconds.
 
 ### The open-grant limit
 
@@ -385,6 +395,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/server.ts` | HTTP routes, the bearer token and content-type checks, error mapping |
 | `src/hedera.ts` | The SDK account creation |
 | `src/registry.ts` | The registry file |
+| `src/grant-list.ts` | `GET /grants`: the page query, the page and the per-grant error marker |
 | `src/registry-rebuild.ts`, `src/rebuild-command.ts`, `scripts/rebuild-registry.ts` | Rebuilding the registry from the ledger |
 | `src/grant-state.ts` | `deriveGrantState`, pure |
 | `src/ledger.ts` | Fetches the inputs, counts grants toward the limit, shapes the response |

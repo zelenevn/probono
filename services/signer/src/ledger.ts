@@ -59,11 +59,19 @@ async function deriveFromLedger(
   return { ledger, createdTimestamp: account.createdTimestamp }
 }
 
+export async function ledgerFromFeed(
+  record: GrantRecord,
+  feed: TopicMessage[],
+  sources: LedgerSources,
+): Promise<GrantLedger> {
+  return (await deriveFromLedger(record, feed, sources)).ledger
+}
+
 export async function loadGrantLedger(
   record: GrantRecord,
   sources: LedgerSources,
 ): Promise<GrantLedger> {
-  return (await deriveFromLedger(record, await sources.readFeed(), sources)).ledger
+  return ledgerFromFeed(record, await sources.readFeed(), sources)
 }
 
 function secondsOf(consensusTimestamp: string): number {

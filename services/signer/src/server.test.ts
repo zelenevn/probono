@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net'
 import { MirrorNodeError } from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
+import { GrantListQueryError, type GrantPage, type PageQuery } from './grant-list.ts'
 import type { GrantView } from './ledger.ts'
 import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
 import { PaymentRequestError } from './payment-request.ts'
@@ -16,6 +17,14 @@ const opened = {
   key: { summary: 'policy AND (lab OR refund)' },
 } as unknown as OpenedGrant
 const view = { grantId: 'grant-0011223344556677', state: 'open', reserved: '0' } as GrantView
+
+const listing: GrantPage = {
+  grants: [
+    { grantId: view.grantId, account: '0.0.9001', state: 'open', spendingAllowed: false },
+    { grantId: 'grant-8899aabbccddeeff', account: '0.0.9002', error: 'mirror_unavailable' },
+  ],
+  next: null,
+}
 
 const approval: PaymentAnswer = {
   approved: true,
@@ -38,6 +47,7 @@ async function start(overrides: Partial<ServerDeps> = {}) {
     grantsToken: TOKEN,
     openGrant: async () => opened,
     grantView: async (grantId) => (grantId === view.grantId ? view : null),
+    listGrants: async () => listing,
     requestPayment: async () => approval,
     log: (line) => logged.push(line),
     ...overrides,
@@ -234,6 +244,72 @@ describe('POST /grants access', () => {
     await expect(send('GET', `/grants/${view.grantId}`, undefined, {})).resolves.toMatchObject({
       status: 200,
     })
+  })
+})
+
+describe('GET /grants', () => {
+  it('lists the registry without a token and passes the page query through', async () => {
+    let asked: PageQuery | undefined
+    const { send } = await start({
+      listGrants: async (query) => {
+        asked = query
+        return listing
+      },
+    })
+    const response = await send(
+      'GET',
+      '/grants?limit=2&after=grant-0011223344556677',
+      undefined,
+      {},
+    )
+    expect(response).toEqual({ status: 200, body: listing })
+    expect(asked).toEqual({ limit: 2, after: 'grant-0011223344556677' })
+  })
+
+  it('uses the default page when no query is given', async () => {
+    let asked: PageQuery | undefined
+    const { send } = await start({
+      listGrants: async (query) => {
+        asked = query
+        return listing
+      },
+    })
+    await send('GET', '/grants', undefined, {})
+    expect(asked).toEqual({ limit: 20, after: null })
+  })
+
+  it.each([
+    ['a page above the limit', '/grants?limit=51'],
+    ['a limit that is not a number', '/grants?limit=all'],
+    ['a cursor that is not a grant ID', '/grants?after=..%2Fregistry'],
+  ])('answers 400 to %s and reads nothing', async (_name, path) => {
+    let reads = 0
+    const { send } = await start({
+      listGrants: async () => {
+        reads += 1
+        return listing
+      },
+    })
+    const response = await send('GET', path, undefined, {})
+    expect(response).toMatchObject({ status: 400, body: { error: 'invalid_query' } })
+    expect(reads).toBe(0)
+  })
+
+  it('answers 400 to a cursor that names no grant in the registry', async () => {
+    const { send } = await start({
+      listGrants: async () => {
+        throw new GrantListQueryError('no grant grant-ffffffffffffffff in the registry')
+      },
+    })
+    const response = await send('GET', '/grants?after=grant-ffffffffffffffff', undefined, {})
+    expect(response).toMatchObject({ status: 400, body: { error: 'invalid_query' } })
+  })
+
+  it('still asks for the token to open a grant', async () => {
+    const { send } = await start()
+    const body = JSON.stringify({ labGrantKey: 'k', labAccountId: '0.0.6' })
+    const response = await send('POST', '/grants', body, { 'content-type': 'application/json' })
+    expect(response).toMatchObject({ status: 401, body: { error: 'unauthorized' } })
   })
 })
 
