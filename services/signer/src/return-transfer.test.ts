@@ -3,12 +3,13 @@ import {
   PrecheckStatusError,
   PrivateKey,
   ReceiptStatusError,
+  Status,
   Transaction,
   TransferTransaction,
 } from '@hiero-ledger/sdk'
 import { afterAll, describe, expect, it } from 'vitest'
 import { USDC } from '../test/support/payments.ts'
-import { outcomeOfError, signedReturn } from './return-transfer.ts'
+import { detailOfError, outcomeOfError, signedReturn } from './return-transfer.ts'
 
 const GRANT = '0.0.500'
 const OPERATOR = '0.0.700'
@@ -104,5 +105,18 @@ describe('outcomeOfError', () => {
     ['anything else', 'boom'],
   ])('reads %s as unknown', (_, error) => {
     expect(outcomeOfError(error)).toBe('unknown')
+  })
+})
+
+describe('detailOfError', () => {
+  it('names the receipt status of a transfer that failed at consensus', () => {
+    const failed = Object.assign(Object.create(ReceiptStatusError.prototype), {
+      status: Status.TokenNotAssociatedToAccount,
+    })
+    expect(detailOfError(failed)).toBe('TOKEN_NOT_ASSOCIATED_TO_ACCOUNT')
+  })
+
+  it('gives the message of any other error', () => {
+    expect(detailOfError(new Error('timed out'))).toBe('timed out')
   })
 })

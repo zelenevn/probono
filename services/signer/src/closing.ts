@@ -1,6 +1,6 @@
 import { type GrantClosed, validateMessage } from '@probono/shared'
 import type { GrantLedger } from './grant-state.ts'
-import { type Reservation, spendable } from './reservations.ts'
+import { MIRROR_CATCH_UP_SECONDS, type Reservation, spendable } from './reservations.ts'
 import type { ContributionReturn, ReturnKind } from './returns.ts'
 
 export const MAX_TOKEN_ADJUSTMENTS = 10
@@ -34,6 +34,7 @@ export type NeedsOperatorReason =
   | 'too_many_recipients'
   | 'balance_short'
   | 'closed_message_too_large'
+  | 'return_failing'
 
 export type ClosingPlan = {
   step: ClosingStep
@@ -95,6 +96,24 @@ function idleStatus(ledger: GrantLedger, now: number): ClosingStatus {
   return 'not_started'
 }
 
+function expiryUnsettled(ledger: GrantLedger, now: number): boolean {
+  if (ledger.state !== 'expired' || !ledger.terms) return false
+  return now <= ledger.terms.fundBy + MIRROR_CATCH_UP_SECONDS
+}
+
+export function withOperatorReasons(
+  plan: ClosingPlan,
+  reasons: readonly NeedsOperatorReason[],
+): ClosingPlan {
+  if (reasons.length === 0) return plan
+  return {
+    step: NOTHING,
+    status: 'stopped',
+    needsOperator: [...plan.needsOperator, ...reasons],
+    owed: plan.owed,
+  }
+}
+
 function blockers(ledger: GrantLedger): NeedsOperatorReason[] {
   const reasons: NeedsOperatorReason[] = []
   if (ledger.unexpectedDebits.length > 0) reasons.push('unexpected_debit')
@@ -126,7 +145,7 @@ export function planClosing(
   if (!ledger.terms) return plan(NOTHING, 'not_started')
   const blocking = blockers(ledger)
   if (blocking.length > 0) return stop(...blocking)
-  if (!ledger.checkHolds) return plan(NOTHING, 'waiting_for_ledger')
+  if (!ledger.checkHolds || expiryUnsettled(ledger, now)) return plan(NOTHING, 'waiting_for_ledger')
 
   const credits = creditsByAccount(entries, owed)
   if (credits.length > 0) {

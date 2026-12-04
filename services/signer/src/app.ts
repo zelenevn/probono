@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type GrantClosed, readTopic } from '@probono/shared'
-import { planClosing } from './closing.ts'
+import { type NeedsOperatorReason, planClosing, withOperatorReasons } from './closing.ts'
 import { type ClosingJob, closingJob } from './closing-job.ts'
 import { type PublishDecision, restoreReservations } from './decision-log.ts'
 import { publicKeyType } from './grant-key.ts'
@@ -17,7 +17,7 @@ import {
 import type { GrantRegistry } from './registry.ts'
 import { ReservationStore, spendable } from './reservations.ts'
 import type { SubmitReturn } from './return-transfer.ts'
-import type { PerKeyTurn } from './serialized.ts'
+import { oneAtATimePerKey, type PerKeyTurn } from './serialized.ts'
 import type { ServerDeps } from './server.ts'
 import type { Settings } from './settings.ts'
 
@@ -100,6 +100,7 @@ export function signerDeps(args: {
   prepareTransfer: PrepareTransfer
   publish: PublishDecision
   inTurn: PerKeyTurn
+  closingNeedsOperator?: (grantId: string) => NeedsOperatorReason[]
   mirror?: MirrorOptions
   log?: (line: string) => void
 }): ServerDeps {
@@ -123,7 +124,11 @@ export function signerDeps(args: {
       const ledger = await loadGrantLedger(record, sources)
       const now = sources.now()
       const held = reservations.forGrant(grantId)
-      return grantView(record, ledger, spendable(ledger, held, now), planClosing(ledger, held, now))
+      const plan = withOperatorReasons(
+        planClosing(ledger, held, now),
+        args.closingNeedsOperator?.(grantId) ?? [],
+      )
+      return grantView(record, ledger, spendable(ledger, held, now), plan)
     },
     requestPayment: paymentDesk({
       findGrant: (grantId) => registry.find(grantId),
@@ -167,4 +172,24 @@ export function closingJobFor(args: {
     log: args.log ?? ((line) => console.log(line)),
     startupDelaySeconds: args.startupDelaySeconds,
   })
+}
+
+export function wireSigner(args: {
+  settings: AppSettings
+  registry: GrantRegistry
+  reservations: ReservationStore
+  createAccount: GrantOpenerDeps['createAccount']
+  prepareTransfer: PrepareTransfer
+  publish: PublishDecision
+  submitReturn: SubmitReturn
+  postClosed: (message: GrantClosed) => Promise<void>
+  startupDelaySeconds: number
+  mirror?: MirrorOptions
+  wait?: (ms: number) => Promise<void>
+  log?: (line: string) => void
+}): { server: ServerDeps; closing: ClosingJob } {
+  const inTurn = oneAtATimePerKey()
+  const closing = closingJobFor({ ...args, inTurn })
+  const server = signerDeps({ ...args, inTurn, closingNeedsOperator: closing.needsOperator })
+  return { server, closing }
 }

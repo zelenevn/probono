@@ -8,8 +8,10 @@ import {
   DONOR_C,
   derive,
   FEE_PAYER,
+  FUND_BY,
   GRANT,
   GRANT_ID,
+  grantBalance,
   LAB,
   OPERATOR,
   payment,
@@ -20,8 +22,12 @@ import {
 } from '../test/support/closing.ts'
 import { ENS_BLOCK, labSignature, PAYEE, paymentRequest, USDC } from '../test/support/payments.ts'
 import {
+  CLOSED_POST_HOLD_SECONDS,
   type ClosingJobDeps,
   closingJob,
+  FAILURE_BACKOFF_SECONDS,
+  LEDGER_DISAGREEMENT_REPORT_SECONDS,
+  MAX_CONSECUTIVE_FAILURES,
   repeatEvery,
   type SubmittedReturn,
 } from './closing-job.ts'
@@ -30,6 +36,7 @@ import { paymentDesk } from './payments.ts'
 import type { GrantRecord } from './registry.ts'
 import { ReservationStore } from './reservations.ts'
 import { oneAtATimePerKey, type PerKeyTurn } from './serialized.ts'
+import { MIN_CLOSING_STARTUP_DELAY_SECONDS } from './settings.ts'
 
 const START = 600
 const STARTUP_DELAY = 136
@@ -48,7 +55,13 @@ const funded = [
   payment(10_000n, 300),
 ]
 
-type Landing = { outcome: SubmittedReturn['outcome']; visibleAfter: number | null }
+type Landing = {
+  outcome: SubmittedReturn['outcome']
+  visibleAfter: number | null
+  detail?: string
+}
+
+type PostLanding = { throws: boolean; visibleAfter: number | null }
 
 type Visible<T> = { item: T; at: number }
 
@@ -64,30 +77,41 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 10))
 }
 
-function world(
-  options: { messages?: TopicMessage[]; landings?: Landing[]; transfers?: UsdcTransfer[] } = {},
-) {
-  let clock = START
+type WorldOptions = {
+  messages?: TopicMessage[]
+  landings?: Landing[]
+  transfers?: UsdcTransfer[]
+  late?: Visible<UsdcTransfer>[]
+  postLandings?: PostLanding[]
+  start?: number
+  balanceOffset?: bigint
+}
+
+function world(options: WorldOptions = {}) {
+  let clock = options.start ?? START
   let counter = 0
-  const transfers: Visible<UsdcTransfer>[] = (options.transfers ?? funded).map((item) => ({
-    item,
-    at: 0,
-  }))
+  const transfers: Visible<UsdcTransfer>[] = [
+    ...(options.transfers ?? funded).map((item) => ({ item, at: 0 })),
+    ...(options.late ?? []),
+  ]
   const feed: Visible<TopicMessage>[] = (options.messages ?? [requested, resultPosted(500)]).map(
     (item) => ({ item, at: 0 }),
   )
   const landings = [...(options.landings ?? [])]
+  const postLandings = [...(options.postLandings ?? [])]
   const submitted: SubmittedReturn[] = []
   const posts: GrantClosed[] = []
   const logs: string[] = []
   let loads = 0
-  let postFails = false
   let waitGate: Promise<void> | null = null
 
   const visible = <T>(entries: Visible<T>[]) =>
     entries.filter((entry) => entry.at <= clock).map((entry) => entry.item)
-  const ledger = () =>
-    derive({ transfers: visible(transfers), messages: visible(feed), now: clock })
+  const ledger = () => {
+    const shown = visible(transfers)
+    const balance = grantBalance(shown) + (options.balanceOffset ?? 0n)
+    return derive({ transfers: shown, messages: visible(feed), now: clock }, balance)
+  }
 
   const deps = (overrides: Partial<ClosingJobDeps> = {}): ClosingJobDeps => ({
     grants: () => [record],
@@ -101,7 +125,12 @@ function world(
       counter += 1
       const transactionId = `${OPERATOR}-${clock}-${String(counter).padStart(9, '0')}`
       const landing = landings.shift() ?? { outcome: 'succeeded', visibleAfter: 0 }
-      const result = { transactionId, lapsesAt: clock + 136, outcome: landing.outcome }
+      const result = {
+        transactionId,
+        lapsesAt: clock + 136,
+        outcome: landing.outcome,
+        detail: landing.detail ?? 'SUCCESS',
+      }
       submitted.push(result)
       if (landing.visibleAfter !== null) {
         const credits = step.credits.map((credit): [string, bigint] => [
@@ -115,8 +144,12 @@ function world(
     },
     postClosed: async (message) => {
       posts.push(message)
-      feed.push({ item: posted(message, OPERATOR, clock + 1), at: clock + 1 })
-      if (postFails) throw new Error('the receipt did not arrive')
+      const landing = postLandings.shift() ?? { throws: false, visibleAfter: 1 }
+      if (landing.visibleAfter !== null) {
+        const at = clock + landing.visibleAfter
+        feed.push({ item: posted(message, OPERATOR, at), at })
+      }
+      if (landing.throws) throw new Error('the receipt did not arrive')
     },
     now: () => clock,
     wait: async (ms) => {
@@ -143,9 +176,8 @@ function world(
       clock += seconds
     },
     now: () => clock,
-    failPosting: (fails: boolean) => {
-      postFails = fails
-    },
+    closedOnFeed: () =>
+      visible(feed).filter((entry) => entry.message.type === 'grant.closed').length,
     holdWaits: (held: Promise<void> | null) => {
       waitGate = held
     },
@@ -153,6 +185,8 @@ function world(
 }
 
 type World = ReturnType<typeof world>
+
+const overfundedRunning = [contribution(DONOR_A, 15_000n, 200), contribution(DONOR_B, 10_000n, 300)]
 
 const threeDonorCredits = [
   { account: DONOR_A, amount: 3_501n },
@@ -277,34 +311,183 @@ describe('closingJob', () => {
     expect(w.ledger().refunded).toBe(10_000n)
   })
 
-  it('tries again on the next run after a transfer that reached consensus and failed', async () => {
+  it('backs off after a failed return, then tries again', async () => {
     const w = world({
       landings: [
-        { outcome: 'failed', visibleAfter: null },
+        { outcome: 'failed', visibleAfter: null, detail: 'TOKEN_NOT_ASSOCIATED_TO_ACCOUNT' },
         { outcome: 'succeeded', visibleAfter: 0 },
       ],
     })
     const job = closingJob(w.deps())
     await job.tick()
-    expect(job.heldUntil(GRANT_ID)).toBeNull()
+    expect(w.logs).toContain(
+      `${GRANT_ID}: unspent return ${w.submitted[0]?.transactionId} of 10000 failed: TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`,
+    )
+    w.advance(FAILURE_BACKOFF_SECONDS[0] ?? 0)
+    await job.tick()
+    expect(w.submitted).toHaveLength(1)
+    w.advance(1)
     await job.tick()
     expect(w.submitted.map((entry) => entry.outcome)).toEqual(['failed', 'succeeded'])
     expect(w.ledger().refunded).toBe(10_000n)
+    expect(job.needsOperator(GRANT_ID)).toEqual([])
   })
 
-  it('does not post grant.closed again after a post whose outcome is unknown', async () => {
-    const w = world()
+  it('stops after three failed returns in a row and reports return_failing', async () => {
+    const failing = {
+      outcome: 'failed' as const,
+      visibleAfter: null,
+      detail: 'TOKEN_NOT_ASSOCIATED_TO_ACCOUNT',
+    }
+    const w = world({ landings: [failing, failing, failing] })
     const job = closingJob(w.deps())
     await job.tick()
-    w.failPosting(true)
+    w.advance(61)
     await job.tick()
-    expect(w.posts).toHaveLength(1)
+    w.advance(121)
+    await job.tick()
+    expect(w.submitted).toHaveLength(MAX_CONSECUTIVE_FAILURES)
+    expect(job.needsOperator(GRANT_ID)).toEqual(['return_failing'])
+    expect(w.logs).toContain(`${GRANT_ID} needs the operator: return_failing`)
+    w.advance(100_000)
+    await job.tick()
+    await job.tick()
+    expect(w.submitted).toHaveLength(MAX_CONSECUTIVE_FAILURES)
+  })
+
+  it('starts counting failures again after a return succeeds', async () => {
+    const failing = { outcome: 'failed' as const, visibleAfter: null, detail: 'INVALID_SIGNATURE' }
+    const w = world({
+      transfers: overfundedRunning,
+      messages: [requested],
+      landings: [failing, failing, { outcome: 'succeeded', visibleAfter: 0 }],
+    })
+    const job = closingJob(w.deps())
+    await job.tick()
+    w.advance(61)
+    await job.tick()
+    w.advance(121)
+    await job.tick()
+    expect(w.submitted.map((entry) => entry.outcome)).toEqual(['failed', 'failed', 'succeeded'])
+    expect(job.needsOperator(GRANT_ID)).toEqual([])
+  })
+
+  it('logs the cause of an unknown outcome', async () => {
+    const w = world({ landings: [{ outcome: 'unknown', visibleAfter: null, detail: 'timed out' }] })
+    await closingJob(w.deps()).tick()
+    expect(w.logs).toContain(
+      `${GRANT_ID}: unspent return ${w.submitted[0]?.transactionId} of 10000 unknown: timed out`,
+    )
+  })
+
+  it('does not refund a grant as expired before the Mirror Node margin after fundBy', async () => {
+    const w = world({
+      start: FUND_BY + 1,
+      transfers: [contribution(DONOR_A, 5_000n, 200)],
+      late: [{ item: contribution(DONOR_B, 15_000n, FUND_BY - 1), at: FUND_BY + 4 }],
+      messages: [requested],
+    })
+    const job = closingJob(w.deps())
+    for (let second = 0; second < 20; second += 1) {
+      await job.tick()
+      w.advance(1)
+    }
+    w.advance(100)
+    await job.tick()
+    expect(w.submitted).toHaveLength(0)
+    expect(w.ledger()).toMatchObject({ state: 'active', accepted: 20_000n, refunded: 0n })
+  })
+
+  it('posts grant.closed once when a post with an unknown outcome lands late', async () => {
+    const w = world({ postLandings: [{ throws: true, visibleAfter: 60 }] })
+    const job = closingJob(w.deps())
+    await job.tick()
+    await job.tick()
     expect(job.heldUntil(GRANT_ID)).not.toBeNull()
-    w.failPosting(false)
-    w.advance(137)
+    for (const seconds of [10, 100, 30]) {
+      w.advance(seconds)
+      await job.tick()
+    }
+    expect(w.posts).toHaveLength(1)
+    expect(w.closedOnFeed()).toBe(1)
+    expect(w.ledger().state).toBe('closed')
+  })
+
+  it('posts grant.closed again only after the hold when an unknown post never lands', async () => {
+    const w = world({ postLandings: [{ throws: true, visibleAfter: null }] })
+    const job = closingJob(w.deps())
+    await job.tick()
+    await job.tick()
+    w.advance(CLOSED_POST_HOLD_SECONDS - 10)
     await job.tick()
     expect(w.posts).toHaveLength(1)
-    expect(w.ledger().state).toBe('closed')
+    w.advance(11)
+    await job.tick()
+    await job.tick()
+    expect(w.posts).toHaveLength(2)
+    expect(w.closedOnFeed()).toBe(1)
+  })
+
+  it('holds a grant whose grant.closed the feed shows only after the wait', async () => {
+    const w = world({ postLandings: [{ throws: false, visibleAfter: 30 }] })
+    const job = closingJob(w.deps())
+    await job.tick()
+    await job.tick()
+    expect(job.heldUntil(GRANT_ID)).not.toBeNull()
+    w.advance(30)
+    await job.tick()
+    w.advance(CLOSED_POST_HOLD_SECONDS)
+    await job.tick()
+    expect(w.posts).toHaveLength(1)
+    expect(w.closedOnFeed()).toBe(1)
+  })
+
+  it('after a restart sends once, after the delay, a transfer that never landed', async () => {
+    const w = world({
+      landings: [
+        { outcome: 'unknown', visibleAfter: null },
+        { outcome: 'succeeded', visibleAfter: 0 },
+      ],
+    })
+    await closingJob(w.deps()).tick()
+    w.advance(1)
+    const restarted = closingJob(w.deps({ startupDelaySeconds: MIN_CLOSING_STARTUP_DELAY_SECONDS }))
+    w.advance(10)
+    await restarted.tick()
+    expect(w.submitted).toHaveLength(1)
+    w.advance(MIN_CLOSING_STARTUP_DELAY_SECONDS)
+    await restarted.tick()
+    await restarted.tick()
+    await restarted.tick()
+    expect(w.submitted).toHaveLength(2)
+    expect(w.ledger().refunded).toBe(10_000n)
+  })
+
+  it('reports a grant whose transaction list and balance keep disagreeing, once', async () => {
+    const w = world({ balanceOffset: 1n })
+    const job = closingJob(w.deps())
+    for (let run = 0; run < 3; run += 1) {
+      await job.tick()
+      w.advance(30)
+    }
+    await job.tick()
+    await job.tick()
+    expect(w.logs.filter((line) => line.includes('still disagree'))).toEqual([
+      `${GRANT_ID}: the transaction list and the balance still disagree after ${LEDGER_DISAGREEMENT_REPORT_SECONDS} s`,
+    ])
+    expect(w.submitted).toHaveLength(0)
+  })
+
+  it('logs an error thrown outside the handling of one grant', async () => {
+    const w = world()
+    const job = closingJob({
+      ...w.deps(),
+      grants: () => {
+        throw new Error('registry unreadable')
+      },
+    })
+    await expect(job.tick()).resolves.toBeUndefined()
+    expect(w.logs).toEqual(['closing run failed: registry unreadable'])
   })
 
   it('logs a grant that needs the operator once while the reason stays the same', async () => {
@@ -474,17 +657,27 @@ describe('repeatEvery', () => {
     }
   })
 
-  it('keeps going after a run that fails', async () => {
+  it('keeps going after a run that fails, and reports the failure', async () => {
     vi.useFakeTimers()
     try {
       let runs = 0
-      const stop = repeatEvery(async () => {
-        runs += 1
-        throw new Error('boom')
-      }, 1_000)
+      const failures: string[] = []
+      const stop = repeatEvery(
+        async () => {
+          runs += 1
+          throw new Error('boom')
+        },
+        1_000,
+        (line) => failures.push(line),
+      )
       await vi.advanceTimersByTimeAsync(3_000)
       stop()
       expect(runs).toBe(3)
+      expect(failures).toEqual([
+        'closing run failed: boom',
+        'closing run failed: boom',
+        'closing run failed: boom',
+      ])
     } finally {
       vi.useRealTimers()
     }

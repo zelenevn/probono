@@ -54,6 +54,11 @@ describe('loadSettings', () => {
     expect(settings.closingStartupDelaySeconds).toBe(136)
   })
 
+  it('accepts a closing interval of up to one hour', async () => {
+    const settings = await loadSettings({ ...env, CLOSING_INTERVAL_SECONDS: '3600' })
+    expect(settings.closingIntervalSeconds).toBe(3600)
+  })
+
   it('reads the closing interval and startup delay', async () => {
     const settings = await loadSettings({
       ...env,
@@ -68,6 +73,7 @@ describe('loadSettings', () => {
     ['CLOSING_INTERVAL_SECONDS', '0'],
     ['CLOSING_INTERVAL_SECONDS', '1.5'],
     ['CLOSING_INTERVAL_SECONDS', 'often'],
+    ['CLOSING_INTERVAL_SECONDS', '3601'],
     ['CLOSING_STARTUP_DELAY_SECONDS', '135'],
     ['CLOSING_STARTUP_DELAY_SECONDS', '-1'],
   ])('refuses %s=%s', async (name, value) => {

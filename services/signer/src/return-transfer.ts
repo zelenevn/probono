@@ -9,6 +9,7 @@ import {
 } from '@hiero-ledger/sdk'
 import { toMirrorTxId } from '@probono/shared'
 import type { ReturnCredit, TransferStep } from './closing.ts'
+import { errorMessage } from './errors.ts'
 import type { GrantRecord } from './registry.ts'
 import { lapseOf, SETTLEMENT_WINDOW_SECONDS } from './reservations.ts'
 import { type ReturnKind, returnMemo } from './returns.ts'
@@ -27,7 +28,12 @@ export type ReturnKeys = { policyKey: PrivateKey; refundKey: PrivateKey }
 
 export type ReturnOutcome = 'succeeded' | 'failed' | 'unknown'
 
-export type SubmittedReturn = { transactionId: string; lapsesAt: number; outcome: ReturnOutcome }
+export type SubmittedReturn = {
+  transactionId: string
+  lapsesAt: number
+  outcome: ReturnOutcome
+  detail: string
+}
 
 export type SubmitReturn = (record: GrantRecord, step: TransferStep) => Promise<SubmittedReturn>
 
@@ -74,13 +80,19 @@ export function outcomeOfError(error: unknown): ReturnOutcome {
   return error instanceof ReceiptStatusError ? 'failed' : 'unknown'
 }
 
-async function submit(transaction: TransferTransaction, client: Client): Promise<ReturnOutcome> {
+export function detailOfError(error: unknown): string {
+  return error instanceof ReceiptStatusError ? error.status.toString() : errorMessage(error)
+}
+
+type Submission = { outcome: ReturnOutcome; detail: string }
+
+async function submit(transaction: TransferTransaction, client: Client): Promise<Submission> {
   try {
     const response = await transaction.execute(client)
-    await response.getReceipt(client)
-    return 'succeeded'
+    const receipt = await response.getReceipt(client)
+    return { outcome: 'succeeded', detail: receipt.status.toString() }
   } catch (error) {
-    return outcomeOfError(error)
+    return { outcome: outcomeOfError(error), detail: detailOfError(error) }
   }
 }
 
@@ -104,7 +116,7 @@ export function returnSubmitter(args: {
       args.client,
       args.keys,
     )
-    const outcome = await submit(signed.transaction, args.client)
-    return { transactionId: signed.transactionId, lapsesAt: signed.lapsesAt, outcome }
+    const submission = await submit(signed.transaction, args.client)
+    return { transactionId: signed.transactionId, lapsesAt: signed.lapsesAt, ...submission }
   }
 }

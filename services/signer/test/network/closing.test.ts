@@ -39,7 +39,7 @@ const SPENDS = [
   'two grant.request and one grant.result from the lab account; two grant.closed and one',
   'policy.decision from the operator; the fees of every USDC transfer below;',
   'two limit probes: 0.000009 USDC to nine throwaway accounts (five of them new, no HBAR), and one transfer refused at consensus (fee only);',
-  '0.033 USDC from the operator to the two donors, of which 0.01 USDC is paid to the payee through',
+  '0.028 USDC from the operator to the two donors, of which 0.01 USDC is paid to the payee through',
   'the Blocky402 facilitator (the facilitator pays that fee); the grants return the rest to the',
   'donors, and the donors send it back to the operator at the end.',
   'Uses a throwaway policy key, refund key, bearer token, lab grant key and provider directory;',

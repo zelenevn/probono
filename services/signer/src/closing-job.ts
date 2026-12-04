@@ -8,12 +8,15 @@ import {
   type Reservation,
   SETTLEMENT_WINDOW_SECONDS,
 } from './reservations.ts'
-import type { SubmitReturn } from './return-transfer.ts'
+import type { SubmitReturn, SubmittedReturn } from './return-transfer.ts'
 import type { PerKeyTurn } from './serialized.ts'
 
 export type { SubmittedReturn } from './return-transfer.ts'
 
 export const CLOSED_POST_HOLD_SECONDS = SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS + 1
+export const FAILURE_BACKOFF_SECONDS = [60, 120] as const
+export const MAX_CONSECUTIVE_FAILURES = FAILURE_BACKOFF_SECONDS.length + 1
+export const LEDGER_DISAGREEMENT_REPORT_SECONDS = 60
 const DEFAULT_CONFIRM_ATTEMPTS = 15
 const DEFAULT_CONFIRM_INTERVAL_MS = 2_000
 
@@ -35,6 +38,7 @@ export type ClosingJobDeps = {
 export type ClosingJob = {
   tick: () => Promise<void>
   heldUntil: (grantId: string) => number | null
+  needsOperator: (grantId: string) => NeedsOperatorReason[]
 }
 
 export function closingJob(deps: ClosingJobDeps): ClosingJob {
@@ -43,6 +47,9 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
   const intervalMs = deps.confirmIntervalMs ?? DEFAULT_CONFIRM_INTERVAL_MS
   const holds = new Map<string, number>()
   const reported = new Map<string, string>()
+  const failures = new Map<string, number>()
+  const disagreeingSince = new Map<string, number>()
+  const disagreementReported = new Set<string>()
 
   const heldUntil = (grantId: string): number | null => {
     const until = holds.get(grantId)
@@ -52,11 +59,33 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
     return null
   }
 
+  const gaveUp = (grantId: string): boolean =>
+    (failures.get(grantId) ?? 0) >= MAX_CONSECUTIVE_FAILURES
+
+  const needsOperator = (grantId: string): NeedsOperatorReason[] =>
+    gaveUp(grantId) ? ['return_failing'] : []
+
   const report = (grantId: string, reasons: NeedsOperatorReason[]): void => {
     const text = reasons.join(', ')
     if (reported.get(grantId) === text) return
     reported.set(grantId, text)
     if (text) deps.log(`${grantId} needs the operator: ${text}`)
+  }
+
+  const watchDisagreement = (grantId: string, ledger: GrantLedger): void => {
+    if (ledger.checkHolds) {
+      disagreeingSince.delete(grantId)
+      disagreementReported.delete(grantId)
+      return
+    }
+    const since = disagreeingSince.get(grantId) ?? deps.now()
+    disagreeingSince.set(grantId, since)
+    if (disagreementReported.has(grantId)) return
+    if (deps.now() - since < LEDGER_DISAGREEMENT_REPORT_SECONDS) return
+    disagreementReported.add(grantId)
+    deps.log(
+      `${grantId}: the transaction list and the balance still disagree after ${LEDGER_DISAGREEMENT_REPORT_SECONDS} s`,
+    )
   }
 
   const shows = async (record: GrantRecord, seen: (ledger: GrantLedger) => boolean) => {
@@ -68,12 +97,30 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
     return false
   }
 
-  const returnMoney = async (record: GrantRecord, step: TransferStep): Promise<void> => {
-    const submitted = await deps.submitReturn(record, step)
+  const countFailure = (record: GrantRecord, plannedReasons: NeedsOperatorReason[]): void => {
+    const count = (failures.get(record.grantId) ?? 0) + 1
+    failures.set(record.grantId, count)
+    const backoff = FAILURE_BACKOFF_SECONDS[count - 1]
+    if (backoff !== undefined) holds.set(record.grantId, deps.now() + backoff)
+    else report(record.grantId, [...plannedReasons, ...needsOperator(record.grantId)])
+  }
+
+  const logSubmission = (record: GrantRecord, step: TransferStep, sent: SubmittedReturn) => {
+    const outcome = sent.outcome === 'succeeded' ? 'succeeded' : `${sent.outcome}: ${sent.detail}`
     deps.log(
-      `${record.grantId}: ${step.kind} return ${submitted.transactionId} of ${step.total} ${submitted.outcome}`,
+      `${record.grantId}: ${step.kind} return ${sent.transactionId} of ${step.total} ${outcome}`,
     )
-    if (submitted.outcome === 'failed') return
+  }
+
+  const returnMoney = async (
+    record: GrantRecord,
+    step: TransferStep,
+    plannedReasons: NeedsOperatorReason[],
+  ): Promise<void> => {
+    const submitted = await deps.submitReturn(record, step)
+    logSubmission(record, step, submitted)
+    if (submitted.outcome === 'failed') return countFailure(record, plannedReasons)
+    if (submitted.outcome === 'succeeded') failures.delete(record.grantId)
     const onLedger = (ledger: GrantLedger) =>
       ledger.returns.some((entry) => entry.transactionId === submitted.transactionId)
     if (submitted.outcome === 'succeeded' && (await shows(record, onLedger))) return
@@ -97,30 +144,41 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
     const ledger = await deps.loadLedger(record)
     const plan = planClosing(ledger, deps.reservations(record.grantId), deps.now())
     report(record.grantId, plan.needsOperator)
-    if (plan.step.action === 'transfer') await returnMoney(record, plan.step)
+    watchDisagreement(record.grantId, ledger)
+    if (plan.step.action === 'transfer') await returnMoney(record, plan.step, plan.needsOperator)
     if (plan.step.action === 'post_closed') await postClosed(record, plan.step.message)
+  }
+
+  const runFor = async (record: GrantRecord): Promise<void> => {
+    if (gaveUp(record.grantId) || heldUntil(record.grantId) !== null) return
+    try {
+      await deps.inTurn(record.grantId, () => step(record))
+    } catch (error) {
+      deps.log(`closing ${record.grantId} failed: ${errorMessage(error)}`)
+    }
   }
 
   const tick = async (): Promise<void> => {
     if (deps.now() < startsAt) return
-    for (const record of deps.grants()) {
-      if (heldUntil(record.grantId) !== null) continue
-      try {
-        await deps.inTurn(record.grantId, () => step(record))
-      } catch (error) {
-        deps.log(`closing ${record.grantId} failed: ${errorMessage(error)}`)
-      }
+    try {
+      for (const record of deps.grants()) await runFor(record)
+    } catch (error) {
+      deps.log(`closing run failed: ${errorMessage(error)}`)
     }
   }
 
-  return { tick, heldUntil }
+  return { tick, heldUntil, needsOperator }
 }
 
-export function repeatEvery(task: () => Promise<void>, intervalMs: number): () => void {
+export function repeatEvery(
+  task: () => Promise<void>,
+  intervalMs: number,
+  log: (line: string) => void = (line) => console.error(line),
+): () => void {
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const run = async () => {
-    await task().catch(() => undefined)
+    await task().catch((error: unknown) => log(`closing run failed: ${errorMessage(error)}`))
     if (!stopped) timer = setTimeout(run, intervalMs)
   }
   timer = setTimeout(run, intervalMs)

@@ -10,8 +10,10 @@ import {
   FEE_PAYER,
   GRANT,
   GRANT_ID,
+  grantRequest,
   irregularCredit,
   irregularTotal,
+  LAB,
   OPERATOR,
   payment,
   posted,
@@ -31,6 +33,7 @@ import {
   planClosing,
 } from './closing.ts'
 import type { UsdcTransfer } from './grant-state.ts'
+import { MIRROR_CATCH_UP_SECONDS } from './reservations.ts'
 
 const RUNNING = 1_500
 const AFTER_FUND_BY = 1_100
@@ -92,6 +95,14 @@ const threeDonorRefund = returned(
   700,
 )
 const overfunded = [contribution(DONOR_A, 15_000n, 200), contribution(DONOR_B, 10_000n, 300)]
+const smallBudget = posted(
+  grantRequest({
+    budget: '11000',
+    plan: [{ provider: 'node-1.probono.eth', model: 'm', calls: 1, unitPrice: '11000' }],
+  }),
+  LAB,
+  100,
+)
 
 type Case = {
   name: string
@@ -156,6 +167,27 @@ const cases: Case[] = [
     step: transfer('excess', [[DONOR_B, 5_000n]]),
     status: 'returning_excess',
     owed: [0n, 5_000n],
+  },
+  {
+    name: 'the remainder goes to the first donor even when a later donor gave more',
+    scenario: {
+      transfers: [
+        contribution(DONOR_A, 1_000n, 200),
+        contribution(DONOR_B, 5_000n, 210),
+        contribution(DONOR_C, 5_000n, 220),
+        payment(999n, 300),
+      ],
+      messages: [smallBudget, resultPosted(500)],
+      reservations: [],
+      now: 600,
+    },
+    step: transfer('unspent', [
+      [DONOR_A, 911n],
+      [DONOR_B, 4_545n],
+      [DONOR_C, 4_545n],
+    ]),
+    status: 'refunding',
+    owed: [911n, 4_545n, 4_545n],
   },
   {
     name: 'a donor owed excess and a refund gets one credit for the sum',
@@ -483,5 +515,56 @@ describe('planClosing', () => {
     const ledger = derive({ transfers: overfunded, messages: [requested], now: RUNNING })
     const { step } = planClosing(ledger, [], RUNNING)
     expect(step.action === 'transfer' && step.credits.map((c) => c.account)).not.toContain(GRANT)
+  })
+
+  describe('the moment a reservation lapses', () => {
+    const scenario = (now: number, transfers = [contribution(DONOR_A, BUDGET, 200)]) =>
+      planClosing(
+        derive({ transfers, messages: [requested, resultPosted(500)], now }),
+        [openReservation],
+        now,
+      )
+
+    it('still waits in the second the reservation lapses', () => {
+      expect(scenario(openReservation.lapsesAt)).toMatchObject({
+        step: none,
+        status: 'waiting_for_reservations',
+      })
+    })
+
+    it('refunds one second later', () => {
+      expect(scenario(openReservation.lapsesAt + 1).step).toEqual(
+        transfer('unspent', [[DONOR_A, BUDGET]]),
+      )
+    })
+
+    it('does not wait for a reservation whose payment is already on the ledger', () => {
+      const settled = [contribution(DONOR_A, BUDGET, 200), payment(10_000n, 560)]
+      expect(scenario(600, settled).step).toEqual(transfer('unspent', [[DONOR_A, 10_000n]]))
+    })
+  })
+
+  describe('the moment an underfunded grant counts as expired for refunding', () => {
+    const underfunded = [contribution(DONOR_A, 6_000n, 200), contribution(DONOR_B, 4_000n, 300)]
+    const margin = 1_000 + MIRROR_CATCH_UP_SECONDS
+
+    it('waits for the Mirror Node margin after fundBy', () => {
+      const ledger = derive({ transfers: underfunded, messages: [requested], now: margin })
+      expect(ledger.state).toBe('expired')
+      expect(planClosing(ledger, [], margin)).toMatchObject({
+        step: none,
+        status: 'waiting_for_ledger',
+      })
+    })
+
+    it('refunds every contribution once the margin has passed', () => {
+      const ledger = derive({ transfers: underfunded, messages: [requested], now: margin + 1 })
+      expect(planClosing(ledger, [], margin + 1).step).toEqual(
+        transfer('expired', [
+          [DONOR_A, 6_000n],
+          [DONOR_B, 4_000n],
+        ]),
+      )
+    })
   })
 })
