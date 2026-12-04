@@ -1,0 +1,163 @@
+name: deploy
+
+# Builds the images of the services that run on netcup (Coolify, project
+# probono), pushes them to GHCR as ghcr.io/zelenevn/probono-<component>:<commit>
+# and has netcup switch its Coolify services to them.
+#
+# Push to main: only the components whose files changed.
+# Any branch, by hand: Actions -> deploy -> Run workflow, pick the branch and
+# the component. GitHub offers that button only once this file is on main.
+#
+# netcup accepts the deploy key for one command only, deploy/netcup/probono-deploy.
+# The repository only allows actions owned by zelenevn, so every step is shell.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/simple-adapter/**
+      - backend/provider-gateway/**
+      - spikes/agent-mcp/**
+  workflow_dispatch:
+    inputs:
+      component:
+        description: What to deploy
+        type: choice
+        options: [all, provider-gateway, simple-adapter, agent-mcp]
+        default: all
+
+permissions:
+  contents: read
+
+# One deploy at a time: components share Coolify services.
+concurrency:
+  group: deploy-netcup
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/zelenevn
+  NETCUP: root@159.195.131.195
+  NETCUP_HOST_KEY: 159.195.131.195 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC7N8obg5Wc8eEmTtlHU02hCS4hXQG4qNxqpRX+xan4K
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      components: ${{ steps.plan.outputs.components }}
+    steps:
+      - name: Pick components
+        id: plan
+        env:
+          TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          CHOICE: ${{ inputs.component }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          all='["simple-adapter","provider-gateway","agent-mcp"]'
+          if [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$CHOICE" = all ]; then components=$all; else components="[\"$CHOICE\"]"; fi
+          else
+            auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+            # clone, not init: the repository uses SHA-256 object IDs and clone picks that up.
+            git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" repo
+            cd repo
+            if git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA" "$BEFORE" 2>/dev/null; then
+              changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+              components=$(printf '%s\n' "$changed" | python3 -c '
+          import json, sys
+          dirs = {"backend/simple-adapter/": "simple-adapter", "backend/provider-gateway/": "provider-gateway", "spikes/agent-mcp/": "agent-mcp"}
+          paths = sys.stdin.read().split()
+          print(json.dumps([c for d, c in dirs.items() if any(p.startswith(d) for p in paths)]))')
+            else
+              echo "cannot diff against $BEFORE, deploying everything"
+              components=$all
+            fi
+          fi
+          echo "components=$components"
+          echo "components=$components" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.components != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        component: ${{ fromJSON(needs.plan.outputs.components) }}
+    env:
+      COMPONENT: ${{ matrix.component }}
+      GOTOOLCHAIN: go1.26.11
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+          case $COMPONENT in
+            simple-adapter) echo "DIR=backend/simple-adapter" >> "$GITHUB_ENV" ;;
+            provider-gateway) echo "DIR=backend/provider-gateway" >> "$GITHUB_ENV" ;;
+            agent-mcp) echo "DIR=spikes/agent-mcp" >> "$GITHUB_ENV" ;;
+            *) echo "unknown component $COMPONENT"; exit 1 ;;
+          esac
+
+      - name: Test
+        run: |
+          cd "$DIR"
+          if [ "$COMPONENT" = agent-mcp ]; then
+            npm ci --no-audit --no-fund
+            npm run typecheck
+          else
+            go vet ./...
+            go test -count=1 ./...
+          fi
+
+      - name: Build and push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          image="$REGISTRY/probono-$COMPONENT:$GITHUB_SHA"
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$image" "$DIR"
+          docker push -q "$image"
+          docker logout ghcr.io
+
+  deploy:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: netcup
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Deploy on netcup
+        env:
+          DEPLOY_KEY: ${{ secrets.NETCUP_DEPLOY_KEY }}
+          TOKEN: ${{ github.token }}
+          COMPONENTS: ${{ join(fromJSON(needs.plan.outputs.components), ' ') }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "The NETCUP_DEPLOY_KEY secret is not set; see deploy/netcup/README.md"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          install -m 600 /dev/null ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$NETCUP_HOST_KEY" > ~/.ssh/known_hosts
+          # The token on stdin lets netcup pull the images; it expires with this job.
+          printf '%s\n' "$TOKEN" | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$NETCUP" "$GITHUB_SHA $COMPONENTS"
+          rm -f ~/.ssh/deploy_key
