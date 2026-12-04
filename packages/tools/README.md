@@ -66,14 +66,15 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 
 | Variable | Used by | Notes |
 | --- | --- | --- |
-| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | `open-grant`, `post-request` | The lab's own account. Its ID goes to the signer as `labAccountId`; it pays for and signs the `grant.request` message. Never a grant key. |
+| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | `open-grant`, `post-request`, `post-result` | The lab's own account. Its ID goes to the signer as `labAccountId`; it pays for and signs the `grant.request` and `grant.result` messages. Never a grant key. |
 | `AGENT_ENS_NAME` | `post-request` | The lab's name, written as `lab` in the request |
 | `POLICY_SIGNER_URL` | `open-grant`, `grant-call` | Default `http://localhost:8081` |
 | `POLICY_SIGNER_TOKEN` | `open-grant` | Bearer token for `POST /grants`. Never printed. |
 | `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex: 64 characters is ED25519, 66 starting `02` or `03` is compressed ECDSA (secp256k1). Anything else is `config_invalid`. The lab's own configuration, never taken from the signer's answer. |
 | `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `packages/tools/.grant-keys/`, git-ignored |
 | `PROBONO_NAME_DIRECTORY` | `post-request`, `grant-call` | The stand-in name directory, see "Names" |
-| `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | `post-request` and the donor commands | Override the shared config's topics (the network tests use scratch topics). `0.0.xxxxx` counts as unset. |
+| `REQUEST_FEED_TOPIC_ID` | `post-request`, `post-result` and the donor commands | Overrides the shared config's request feed (the network tests use scratch topics). `0.0.xxxxx` counts as unset. |
+| `RECEIPT_LOG_TOPIC_ID` | `check-receipt` | Overrides the shared config's receipt log, the same way |
 
 ### Names
 
@@ -160,7 +161,8 @@ A donor finds requests on the request feed, checks them and funds them from its 
 | `PROBONO_POLICY_KEY` | `verify-request`, `fund-grant` | The policy public key the donor expects in every grant account, from the donor's own configuration |
 | `PROBONO_DONOR_MANDATE` | `verify-request`, `fund-grant` | Path of the mandate file, below. Required. |
 | `PROBONO_DONATIONS_PATH` | `verify-request`, `fund-grant` | The local record of what was given. Default `packages/tools/.donations/donations.json`, git-ignored |
-| `PROBONO_NAME_DIRECTORY`, `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three | As for the lab |
+| `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three | As for the lab |
+| `PROBONO_NAME_DIRECTORY` | `verify-request`, `fund-grant` | As for the lab |
 
 The mandate:
 
@@ -170,14 +172,16 @@ The mandate:
 
 `maxPerGrantUsdc` is the most this donor gives one grant, `maxSharePercent` the largest share of one grant's budget it covers (a whole number from 1 to 100; the share is rounded down to whole units), and `totalBudgetUsdc` its total across grants. Amounts are USDC strings with at most 6 decimals. A missing file, an unknown field or a malformed value is `config_invalid`.
 
-The donation record (`{"version":1,"donations":[{grantId, transactionId, amount, status, at}]}`, amounts in smallest units, `at` ISO 8601, written atomically) is how the limits hold across runs. A gift is written as `pending` before the transfer is sent, so a crash still counts it; it becomes `confirmed` once the Mirror Node shows it, or `failed` if it never reached consensus or failed. Pending and confirmed gifts count against the mandate, failed ones do not. A record that cannot be read is `config_invalid`, never an empty record.
+The donation record (`{"version":1,"donations":[{grantId, account, transactionId, amount, lapsesAt, status, at}]}`, amounts in smallest units, `lapsesAt` the Unix second the transfer's validity ends, `at` ISO 8601, written atomically) is how the limits hold across runs. A gift is written as `pending` before the transfer is sent and stays pending until the Mirror Node gives a definite answer: `SUCCESS` makes it `confirmed`, any other result makes it `failed`, and "not found" makes it `failed` only once five minutes have passed since `lapsesAt` (`PENDING_GRACE_MS`). Only a pending gift can change. Pending and confirmed gifts count against every mandate limit, failed ones do not. A record that cannot be read is `config_invalid`, never an empty record; one that cannot be written is `record_failed`.
+
+Every change to the record, and everything from reading the mandate room to recording the new pending gift, happens while `fund-grant` holds `<record>.lock`, created with `wx`. A second run waits up to 2 s for it and then refuses with `donations_locked`. A lock left by a crashed run is not removed automatically; the error names it.
 
 ### Command line
 
 ```sh
 npm run probono -- list-requests [--after <sequence>]
-npm run probono -- verify-request --sequence <n>
-npm run probono -- fund-grant --sequence <n> [--amount <usdc>]
+npm run probono -- verify-request --grant <id>
+npm run probono -- fund-grant --grant <id> [--amount <usdc>]
 ```
 
 ### `listRequests`
@@ -200,13 +204,19 @@ A resolver or Mirror Node failure fails the check that needed it, with its reaso
 
 ### `fundGrant`
 
-1. Requires a verification in which all five checks passed, made at most five minutes before (`verification_required` otherwise). `fund-grant` verifies in the same call.
-2. Refuses a grant whose `fundBy` has passed by this clock, or that the signer does not show as `open` with exactly the verified terms (`grant_not_open`).
-3. Reads the gap immediately before sending: the smaller of the signer's gap and `budget − balance`, the grant account's USDC balance read from the Mirror Node. The balance includes any excess, so this never overstates the gap.
-4. Sends the smallest of the gap and the mandate's `allowed`, or the `--amount` given, refusing an amount above the gap (`over_gap`) or above any of the three limits (`mandate_exceeded`, naming the limit).
-5. Builds one USDC transfer from the donor to the grant account with the grant ID as memo, a transaction ID generated before the first attempt and a 120 s validity, signs it once and records it as `pending`. Every attempt (up to three) submits the same signed bytes; `DUPLICATE_TRANSACTION` means an earlier attempt arrived. Hedera refuses a second transaction with the same ID, so a retry can never move the money twice. A precheck refusal other than a duplicate is `funding_failed` at once.
-6. Polls the Mirror Node until the transfer shows, or its validity and 15 s of grace have passed. `SUCCESS` with the credit to the grant account marks the gift `confirmed`; any other result, or never shown, marks it `failed` and ends with `funding_failed`. A Mirror Node that keeps failing ends with `mirror_error` and leaves the gift `pending`, so it still counts.
-7. Only then posts `grant.funding` with the amount, the transfer ID and the five results. If that post fails, the error is `post_failed` and carries the transfer ID: the money has moved.
+`fundGrant({ grantId, amount? })` takes a grant ID, not a verification: nothing handed in can stand for the checks.
+
+1. Refuses an amount of zero or less (`request_invalid`).
+2. Reads the request feed from the start and takes the first `grant.request` for this grant ID (`request_invalid` if there is none). The grant ID is then used for the memo, the `grant.funding` message and, through that request, the account, so they cannot differ.
+3. Takes the lock. Settles this grant's pending gifts on the Mirror Node by the rules above, and refuses with `funding_pending`, carrying the gift's transaction ID, while any of them has no definite answer (including when the Mirror Node cannot be read).
+4. Runs `verifyRequest` with the current record and refuses unless all five checks pass (`verification_required`, naming each failed check and its reason).
+5. Refuses a grant whose `fundBy` has passed by this clock, or that the signer does not show as `open` with exactly these terms (`grant_not_open`).
+6. Reads the gap immediately before sending: the smaller of the signer's gap and `budget − balance`, the grant account's USDC balance read from the Mirror Node. The balance includes any excess, so this never overstates the gap.
+7. Sends the smallest of the gap and the mandate's room, or the `--amount` given, refusing an amount above the gap (`over_gap`) or above any of the three limits (`mandate_exceeded`, naming the limit).
+8. Builds one USDC transfer from the donor to the grant account with the grant ID as memo, a transaction ID generated before the first attempt and a 120 s validity, signs it once, records it as `pending` and releases the lock.
+9. Submits the same signed bytes up to three times; `DUPLICATE_TRANSACTION` means an earlier attempt arrived, and a refusal by the network stops the attempts. Hedera refuses a second transaction with the same ID, so a retry can never move the money twice.
+10. Polls the Mirror Node every 3 s until the transfer shows or its validity and 15 s have passed. `SUCCESS` with the credit to the grant account marks the gift `confirmed`; another result marks it `failed` and ends with `funding_failed`. Not shown yet ends with `funding_unconfirmed`, naming the last submit error; a Mirror Node that keeps failing ends with `mirror_error`. In both cases the gift stays pending, counts as given, and the next `fund-grant` for this grant settles it first.
+11. Only then posts `grant.funding` with the amount, the transfer ID and the five results. If that post fails, the error is `post_failed`; if the record cannot be updated, `record_failed`. Every error after step 8 carries the transfer ID.
 
 ## Results and receipts
 
@@ -217,7 +227,7 @@ npm run probono -- check-receipt --transaction <id> [--after <sequence>]
 
 `postResult` posts `grant.result` from the lab's account for a grant whose key the lab holds (`grant_unknown` otherwise); the shared rules check the URI and hash.
 
-`checkReceipt` reads the local call record `<transactionId>.json` (`request_invalid` if there is none), reads the receipt log (`RECEIPT_LOG_TOPIC_ID`, from `--after` + 1) and takes the first `usage.receipt` whose `txId` is the call's transaction. It compares `reqHash`, `resHash` and `amount` with the record and reports `matched`, `mismatched` (naming the fields) or `missing`, and writes that into the record as `receipt: { status, checkedAt, sequenceNumber, mismatches }`. It is a separate command: it never blocks or fails a paid call. The receipt's sender is not checked against the provider's account; a reader that needs that can compare `payer` with the provider's resolved account.
+`checkReceipt` reads the local call record `<transactionId>.json` (`request_invalid` if there is none, `record_failed` if it is not a complete record), reads the receipt log (`RECEIPT_LOG_TOPIC_ID`, from `--after` + 1) and takes the first `usage.receipt` whose `txId` is the call's transaction. It compares `reqHash`, `resHash` and `amount` with the record and reports `matched`, `mismatched` (naming the fields), `missing`, or `unreadable` when none matched but the log held messages the shared reader could not decode (a receipt among them cannot be ruled out; the count is given), and writes that into the record as `receipt: { status, checkedAt, sequenceNumber, mismatches }`. It is a separate command: it never blocks or fails a paid call. The receipt's sender is not checked against the provider's account; a reader that needs that can compare `payer` with the provider's resolved account.
 
 ## What `paidCall` checks before money moves
 
@@ -268,7 +278,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of:
 | `paid_but_no_answer` | The payment settled, but no answer came within the retry limit |
 | `mirror_error` | A Mirror Node lookup failed or returned something unexpected; after signing, the payment's final state is unknown |
 | `payer_invalid` | The payer account or key is missing or invalid |
-| `record_failed` | A warning, not a failure: the answer arrived but its record could not be saved |
+| `record_failed` | After a paid call, a warning, not a failure: the answer arrived but its record could not be saved. Elsewhere a failure: the donation record could not be written or its lock created, a gift that is no longer pending was to change, or a call record is not a complete record or the receipt check could not be saved |
 | `aborted` | The caller cancelled after the payment was signed; carries the transaction ID |
 | `unexpected_error` | Something other than the cases above failed after the payment was signed; carries the transaction ID |
 | `config_invalid` | A setting the grant commands need is missing or malformed: `PROBONO_POLICY_KEY`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `AGENT_ENS_NAME` |
@@ -283,11 +293,14 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of:
 | `resolver_failed` | The name directory is not configured, missing or malformed |
 | `name_unresolved` | A name does not resolve, or a provider names no endpoint to quote |
 | `provider_not_active` | A provider's name resolves with a status other than `active` |
-| `verification_required` | `fundGrant` was given a verification that did not pass all five checks or is older than five minutes |
+| `verification_required` | The verification `fundGrant` runs did not pass all five checks; the detail names each failed check and its reason |
 | `grant_not_open` | The grant's `fundBy` has passed, or the policy signer does not show it as `open` with the verified terms |
 | `over_gap` | The grant has no funding gap, or the amount asked for is above it |
 | `mandate_exceeded` | The mandate allows nothing more for this grant, or the amount asked for is above one of its limits (named in the detail) |
-| `funding_failed` | The funding transfer was refused by the network, reached consensus with another result, or never reached consensus; carries the transfer ID |
+| `funding_failed` | The funding transfer reached consensus with a result other than `SUCCESS`; carries the transfer ID |
+| `funding_unconfirmed` | The Mirror Node does not show this run's funding transfer yet; it stays pending and counts as given; carries the transfer ID |
+| `funding_pending` | An earlier gift to this grant has no definite answer yet, so `fund-grant` refuses to give; carries that gift's transaction ID |
+| `donations_locked` | Another run holds the donation record's lock |
 
 ## Tests
 
@@ -295,7 +308,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of:
 | --- | --- |
 | `npm run check` | Type-check, Biome lint, unit tests. Offline. |
 | `npm run test:coverage` | Unit tests with coverage |
-| `npm run test:network` | Starts the test provider and makes three real 0.01 USDC payments: a `probono call`; a call whose first answer is lost after settlement (same transaction ID on the retry, one debit); and a call whose provider fails after settlement (`paid_but_no_answer`, one payment). Needs `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` and `PROVIDER_ACCOUNT_ID`. |
+| `npm run test:network` | Runs every file in `test/network`, so it also runs the grant path below and spends what that row lists. `paid-call.test.ts` alone starts the test provider and makes three real 0.01 USDC payments: a `probono call`; a call whose first answer is lost after settlement (same transaction ID on the retry, one debit); and a call whose provider fails after settlement (`paid_but_no_answer`, one payment). Needs `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` and `PROVIDER_ACCOUNT_ID`. |
 | `npm run test:network -- test/network/grant-path.test.ts` | Stage 1: the lab's side from the command line, against a policy signer started in the test (from `services/signer`) with a throwaway policy key, refund key and token, scratch request and receipt topics, a throwaway lab account and payee, and the test provider. Opens a grant, opens a second one with another `PROBONO_POLICY_KEY` (refused, `policy_key_mismatch`), publishes the request, funds it with a plain 0.02 USDC transfer and pays 0.01 USDC for one call from the grant; checks `SUCCESS` on the Mirror Node and the payment as spent in the signer. Stage 2, against the same signer: with a throwaway donor account (5 HBAR and 0.02 USDC from the operator), the lab opens and publishes a second grant, the donor lists, verifies (five passes) and funds it with 0.02 USDC, the grant becomes `active`, `grant.funding` from the donor is on the scratch feed, and a second `fund-grant` is refused because the recorded gift used up the per-grant limit. Stage 3: `grant.result` for the first grant, and `check-receipt` for its paid call, first `missing`, then `matched` after the operator posts a matching `usage.receipt` on the scratch receipt log. In all, from `HEDERA_OPERATOR_ID`: three throwaway accounts (lab 5 HBAR, donor 5 HBAR, payee 0 HBAR), two scratch topics, three grant accounts (about 1.5 HBAR in fees each), 0.04 USDC (0.02 into the first grant, 0.02 to the donor, who gives it to the second grant), and six topic messages; 0.01 USDC is paid to the payee through Blocky402. Writes the IDs to `evidence.json` in a temporary directory and prints its path. |
 
 The test provider (`test/support/test-provider.ts`) follows the provider contract. It answers an unpaid request with a 402, settles through Blocky402, waits until the Mirror Node shows the payment as `SUCCESS`, and only then returns an OpenAI-style chat completion. It serves a retry that carries an already settled transaction ID without settling again. It can drop the connection or return 500 after settlement, to simulate failures.

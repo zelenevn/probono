@@ -350,7 +350,7 @@ describe('the donor side of a grant, from the command line', () => {
   })
 
   it('verifies the request: all five checks pass', async () => {
-    const run = await cli(['verify-request', '--sequence', sequence], donorEnv)
+    const run = await cli(['verify-request', '--grant', donorGrant.grantId], donorEnv)
     expect(run.code).toBe(0)
     for (const name of ['labName', 'accountKey', 'providers', 'budget', 'mandate']) {
       expect(run.text).toMatch(new RegExp(`${name} +pass`))
@@ -358,7 +358,7 @@ describe('the donor side of a grant, from the command line', () => {
   })
 
   it('funds the grant, which becomes active, and posts grant.funding', async () => {
-    const run = await cli(['fund-grant', '--sequence', sequence], donorEnv)
+    const run = await cli(['fund-grant', '--grant', donorGrant.grantId], donorEnv)
     expect(run.code).toBe(0)
     const transfer = field(run.out, 'transfer')
     const funding = field(run.out, 'funding')
@@ -386,10 +386,10 @@ describe('the donor side of a grant, from the command line', () => {
   })
 
   it('refuses to fund the grant again: the recorded gift used up the per-grant limit', async () => {
-    const run = await cli(['fund-grant', '--sequence', sequence], donorEnv)
+    const run = await cli(['fund-grant', '--grant', donorGrant.grantId], donorEnv)
     expect(run.code).toBe(1)
-    expect(run.text).toMatch(/mandate +FAIL .*maxPerGrant is used up/)
-    expect(run.text).toContain('error verification_required: checks failed: mandate')
+    expect(run.text).toContain('error verification_required: checks failed: mandate:')
+    expect(run.text).toContain('maxPerGrant is used up')
     const donations = JSON.parse(await readFile(join(runDir, 'donations.json'), 'utf8'))
     expect(donations.donations).toHaveLength(1)
     expect(donations.donations[0]).toMatchObject({ status: 'confirmed', amount: '20000' })

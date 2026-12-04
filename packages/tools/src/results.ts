@@ -41,7 +41,8 @@ async function loadRecord(recordsDir: string, transactionId: string): Promise<Ca
   try {
     record = await loadCallRecord(recordsDir, transactionId)
   } catch (error) {
-    throw new ToolsError('request_invalid', `the call record of ${transactionId} cannot be read`, {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new ToolsError('record_failed', `the call record of ${transactionId}: ${detail}`, {
       cause: error,
     })
   }
@@ -51,9 +52,14 @@ async function loadRecord(recordsDir: string, transactionId: string): Promise<Ca
   return record
 }
 
-function statusOf(found: ReceiptEntry | undefined, mismatches: string[]) {
-  if (!found) return 'missing'
-  return mismatches.length === 0 ? 'matched' : 'mismatched'
+function statusOf(found: ReceiptEntry | undefined, mismatches: string[], unread: number) {
+  if (found) return mismatches.length === 0 ? 'matched' : 'mismatched'
+  return unread > 0 ? 'unreadable' : 'missing'
+}
+
+function unreadNote(count: number): string[] {
+  if (count === 0) return []
+  return [`${count} ${count === 1 ? 'message' : 'messages'} on the log could not be read`]
 }
 
 export async function checkReceipt(
@@ -63,13 +69,20 @@ export async function checkReceipt(
   const record = await loadRecord(deps.recordsDir, transactionId)
   const log = await deps.readReceipts(deps.fromSequence ?? 1)
   const found = log.messages.find((entry) => receiptFor(entry, transactionId))
-  const mismatches = found ? mismatchesOf(record, found.message) : []
+  const unread = found ? 0 : log.rejected.length
+  const mismatches = found ? mismatchesOf(record, found.message) : unreadNote(unread)
   const check: ReceiptCheck = {
-    status: statusOf(found, mismatches),
+    status: statusOf(found, mismatches, unread),
     checkedAt: new Date((deps.now ?? Date.now)()).toISOString(),
     sequenceNumber: found?.sequenceNumber ?? null,
     mismatches,
   }
-  await saveCallRecord(deps.recordsDir, { ...record, receipt: check })
+  try {
+    await saveCallRecord(deps.recordsDir, { ...record, receipt: check })
+  } catch (error) {
+    throw new ToolsError('record_failed', `the receipt check of ${transactionId} was not saved`, {
+      cause: error,
+    })
+  }
   return check
 }

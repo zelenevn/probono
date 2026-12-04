@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -157,6 +157,35 @@ describe('checkReceipt', () => {
     const checked = await checkReceipt(TX, { recordsDir: dir, readReceipts: receiptLog(other) })
     expect(checked).toMatchObject({ status: 'missing', sequenceNumber: null })
     expect(await storedReceipt()).toMatchObject({ status: 'missing' })
+  })
+
+  it('reports unreadable when no receipt matches but the log held messages it could not read', async () => {
+    await saveCallRecord(dir, record())
+    const readReceipts = async () => ({
+      messages: [],
+      rejected: [
+        {
+          sequenceNumber: 7,
+          consensusTimestamp: '1796375487.000000001',
+          payer: '0.0.11718303',
+          reason: 'schema_violation' as const,
+          detail: 'bad',
+        },
+      ],
+      nextSequence: 8,
+    })
+    const checked = await checkReceipt(TX, { recordsDir: dir, readReceipts })
+    expect(checked).toMatchObject({ status: 'unreadable', sequenceNumber: null })
+    expect(checked.mismatches).toEqual(['1 message on the log could not be read'])
+    expect(await storedReceipt()).toMatchObject({ status: 'unreadable' })
+  })
+
+  it('refuses a call record that is not a complete record', async () => {
+    await writeFile(join(dir, `${TX}.json`), JSON.stringify({ transactionId: TX, amount: '1' }))
+    const error = await checkReceipt(TX, { recordsDir: dir, readReceipts: receiptLog() }).catch(
+      (caught: unknown) => caught,
+    )
+    expect((error as ToolsError).reason).toBe('record_failed')
   })
 
   it('compares a paid call without an answer only on what it has', async () => {

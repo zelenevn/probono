@@ -9,6 +9,7 @@ export {
   defaultDonationsPath,
   givenSoFar,
   readDonations,
+  withDonationsLock,
 } from './donations.ts'
 export { ToolsError, type ToolsReasonCode, toolsReasonCodes } from './errors.ts'
 export { type FundDeps, type Funded, fundGrant, type SubmitTransfer } from './fund-grant.ts'
@@ -23,6 +24,7 @@ export {
 export { type GrantPayerDeps, grantPaymentSigner } from './grant-payer.ts'
 export { hederaPoster, hederaSubmitter } from './hedera-post.ts'
 export {
+  findRequest,
   fundingGap,
   type ListedRequest,
   type Listing,

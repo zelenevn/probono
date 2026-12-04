@@ -7,7 +7,7 @@ export const RECORDS_DIR_ENV = 'PROBONO_RECORDS_DIR'
 
 export type CallOutcome = 'answered' | 'paid_but_no_answer' | 'unknown'
 
-export type ReceiptStatus = 'matched' | 'mismatched' | 'missing'
+export type ReceiptStatus = 'matched' | 'mismatched' | 'missing' | 'unreadable'
 
 export type ReceiptCheck = {
   status: ReceiptStatus
@@ -59,7 +59,41 @@ export async function loadCallRecord(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
-  return JSON.parse(text) as CallRecord
+  return parseCallRecord(JSON.parse(text), transactionId)
+}
+
+const outcomes: CallOutcome[] = ['answered', 'paid_but_no_answer', 'unknown']
+const hashText = /^[0-9a-f]{64}$/
+const amountText = /^(0|[1-9][0-9]{0,18})$/
+
+function isNullableText(value: unknown, pattern = /^[\s\S]*$/): boolean {
+  return value === null || (typeof value === 'string' && pattern.test(value))
+}
+
+export function parseCallRecord(value: unknown, transactionId: string): CallRecord {
+  const record = (typeof value === 'object' && value !== null ? value : {}) as Record<
+    string,
+    unknown
+  >
+  const valid =
+    record.transactionId === transactionId &&
+    outcomes.includes(record.outcome as CallOutcome) &&
+    typeof record.endpoint === 'string' &&
+    typeof record.request === 'object' &&
+    record.request !== null &&
+    isNullableText(record.answer) &&
+    typeof record.reqHash === 'string' &&
+    hashText.test(record.reqHash) &&
+    isNullableText(record.resHash, hashText) &&
+    typeof record.amount === 'string' &&
+    amountText.test(record.amount) &&
+    typeof record.asset === 'string' &&
+    typeof record.payTo === 'string' &&
+    isNullableText(record.providerReason) &&
+    isNullableText(record.mirrorError) &&
+    typeof record.paidAt === 'string'
+  if (!valid) throw new RangeError(`the call record of ${transactionId} is not a complete record`)
+  return record as CallRecord
 }
 
 export async function saveCallRecord(directory: string, record: CallRecord): Promise<string> {

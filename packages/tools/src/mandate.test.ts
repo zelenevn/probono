@@ -2,7 +2,13 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { givenSoFar, markDonation, readDonations, recordDonation } from './donations.ts'
+import {
+  givenSoFar,
+  markDonation,
+  readDonations,
+  recordDonation,
+  withDonationsLock,
+} from './donations.ts'
 import { ToolsError } from './errors.ts'
 import { loadMandate, mandateRoom, parseMandate } from './mandate.ts'
 
@@ -94,7 +100,7 @@ describe('the donation record', () => {
   it('counts pending and confirmed gifts, not failed ones, across runs', async () => {
     const path = join(dir, 'nested', 'donations.json')
     const gift = (grantId: string, transactionId: string, amount: bigint) =>
-      recordDonation(path, { grantId, transactionId, amount })
+      recordDonation(path, { grantId, account: '0.0.5005', transactionId, amount, lapsesAt: 1 })
     await gift('grant-a', '0.0.9-1-000000001', 10n)
     await gift('grant-b', '0.0.9-2-000000002', 20n)
     await gift('grant-a', '0.0.9-3-000000003', 40n)
@@ -105,11 +111,38 @@ describe('the donation record', () => {
     expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({
       version: 1,
       donations: [
-        { grantId: 'grant-a', amount: '10', status: 'confirmed' },
+        { grantId: 'grant-a', account: '0.0.5005', amount: '10', status: 'confirmed', lapsesAt: 1 },
         { grantId: 'grant-b', amount: '20', status: 'pending' },
         { grantId: 'grant-a', amount: '40', status: 'failed' },
       ],
     })
+  })
+
+  it('refuses to change a gift that is no longer pending', async () => {
+    const path = join(dir, 'donations.json')
+    await recordDonation(path, {
+      grantId: 'grant-a',
+      account: '0.0.5005',
+      transactionId: '0.0.9-1-000000001',
+      amount: 10n,
+      lapsesAt: 1,
+    })
+    await markDonation(path, '0.0.9-1-000000001', 'confirmed')
+    await expect(markDonation(path, '0.0.9-1-000000001', 'failed')).rejects.toMatchObject({
+      reason: 'record_failed',
+    })
+  })
+
+  it('holds a lock file while it runs and refuses a second holder', async () => {
+    const path = join(dir, 'donations.json')
+    const inside = await withDonationsLock(path, async () => {
+      const nested = await withDonationsLock(path, async () => 'no', { attempts: 1 }).catch(
+        (error: unknown) => (error as { reason?: string }).reason,
+      )
+      return nested
+    })
+    expect(inside).toBe('donations_locked')
+    expect(await withDonationsLock(path, async () => 'free again')).toBe('free again')
   })
 
   it('refuses a record it cannot read rather than treating it as empty', async () => {

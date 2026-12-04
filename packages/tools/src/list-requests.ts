@@ -88,3 +88,15 @@ export async function listRequests(
   }
   return { requests, nextSequence: feed.nextSequence }
 }
+
+export async function findRequest(
+  grantId: string,
+  readFeed: (fromSequence: number) => Promise<TopicRead>,
+): Promise<RequestEntry> {
+  const feed = await readFeed(1)
+  const entry = feed.messages
+    .filter(isGrantRequest)
+    .find((candidate) => candidate.message.grantId === grantId)
+  if (!entry) throw new ToolsError('request_invalid', `no grant.request for ${grantId} on the feed`)
+  return entry
+}

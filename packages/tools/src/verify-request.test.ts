@@ -86,8 +86,10 @@ function deps(overrides: Partial<VerifyDeps> = {}): VerifyDeps {
 function donation(grantId: string, amount: bigint): Donation {
   return {
     grantId,
+    account: '0.0.5005',
     transactionId: '0.0.9-1-000000001',
     amount,
+    lapsesAt: 1,
     status: 'confirmed',
     at: '2026-12-04T00:00:00.000Z',
   }

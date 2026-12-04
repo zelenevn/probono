@@ -16,6 +16,7 @@ import {
   formatUsdc,
   integerOption,
   parseUsdc,
+  required,
   UsageError,
 } from './cli-support.ts'
 import { defaultDonationsPath, readDonations } from './donations.ts'
@@ -23,23 +24,18 @@ import { ToolsError } from './errors.ts'
 import { fundGrant } from './fund-grant.ts'
 import { POLICY_KEY_ENV, parsePolicyKeyHex } from './grant-account.ts'
 import { hederaSubmitter } from './hedera-post.ts'
-import {
-  describeRequest,
-  isGrantRequest,
-  type ListedRequest,
-  listRequests,
-} from './list-requests.ts'
+import { describeRequest, findRequest, type ListedRequest, listRequests } from './list-requests.ts'
 import { loadMandate, MANDATE_ENV } from './mandate.ts'
 import { nameResolverFrom } from './names.ts'
 import { checkNames, type Verification, verifyRequest } from './verify-request.ts'
 
 export const donorUsage = `  probono list-requests  [--after <sequence>]
-  probono verify-request --sequence <n>
-  probono fund-grant     --sequence <n> [--amount <usdc>]`
+  probono verify-request --grant <id>
+  probono fund-grant     --grant <id> [--amount <usdc>]`
 
 const options = {
   after: { type: 'string' },
-  sequence: { type: 'string' },
+  grant: { type: 'string' },
   amount: { type: 'string' },
 } as const
 
@@ -89,24 +85,30 @@ async function runList(values: Values, context: CliContext): Promise<void> {
   context.stdout(`next        ${listing.nextSequence}`)
 }
 
-async function requestAt(sequence: number, context: CliContext) {
-  const feed = await feedReaderFrom(context, requestTopic(context.env))(sequence)
-  const entry = feed.messages.find((message) => message.sequenceNumber === sequence)
-  if (!entry || !isGrantRequest(entry)) {
-    throw new ToolsError('request_invalid', `sequence ${sequence} holds no valid grant.request`)
+function verifyDepsFrom(context: CliContext) {
+  return {
+    resolve: nameResolverFrom(context.env),
+    quote: quoterFrom(context),
+    fetch: context.fetch,
+    policyKeyHex: parsePolicyKeyHex(configured(context.env, POLICY_KEY_ENV)),
   }
-  return entry
 }
 
-async function verifyAt(values: Values, context: CliContext): Promise<Verification> {
-  const entry = await requestAt(integerOption(values.sequence, 'sequence'), context)
+function printChecks(verification: Verification, context: CliContext): void {
+  for (const name of checkNames) {
+    const check = verification.checks[name]
+    context.stdout(`${name.padEnd(11)} ${check.ok ? 'pass' : 'FAIL'} ${check.reason}`)
+  }
+  context.stdout(`mandate     allows ${formatUsdc(verification.allowed)} USDC`)
+}
+
+async function runVerify(values: Values, context: CliContext): Promise<void> {
+  const readFeed = feedReaderFrom(context, requestTopic(context.env))
+  const entry = await findRequest(required(values.grant, 'grant'), readFeed)
   const verification = await verifyRequest(
     { sequenceNumber: entry.sequenceNumber, payer: entry.payer, request: entry.message },
     {
-      resolve: nameResolverFrom(context.env),
-      quote: quoterFrom(context),
-      fetch: context.fetch,
-      policyKeyHex: parsePolicyKeyHex(configured(context.env, POLICY_KEY_ENV)),
+      ...verifyDepsFrom(context),
       mandate: await loadMandate(configured(context.env, MANDATE_ENV)),
       donations: await readDonations(defaultDonationsPath(context.env)),
     },
@@ -114,45 +116,33 @@ async function verifyAt(values: Values, context: CliContext): Promise<Verificati
   for (const line of describeListed(await describeRequest(entry, grantReader(context)))) {
     context.stdout(line)
   }
-  for (const name of checkNames) {
-    const check = verification.checks[name]
-    context.stdout(`${name.padEnd(11)} ${check.ok ? 'pass' : 'FAIL'} ${check.reason}`)
+  printChecks(verification, context)
+  if (!verification.passed) {
+    const failed = checkNames.filter((name) => !verification.checks[name].ok)
+    throw new ToolsError('verification_required', `checks failed: ${failed.join(', ')}`)
   }
-  context.stdout(`mandate     allows ${formatUsdc(verification.allowed)} USDC`)
-  return verification
-}
-
-function failedChecks(verification: Verification): ToolsError {
-  const failed = checkNames.filter((name) => !verification.checks[name].ok)
-  return new ToolsError('verification_required', `checks failed: ${failed.join(', ')}`)
-}
-
-async function runVerify(values: Values, context: CliContext): Promise<void> {
-  const verification = await verifyAt(values, context)
-  if (!verification.passed) throw failedChecks(verification)
 }
 
 async function runFund(values: Values, context: CliContext): Promise<void> {
   const amount = values.amount === undefined ? undefined : parseUsdc(values.amount)
-  const verification = await verifyAt(values, context)
-  if (!verification.passed) throw failedChecks(verification)
   const donor = await loadPayerAccount(context.env, { fetch: context.fetch })
   const funded = await fundGrant(
-    verification,
+    { grantId: required(values.grant, 'grant'), ...(amount === undefined ? {} : { amount }) },
     {
+      ...verifyDepsFrom(context),
+      ...grantReader(context),
+      mandate: await loadMandate(configured(context.env, MANDATE_ENV)),
       donor,
       donorName: setting(context.env, LAB_NAME_ENV),
-      ...grantReader(context),
+      readFeed: feedReaderFrom(context, requestTopic(context.env)),
       submit: context.submit ?? hederaSubmitter(donor),
       post: await posterFrom(context, requestTopic(context.env)),
       donationsPath: defaultDonationsPath(context.env),
-      mandate: await loadMandate(configured(context.env, MANDATE_ENV)),
-      fetch: context.fetch,
     },
-    amount === undefined ? {} : { amount },
   )
   const print = context.stdout
-  print(`funded      ${formatUsdc(funded.amount)} USDC to ${verification.request.account}`)
+  printChecks(funded.verification, context)
+  print(`funded      ${formatUsdc(funded.amount)} USDC to ${funded.verification.request.account}`)
   print(`transfer    ${funded.transactionId}`)
   print(`hashscan    ${funded.hashscanUrl}`)
   print(`funding     ${funded.funding.txId} (sequence ${funded.funding.sequenceNumber})`)

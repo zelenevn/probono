@@ -162,7 +162,7 @@ describe('probono list-requests', () => {
 
 describe('probono verify-request', () => {
   it('prints the five results', async () => {
-    expect(await runCli(['verify-request', '--sequence', '5'], context())).toBe(0)
+    expect(await runCli(['verify-request', '--grant', GRANT_ID], context())).toBe(0)
     const text = out.join('\n')
     for (const name of ['labName', 'accountKey', 'providers', 'budget', 'mandate']) {
       expect(text).toMatch(new RegExp(`${name} +pass`))
@@ -171,24 +171,25 @@ describe('probono verify-request', () => {
 
   it('exits 1 and names the failed check', async () => {
     const code = await runCli(
-      ['verify-request', '--sequence', '5'],
+      ['verify-request', '--grant', GRANT_ID],
       context({ PROBONO_POLICY_KEY: PrivateKey.generateED25519().publicKey.toStringRaw() }),
     )
     expect(code).toBe(1)
     expect(out.join('\n')).toMatch(/accountKey +FAIL grant_key_invalid: policy_key_mismatch/)
   })
 
-  it('refuses a sequence number that holds no grant.request', async () => {
-    expect(await runCli(['verify-request', '--sequence', '9'], context())).toBe(1)
+  it('refuses a grant ID with no grant.request on the feed', async () => {
+    expect(await runCli(['verify-request', '--grant', 'grant-ffffffffffffffff'], context())).toBe(1)
     expect(err.join('\n')).toContain('error request_invalid')
   })
 })
 
 describe('probono fund-grant', () => {
   it('verifies, sends within the mandate, and posts grant.funding', async () => {
-    expect(await runCli(['fund-grant', '--sequence', '5'], context())).toBe(0)
+    expect(await runCli(['fund-grant', '--grant', GRANT_ID], context())).toBe(0)
     expect(err).toEqual([])
     const text = out.join('\n')
+    expect(text).toMatch(/budget +pass/)
     expect(text).toContain('funded      0.02 USDC')
     expect(text).toMatch(/transfer {4}0\.0\.8008-\d+-\d{9}/)
     expect(text).toContain('https://hashscan.io/testnet/transaction/0.0.8008-1796375000-000000002')
@@ -197,16 +198,16 @@ describe('probono fund-grant', () => {
 
   it('refuses to send when a check fails', async () => {
     const code = await runCli(
-      ['fund-grant', '--sequence', '5'],
+      ['fund-grant', '--grant', GRANT_ID],
       context({ PROBONO_POLICY_KEY: PrivateKey.generateED25519().publicKey.toStringRaw() }),
     )
     expect(code).toBe(1)
-    expect(err.join('\n')).toContain('error verification_required')
+    expect(err.join('\n')).toContain('error verification_required: checks failed: accountKey')
     expect(settled).toEqual([])
   })
 
   it('refuses an explicit amount above the mandate', async () => {
-    expect(await runCli(['fund-grant', '--sequence', '5', '--amount', '0.03'], context())).toBe(1)
+    expect(await runCli(['fund-grant', '--grant', GRANT_ID, '--amount', '0.03'], context())).toBe(1)
     expect(err.join('\n')).toContain('error mandate_exceeded')
     expect(settled).toEqual([])
   })
