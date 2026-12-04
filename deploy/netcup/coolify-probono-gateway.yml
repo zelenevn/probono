@@ -38,6 +38,8 @@ services:
       - 'PROVIDER_GATEWAY_UPSTREAM_URL=http://simple-adapter:8085/v1'
       - 'PROVIDER_GATEWAY_UPSTREAM_KEY=${SERVICE_PASSWORD_64_ADAPTER}'
       - 'PROVIDER_GATEWAY_PAY_TO=${PROVIDER_GATEWAY_PAY_TO:-0.0.11716993}'
+      # Testnet USDC; the amounts in prices.json are in its smallest unit (6 decimals).
+      - 'PROVIDER_GATEWAY_ASSET=${PROVIDER_GATEWAY_ASSET:-0.0.429274}'
       - 'PROVIDER_GATEWAY_PUBLIC_URL=https://api.fluffyliberta.com'
       - 'PROVIDER_GATEWAY_PRICES_FILE=/etc/provider-gateway/prices.json'
       # Receipts: on when the key is set. It is the private key of PROVIDER_GATEWAY_PAY_TO.
