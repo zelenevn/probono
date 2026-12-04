@@ -239,7 +239,7 @@ textarea.pb-input { min-height: 7.5rem; resize: vertical; line-height: var(--lea
 .pb-wordmark__tag { display: flex; align-items: center; gap: 0.7em; margin: 0; font-family: var(--font-brand); font-weight: 600; font-size: max(0.34em, 0.6875rem); letter-spacing: 0.14em; line-height: 1; white-space: nowrap; color: inherit; }
 .pb-wordmark__tag::before, .pb-wordmark__tag::after { content: ""; width: 2.6em; height: max(1px, 0.1em); background: currentColor; border-radius: 1px; }
 
-/* ---------- Reveal: the landing hero's one-time entrance ----------
+/* ---------- Reveal: the landing page's one-time entrance ----------
    CSS only, runs once on page load. Each element waits --reveal-step × 140ms,
    then fades in and rises 10px. pb-reveal--rule draws a rule from left to right.
    Reduced motion: everything is simply there. */
@@ -247,6 +247,17 @@ textarea.pb-input { min-height: 7.5rem; resize: vertical; line-height: var(--lea
 @keyframes pb-draw { from { transform: scaleX(0); } }
 .pb-reveal { animation: pb-reveal var(--duration-intro, 640ms) var(--ease-out) both; animation-delay: calc(var(--reveal-step, 0) * 140ms); }
 .pb-reveal--rule { display: block; height: 1px; background: var(--color-text); transform-origin: left center; animation-name: pb-draw; animation-duration: calc(var(--duration-intro, 640ms) * 1.5); }
+@keyframes pb-fade { from { opacity: 0; } }
+.pb-reveal--fade { animation-name: pb-fade; } /* fade without moving, for sticky bars */
+
+/* Scroll reveal: the rest of the page continues the entrance, top to bottom.
+   Mark blocks with data-reveal; a small script sets data-revealed (and a
+   --reveal-delay) as each one scrolls into view. Blocks hide only when the page
+   has the pb-js class, so without JavaScript everything is visible. */
+@media (prefers-reduced-motion: no-preference) {
+  .pb-js [data-reveal]:not([data-revealed]) { opacity: 0; }
+  .pb-js [data-revealed] { animation: pb-reveal var(--duration-intro, 640ms) var(--ease-out) both; animation-delay: var(--reveal-delay, 0ms); }
+}
 
 /* ---------- Loader: the planet breathes while the platform loads ----------
    Lives in the platform's index.html, so it shows before the app's JavaScript.

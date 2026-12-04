@@ -10,10 +10,11 @@
     <link rel="stylesheet" href="../styles/base.css" />
     <link rel="stylesheet" href="../styles/components.css" />
     <link rel="stylesheet" href="./landing.css" />
+    <script>if ("IntersectionObserver" in window) document.documentElement.classList.add("pb-js")</script>
   </head>
   <body>
     <div class="lp">
-      <header class="pb-brandbar">
+      <header class="pb-brandbar pb-reveal pb-reveal--fade" style="--reveal-step: 0">
         <div class="pb-brandbar__inner">
           <nav class="pb-brandbar__nav" aria-label="Main">
             <ul class="pb-brandbar__sections">
@@ -37,29 +38,29 @@
       <main>
         <section class="lp-wrap lp-hero" aria-labelledby="hero-title">
           <div class="lp-intro">
-            <h1 id="hero-title" class="lp-h1 pb-reveal" style="--reveal-step: 0">Fund the compute behind open research.</h1>
-            <p class="lp-lead pb-reveal" style="--reveal-step: 1">Donors pay for the AI compute that research labs need. Every payment, receipt and report is public, so anyone can check where the money went.</p>
-            <div class="lp-actions pb-reveal" style="--reveal-step: 2">
+            <h1 id="hero-title" class="lp-h1 pb-reveal" style="--reveal-step: 1">Fund the compute behind open research.</h1>
+            <p class="lp-lead pb-reveal" style="--reveal-step: 2">Donors pay for the AI compute that research labs need. Every payment, receipt and report is public, so anyone can check where the money went.</p>
+            <div class="lp-actions pb-reveal" style="--reveal-step: 3">
               <a class="pb-btn pb-btn--primary" href="%VITE_PLATFORM_URL%/">Open the platform</a>
               <a class="lp-strong" href="%VITE_PLATFORM_URL%/">Follow a live grant</a>
             </div>
           </div>
           <aside class="lp-aside" aria-labelledby="trail-title">
-            <span class="pb-reveal pb-reveal--rule" style="--reveal-step: 3" aria-hidden="true"></span>
-            <div class="lp-trail-head pb-reveal" style="--reveal-step: 3">
+            <span class="pb-reveal pb-reveal--rule" style="--reveal-step: 4" aria-hidden="true"></span>
+            <div class="lp-trail-head pb-reveal" style="--reveal-step: 4">
               <p id="trail-title" class="pb-eyebrow">Grant 0142, start to finish</p>
               <span class="lp-trail-state"><span class="pb-chip" data-tone="neutral"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="6" fill="currentColor"></circle><path d="M3.4 6.2l1.7 1.7 3.5-3.6" fill="none" stroke="var(--chip-bg)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>Closed</span>5 Dec</span>
             </div>
             <ol class="lp-trail">
-              <li class="pb-reveal" style="--reveal-step: 4"><span class="lp-num" aria-hidden="true">1</span><div><p class="lp-step-t">Funded by 12 donors</p><p class="lp-step-s pb-numeric">500.00 of 500.00 USDC</p></div></li>
-              <li class="pb-reveal" style="--reveal-step: 5"><span class="lp-num" aria-hidden="true">2</span><div><p class="lp-step-t">186 payments to 3 providers</p><p class="lp-step-s pb-numeric">425.20 USDC, each matched to a receipt</p></div></li>
-              <li class="pb-reveal" style="--reveal-step: 6"><span class="lp-num" aria-hidden="true">3</span><div><p class="lp-step-t">Report published, 74.80 USDC refunded</p><p class="lp-step-s"><span class="lp-hash pb-numeric" title="sha256:291214e38cb3251d95dc54433f77343e547968a05634298a509e671eb0ac7d8d">sha256:291214…7d8d</span> · <a href="%VITE_PLATFORM_URL%/grants/0142#report">Read the report</a></p></div></li>
+              <li class="pb-reveal" style="--reveal-step: 5"><span class="lp-num" aria-hidden="true">1</span><div><p class="lp-step-t">Funded by 12 donors</p><p class="lp-step-s pb-numeric">500.00 of 500.00 USDC</p></div></li>
+              <li class="pb-reveal" style="--reveal-step: 6"><span class="lp-num" aria-hidden="true">2</span><div><p class="lp-step-t">186 payments to 3 providers</p><p class="lp-step-s pb-numeric">425.20 USDC, each matched to a receipt</p></div></li>
+              <li class="pb-reveal" style="--reveal-step: 7"><span class="lp-num" aria-hidden="true">3</span><div><p class="lp-step-t">Report published, 74.80 USDC refunded</p><p class="lp-step-s"><span class="lp-hash pb-numeric" title="sha256:291214e38cb3251d95dc54433f77343e547968a05634298a509e671eb0ac7d8d">sha256:291214…7d8d</span> · <a href="%VITE_PLATFORM_URL%/grants/0142#report">Read the report</a></p></div></li>
             </ol>
           </aside>
         </section>
 
         <section class="lp-wrap lp-section" aria-labelledby="grants-title">
-          <div class="lp-section-head">
+          <div class="lp-section-head" data-reveal>
             <div class="lp-heading">
               <p class="pb-eyebrow">Grants</p>
               <h2 id="grants-title" class="lp-h2">Follow a grant from first donation to final report</h2>
@@ -67,7 +68,7 @@
             <a class="lp-strong" href="%VITE_PLATFORM_URL%/">See all grants</a>
           </div>
           <ul class="pb-grants">
-            <li><article class="pb-grant" data-state="open">
+            <li data-reveal><article class="pb-grant" data-state="open">
               <p class="pb-grant__meta"><span class="pb-chip" data-tone="info"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M6 3.4V6l1.7 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>Open</span><span>Climate</span><span class="pb-grant__when">Raising funds · closes 8 Dec</span></p>
               <h3 class="pb-grant__title"><a href="%VITE_PLATFORM_URL%/grants/0151">Downscaled rainfall projections for the Sahel</a></h3>
               <p class="pb-grant__body">Compare three models on 40 years of station records, then produce 10 km rainfall projections for 2030 to 2050.</p>
@@ -75,7 +76,7 @@
               <ul class="pb-grant__rows"><li class="pb-grant__row"><span>Lab</span><span class="pb-grant__links"><a class="pb-ens" href="%VITE_PLATFORM_URL%/labs/climate-lab.labs.probono.eth"><span class="pb-ens__mark" aria-hidden="true"><svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"></circle></svg></span><span class="pb-ens__text"><span class="pb-ens__label">climate-lab</span><span class="pb-ens__parent">.labs.probono.eth</span></span></a></span></li><li class="pb-grant__row"><span>Grant account</span><span class="pb-grant__links"><a href="https://hashscan.io/testnet/account/0.0.4852210">0.0.4852210 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5h6v6M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></a></span></li></ul>
               <a class="pb-btn pb-btn--secondary pb-btn--block pb-grant__cta" href="%VITE_PLATFORM_URL%/grants/0151#plan">See the plan<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5L12.5 8 9 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></a>
             </article></li>
-            <li><article class="pb-grant" data-state="active">
+            <li data-reveal><article class="pb-grant" data-state="active">
               <p class="pb-grant__meta"><span class="pb-chip" data-tone="accent"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.5"></circle><circle cx="6" cy="6" r="2" fill="currentColor"></circle></svg>Active</span><span>Materials</span><span class="pb-grant__when">Spending · ends 9 Dec</span></p>
               <h3 class="pb-grant__title"><a href="%VITE_PLATFORM_URL%/grants/0147">Screening solid electrolytes for sodium batteries</a></h3>
               <p class="pb-grant__body">Rank 3,400 candidate compounds by predicted ionic conductivity and stability, and explain the top 50.</p>
@@ -83,7 +84,7 @@
               <ul class="pb-grant__rows"><li class="pb-grant__row"><span>Lab</span><span class="pb-grant__links"><a class="pb-ens" href="%VITE_PLATFORM_URL%/labs/materials-lab.labs.probono.eth"><span class="pb-ens__mark" aria-hidden="true"><svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"></circle></svg></span><span class="pb-ens__text"><span class="pb-ens__label">materials-lab</span><span class="pb-ens__parent">.labs.probono.eth</span></span></a></span></li><li class="pb-grant__row"><span>Payments</span><span class="pb-grant__links"><a href="%VITE_PLATFORM_URL%/grants/0147#payments">94 matched <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5L12.5 8 9 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></a></span></li></ul>
               <a class="pb-btn pb-btn--secondary pb-btn--block pb-grant__cta" href="%VITE_PLATFORM_URL%/grants/0147#payments">Follow the spending<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5L12.5 8 9 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></a>
             </article></li>
-            <li><article class="pb-grant" data-state="closed">
+            <li data-reveal><article class="pb-grant" data-state="closed">
               <p class="pb-grant__meta"><span class="pb-chip" data-tone="neutral"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="6" fill="currentColor"></circle><path d="M3.4 6.2l1.7 1.7 3.5-3.6" fill="none" stroke="var(--chip-bg)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>Closed</span><span>Genomics</span><span class="pb-grant__when">Closed 5 Dec</span></p>
               <h3 class="pb-grant__title"><a href="%VITE_PLATFORM_URL%/grants/0142">Variant effect prediction for rare kidney disease</a></h3>
               <p class="pb-grant__body">Scored 1,200 variants of uncertain significance in PKD1, PKD2 and COL4A5 and flagged 166 for wet-lab follow-up.</p>
@@ -95,16 +96,16 @@
         </section>
 
         <section class="lp-wrap lp-section" aria-labelledby="how-title">
-          <div class="lp-heading">
+          <div class="lp-heading" data-reveal>
             <p class="pb-eyebrow">How it works</p>
             <h2 id="how-title" class="lp-h2">Who pays, and where the money goes</h2>
           </div>
           <ol class="lp-steps">
-            <li><p class="pb-eyebrow">1 · Who pays</p><h3 class="lp-h3">Donors fund their agent</h3><p>You set research fields, a cap per grant and a total budget, then send HBAR to your agent. It swaps to USDC and funds requests that pass your five checks.</p></li>
-            <li><p class="pb-eyebrow">2 · Where funds go</p><h3 class="lp-h3">The lab pays per model call</h3><p>The lab's agent pays approved providers for each call, at the price in the plan. Unspent funds go back to donors.</p></li>
-            <li><p class="pb-eyebrow">3 · Check it</p><h3 class="lp-h3">Anyone can verify it</h3><p>Every payment links to its transaction and receipt on HashScan. The final report is published with its hash.</p></li>
+            <li data-reveal><p class="pb-eyebrow">1 · Who pays</p><h3 class="lp-h3">Donors fund their agent</h3><p>You set research fields, a cap per grant and a total budget, then send HBAR to your agent. It swaps to USDC and funds requests that pass your five checks.</p></li>
+            <li data-reveal><p class="pb-eyebrow">2 · Where funds go</p><h3 class="lp-h3">The lab pays per model call</h3><p>The lab's agent pays approved providers for each call, at the price in the plan. Unspent funds go back to donors.</p></li>
+            <li data-reveal><p class="pb-eyebrow">3 · Check it</p><h3 class="lp-h3">Anyone can verify it</h3><p>Every payment links to its transaction and receipt on HashScan. The final report is published with its hash.</p></li>
           </ol>
-          <div class="lp-actions">
+          <div class="lp-actions" data-reveal>
             <a class="pb-btn pb-btn--primary" href="%VITE_PLATFORM_URL%/donor">Set up donations</a>
             <a class="pb-ext lp-strong" href="https://hashscan.io/testnet">Open HashScan</a>
           </div>
@@ -112,7 +113,7 @@
       </main>
 
       <footer class="lp-footer">
-        <div class="lp-wrap lp-foot">
+        <div class="lp-wrap lp-foot" data-reveal>
           <a class="pb-wordmark lp-wordmark" href="/"><span class="pb-visually-hidden">probono, for science, home</span><span class="pb-lockup" aria-hidden="true"><span class="pb-lockup__part pb-lockup__part--start"><span>pr</span></span><img class="pb-lockup__planet" src="../docs/design/assets/icon.png" alt="" /><span class="pb-lockup__part pb-lockup__part--end"><span>bono</span></span></span><span class="pb-wordmark__tag" aria-hidden="true">for science</span></a>
           <span>Runs on Hedera testnet and ENS on Sepolia. No real funds.</span>
         </div>
@@ -126,6 +127,39 @@
         const update = () => bar.toggleAttribute('data-folded', window.scrollY > 24)
         update()
         window.addEventListener('scroll', update, { passive: true })
+      })()
+
+      // The entrance continues down the page: each [data-reveal] block fades in as it
+      // scrolls into view, in reading order. Blocks already on screen at load wait for
+      // the hero (8 steps of 140ms). Without JavaScript or with reduced motion,
+      // everything is simply there (see .pb-js in components.css).
+      ;(() => {
+        const items = [...document.querySelectorAll('[data-reveal]')]
+        if (!('IntersectionObserver' in window) || items.length === 0) return
+        const heroEnd = 8 * 140
+        let first = true
+        const show = (el, delay) => {
+          el.style.setProperty('--reveal-delay', `${delay}ms`)
+          el.setAttribute('data-revealed', '')
+          io.unobserve(el)
+        }
+        const io = new IntersectionObserver(
+          (entries) => {
+            const offset = first ? heroEnd : 0
+            first = false
+            const entering = []
+            for (const e of entries) {
+              if (e.isIntersecting) entering.push(e.target)
+              else if (e.boundingClientRect.bottom < 0) show(e.target, 0) // already scrolled past
+            }
+            entering.sort((a, b) => items.indexOf(a) - items.indexOf(b))
+            entering.forEach((el, i) => {
+              show(el, offset + i * 120)
+            })
+          },
+          { rootMargin: '0px 0px -8% 0px', threshold: 0.12 },
+        )
+        for (const el of items) io.observe(el)
       })()
     </script>
   </body>
