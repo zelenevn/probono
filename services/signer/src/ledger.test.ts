@@ -141,26 +141,70 @@ describe('loadGrantLedger', () => {
 })
 
 describe('countOpenGrants', () => {
-  it('counts grants awaiting a request, open or active, and not refunded ones', async () => {
-    const awaiting: GrantRecord = { ...record, grantId: 'grant-awaiting', accountId: '0.0.502' }
-    const routes = {
-      ...mirrorRoutes(GRANT, [contribution(200, 20_000)], 20_000),
-      ...mirrorRoutes('0.0.502', [], 0),
-    }
-    await expect(countOpenGrants([record, awaiting], sources(fakeFetch(routes)))).resolves.toBe(2)
+  const awaiting: GrantRecord = { ...record, grantId: 'grant-awaiting', accountId: '0.0.502' }
+  const broken: GrantRecord = { ...record, grantId: 'grant-broken', accountId: '0.0.503' }
+  const funded = () => mirrorRoutes(GRANT, [contribution(200, 20_000)], 20_000)
+  const unfunded = () => mirrorRoutes(GRANT, [], 0)
+  const closedFeed: TopicMessage[] = [
+    ...feed,
+    {
+      sequenceNumber: 3,
+      consensusTimestamp: '400.000000000',
+      payer: '0.0.700',
+      message: { v: 1, type: 'grant.closed', grantId: record.grantId, spent: '0', refunds: [] },
+    },
+  ]
+
+  it.each([
+    ['an open grant', unfunded, feed, 500, 1],
+    ['an active grant before spendBy', funded, feed, 2_000, 1],
+    ['an active grant past spendBy', funded, feed, 2_001, 0],
+    ['an expired grant', unfunded, feed, 1_001, 0],
+    ['a closed grant', funded, closedFeed, 500, 0],
+  ] as const)(
+    'counts %s toward the limit as expected',
+    async (_name, routes, messages, now, expected) => {
+      await expect(
+        countOpenGrants(
+          [record],
+          sources(fakeFetch(routes()), async () => [...messages], now),
+        ),
+      ).resolves.toBe(expected)
+    },
+  )
+
+  it.each([
+    ['30 minutes old', 100 + 1_800, 1],
+    ['older than 30 minutes', 100 + 1_801, 0],
+  ])('counts a grant awaiting its request that is %s as expected', async (_name, now, expected) => {
+    const routes = mirrorRoutes('0.0.502', [], 0)
     await expect(
       countOpenGrants(
         [awaiting],
-        sources(fakeFetch(routes), async () => feed, 5_000),
+        sources(fakeFetch(routes), async () => feed, now),
       ),
-    ).resolves.toBe(1)
-    const refundedRoutes = mirrorRoutes(GRANT, [contribution(200, 5_000)], 5_000)
+    ).resolves.toBe(expected)
+  })
+
+  it('counts a grant whose state cannot be read as open and keeps counting', async () => {
+    const routes = { ...funded(), ...mirrorRoutes('0.0.503', [], 0) }
+    const fetchImpl = fakeFetch(routes, ['0.0.503'])
+    await expect(countOpenGrants([record, broken], sources(fetchImpl))).resolves.toBe(2)
     await expect(
       countOpenGrants(
-        [record],
-        sources(fakeFetch(refundedRoutes), async () => feed, 1_500),
+        [broken],
+        sources(fetchImpl, async () => feed, 1_500),
       ),
-    ).resolves.toBe(0)
+    ).resolves.toBe(1)
+  })
+
+  it('counts every grant as open when the feed cannot be read', async () => {
+    const failingFeed = async (): Promise<TopicMessage[]> => {
+      throw new MirrorNodeError('feed unavailable')
+    }
+    await expect(
+      countOpenGrants([record, awaiting], sources(fakeFetch(funded()), failingFeed, 5_000)),
+    ).resolves.toBe(2)
   })
 
   it('reads the feed once for all grants', async () => {
@@ -170,10 +214,7 @@ describe('countOpenGrants', () => {
       reads += 1
       return feed
     }
-    await countOpenGrants(
-      [record, { ...record, grantId: 'grant-second', accountId: '0.0.502' }],
-      sources(fakeFetch(routes), readFeed),
-    )
+    await countOpenGrants([record, awaiting], sources(fakeFetch(routes), readFeed))
     expect(reads).toBe(1)
   })
 })

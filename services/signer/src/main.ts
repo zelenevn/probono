@@ -1,12 +1,32 @@
 import { signerDeps } from './app.ts'
 import { hederaAccountCreator, testnetClient } from './hedera.ts'
-import { GrantRegistry } from './registry.ts'
+import { openRegistryFromLedger } from './rebuild-command.ts'
 import { createSignerServer } from './server.ts'
 import { loadSettings } from './settings.ts'
 
 const settings = await loadSettings(process.env)
+
+async function registryFromLedger() {
+  try {
+    return await openRegistryFromLedger({
+      operatorAccountId: settings.operatorAccountId,
+      policyPublicKeyHex: settings.policyKey.publicKey.toStringRaw(),
+      registryPath: settings.registryPath,
+    })
+  } catch (error) {
+    console.error(
+      `refusing to start: the registry could not be rebuilt from the ledger: ${String((error as Error)?.message ?? error)}`,
+    )
+    process.exit(1)
+  }
+}
+
+const { registry, skipped } = await registryFromLedger()
+for (const entry of skipped) {
+  console.error(`skipped ${entry.accountId} (${entry.grantId}): ${entry.reason}`)
+}
+
 const client = testnetClient(settings)
-const registry = GrantRegistry.open(settings.registryPath)
 const server = createSignerServer(
   signerDeps({ settings, registry, createAccount: hederaAccountCreator(client) }),
 )
@@ -14,7 +34,7 @@ const server = createSignerServer(
 server.listen(settings.port, settings.host, () => {
   console.log(
     `policy signer on http://${settings.host}:${settings.port}, ` +
-      `${registry.list().length} grants in ${settings.registryPath}`,
+      `${registry.list().length} grants rebuilt from the ledger, cached in ${settings.registryPath}`,
   )
 })
 

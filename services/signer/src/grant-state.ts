@@ -1,7 +1,7 @@
 import type { GrantRequest, TopicMessage } from '@probono/shared'
 import type { LedgerTransaction } from './mirror.ts'
 
-export type GrantStateName = 'awaiting_request' | 'open' | 'active' | 'refunded' | 'closed'
+export type GrantStateName = 'awaiting_request' | 'open' | 'active' | 'expired' | 'closed'
 
 export type UsdcMovement = { account: string; amount: bigint }
 
@@ -261,7 +261,7 @@ function stateOf(
 ): GrantStateName {
   if (!terms) return 'awaiting_request'
   if (activatedAt) return closed ? 'closed' : 'active'
-  return now > terms.fundBy ? 'refunded' : 'open'
+  return now > terms.fundBy ? 'expired' : 'open'
 }
 
 export function deriveGrantState(input: GrantStateInput): GrantLedger {
@@ -288,7 +288,12 @@ export function deriveGrantState(input: GrantStateInput): GrantLedger {
 
   return {
     state,
-    spendingAllowed: state === 'active' && terms !== null && now <= terms.spendBy && !resultPosted,
+    spendingAllowed:
+      state === 'active' &&
+      terms !== null &&
+      now <= terms.spendBy &&
+      !resultPosted &&
+      unexpected === 0n,
     terms,
     activatedAt: funding.activatedAt,
     received: funding.received,

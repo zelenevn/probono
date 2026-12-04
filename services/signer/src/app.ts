@@ -18,6 +18,7 @@ export type AppSettings = Pick<
   | 'usdcTokenId'
   | 'requestTopicId'
   | 'mirrorNodeUrl'
+  | 'grantsToken'
 >
 
 export function ledgerSources(settings: AppSettings, mirror: MirrorOptions = {}): LedgerSources {
@@ -53,6 +54,7 @@ export function signerDeps(args: {
   const policyKey = settings.policyKey.publicKey
   return {
     policyKey: { type: publicKeyType(policyKey), key: policyKey.toStringRaw() },
+    grantsToken: settings.grantsToken,
     openGrant: grantOpener({
       registry,
       policyKey,

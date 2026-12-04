@@ -150,6 +150,24 @@ describe('grantOpener', () => {
     expect(registry.list()).toEqual([])
   })
 
+  it('logs the grant, account and transaction when registration fails after creation', async () => {
+    registry.add({
+      grantId: 'grant-taken',
+      accountId: '0.0.9001',
+      labGrantKey: lab.toStringRaw(),
+      labAccountId: '0.0.600',
+    })
+    const logged: string[] = []
+    const opener = grantOpener(deps({ log: (line) => logged.push(line) }))
+    await expect(opener(body)).rejects.toThrow(/0\.0\.9001/)
+    const [line] = logged
+    const grantId = /grant-[0-9a-f]{16}/.exec(line ?? '')?.[0]
+    expect(grantId).toBeDefined()
+    expect(line).toContain('0.0.9001')
+    expect(line).toContain('0.0.700-1796388464-000000001')
+    expect(creations[0]?.accountMemo).toBe(`probono:grant:${grantId}`)
+  })
+
   it('keeps working after a failed request', async () => {
     let fail = true
     const open = grantOpener(

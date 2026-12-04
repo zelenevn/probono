@@ -6,6 +6,7 @@ import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
 import { createSignerServer, type ServerDeps } from './server.ts'
 
 const policyKey = { type: 'ED25519' as const, key: 'aa'.repeat(32) }
+const TOKEN = 'grants-token-0123456789abcdef0123456789'
 const opened = {
   grantId: 'grant-0011223344556677',
   accountId: '0.0.9001',
@@ -25,6 +26,7 @@ async function start(overrides: Partial<ServerDeps> = {}) {
   const logged: string[] = []
   const server = createSignerServer({
     policyKey,
+    grantsToken: TOKEN,
     openGrant: async () => opened,
     grantView: async (grantId) => (grantId === view.grantId ? view : null),
     log: (line) => logged.push(line),
@@ -33,15 +35,23 @@ async function start(overrides: Partial<ServerDeps> = {}) {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   close = () => new Promise((done) => server.close(() => done()))
   const { port } = server.address() as AddressInfo
-  const call = async (method: string, path: string, body?: string) => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method,
-      body,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-    })
+  const send = async (
+    method: string,
+    path: string,
+    body: string | undefined,
+    headers: Record<string, string>,
+  ) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, body, headers })
     return { status: response.status, body: await response.json() }
   }
-  return { call, logged }
+  const call = (method: string, path: string, body?: string) =>
+    send(
+      method,
+      path,
+      body,
+      body ? { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` } : {},
+    )
+  return { call, send, logged }
 }
 
 describe('signer HTTP API', () => {
@@ -158,5 +168,61 @@ describe('signer HTTP API', () => {
     })
     const response = await call('POST', '/grants', '{}')
     expect(JSON.stringify(response.body)).not.toContain('secret detail')
+  })
+})
+
+describe('POST /grants access', () => {
+  const body = JSON.stringify({ labGrantKey: 'k', labAccountId: '0.0.6' })
+  const json = { 'content-type': 'application/json' }
+
+  it.each([
+    ['no Authorization header', { ...json }],
+    ['a wrong token', { ...json, authorization: 'Bearer wrong-token' }],
+    [
+      'a token that is a prefix of the right one',
+      { ...json, authorization: `Bearer ${TOKEN.slice(0, -1)}` },
+    ],
+    ['another scheme', { ...json, authorization: `Basic ${TOKEN}` }],
+  ])('answers 401 to %s and opens nothing', async (_name, headers) => {
+    let opens = 0
+    const { send } = await start({
+      openGrant: async () => {
+        opens += 1
+        return opened
+      },
+    })
+    const response = await send('POST', '/grants', body, headers)
+    expect(response).toMatchObject({ status: 401, body: { error: 'unauthorized' } })
+    expect(JSON.stringify(response.body)).not.toContain(TOKEN)
+    expect(opens).toBe(0)
+  })
+
+  it.each([
+    ['text/plain', { 'content-type': 'text/plain' }],
+    ['form data', { 'content-type': 'application/x-www-form-urlencoded' }],
+    ['no content type', {}],
+  ])('answers 415 to %s', async (_name, headers) => {
+    const { send } = await start()
+    const response = await send('POST', '/grants', body, {
+      ...headers,
+      authorization: `Bearer ${TOKEN}`,
+    })
+    expect(response).toMatchObject({ status: 415, body: { error: 'unsupported_media_type' } })
+  })
+
+  it('accepts application/json with a charset and the bearer scheme in any case', async () => {
+    const { send } = await start()
+    const response = await send('POST', '/grants', body, {
+      'content-type': 'application/json; charset=utf-8',
+      authorization: `bearer ${TOKEN}`,
+    })
+    expect(response.status).toBe(201)
+  })
+
+  it('does not ask for the token on reads', async () => {
+    const { send } = await start()
+    await expect(send('GET', `/grants/${view.grantId}`, undefined, {})).resolves.toMatchObject({
+      status: 200,
+    })
   })
 })

@@ -14,7 +14,11 @@ export type CreatedAccount = { creation: LedgerTransaction; account: MirrorAccou
 
 export type SkippedAccount = { accountId: string; grantId: string; reason: string }
 
-export type RebuiltRegistry = { grants: GrantRecord[]; skipped: SkippedAccount[] }
+export type RebuiltRegistry = {
+  grants: GrantRecord[]
+  skipped: SkippedAccount[]
+  otherPolicy: SkippedAccount[]
+}
 
 const GRANT_MEMO_PREFIX = 'probono:grant:'
 const creationMemoPattern = /^probono:grant:([^ ]+) lab:([^ ]+)$/
@@ -57,7 +61,7 @@ export function rebuildRegistry(
   operatorAccountId: string,
   policyPublicKeyHex: string,
 ): RebuiltRegistry {
-  const rebuilt: RebuiltRegistry = { grants: [], skipped: [] }
+  const rebuilt: RebuiltRegistry = { grants: [], skipped: [], otherPolicy: [] }
   for (const entry of created) {
     const memo = parseCreationMemo(entry.creation.memo)
     if (!memo) continue
@@ -69,7 +73,9 @@ export function rebuildRegistry(
     }
     const keyCheck = checkGrantKey(entry.account.key, policyPublicKeyHex)
     if (!keyCheck.ok) {
-      rebuilt.skipped.push({ accountId, grantId: memo.grantId, reason: keyCheck.reason })
+      const entry = { accountId, grantId: memo.grantId, reason: keyCheck.reason }
+      if (keyCheck.reason === 'policy_key_mismatch') rebuilt.otherPolicy.push(entry)
+      else rebuilt.skipped.push(entry)
       continue
     }
     if (rebuilt.grants.some((grant) => grant.grantId === memo.grantId)) {

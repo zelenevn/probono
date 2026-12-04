@@ -6,7 +6,7 @@ import { PrivateKey } from '@hiero-ledger/sdk'
 import { MirrorNodeError } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { buildGrantKey } from './grant-key.ts'
-import { runRebuild } from './rebuild-command.ts'
+import { openRegistryFromLedger, runRebuild } from './rebuild-command.ts'
 import { type GrantRecord, loadRegistry, saveRegistry } from './registry.ts'
 import { creationMemo, grantAccountMemo } from './registry-rebuild.ts'
 
@@ -29,7 +29,9 @@ function mirrorKey() {
   return { _type: 'ProtobufEncoded', key: Buffer.from(bytes).toString('hex') }
 }
 
-function fakeMirror(failing = false) {
+const deletedGrant = 'grant-rebuild-02'
+
+function fakeMirror(failing = false, withDeleted = false) {
   const creations = `/api/v1/transactions?account.id=${OPERATOR}&transactiontype=CRYPTOCREATEACCOUNT&order=asc&limit=100&timestamp=gte:${OPERATOR_CREATED}`
   const table: Record<string, unknown> = {
     [`/api/v1/accounts/${OPERATOR}`]: {
@@ -52,6 +54,19 @@ function fakeMirror(failing = false) {
           entity_id: record.accountId,
           token_transfers: [],
         },
+        ...(withDeleted
+          ? [
+              {
+                transaction_id: `${OPERATOR}-110-000000000`,
+                consensus_timestamp: '111.000000000',
+                result: 'SUCCESS',
+                name: 'CRYPTOCREATEACCOUNT',
+                memo_base64: Buffer.from(creationMemo(deletedGrant, '0.0.600')).toString('base64'),
+                entity_id: '0.0.1002',
+                token_transfers: [],
+              },
+            ]
+          : []),
         {
           transaction_id: `${OPERATOR}-90-000000000`,
           consensus_timestamp: '91.000000000',
@@ -63,6 +78,13 @@ function fakeMirror(failing = false) {
         },
       ],
       links: { next: null },
+    },
+    '/api/v1/accounts/0.0.1002': {
+      account: '0.0.1002',
+      memo: grantAccountMemo(deletedGrant),
+      key: mirrorKey(),
+      created_timestamp: '111.000000000',
+      deleted: true,
     },
     [`/api/v1/accounts/${record.accountId}`]: {
       account: record.accountId,
@@ -87,14 +109,21 @@ beforeEach(() => {
   registryPath = join(mkdtempSync(join(tmpdir(), 'signer-rebuild-')), 'grants.json')
 })
 
-function run(write = false, failing = false) {
+function run(write = false, failing = false, withDeleted = false) {
   return runRebuild({
     operatorAccountId: OPERATOR,
     policyPublicKeyHex: policy.toStringRaw(),
     registryPath,
-    mirror: { baseUrl: BASE, fetch: fakeMirror(failing) },
+    mirror: { baseUrl: BASE, fetch: fakeMirror(failing, withDeleted) },
     write,
   })
+}
+
+const fileOnly: GrantRecord = {
+  grantId: 'grant-file-only',
+  accountId: '0.0.1009',
+  labGrantKey: lab.toStringRaw(),
+  labAccountId: '0.0.600',
 }
 
 describe('runRebuild', () => {
@@ -105,6 +134,7 @@ describe('runRebuild', () => {
       file: [record],
       equal: true,
       written: false,
+      skipped: [],
     })
   })
 
@@ -115,13 +145,60 @@ describe('runRebuild', () => {
     expect(loadRegistry(registryPath)).toEqual([other])
   })
 
-  it('writes the rebuilt registry when asked', async () => {
+  it('writes the rebuilt registry into a missing file when asked', async () => {
     await expect(run(true)).resolves.toMatchObject({ equal: false, written: true })
     expect(loadRegistry(registryPath)).toEqual([record])
+  })
+
+  it('merges with the file on write and never drops an entry', async () => {
+    saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
+    await expect(run(true)).resolves.toMatchObject({ written: true })
+    expect(loadRegistry(registryPath)).toEqual([fileOnly, record])
+  })
+
+  it('lists what it skipped', async () => {
+    saveRegistry(registryPath, [record])
+    await expect(run(false, false, true)).resolves.toMatchObject({
+      equal: true,
+      skipped: [{ accountId: '0.0.1002', grantId: deletedGrant, reason: 'account_deleted' }],
+    })
   })
 
   it('fails, and writes nothing, when the Mirror Node fails', async () => {
     await expect(run(true, true)).rejects.toBeInstanceOf(MirrorNodeError)
     expect(loadRegistry(registryPath)).toEqual([])
+  })
+})
+
+describe('openRegistryFromLedger', () => {
+  function open(failing = false) {
+    return openRegistryFromLedger({
+      operatorAccountId: OPERATOR,
+      policyPublicKeyHex: policy.toStringRaw(),
+      registryPath,
+      mirror: { baseUrl: BASE, fetch: fakeMirror(failing, true) },
+    })
+  }
+
+  it('builds the registry from the ledger when no file exists and caches it', async () => {
+    const { registry, skipped } = await open()
+    expect(registry.list()).toEqual([record])
+    expect(skipped).toEqual([
+      { accountId: '0.0.1002', grantId: deletedGrant, reason: 'account_deleted' },
+    ])
+    expect(loadRegistry(registryPath)).toEqual([record])
+  })
+
+  it('uses the ledger, not the file', async () => {
+    saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
+    const { registry } = await open()
+    expect(registry.list()).toEqual([record])
+    expect(loadRegistry(registryPath)).toEqual([record])
+  })
+
+  it('refuses when the ledger cannot be read, and leaves the file alone', async () => {
+    saveRegistry(registryPath, [fileOnly])
+    await expect(open(true)).rejects.toBeInstanceOf(MirrorNodeError)
+    expect(loadRegistry(registryPath)).toEqual([fileOnly])
   })
 })

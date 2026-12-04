@@ -91,12 +91,17 @@ describe('rebuildRegistry', () => {
         },
       ],
       skipped: [],
+      otherPolicy: [],
     })
   })
 
   it('ignores account creations without a grant memo', () => {
     const other = created('grant-0002', '0.0.1002', { creation: { memo: '' } })
-    expect(rebuildRegistry([other], OPERATOR, policyHex)).toEqual({ grants: [], skipped: [] })
+    expect(rebuildRegistry([other], OPERATOR, policyHex)).toEqual({
+      grants: [],
+      skipped: [],
+      otherPolicy: [],
+    })
   })
 
   it.each([
@@ -118,11 +123,6 @@ describe('rebuildRegistry', () => {
     ],
     ['a deleted account', { account: { deleted: true } }, 'account_deleted'],
     [
-      'a key with another policy key',
-      { account: { key: mirrorKey(lab, PrivateKey.generateED25519().publicKey) } },
-      'policy_key_mismatch',
-    ],
-    [
       'a key of another structure',
       { account: { key: { _type: 'ED25519', key: policyHex } } },
       'malformed_key',
@@ -137,6 +137,19 @@ describe('rebuildRegistry', () => {
     expect(result.skipped).toEqual([
       { accountId: expect.any(String), grantId: 'grant-0003', reason },
     ])
+  })
+
+  it('lists a grant account under another policy key apart from the skipped ones', () => {
+    const other = created('grant-0005', '0.0.1005', {
+      account: { key: mirrorKey(lab, PrivateKey.generateED25519().publicKey) },
+    })
+    expect(rebuildRegistry([other], OPERATOR, policyHex)).toEqual({
+      grants: [],
+      skipped: [],
+      otherPolicy: [
+        { accountId: '0.0.1005', grantId: 'grant-0005', reason: 'policy_key_mismatch' },
+      ],
+    })
   })
 
   it('fails loudly when two accounts claim the same grant ID', () => {

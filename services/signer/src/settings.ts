@@ -16,7 +16,10 @@ export type Settings = {
   usdcTokenId: string
   requestTopicId: string
   facilitatorFeePayer: string
+  grantsToken: string
 }
+
+export type Operator = Pick<Settings, 'operatorAccountId' | 'operatorKey'>
 
 type Env = Record<string, string | undefined>
 
@@ -25,7 +28,8 @@ export class SettingsError extends Error {
 }
 
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
-const DEFAULT_MAX_OPEN_GRANTS = 5
+const DEFAULT_MAX_OPEN_GRANTS = 50
+const MIN_TOKEN_LENGTH = 32
 const defaultRegistryPath = resolve(import.meta.dirname, '..', '.data', 'grants.json')
 
 function optional(env: Env, name: string): string | undefined {
@@ -111,21 +115,34 @@ function maxOpenGrants(env: Env): number {
   return value
 }
 
-export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promise<Settings> {
+function grantsToken(env: Env): string {
+  const token = required(env, 'POLICY_SIGNER_TOKEN')
+  if (token.length < MIN_TOKEN_LENGTH) {
+    throw new SettingsError(`POLICY_SIGNER_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters`)
+  }
+  return token
+}
+
+export async function loadOperator(env: Env, mirror: MirrorOptions = {}): Promise<Operator> {
   checkTestnet(env)
   const operatorAccountId = required(env, 'HEDERA_OPERATOR_ID')
   if (!entityIdPattern.test(operatorAccountId)) {
     throw new SettingsError(`HEDERA_OPERATOR_ID ${operatorAccountId} is not an account ID`)
   }
+  return { operatorAccountId, operatorKey: await operatorKey(env, operatorAccountId, mirror) }
+}
+
+export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promise<Settings> {
+  checkTestnet(env)
   const policyKey = derPrivateKey(env, 'POLICY_KEY')
   const refundKey = derPrivateKey(env, 'REFUND_KEY')
   if (policyKey.publicKey.toStringRaw() === refundKey.publicKey.toStringRaw()) {
     throw new SettingsError('POLICY_KEY and REFUND_KEY must differ')
   }
   const settings = {
-    operatorAccountId,
     policyKey,
     refundKey,
+    grantsToken: grantsToken(env),
     registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
     maxOpenGrants: maxOpenGrants(env),
     ...listenAddress(env),
@@ -134,5 +151,5 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     requestTopicId: config.topics.requests.id,
     facilitatorFeePayer: config.facilitator.feePayer,
   }
-  return { ...settings, operatorKey: await operatorKey(env, operatorAccountId, mirror) }
+  return { ...settings, ...(await loadOperator(env, mirror)) }
 }

@@ -5,7 +5,6 @@ import {
   deriveGrantState,
   type GrantLedger,
   type GrantParties,
-  type GrantStateName,
   type IrregularCredit,
   usdcTransfers,
 } from './grant-state.ts'
@@ -25,7 +24,9 @@ export type LedgerSources = {
   parties: GrantParties
 }
 
-const openStates: ReadonlySet<GrantStateName> = new Set(['awaiting_request', 'open', 'active'])
+export const AWAITING_REQUEST_COUNTS_FOR_SECONDS = 30 * 60
+
+type DerivedGrant = { ledger: GrantLedger; createdTimestamp: string }
 
 function aboutGrant(entry: TopicMessage, grantId: string): boolean {
   return 'grantId' in entry.message && entry.message.grantId === grantId
@@ -35,7 +36,7 @@ async function deriveFromLedger(
   record: GrantRecord,
   feed: TopicMessage[],
   sources: LedgerSources,
-): Promise<GrantLedger> {
+): Promise<DerivedGrant> {
   const account = await fetchAccount(record.accountId, sources.mirror)
   const transactions = await fetchAccountTransactions(
     record.accountId,
@@ -43,7 +44,7 @@ async function deriveFromLedger(
     sources.mirror,
   )
   const balance = await fetchTokenBalance(record.accountId, sources.tokenId, sources.mirror)
-  return deriveGrantState({
+  const ledger = deriveGrantState({
     grant: record,
     parties: sources.parties,
     transfers: usdcTransfers(transactions, sources.tokenId),
@@ -51,13 +52,48 @@ async function deriveFromLedger(
     balance,
     now: sources.now(),
   })
+  return { ledger, createdTimestamp: account.createdTimestamp }
 }
 
 export async function loadGrantLedger(
   record: GrantRecord,
   sources: LedgerSources,
 ): Promise<GrantLedger> {
-  return deriveFromLedger(record, await sources.readFeed(), sources)
+  return (await deriveFromLedger(record, await sources.readFeed(), sources)).ledger
+}
+
+function secondsOf(consensusTimestamp: string): number {
+  return Number(consensusTimestamp.split('.')[0])
+}
+
+function countsTowardLimit({ ledger, createdTimestamp }: DerivedGrant, now: number): boolean {
+  switch (ledger.state) {
+    case 'awaiting_request':
+      return now - secondsOf(createdTimestamp) <= AWAITING_REQUEST_COUNTS_FOR_SECONDS
+    case 'open':
+      return true
+    case 'active':
+      return ledger.terms !== null && now <= ledger.terms.spendBy
+    case 'expired':
+    case 'closed':
+      return false
+  }
+}
+
+async function readFeedOrNull(sources: LedgerSources): Promise<TopicMessage[] | null> {
+  try {
+    return await sources.readFeed()
+  } catch {
+    return null
+  }
+}
+
+async function countsOrOpen(record: GrantRecord, feed: TopicMessage[], sources: LedgerSources) {
+  try {
+    return countsTowardLimit(await deriveFromLedger(record, feed, sources), sources.now())
+  } catch {
+    return true
+  }
 }
 
 export async function countOpenGrants(
@@ -65,11 +101,11 @@ export async function countOpenGrants(
   sources: LedgerSources,
 ): Promise<number> {
   if (records.length === 0) return 0
-  const feed = await sources.readFeed()
+  const feed = await readFeedOrNull(sources)
+  if (!feed) return records.length
   let open = 0
   for (const record of records) {
-    const ledger = await deriveFromLedger(record, feed, sources)
-    if (openStates.has(ledger.state)) open += 1
+    if (await countsOrOpen(record, feed, sources)) open += 1
   }
   return open
 }

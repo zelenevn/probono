@@ -80,6 +80,16 @@ export function sameRegistry(left: readonly GrantRecord[], right: readonly Grant
   return leftKeys.every((key, index) => key === rightKeys[index])
 }
 
+export function mergeRegistries(
+  file: readonly GrantRecord[],
+  ledger: readonly GrantRecord[],
+): GrantRecord[] {
+  const fromLedger = new Map(ledger.map((record) => [record.grantId, record]))
+  const merged = file.map((record) => fromLedger.get(record.grantId) ?? record)
+  const known = new Set(file.map((record) => record.grantId))
+  return [...merged, ...ledger.filter((record) => !known.has(record.grantId))]
+}
+
 export class GrantRegistry {
   readonly path: string
   #grants: GrantRecord[]
@@ -91,6 +101,12 @@ export class GrantRegistry {
 
   static open(path: string): GrantRegistry {
     return new GrantRegistry(path, loadRegistry(path))
+  }
+
+  static fromRecords(path: string, records: readonly GrantRecord[]): GrantRegistry {
+    const grants = records.map((record) => validateRecord({ ...record }))
+    saveRegistry(path, grants)
+    return new GrantRegistry(path, grants)
   }
 
   list(): GrantRecord[] {

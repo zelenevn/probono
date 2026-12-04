@@ -29,6 +29,7 @@ export type GrantOpenerDeps = {
   countOpenGrants: (records: GrantRecord[]) => Promise<number>
   createAccount: (creation: AccountCreation) => Promise<CreatedGrantAccount>
   newGrantId?: () => string
+  log?: (line: string) => void
 }
 
 export type OpenedGrant = {
@@ -100,12 +101,21 @@ async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGran
     accountMemo: grantAccountMemo(grantId),
     transactionMemo: creationMemo(grantId, labAccountId),
   })
-  deps.registry.add({
-    grantId,
-    accountId: created.accountId,
-    labGrantKey: lab.toStringRaw(),
-    labAccountId,
-  })
+  try {
+    deps.registry.add({
+      grantId,
+      accountId: created.accountId,
+      labGrantKey: lab.toStringRaw(),
+      labAccountId,
+    })
+  } catch (error) {
+    const log = deps.log ?? ((line: string) => console.error(line))
+    log(
+      `registration failed after the account was created: grant ${grantId}, ` +
+        `account ${created.accountId}, transaction ${created.transactionId}: ${String((error as Error)?.message ?? error)}`,
+    )
+    throw error
+  }
   return { grantId, ...created, key: describeGrantKey(keys) }
 }
 

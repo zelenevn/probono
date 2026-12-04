@@ -113,6 +113,15 @@ function derive(overrides: Partial<Omit<GrantStateInput, 'grant' | 'parties'>> =
   })
 }
 
+function reversed<T>(items: T[]): T[] {
+  return [...items].reverse()
+}
+
+function rotatedReversed<T>(items: T[]): T[] {
+  const [first, ...rest] = reversed(items)
+  return first === undefined ? [] : [...rest, first]
+}
+
 type Case = {
   name: string
   input: Partial<Omit<GrantStateInput, 'grant' | 'parties'>>
@@ -174,7 +183,7 @@ const cases: Case[] = [
     name: 'underfunded at the deadline',
     input: { transfers: [credit(DONOR_A, 15_000n, 200)], balance: 15_000n, now: FUND_BY + 1 },
     expected: {
-      state: 'refunded',
+      state: 'expired',
       spendingAllowed: false,
       accepted: 15_000n,
       excess: 0n,
@@ -253,7 +262,7 @@ const cases: Case[] = [
       now: FUND_BY + 100,
     },
     expected: {
-      state: 'refunded',
+      state: 'expired',
       spendingAllowed: false,
       accepted: 10_000n,
       excess: 10_000n,
@@ -357,7 +366,7 @@ const cases: Case[] = [
       now: 1_200,
     },
     expected: {
-      state: 'refunded',
+      state: 'expired',
       spent: 0n,
       refunded: 15_000n,
       checkHolds: true,
@@ -372,6 +381,10 @@ const cases: Case[] = [
       balance: 18_000n,
     },
     expected: {
+      state: 'active',
+      spendingAllowed: false,
+      spent: 0n,
+      refunded: 0n,
       unexpected: 2_000n,
       checkHolds: true,
       conserving: false,
@@ -379,9 +392,9 @@ const cases: Case[] = [
     },
   },
   {
-    name: 'a balance the ledger does not explain',
+    name: 'a balance the ledger does not explain, which does not stop spending',
     input: { transfers: [credit(DONOR_A, 20_000n, 200)], balance: 19_000n },
-    expected: { checkHolds: false, conserving: false },
+    expected: { state: 'active', spendingAllowed: true, checkHolds: false, conserving: false },
   },
   {
     name: 'a second grant.request with other terms',
@@ -468,14 +481,14 @@ const cases: Case[] = [
     expected: { state: 'active', spendingAllowed: true },
   },
   {
-    name: 'grant.closed on a grant that was never activated leaves it refunded',
+    name: 'grant.closed on a grant that was never activated leaves it expired',
     input: {
       messages: [theRequest(), closed()],
       transfers: [credit(DONOR_A, 5_000n, 200)],
       balance: 5_000n,
       now: 1_600,
     },
-    expected: { state: 'refunded' },
+    expected: { state: 'expired' },
   },
   {
     name: 'grant.result from the lab stops spending',
@@ -529,6 +542,17 @@ describe('deriveGrantState', () => {
       entries.forEach((entry, index) => {
         expect(list[index]).toMatchObject(entry)
       })
+    }
+  })
+
+  it.each(cases)('$name gives the same result for shuffled input', ({ input }) => {
+    const messages = input.messages ?? [theRequest()]
+    const transfers = input.transfers ?? []
+    const sorted = derive({ ...input, messages, transfers })
+    for (const shuffle of [reversed, rotatedReversed]) {
+      expect(
+        derive({ ...input, messages: shuffle(messages), transfers: shuffle(transfers) }),
+      ).toEqual(sorted)
     }
   })
 

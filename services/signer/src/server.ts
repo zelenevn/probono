@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { MirrorNodeError } from '@probono/shared'
 import { grantIdPattern } from './grant-id.ts'
@@ -7,6 +8,7 @@ import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
 
 export type ServerDeps = {
   policyKey: { type: SimpleKeyType; key: string }
+  grantsToken: string
   openGrant: (body: unknown) => Promise<OpenedGrant>
   grantView: (grantId: string) => Promise<GrantView | null>
   log?: (line: string) => void
@@ -47,6 +49,25 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   }
 }
 
+function digest(text: string): Buffer {
+  return createHash('sha256').update(text, 'utf8').digest()
+}
+
+function authorize(request: IncomingMessage, token: string): void {
+  const match = /^Bearer (.+)$/i.exec(request.headers.authorization ?? '')
+  const presented = match?.[1] ?? ''
+  if (!timingSafeEqual(digest(presented), digest(token)) || presented.length === 0) {
+    throw new HttpError(401, 'unauthorized', 'POST /grants needs the signer bearer token')
+  }
+}
+
+function requireJson(request: IncomingMessage): void {
+  const mediaType = (request.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase()
+  if (mediaType !== 'application/json') {
+    throw new HttpError(415, 'unsupported_media_type', 'POST /grants accepts application/json only')
+  }
+}
+
 function asHttpError(error: unknown): HttpError {
   if (error instanceof HttpError) return error
   if (error instanceof OpenGrantError) {
@@ -77,6 +98,8 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
   }
   if (pathname === '/grants') {
     allow(request, 'POST')
+    authorize(request, deps.grantsToken)
+    requireJson(request)
     return send(response, 201, await deps.openGrant(await readJsonBody(request)))
   }
   const grant = /^\/grants\/([^/]+)$/.exec(pathname)

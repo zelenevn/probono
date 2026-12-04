@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { config } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
-import { loadSettings, SettingsError } from './settings.ts'
+import { loadOperator, loadSettings, SettingsError } from './settings.ts'
 
 const operatorKey = PrivateKey.generateECDSA()
 const policyKey = PrivateKey.generateED25519()
@@ -13,6 +13,7 @@ const env = {
   HEDERA_OPERATOR_KEY: operatorKey.toStringDer(),
   POLICY_KEY: policyKey.toStringDer(),
   REFUND_KEY: refundKey.toStringDer(),
+  POLICY_SIGNER_TOKEN: 'signer-token-0123456789abcdef0123456789',
 }
 
 function mirrorKeyType(type: string) {
@@ -37,7 +38,8 @@ describe('loadSettings', () => {
     expect(settings.refundKey.publicKey.toStringRaw()).toBe(refundKey.publicKey.toStringRaw())
     expect(settings.port).toBe(8081)
     expect(settings.host).toBe('localhost')
-    expect(settings.maxOpenGrants).toBe(5)
+    expect(settings.maxOpenGrants).toBe(50)
+    expect(settings.grantsToken).toBe(env.POLICY_SIGNER_TOKEN)
     expect(settings.registryPath).toBe(resolve(import.meta.dirname, '..', '.data', 'grants.json'))
     expect(settings.facilitatorFeePayer).toBe(config.facilitator.feePayer)
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
@@ -91,6 +93,12 @@ describe('loadSettings', () => {
     ['a missing refund key', { REFUND_KEY: undefined }, /REFUND_KEY/],
     ['the same policy and refund key', { REFUND_KEY: policyKey.toStringDer() }, /differ/],
     ['a policy key that is not DER', { POLICY_KEY: policyKey.toStringRaw() }, /POLICY_KEY/],
+    ['a missing signer token', { POLICY_SIGNER_TOKEN: '' }, /POLICY_SIGNER_TOKEN/],
+    [
+      'a signer token shorter than 32 characters',
+      { POLICY_SIGNER_TOKEN: 'short' },
+      /POLICY_SIGNER_TOKEN/,
+    ],
     ['a limit that is not a positive integer', { MAX_OPEN_GRANTS: '0' }, /MAX_OPEN_GRANTS/],
     ['a signer URL without a usable port', { POLICY_SIGNER_URL: 'not a url' }, /POLICY_SIGNER_URL/],
   ])('refuses %s', async (_name, overrides, message) => {
@@ -111,5 +119,29 @@ describe('loadSettings', () => {
     const secret = policyKey.toStringRaw()
     const error = await loadSettings({ ...env, POLICY_KEY: secret }).catch((caught) => caught)
     expect(String(error.message)).not.toContain(secret)
+  })
+
+  it('never puts the signer token into an error message', async () => {
+    const error = await loadSettings({ ...env, POLICY_SIGNER_TOKEN: 'too-short-token' }).catch(
+      (caught) => caught,
+    )
+    expect(String(error.message)).not.toContain('too-short-token')
+  })
+})
+
+describe('loadOperator', () => {
+  it('reads only the operator, without the policy key, refund key or token', async () => {
+    const operator = await loadOperator({
+      HEDERA_OPERATOR_ID: env.HEDERA_OPERATOR_ID,
+      HEDERA_OPERATOR_KEY: env.HEDERA_OPERATOR_KEY,
+    })
+    expect(operator.operatorAccountId).toBe('0.0.11700642')
+    expect(operator.operatorKey.toStringRaw()).toBe(operatorKey.toStringRaw())
+  })
+
+  it('refuses another network', async () => {
+    await expect(loadOperator({ ...env, HEDERA_NETWORK: 'mainnet' })).rejects.toThrow(
+      /HEDERA_NETWORK/,
+    )
   })
 })

@@ -1,7 +1,15 @@
 import type { MirrorOptions } from './mirror.ts'
-import { type GrantRecord, loadRegistry, sameRegistry, saveRegistry } from './registry.ts'
+import {
+  type GrantRecord,
+  GrantRegistry,
+  loadRegistry,
+  mergeRegistries,
+  sameRegistry,
+  saveRegistry,
+} from './registry.ts'
 import {
   fetchCreatedGrantAccounts,
+  type RebuiltRegistry,
   rebuildRegistry,
   type SkippedAccount,
 } from './registry-rebuild.ts'
@@ -9,26 +17,35 @@ import {
 export type RebuildReport = {
   rebuilt: GrantRecord[]
   skipped: SkippedAccount[]
+  otherPolicy: SkippedAccount[]
   file: GrantRecord[]
   equal: boolean
   written: boolean
 }
 
-export async function runRebuild(args: {
+type LedgerSource = {
   operatorAccountId: string
   policyPublicKeyHex: string
   registryPath: string
   mirror?: MirrorOptions
-  write: boolean
-}): Promise<RebuildReport> {
-  const created = await fetchCreatedGrantAccounts(args.operatorAccountId, args.mirror)
-  const { grants, skipped } = rebuildRegistry(
-    created,
-    args.operatorAccountId,
-    args.policyPublicKeyHex,
-  )
+}
+
+async function rebuildFromLedger(source: LedgerSource): Promise<RebuiltRegistry> {
+  const created = await fetchCreatedGrantAccounts(source.operatorAccountId, source.mirror)
+  return rebuildRegistry(created, source.operatorAccountId, source.policyPublicKeyHex)
+}
+
+export async function runRebuild(args: LedgerSource & { write: boolean }): Promise<RebuildReport> {
+  const { grants, skipped, otherPolicy } = await rebuildFromLedger(args)
   const file = loadRegistry(args.registryPath)
   const equal = sameRegistry(grants, file)
-  if (args.write) saveRegistry(args.registryPath, grants)
-  return { rebuilt: grants, skipped, file, equal, written: args.write }
+  if (args.write) saveRegistry(args.registryPath, mergeRegistries(file, grants))
+  return { rebuilt: grants, skipped, otherPolicy, file, equal, written: args.write }
+}
+
+export async function openRegistryFromLedger(
+  source: LedgerSource,
+): Promise<{ registry: GrantRegistry; skipped: SkippedAccount[]; otherPolicy: SkippedAccount[] }> {
+  const { grants, skipped, otherPolicy } = await rebuildFromLedger(source)
+  return { registry: GrantRegistry.fromRecords(source.registryPath, grants), skipped, otherPolicy }
 }

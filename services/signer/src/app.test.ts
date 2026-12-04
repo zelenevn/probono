@@ -17,6 +17,7 @@ const OPERATOR = '0.0.700'
 const DONOR = '0.0.801'
 const CREATED = '100.000000000'
 const grantId = 'grant-app-0001'
+const TOKEN = 'app-test-token-0123456789abcdef0123456789'
 
 const settings: AppSettings = {
   policyKey: PrivateKey.generateED25519(),
@@ -27,6 +28,7 @@ const settings: AppSettings = {
   usdcTokenId: USDC,
   requestTopicId: config.topics.requests.id,
   mirrorNodeUrl: BASE,
+  grantsToken: TOKEN,
 }
 
 const grantRequest: GrantRequest = {
@@ -129,10 +131,14 @@ async function start(fetchImpl: typeof fetch) {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   close = () => new Promise((done) => server.close(() => done()))
   const { port } = server.address() as AddressInfo
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method,
       body: body === undefined ? undefined : JSON.stringify(body),
+      headers:
+        body === undefined
+          ? {}
+          : { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     })
     return { status: response.status, body: await response.json() }
   }
@@ -182,13 +188,24 @@ describe('the wired signer', () => {
     expect(created()).toBe(0)
   })
 
-  it('creates nothing when the open grants cannot be counted', async () => {
+  it('counts a grant it cannot read as open, so it creates nothing at the limit', async () => {
     const { call, created } = await start(fakeMirror(true))
     const response = await call('POST', '/grants', {
       labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
       labAccountId: LAB,
     })
-    expect(response.status).toBe(502)
+    expect(response).toMatchObject({ status: 409, body: { error: 'too_many_open_grants' } })
+    expect(created()).toBe(0)
+  })
+
+  it('answers 401 to a POST with the wrong token and creates nothing', async () => {
+    const { call, created } = await start(fakeMirror())
+    const body = {
+      labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
+      labAccountId: LAB,
+    }
+    const response = await call('POST', '/grants', body, 'wrong-token-0123456789abcdef0123456789')
+    expect(response.status).toBe(401)
     expect(created()).toBe(0)
   })
 })
