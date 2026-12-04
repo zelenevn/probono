@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { readTopic } from '@probono/shared'
+import { type GrantClosed, readTopic } from '@probono/shared'
+import { type NeedsOperatorReason, planClosing, withOperatorReasons } from './closing.ts'
+import { type ClosingJob, closingJob } from './closing-job.ts'
 import { type PublishDecision, restoreReservations } from './decision-log.ts'
 import { publicKeyType } from './grant-key.ts'
 import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
@@ -14,6 +16,8 @@ import {
 } from './provider-resolver.ts'
 import type { GrantRegistry } from './registry.ts'
 import { ReservationStore, spendable } from './reservations.ts'
+import type { SubmitReturn } from './return-transfer.ts'
+import { oneAtATimePerKey, type PerKeyTurn } from './serialized.ts'
 import type { ServerDeps } from './server.ts'
 import type { Settings } from './settings.ts'
 
@@ -88,16 +92,40 @@ export async function restoredReservations(args: {
   return new ReservationStore(restored)
 }
 
-export function signerDeps(args: {
+type SignerCore = {
   settings: AppSettings
   registry: GrantRegistry
   reservations: ReservationStore
+  mirror?: MirrorOptions
+  log?: (line: string) => void
+}
+
+type PaymentWiring = {
   createAccount: GrantOpenerDeps['createAccount']
   prepareTransfer: PrepareTransfer
   publish: PublishDecision
-  mirror?: MirrorOptions
-  log?: (line: string) => void
-}): ServerDeps {
+}
+
+type ClosingWiring = {
+  submitReturn: SubmitReturn
+  postClosed: (message: GrantClosed) => Promise<void>
+  startupDelaySeconds: number
+  wait?: (ms: number) => Promise<void>
+}
+
+export type SignerArgs = SignerCore &
+  PaymentWiring & {
+    inTurn: PerKeyTurn
+    closingNeedsOperator: (grantId: string) => readonly NeedsOperatorReason[]
+  }
+
+export type ClosingArgs = SignerCore & ClosingWiring & { inTurn: PerKeyTurn }
+
+export type WireArgs = SignerCore & PaymentWiring & ClosingWiring
+
+const defaultLog = (line: string): void => console.error(line)
+
+export function signerDeps(args: SignerArgs): ServerDeps {
   const { settings, registry, reservations, createAccount } = args
   const sources = ledgerSources(settings, args.mirror)
   const policyKey = settings.policyKey.publicKey
@@ -116,8 +144,13 @@ export function signerDeps(args: {
       const record = registry.find(grantId)
       if (!record) return null
       const ledger = await loadGrantLedger(record, sources)
-      const room = spendable(ledger, reservations.forGrant(grantId), sources.now())
-      return grantView(record, ledger, room)
+      const now = sources.now()
+      const held = reservations.forGrant(grantId)
+      const plan = withOperatorReasons(
+        planClosing(ledger, held, now),
+        args.closingNeedsOperator(grantId),
+      )
+      return grantView(record, ledger, spendable(ledger, held, now), plan)
     },
     requestPayment: paymentDesk({
       findGrant: (grantId) => registry.find(grantId),
@@ -130,7 +163,31 @@ export function signerDeps(args: {
       usdcTokenId: settings.usdcTokenId,
       facilitatorFeePayer: settings.facilitatorFeePayer,
       perCallCap: settings.perCallCap,
-      log: args.log ?? ((line) => console.error(line)),
+      log: args.log ?? defaultLog,
+      inTurn: args.inTurn,
     }),
   }
+}
+
+export function closingJobFor(args: ClosingArgs): ClosingJob {
+  const sources = ledgerSources(args.settings, args.mirror)
+  return closingJob({
+    grants: () => args.registry.list(),
+    loadLedger: (record) => loadGrantLedger(record, sources),
+    reservations: (grantId) => args.reservations.forGrant(grantId),
+    inTurn: args.inTurn,
+    submitReturn: args.submitReturn,
+    postClosed: args.postClosed,
+    now: sources.now,
+    wait: args.wait ?? ((ms) => sleep(ms)),
+    log: args.log ?? defaultLog,
+    startupDelaySeconds: args.startupDelaySeconds,
+  })
+}
+
+export function wireSigner(args: WireArgs): { server: ServerDeps; closing: ClosingJob } {
+  const inTurn = oneAtATimePerKey()
+  const closing = closingJobFor({ ...args, inTurn })
+  const server = signerDeps({ ...args, inTurn, closingNeedsOperator: closing.needsOperator })
+  return { server, closing }
 }

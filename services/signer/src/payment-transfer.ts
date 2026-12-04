@@ -1,13 +1,7 @@
-import {
-  AccountId,
-  type Client,
-  type PrivateKey,
-  TokenId,
-  TransactionId,
-  TransferTransaction,
-} from '@hiero-ledger/sdk'
+import type { Client, PrivateKey } from '@hiero-ledger/sdk'
 import { toMirrorTxId } from '@probono/shared'
-import { lapseOf, SETTLEMENT_WINDOW_SECONDS } from './reservations.ts'
+import { lapseOf } from './reservations.ts'
+import { frozenTokenTransfer } from './token-transfer.ts'
 
 export type TransferSpec = {
   grantAccountId: string
@@ -25,14 +19,16 @@ export type PreparedTransfer = {
 
 export type PrepareTransfer = (spec: TransferSpec) => PreparedTransfer
 
-function frozenTransfer(spec: TransferSpec, client: Client): TransferTransaction {
-  const token = TokenId.fromString(spec.tokenId)
-  return new TransferTransaction()
-    .addTokenTransfer(token, AccountId.fromString(spec.grantAccountId), -spec.amount)
-    .addTokenTransfer(token, AccountId.fromString(spec.payTo), spec.amount)
-    .setTransactionId(TransactionId.generate(AccountId.fromString(spec.feePayer)))
-    .setTransactionValidDuration(SETTLEMENT_WINDOW_SECONDS)
-    .freezeWith(client)
+function frozenTransfer(spec: TransferSpec, client: Client) {
+  return frozenTokenTransfer(
+    {
+      tokenId: spec.tokenId,
+      from: spec.grantAccountId,
+      credits: [{ account: spec.payTo, amount: spec.amount }],
+      feePayer: spec.feePayer,
+    },
+    client,
+  )
 }
 
 export function transferPreparer(client: Client, policyKey: PrivateKey): PrepareTransfer {

@@ -85,6 +85,7 @@ function credit(from: string, amount: bigint, seconds: number, nanos = '00000000
   return {
     transactionId: txId(from, seconds),
     consensusTimestamp: `${seconds}.${nanos}`,
+    memo: '',
     movements: [
       { account: from, amount: -amount },
       { account: GRANT, amount },
@@ -96,6 +97,7 @@ function debit(payer: string, to: string, amount: bigint, seconds: number): Usdc
   return {
     transactionId: txId(payer, seconds),
     consensusTimestamp: `${seconds}.000000001`,
+    memo: '',
     movements: [
       { account: GRANT, amount: -amount },
       { account: to, amount },
@@ -211,6 +213,7 @@ const b20 = credit(DONOR_B, 20_000n, 200)
 const twoDebtors: UsdcTransfer = {
   transactionId: txId(DONOR_A, 200),
   consensusTimestamp: '200.000000001',
+  memo: '',
   movements: [
     { account: DONOR_A, amount: -6_000n },
     { account: DONOR_B, amount: -4_000n },
@@ -665,11 +668,33 @@ describe('usdcTransfers', () => {
       {
         transactionId: txId(DONOR_A, 200),
         consensusTimestamp: '200.000000001',
+        memo: '',
         movements: [
           { account: DONOR_A, amount: -10_000n },
           { account: GRANT, amount: 10_000n },
         ],
       },
     ])
+  })
+
+  it('carries the transaction memo', () => {
+    const [transfer] = usdcTransfers(
+      [
+        {
+          transactionId: txId(OPERATOR, 400),
+          consensusTimestamp: '400.000000001',
+          result: 'SUCCESS',
+          name: 'CRYPTOTRANSFER',
+          memo: 'probono:return:excess:grant-test-01',
+          entityId: null,
+          tokenTransfers: [
+            { tokenId: USDC, account: GRANT, amount: -5n },
+            { tokenId: USDC, account: DONOR_A, amount: 5n },
+          ],
+        },
+      ],
+      USDC,
+    )
+    expect(transfer?.memo).toBe('probono:return:excess:grant-test-01')
   })
 })

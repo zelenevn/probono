@@ -22,6 +22,7 @@ import type { PreparedTransfer, TransferSpec } from './payment-transfer.ts'
 import { DecisionNotPublishedError, type PaymentAnswer, paymentDesk } from './payments.ts'
 import type { GrantRecord } from './registry.ts'
 import { ReservationStore } from './reservations.ts'
+import { oneAtATimePerKey } from './serialized.ts'
 
 const GRANT = '0.0.500'
 const LAB = '0.0.600'
@@ -60,6 +61,7 @@ function paymentOnLedger(transactionId: string, amount: bigint): UsdcTransfer {
   return {
     transactionId,
     consensusTimestamp: `${START + 5}.000000001`,
+    memo: '',
     movements: [
       { account: GRANT, amount: -amount },
       { account: PAYEE, amount },
@@ -77,6 +79,7 @@ function ledgerOf(record: GrantRecord, payments: UsdcTransfer[], now: number): G
   const funding: UsdcTransfer = {
     transactionId: `${DONOR}-${START - 50}-000000000`,
     consensusTimestamp: `${START - 50}.000000001`,
+    memo: '',
     movements: [
       { account: DONOR, amount: -20_000n },
       { account: record.accountId, amount: 20_000n },
@@ -142,6 +145,7 @@ function fixture() {
     facilitatorFeePayer: FEE_PAYER,
     perCallCap: null,
     log: () => undefined,
+    inTurn: oneAtATimePerKey(),
   })
   return {
     desk,
@@ -527,6 +531,7 @@ describe('paymentDesk', () => {
       facilitatorFeePayer: FEE_PAYER,
       perCallCap: null,
       log: () => undefined,
+      inTurn: oneAtATimePerKey(),
     })
     const request = body(f)
     await expect(failing(request, signed(request))).rejects.toThrow('Mirror Node down')

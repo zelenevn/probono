@@ -13,10 +13,17 @@ import {
   USDC,
   writeProviderDirectory,
 } from '../test/support/payments.ts'
-import { type AppSettings, restoredReservations, signerDeps } from './app.ts'
+import {
+  type AppSettings,
+  closingJobFor,
+  restoredReservations,
+  signerDeps,
+  wireSigner,
+} from './app.ts'
 import type { PreparedTransfer } from './payment-transfer.ts'
 import { GrantRegistry } from './registry.ts'
 import { lapseOf, ReservationStore } from './reservations.ts'
+import { oneAtATimePerKey } from './serialized.ts'
 import { createSignerServer } from './server.ts'
 
 const BASE = 'https://mirror.test'
@@ -152,6 +159,8 @@ async function start(
       settings: appSettings,
       registry,
       reservations,
+      inTurn: oneAtATimePerKey(),
+      closingNeedsOperator: () => [],
       mirror: { fetch: fetchImpl },
       createAccount: async () => {
         created += 1
@@ -367,5 +376,169 @@ describe('the wired signer', () => {
     const response = await call('POST', '/grants', body, 'wrong-token-0123456789abcdef0123456789')
     expect(response.status).toBe(401)
     expect(created()).toBe(0)
+  })
+})
+
+describe('the wired closing job', () => {
+  it('reads the grant from the Mirror Node and returns its excess to the donor', async () => {
+    const registry = GrantRegistry.open(tempRegistryPath('app-closing'))
+    await registry.add({
+      grantId,
+      accountId: GRANT,
+      labGrantKey: labKey.publicKey.toStringRaw(),
+      labAccountId: LAB,
+    })
+    const steps: unknown[] = []
+    const job = closingJobFor({
+      settings,
+      registry,
+      reservations: new ReservationStore(),
+      inTurn: oneAtATimePerKey(),
+      mirror: { fetch: fakeMirror() },
+      submitReturn: async (record, step) => {
+        steps.push({ grantId: record.grantId, step })
+        return {
+          transactionId: `${OPERATOR}-1-000000001`,
+          lapsesAt: 0,
+          outcome: 'failed',
+          detail: 'INVALID_SIGNATURE',
+        }
+      },
+      postClosed: async () => {
+        throw new Error('nothing is closed here')
+      },
+      startupDelaySeconds: 0,
+      wait: async () => undefined,
+      log: () => undefined,
+    })
+    await job.tick()
+    expect(steps).toEqual([
+      {
+        grantId,
+        step: {
+          action: 'transfer',
+          kind: 'excess',
+          credits: [{ account: DONOR, amount: 5_000n }],
+        },
+      },
+    ])
+  })
+
+  it('shows the closing status on GET /grants/:id', async () => {
+    const { call } = await start(fakeMirror())
+    const { status, body } = await call('GET', `/grants/${grantId}`)
+    expect(status).toBe(200)
+    expect(body.closing).toEqual({
+      status: 'returning_excess',
+      needsOperator: [],
+      nextStep: {
+        action: 'transfer',
+        kind: 'excess',
+        credits: [{ account: DONOR, amount: '5000' }],
+        total: '5000',
+      },
+    })
+    expect(body.contributions).toMatchObject([{ returned: '0', owed: '5000' }])
+  })
+})
+
+describe('the real wiring of payments and the closing job', () => {
+  async function registryWithGrant() {
+    const registry = GrantRegistry.open(tempRegistryPath('app-wiring'))
+    await registry.add({
+      grantId,
+      accountId: GRANT,
+      labGrantKey: labKey.publicKey.toStringRaw(),
+      labAccountId: LAB,
+    })
+    return registry
+  }
+
+  function gatedMirror(opened: Promise<void>) {
+    const inner = fakeMirror()
+    let calls = 0
+    const fetchImpl = (async (input: URL | string) => {
+      calls += 1
+      if (calls === 1) await opened
+      return inner(input)
+    }) as typeof fetch
+    return { fetchImpl, calls: () => calls }
+  }
+
+  it('gives payments and the closing job the same per-grant turn', async () => {
+    let open = (): void => undefined
+    const opened = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const mirror = gatedMirror(opened)
+    const submitted: string[] = []
+    const wired = wireSigner({
+      settings,
+      registry: await registryWithGrant(),
+      reservations: new ReservationStore(),
+      mirror: { fetch: mirror.fetchImpl },
+      createAccount: async () => {
+        throw new Error('no grant is opened here')
+      },
+      prepareTransfer: () => preparedAt(Math.floor(Date.now() / 1000) - 5, 1),
+      publish: async () => undefined,
+      submitReturn: async (record) => {
+        submitted.push(record.grantId)
+        return {
+          transactionId: `${OPERATOR}-1-000000001`,
+          lapsesAt: 0,
+          outcome: 'failed',
+          detail: 'X',
+        }
+      },
+      postClosed: async () => undefined,
+      startupDelaySeconds: 0,
+      wait: async () => undefined,
+      log: () => undefined,
+    })
+    const request = paymentRequest({
+      grantId,
+      model: 'm',
+      requestedAt: Math.floor(Date.now() / 1000),
+    })
+    const paying = wired.server.requestPayment(request, labSignature(request, labKey))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const closing = wired.closing.tick()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(mirror.calls()).toBe(1)
+    expect(submitted).toEqual([])
+    open()
+    await expect(paying).resolves.toMatchObject({ approved: true })
+    await closing
+    expect(submitted).toEqual([grantId])
+  })
+
+  it('shows on GET /grants/:id that the closing job gave up on a grant', async () => {
+    const registry = await registryWithGrant()
+    const server = createSignerServer({
+      ...signerDeps({
+        settings,
+        registry,
+        reservations: new ReservationStore(),
+        inTurn: oneAtATimePerKey(),
+        mirror: { fetch: fakeMirror() },
+        createAccount: async () => {
+          throw new Error('no grant is opened here')
+        },
+        prepareTransfer: () => preparedAt(Math.floor(Date.now() / 1000) - 5, 1),
+        publish: async () => undefined,
+        closingNeedsOperator: () => ['return_failing'],
+      }),
+      log: () => undefined,
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    close = () => new Promise((done) => server.close(() => done()))
+    const { port } = server.address() as AddressInfo
+    const body = await (await fetch(`http://127.0.0.1:${port}/grants/${grantId}`)).json()
+    expect(body.closing).toEqual({
+      status: 'stopped',
+      needsOperator: ['return_failing'],
+      nextStep: { action: 'none' },
+    })
   })
 })

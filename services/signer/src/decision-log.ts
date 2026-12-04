@@ -3,15 +3,10 @@ import type { PolicyDecision, TopicMessage } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import type { Approval, Refusal } from './decide-payment.ts'
 import type { PaymentRequest } from './payment-request.ts'
-import {
-  lapseOf,
-  MIRROR_CATCH_UP_SECONDS,
-  type Reservation,
-  SETTLEMENT_WINDOW_SECONDS,
-} from './reservations.ts'
+import { LAPSE_SECONDS, lapseOf, type Reservation } from './reservations.ts'
 
 export const RESTORE_WAIT_MS = 10_000
-export const RESTORE_LOOKBACK_SECONDS = SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS
+export const RESTORE_LOOKBACK_SECONDS = LAPSE_SECONDS
 
 export type PublishDecision = (message: PolicyDecision) => Promise<void>
 

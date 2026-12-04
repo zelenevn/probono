@@ -4,6 +4,7 @@ import { config, entityIdPattern } from '@probono/shared'
 import { isDerHex, withoutHexPrefix } from './hex.ts'
 import { fetchAccount, type MirrorOptions } from './mirror.ts'
 import { isRecord } from './records.ts'
+import { LAPSE_SECONDS_ROUNDED_UP } from './reservations.ts'
 
 export type Settings = {
   operatorAccountId: string
@@ -22,6 +23,8 @@ export type Settings = {
   perCallCap: bigint | null
   facilitatorFeePayer: string
   grantsToken: string
+  closingIntervalSeconds: number
+  closingStartupDelaySeconds: number
 }
 
 export type Operator = Pick<Settings, 'operatorAccountId' | 'operatorKey'>
@@ -36,6 +39,9 @@ const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_MAX_OPEN_GRANTS = 50
 const MIN_TOKEN_LENGTH = 32
 const RAW_KEY_HEX_LENGTH = 64
+const DEFAULT_CLOSING_INTERVAL_SECONDS = 30
+const MAX_CLOSING_INTERVAL_SECONDS = 3_600
+export const MIN_CLOSING_STARTUP_DELAY_SECONDS = LAPSE_SECONDS_ROUNDED_UP
 const defaultRegistryPath = resolve(import.meta.dirname, '..', '.data', 'grants.json')
 
 function optional(env: Env, name: string): string | undefined {
@@ -141,6 +147,26 @@ function perCallCap(env: Env): bigint | null {
   return units
 }
 
+type SecondsRange = { fallback: number; least: number; most?: number }
+
+function wholeSeconds(env: Env, name: string, range: SecondsRange): number {
+  const text = optional(env, name)
+  if (text === undefined) return range.fallback
+  const value = Number(text)
+  const most = range.most ?? Number.POSITIVE_INFINITY
+  if (
+    !/^[0-9]+$/.test(text) ||
+    !Number.isSafeInteger(value) ||
+    value < range.least ||
+    value > most
+  ) {
+    const bounds =
+      range.most === undefined ? `at least ${range.least}` : `from ${range.least} to ${range.most}`
+    throw new SettingsError(`${name} must be a whole number of seconds ${bounds}, got ${text}`)
+  }
+  return value
+}
+
 function grantsToken(env: Env): string {
   const token = required(env, 'POLICY_SIGNER_TOKEN')
   if (token.length < MIN_TOKEN_LENGTH) {
@@ -173,6 +199,15 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     maxOpenGrants: maxOpenGrants(env),
     providerDirectoryPath: optional(env, 'PROVIDER_DIRECTORY_PATH') ?? null,
     perCallCap: perCallCap(env),
+    closingIntervalSeconds: wholeSeconds(env, 'CLOSING_INTERVAL_SECONDS', {
+      fallback: DEFAULT_CLOSING_INTERVAL_SECONDS,
+      least: 1,
+      most: MAX_CLOSING_INTERVAL_SECONDS,
+    }),
+    closingStartupDelaySeconds: wholeSeconds(env, 'CLOSING_STARTUP_DELAY_SECONDS', {
+      fallback: MIN_CLOSING_STARTUP_DELAY_SECONDS,
+      least: MIN_CLOSING_STARTUP_DELAY_SECONDS,
+    }),
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
     usdcTokenId: config.usdc.tokenId,

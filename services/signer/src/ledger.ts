@@ -1,4 +1,5 @@
 import { MirrorNodeError, type TopicMessage } from '@probono/shared'
+import { type ClosingPlan, type ClosingStep, totalOf } from './closing.ts'
 import {
   type Contribution,
   type Debit,
@@ -6,6 +7,7 @@ import {
   type GrantLedger,
   type GrantParties,
   type IrregularCredit,
+  type UsdcMovement,
   usdcTransfers,
 } from './grant-state.ts'
 import {
@@ -16,6 +18,7 @@ import {
 } from './mirror.ts'
 import type { GrantRecord } from './registry.ts'
 import type { Reservation, Spendable } from './reservations.ts'
+import type { ContributionReturn, ReturnTransfer } from './returns.ts'
 
 export type LedgerSources = {
   mirror: MirrorOptions
@@ -108,12 +111,19 @@ export async function countOpenGrants(
   return open
 }
 
-function contributionView(contribution: Contribution) {
+function contributionView(
+  contribution: Contribution,
+  entry: ContributionReturn | undefined,
+  owed: bigint,
+) {
+  const returned = entry ? entry.returnedExcess + entry.returnedRefund : 0n
   return {
     contributor: contribution.contributor,
     amount: contribution.amount.toString(),
     accepted: contribution.accepted.toString(),
     excess: contribution.excess.toString(),
+    returned: returned.toString(),
+    owed: owed.toString(),
     transactionId: contribution.transactionId,
     consensusTimestamp: contribution.consensusTimestamp,
   }
@@ -144,6 +154,40 @@ function termsView(ledger: GrantLedger) {
   }
 }
 
+function creditView(credit: UsdcMovement) {
+  return { account: credit.account, amount: credit.amount.toString() }
+}
+
+function returnView(entry: ReturnTransfer) {
+  return {
+    transactionId: entry.transactionId,
+    consensusTimestamp: entry.consensusTimestamp,
+    memo: entry.memo,
+    kind: entry.label?.kind ?? null,
+    credits: entry.credits.map(creditView),
+  }
+}
+
+function stepView(step: ClosingStep) {
+  switch (step.action) {
+    case 'none':
+      return { action: step.action }
+    case 'transfer':
+      return {
+        action: step.action,
+        kind: step.kind,
+        credits: step.credits.map(creditView),
+        total: totalOf(step.credits).toString(),
+      }
+    case 'post_closed':
+      return { action: step.action, message: step.message }
+  }
+}
+
+function closingView(plan: ClosingPlan) {
+  return { status: plan.status, needsOperator: plan.needsOperator, nextStep: stepView(plan.step) }
+}
+
 function reservationView(reservation: Reservation) {
   return {
     transactionId: reservation.transactionId,
@@ -152,7 +196,24 @@ function reservationView(reservation: Reservation) {
   }
 }
 
-export function grantView(record: GrantRecord, ledger: GrantLedger, room: Spendable) {
+function contributionViews(ledger: GrantLedger, plan: ClosingPlan) {
+  const returns = new Map(ledger.contributionReturns.map((entry) => [entry.transactionId, entry]))
+  const owed = new Map(plan.owed.map((entry) => [entry.transactionId, entry.amount]))
+  return ledger.contributions.map((contribution) =>
+    contributionView(
+      contribution,
+      returns.get(contribution.transactionId),
+      owed.get(contribution.transactionId) ?? 0n,
+    ),
+  )
+}
+
+export function grantView(
+  record: GrantRecord,
+  ledger: GrantLedger,
+  room: Spendable,
+  plan: ClosingPlan,
+) {
   return {
     grantId: record.grantId,
     account: record.accountId,
@@ -173,11 +234,13 @@ export function grantView(record: GrantRecord, ledger: GrantLedger, room: Spenda
     reservations: room.open.map(reservationView),
     checkHolds: ledger.checkHolds,
     conserving: ledger.conserving,
-    contributions: ledger.contributions.map(contributionView),
+    contributions: contributionViews(ledger, plan),
     irregular: ledger.irregular.map(irregularView),
     payments: ledger.payments.map(debitView),
     refunds: ledger.refunds.map(debitView),
     unexpectedDebits: ledger.unexpectedDebits.map(debitView),
+    returns: ledger.returns.map(returnView),
+    closing: closingView(plan),
   }
 }
 

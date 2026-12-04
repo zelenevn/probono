@@ -2,6 +2,8 @@ import type { GrantLedger } from './grant-state.ts'
 
 export const SETTLEMENT_WINDOW_SECONDS = 120
 export const MIRROR_CATCH_UP_SECONDS = 15
+export const LAPSE_SECONDS = SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS
+export const LAPSE_SECONDS_ROUNDED_UP = LAPSE_SECONDS + 1
 
 export type Reservation = {
   grantId: string
@@ -25,7 +27,7 @@ export function lapseOf(transactionId: string): number {
   if (!match) throw new RangeError(`not a Mirror Node transaction ID: ${transactionId}`)
   const [, seconds = '0', nanos = '0'] = match
   const partialSecond = Number(nanos) > 0 ? 1 : 0
-  return Number(seconds) + SETTLEMENT_WINDOW_SECONDS + MIRROR_CATCH_UP_SECONDS + partialSecond
+  return Number(seconds) + LAPSE_SECONDS + partialSecond
 }
 
 function isOpen(reservation: Reservation, settled: Set<string>, now: number): boolean {

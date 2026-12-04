@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AccountCreateTransaction, Client, Hbar, PrivateKey, Transaction } from '@hiero-ledger/sdk'
+import { Client, PrivateKey } from '@hiero-ledger/sdk'
 import { config, type GrantRequest, readTopic } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -15,10 +15,18 @@ import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger } from '../../src/rebuild-command.ts'
 import type { GrantRegistry } from '../../src/registry.ts'
 import type { ReservationStore } from '../../src/reservations.ts'
+import { oneAtATimePerKey } from '../../src/serialized.ts'
 import { createSignerServer, SIGNATURE_HEADER } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
+import { countersign, facilitator } from '../support/facilitator.ts'
 import { labSignature, NODE_1, writeProviderDirectory } from '../support/payments.ts'
-import { createScratchTopic, sendUsdc, waitFor } from '../support/testnet.ts'
+import {
+  createAccount,
+  createScratchTopic,
+  evidenceRecorder,
+  sendUsdc,
+  waitFor,
+} from '../support/testnet.ts'
 
 const SPENDS = [
   'Spends on Hedera testnet, paid by HEDERA_OPERATOR_ID:',
@@ -41,7 +49,7 @@ const EXPECTED_DECISIONS = 11
 
 const runDir = mkdtempSync(join(tmpdir(), 'signer-payments-'))
 const evidencePath = join(runDir, 'evidence.json')
-const evidence: Record<string, unknown> = {}
+const record = evidenceRecorder(evidencePath)
 const policyKey = PrivateKey.generateED25519()
 const refundKey = PrivateKey.generateED25519()
 const labGrantKey = PrivateKey.generateED25519()
@@ -60,23 +68,6 @@ let baseUrl: string
 let grant: { grantId: string; accountId: string }
 let settledTransactionId: string
 let heldTransactionId: string
-
-function record(name: string, value: unknown): void {
-  evidence[name] = value
-  writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`)
-}
-
-async function createAccount(key: PrivateKey, hbar: number, memo: string): Promise<string> {
-  const response = await new AccountCreateTransaction()
-    .setKeyWithoutAlias(key.publicKey)
-    .setInitialBalance(new Hbar(hbar))
-    .setMaxAutomaticTokenAssociations(-1)
-    .setAccountMemo(memo)
-    .execute(client)
-  const accountId = (await response.getReceipt(client)).accountId?.toString()
-  if (!accountId) throw new Error('the account creation receipt names no account')
-  return accountId
-}
 
 function providerDirectory(): string {
   return writeProviderDirectory(join(runDir, 'providers.json'), {
@@ -147,41 +138,6 @@ async function grantView() {
   return (await fetch(`${baseUrl}/grants/${grant.grantId}`)).json()
 }
 
-async function facilitator(path: '/verify' | '/settle', transaction: string, amount: bigint) {
-  const requirements = {
-    scheme: 'exact',
-    network: 'hedera:testnet',
-    asset: config.usdc.tokenId,
-    amount: amount.toString(),
-    payTo: payeeAccountId,
-    maxTimeoutSeconds: 60,
-    extra: { feePayer: config.facilitator.feePayer },
-  }
-  const paymentPayload = {
-    x402Version: 2,
-    resource: {
-      url: 'probono://signer-network-test',
-      description: 'policy signer network test',
-      mimeType: 'application/json',
-    },
-    accepted: requirements,
-    payload: { transaction },
-  }
-  const response = await fetch(`${config.facilitator.url}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements: requirements }),
-    signal: AbortSignal.timeout(60_000),
-  })
-  return { status: response.status, body: await response.json() }
-}
-
-async function countersign(base64: string): Promise<string> {
-  const transaction = Transaction.fromBytes(Buffer.from(base64, 'base64'))
-  const signed = await transaction.sign(labGrantKey)
-  return Buffer.from(signed.toBytes()).toString('base64')
-}
-
 beforeAll(async () => {
   console.log(SPENDS)
   operator = await loadOperator(process.env)
@@ -189,9 +145,14 @@ beforeAll(async () => {
   const requestTopicId = await createScratchTopic(client, 'requests')
   const receiptTopicId = await createScratchTopic(client, 'receipts')
   const labKey = PrivateKey.generateED25519()
-  labAccountId = await createAccount(labKey, 3, 'probono:signer-test:lab')
+  labAccountId = await createAccount(client, labKey, 3, 'probono:signer-test:lab')
   labClient = Client.forTestnet().setOperator(labAccountId, labKey)
-  payeeAccountId = await createAccount(PrivateKey.generateED25519(), 0, 'probono:signer-test:payee')
+  payeeAccountId = await createAccount(
+    client,
+    PrivateKey.generateED25519(),
+    0,
+    'probono:signer-test:payee',
+  )
   settings = {
     policyKey,
     refundKey,
@@ -219,6 +180,8 @@ beforeAll(async () => {
       settings,
       registry,
       reservations,
+      inTurn: oneAtATimePerKey(),
+      closingNeedsOperator: () => [],
       createAccount: hederaAccountCreator(client),
       prepareTransfer: transferPreparer(client, policyKey),
       publish: topicPublisher(client, receiptTopicId),
@@ -308,10 +271,10 @@ describe('payments from a grant on testnet', () => {
       reserved: UNIT_PRICE.toString(),
       reservations: [{ transactionId: settledTransactionId }],
     })
-    const transaction = await countersign(answer.body.transaction)
-    const verify = await facilitator('/verify', transaction, UNIT_PRICE)
+    const transaction = await countersign(answer.body.transaction, labGrantKey)
+    const verify = await facilitator('/verify', transaction, UNIT_PRICE, payeeAccountId)
     expect(verify.body).toMatchObject({ isValid: true })
-    const settle = await facilitator('/settle', transaction, UNIT_PRICE)
+    const settle = await facilitator('/settle', transaction, UNIT_PRICE, payeeAccountId)
     expect(settle.body).toMatchObject({ success: true })
     const view = await waitFor(
       grantView,
