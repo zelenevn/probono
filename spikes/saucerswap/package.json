@@ -13,7 +13,9 @@
     "create-pool": "node --env-file-if-exists=../../.env src/04-create-pool.ts",
     "reserves": "node --env-file-if-exists=../../.env src/05-reserves.ts",
     "swap": "node --env-file-if-exists=../../.env src/06-swap.ts",
-    "withdraw": "node --env-file-if-exists=../../.env src/07-withdraw.ts"
+    "withdraw": "node --env-file-if-exists=../../.env src/07-withdraw.ts",
+    "test": "node --test src/*.test.ts",
+    "rebalance": "node --env-file-if-exists=../../.env src/08-rebalance.ts"
   },
   "dependencies": {
     "@hiero-ledger/sdk": "2.90.1",

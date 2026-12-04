@@ -38,6 +38,10 @@ The documented gas limit of 3 200 000 is mainnet's. On testnet the call needs ab
 
 A revert returns the HBAR sent with the call; only the fee is lost. The gas figure came from two pool creations by others on the same router (`0.0.7314364-1796388357-787200573`, 6 776 775 gas of 8 000 000), and the alias from the recipient those used. 1.630127 USDC of the allowance is unused and still granted to the router; the router only ever pulls from the caller, so it lets no one else take it.
 
+### Keeping the price at the reference
+
+Every donor swap sells HBAR into the pool and moves its price below Hedera's rate; nothing in the project swaps the other way, so the deviation limit would in time refuse even small swaps. `npm run rebalance` lets the operator swap USDC for HBAR until the pool's price is back at the current rate: the smallest USDC input that does it, from the V1 formula (0.3 % fee), checked against the router's own quote before trading, with 50 bps slippage. It trades only with `--confirm`. On 2026-12-04 the plan was 0.172874 USDC in for 3.71719401 HBAR out, taking the pool from 45 572 to 47 177 micro-USDC per HBAR; it has not been run.
+
 ## Stage 0 results
 
 ### Route
