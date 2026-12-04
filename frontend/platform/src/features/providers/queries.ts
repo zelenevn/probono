@@ -1,11 +1,10 @@
 import { queryOptions } from '@tanstack/react-query'
 import { listProviders } from '../../integrations/ens'
-import { env } from '../../integrations/env'
-import { providerFixtures } from './fixtures'
 
-// MSW cannot intercept viem's JSON-RPC batches cleanly, so previews switch to fixtures here.
+// Always live, also with VITE_MOCKS=1: the ENS records are real on Sepolia, and the ENS prize
+// asks for a directory resolved live with no hard-coded values. Fixtures stay for unit tests.
 export const providersQuery = queryOptions({
   queryKey: ['providers'],
-  queryFn: () => (env.mocks ? Promise.resolve(providerFixtures) : listProviders()),
+  queryFn: listProviders,
   staleTime: 60_000,
 })

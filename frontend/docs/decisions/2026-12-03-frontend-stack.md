@@ -104,7 +104,7 @@ Lab usage data is public. It covers the lab's grants and statuses, reserved, spe
 
 MSW loads only through a dynamic `import()` when `VITE_MOCKS=1`. The flag is set locally and in preview builds, never on the public URL. Previews show a visible "Sample data" banner. The public demo reads live sources and shows an error when one is unavailable.
 
-> **Changed, December 3, 2026.** Until the indexer is public, the public platform also runs with `VITE_MOCKS=1` and the visible "Sample data" banner, so the deployed screens can be reviewed. Its `VITE_INDEXER_URL` points to the platform's own `/api/indexer`, never to `localhost`: a public page that calls `localhost` makes Chrome ask for local network access. When the indexer is live, redeploy with `VITE_MOCKS=0` and the real indexer URL; the demo then reads live sources only.
+> **Changed, December 3, 2026.** Until the indexer is public, the public platform also runs with `VITE_MOCKS=1` and the visible "Sample data" banner, so the deployed screens can be reviewed. Its `VITE_INDEXER_URL` points to the platform's own `/api/indexer`, never to `localhost`: a public page that calls `localhost` makes Chrome ask for local network access. When the indexer is live, redeploy with `VITE_MOCKS=0` and the real indexer URL; the demo then reads live sources only. The provider directory is the exception: it always reads ENS live, also with `VITE_MOCKS=1`, from the `agent-index` record on `providers.probono.eth` (decision 0002).
 
 ## Alternatives considered
 

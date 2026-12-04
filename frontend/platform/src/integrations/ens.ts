@@ -1,11 +1,4 @@
-import {
-  BaseError,
-  ContractFunctionRevertedError,
-  createPublicClient,
-  fallback,
-  http,
-  parseAbiItem,
-} from 'viem'
+import { BaseError, ContractFunctionRevertedError, createPublicClient, fallback, http } from 'viem'
 import { sepolia } from 'viem/chains'
 import { normalize } from 'viem/ens'
 import { z } from 'zod'
@@ -13,21 +6,11 @@ import { env } from './env'
 
 // ENSv2 namespace on Sepolia. See docs/decisions/2026-12-03-frontend-stack.md#ens.
 export const ENS_PARENT = 'probono.eth'
-export const ENS_REGISTRIES = {
-  probono: { address: '0x17435fb8cf14c684178e30618f0df3235e80c873', fromBlock: 12265021n },
-  labs: { address: '0x9abde800E56827B814efeb48E1F5B37b34C07A7A', fromBlock: 12265064n },
-  providers: { address: '0x875DeBad90393db728783256Bd440b85676007fd', fromBlock: 12265073n },
-} as const
-
-const labelRegistered = parseAbiItem(
-  'event LabelRegistered(uint256 indexed tokenId, bytes32 indexed labelHash, string label, address owner, uint64 expiry, address indexed sender)',
-)
-const labelUnregistered = parseAbiItem(
-  'event LabelUnregistered(uint256 indexed tokenId, address indexed sender)',
-)
+/** Parent of the provider names, and the record that lists their labels (decision 0002). */
+export const PROVIDERS_PARENT = `providers.${ENS_PARENT}`
+export const AGENT_INDEX_KEY = 'agent-index'
 
 // viem's default Sepolia RPC hangs on eth_getLogs, so name a keyless one that answers.
-// publicnode requires an address on every getLogs call; ours always pass one.
 const PUBLIC_SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com'
 const rpc = (url: string) => http(url, { timeout: 10_000, retryCount: 1 })
 
@@ -44,31 +27,12 @@ export const sepoliaClient = createPublicClient({
   ),
 })
 
-/** Current labels in a namespace: registered minus unregistered, read from ENSv2 events. */
-export async function listLabels(
-  registry: keyof typeof ENS_REGISTRIES,
-  toBlock?: bigint,
-): Promise<string[]> {
-  const { address, fromBlock } = ENS_REGISTRIES[registry]
-  const [registered, unregistered] = await Promise.all([
-    sepoliaClient.getLogs({ address, event: labelRegistered, fromBlock, toBlock }),
-    sepoliaClient.getLogs({ address, event: labelUnregistered, fromBlock, toBlock }),
-  ])
-  const removed = new Set(unregistered.map((log) => log.args.tokenId))
-  const labels = new Map<bigint, string>()
-  for (const log of registered) {
-    const { tokenId, label } = log.args
-    if (tokenId !== undefined && label && !removed.has(tokenId)) labels.set(tokenId, label)
-  }
-  return [...new Set(labels.values())].sort()
-}
-
 /**
  * VITE_PROVIDER_NAMES: optional comma-separated list of full provider names, for example
  * `open-models.providers.probono.eth,embed.providers.probono.eth`. When set, the directory
- * resolves exactly these names instead of discovering them from events. It lets the team list
- * real providers before name discovery on the operator resolver is settled. Like every VITE_*
- * value it ships in the public bundle.
+ * resolves exactly these names instead of reading the `agent-index` record. Useful for a
+ * preview that should show names not yet admitted. Like every VITE_* value it ships in the
+ * public bundle.
  */
 const configuredProviderNames = z
   .string()
@@ -87,26 +51,36 @@ const configuredProviderNames = z
   .parse(import.meta.env.VITE_PROVIDER_NAMES)
 
 /** Where the directory's names came from. */
-export type ProviderNameSource = 'configured' | 'events' | 'sample'
+export type ProviderNameSource = 'configured' | 'index' | 'sample'
 
 /**
  * Provider names to show in the directory, as of `blockNumber`.
  *
- * OPEN ITEM (decision doc, ENS, "Still open with Nikolay"): under the single-resolver design,
- * provider names are records on one operator-held resolver, and its `TextChanged` events carry
- * only the node, not a readable name. Until the team settles how the directory recovers names,
- * this uses VITE_PROVIDER_NAMES when set, and otherwise the earlier `LabelRegistered` events of
- * the retired `providers` subregistry. Swap only this function when that is decided; the record
- * reads below stay the same.
+ * The operator's registrar keeps the comma-separated provider labels in the `agent-index` text
+ * record of providers.probono.eth (docs/decisions/0002-ens-v2-records.md): resolver record events
+ * carry no readable name. The record is read through the Universal Resolver like any other, so
+ * no registry or resolver address appears in code.
  */
 export async function discoverProviderNames(
-  blockNumber: bigint,
+  blockNumber?: bigint,
 ): Promise<{ names: string[]; source: ProviderNameSource }> {
   if (configuredProviderNames.length > 0) {
     return { names: configuredProviderNames, source: 'configured' }
   }
-  const labels = await listLabels('providers', blockNumber)
-  return { names: labels.map((label) => `${label}.providers.${ENS_PARENT}`), source: 'events' }
+  const index = await sepoliaClient.getEnsText({
+    name: normalize(PROVIDERS_PARENT),
+    key: AGENT_INDEX_KEY,
+    blockNumber,
+  })
+  const labels = [
+    ...new Set(
+      (index ?? '')
+        .split(',')
+        .map((label) => label.trim())
+        .filter(Boolean),
+    ),
+  ]
+  return { names: labels.map((label) => `${label}.${PROVIDERS_PARENT}`), source: 'index' }
 }
 
 /** ENSIP-26 endpoint keys, most specific first. The first one set wins. */
@@ -227,17 +201,20 @@ export type ProviderDirectory = {
 /** Every discovered provider with its records at one block, sorted by name. */
 export async function listProviders(): Promise<ProviderDirectory> {
   const blockNumber = await sepoliaClient.getBlockNumber()
-  const { names, source } = await discoverProviderNames(blockNumber)
-  const readAll = (at?: bigint) => Promise.all(names.map((name) => readProvider(name, at)))
-  let providers: ProviderEntry[]
+  const readAll = async (at?: bigint) => {
+    const { names, source } = await discoverProviderNames(at)
+    return { source, providers: await Promise.all(names.map((name) => readProvider(name, at))) }
+  }
+  let result: Awaited<ReturnType<typeof readAll>>
   let readAt: ProviderDirectory['readAt'] = 'block'
   try {
-    providers = await readAll(blockNumber)
+    result = await readAll(blockNumber)
   } catch (err) {
     if (!isMissingState(err)) throw err
-    providers = await readAll()
+    result = await readAll()
     readAt = 'head'
   }
+  const { providers, source } = result
   providers.sort((a, b) => a.name.localeCompare(b.name))
   return { providers, blockNumber, readAt, source }
 }
