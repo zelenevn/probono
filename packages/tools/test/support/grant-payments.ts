@@ -12,8 +12,11 @@ import {
   TransferTransaction,
 } from '@hiero-ledger/sdk'
 import { config } from '@probono/shared'
+import { json } from './world.ts'
 
-export const GRANT_ACCOUNT = '0.0.11728634'
+export const GRANT_ACCOUNT = '0.0.5005'
+export const GRANT_ID = 'grant-0011223344556677'
+export const LAB_ACCOUNT = '0.0.4004'
 
 export type MadePayment = {
   grantAccountId?: string
@@ -121,4 +124,8 @@ export function withoutNodeAccount(bodyBytes: Uint8Array): Uint8Array {
   const body = proto.TransactionBody.decode(bodyBytes)
   body.nodeAccountID = null
   return proto.TransactionBody.encode(body).finish()
+}
+
+export function grantAccountAnswer(keys: { policy: PublicKey; lab: PublicKey; refund: PublicKey }) {
+  return json({ key: mirrorKeyOf(grantKeyList(keys)) })
 }

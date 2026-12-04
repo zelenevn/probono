@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import type { InferenceRequest, TopicRead } from '@probono/shared'
 import { ToolsError } from './errors.ts'
-import type { SubmitTransfer } from './fund-grant.ts'
 import { hashscanUrl } from './paid-call.ts'
-import type { PostMessage } from './publish.ts'
+import { wholeNumberPattern } from './patterns.ts'
+import type { PostMessage, SubmitTransfer } from './publish.ts'
 import type { SignerClient } from './signer-client.ts'
 import { usdcUnits } from './usdc.ts'
 
@@ -22,8 +22,6 @@ export class UsageError extends Error {
   override name = 'UsageError'
 }
 
-const wholeNumber = /^(0|[1-9][0-9]*)$/
-
 export { formatUsdc } from './usdc.ts'
 
 export function parseUsdc(text: string): bigint {
@@ -37,7 +35,7 @@ export function integerOption(text: string | undefined, name: string, fallback?:
     if (fallback === undefined) throw new UsageError(`--${name} is required`)
     return fallback
   }
-  if (!wholeNumber.test(text) || !Number.isSafeInteger(Number(text))) {
+  if (!wholeNumberPattern.test(text) || !Number.isSafeInteger(Number(text))) {
     throw new UsageError(`--${name} must be a whole number`)
   }
   return Number(text)

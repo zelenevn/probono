@@ -6,6 +6,8 @@ export type Posted = { txId: string; sequenceNumber: number }
 
 export type PostMessage = (message: Message) => Promise<Posted>
 
+export type SubmitTransfer = (signedBytes: Uint8Array) => Promise<void>
+
 export type Published<M extends Message> = Posted & { message: M; hashscanUrl: string }
 
 export function assertValidMessage(message: Message): void {

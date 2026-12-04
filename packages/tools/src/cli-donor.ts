@@ -1,14 +1,15 @@
 import { parseArgs } from 'node:util'
-import { readTopic as readMirrorTopic, type TopicRead } from '@probono/shared'
 import { loadPayerAccount } from './account.ts'
 import {
-  LAB_NAME_ENV,
-  posterFrom,
+  AGENT_NAME_ENV,
+  grantReaderFrom,
+  policyKeyHexFrom,
   quoterFrom,
+  requestFeedPoster,
   requestTopic,
   setting,
-  signerFrom,
-} from './cli-grants.ts'
+  topicReaderFrom,
+} from './cli-context.ts'
 import {
   assertTestnet,
   type CliContext,
@@ -22,7 +23,6 @@ import {
 import { defaultDonationsPath, readDonations } from './donations.ts'
 import { ToolsError } from './errors.ts'
 import { fundGrant } from './fund-grant.ts'
-import { POLICY_KEY_ENV, parsePolicyKeyHex } from './grant-account.ts'
 import { hederaSubmitter } from './hedera-post.ts'
 import { describeRequest, findRequest, type ListedRequest, listRequests } from './list-requests.ts'
 import { loadMandate, MANDATE_ENV } from './mandate.ts'
@@ -51,13 +51,6 @@ export function parseDonorArgs(args: string[]): Values {
   return values
 }
 
-export function feedReaderFrom(context: CliContext, topicId: string) {
-  return (fromSequence: number): Promise<TopicRead> =>
-    context.readTopic
-      ? context.readTopic(topicId, fromSequence)
-      : readMirrorTopic({ topicId, fromSequence, fetch: context.fetch })
-}
-
 function describeListed(item: ListedRequest): string[] {
   const { request, view, gap, note } = item
   const budget = formatUsdc(BigInt(request.budget))
@@ -69,14 +62,10 @@ function describeListed(item: ListedRequest): string[] {
   ]
 }
 
-function grantReader(context: CliContext) {
-  return { grant: (grantId: string) => signerFrom(context).grant(grantId) }
-}
-
 async function runList(values: Values, context: CliContext): Promise<void> {
   const listing = await listRequests(integerOption(values.after, 'after', 0), {
-    readFeed: feedReaderFrom(context, requestTopic(context.env)),
-    ...grantReader(context),
+    readFeed: topicReaderFrom(context, requestTopic(context.env)),
+    ...grantReaderFrom(context),
   })
   for (const item of listing.requests) {
     for (const line of describeListed(item)) context.stdout(line)
@@ -90,7 +79,7 @@ function verifyDepsFrom(context: CliContext) {
     resolve: nameResolverFrom(context.env),
     quote: quoterFrom(context),
     fetch: context.fetch,
-    policyKeyHex: parsePolicyKeyHex(configured(context.env, POLICY_KEY_ENV)),
+    policyKeyHex: policyKeyHexFrom(context.env),
   }
 }
 
@@ -103,7 +92,7 @@ function printChecks(verification: Verification, context: CliContext): void {
 }
 
 async function runVerify(values: Values, context: CliContext): Promise<void> {
-  const readFeed = feedReaderFrom(context, requestTopic(context.env))
+  const readFeed = topicReaderFrom(context, requestTopic(context.env))
   const entry = await findRequest(required(values.grant, 'grant'), readFeed)
   const verification = await verifyRequest(
     { sequenceNumber: entry.sequenceNumber, payer: entry.payer, request: entry.message },
@@ -113,7 +102,7 @@ async function runVerify(values: Values, context: CliContext): Promise<void> {
       donations: await readDonations(defaultDonationsPath(context.env)),
     },
   )
-  for (const line of describeListed(await describeRequest(entry, grantReader(context)))) {
+  for (const line of describeListed(await describeRequest(entry, grantReaderFrom(context)))) {
     context.stdout(line)
   }
   printChecks(verification, context)
@@ -130,13 +119,13 @@ async function runFund(values: Values, context: CliContext): Promise<void> {
     { grantId: required(values.grant, 'grant'), ...(amount === undefined ? {} : { amount }) },
     {
       ...verifyDepsFrom(context),
-      ...grantReader(context),
+      ...grantReaderFrom(context),
       mandate: await loadMandate(configured(context.env, MANDATE_ENV)),
       donor,
-      donorName: setting(context.env, LAB_NAME_ENV),
-      readFeed: feedReaderFrom(context, requestTopic(context.env)),
+      donorName: setting(context.env, AGENT_NAME_ENV),
+      readFeed: topicReaderFrom(context, requestTopic(context.env)),
       submit: context.submit ?? hederaSubmitter(donor),
-      post: await posterFrom(context, requestTopic(context.env)),
+      post: await requestFeedPoster(context),
       donationsPath: defaultDonationsPath(context.env),
     },
   )

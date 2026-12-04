@@ -11,13 +11,13 @@ import {
 } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { sampleRequest } from '../test/support/fixtures.ts'
+import { GRANT_ID } from '../test/support/grant-payments.ts'
 import { ToolsError } from './errors.ts'
 import { assignGrantKey, createGrantKey } from './grant-keys.ts'
 import { type CallRecord, saveCallRecord } from './records.ts'
 import { checkReceipt, postResult } from './results.ts'
 
 const TX = '0.0.7162784-1796375473-285836711'
-const GRANT_ID = 'grant-0011223344556677'
 
 let dir: string
 let posted: Message[]

@@ -1,10 +1,9 @@
 import type { GrantRequest, Message, TopicRead } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
+import { LAB_ACCOUNT } from '../test/support/grant-payments.ts'
 import { ToolsError } from './errors.ts'
 import { type ListRequestsDeps, listRequests } from './list-requests.ts'
 import { type GrantView, SignerAnswerError } from './signer-client.ts'
-
-const LAB_ACCOUNT = '0.0.4004'
 
 function request(grantId: string, account: string, budget = '20000'): GrantRequest {
   return {

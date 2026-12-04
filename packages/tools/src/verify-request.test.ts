@@ -1,7 +1,12 @@
 import { KeyList, PrivateKey } from '@hiero-ledger/sdk'
 import type { GrantRequest } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { grantKeyList, mirrorKeyOf } from '../test/support/grant-payments.ts'
+import {
+  GRANT_ACCOUNT,
+  grantKeyList,
+  LAB_ACCOUNT,
+  mirrorKeyOf,
+} from '../test/support/grant-payments.ts'
 import { sampleQuote } from '../test/support/quotes.ts'
 import { json, notFound } from '../test/support/world.ts'
 import type { Donation } from './donations.ts'
@@ -14,8 +19,6 @@ const otherPolicy = PrivateKey.generateED25519().publicKey
 const lab = PrivateKey.generateED25519().publicKey
 const refund = PrivateKey.generateED25519().publicKey
 const LAB = 'lab-a.probono.eth'
-const LAB_ACCOUNT = '0.0.4004'
-const GRANT_ACCOUNT = '0.0.5005'
 const NODE_1 = 'node-1.probono.eth'
 const NODE_2 = 'node-2.probono.eth'
 

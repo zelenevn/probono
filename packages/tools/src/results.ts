@@ -1,4 +1,5 @@
 import type { GrantResult, TopicMessage, TopicRead, UsageReceipt } from '@probono/shared'
+import { clockOf } from './clock.ts'
 import { ToolsError } from './errors.ts'
 import { loadGrantKey } from './grant-keys.ts'
 import { type PostMessage, type Published, publish } from './publish.ts'
@@ -73,7 +74,7 @@ export async function checkReceipt(
   const mismatches = found ? mismatchesOf(record, found.message) : unreadNote(unread)
   const check: ReceiptCheck = {
     status: statusOf(found, mismatches, unread),
-    checkedAt: new Date((deps.now ?? Date.now)()).toISOString(),
+    checkedAt: new Date(clockOf(deps).now()).toISOString(),
     sequenceNumber: found?.sequenceNumber ?? null,
     mismatches,
   }

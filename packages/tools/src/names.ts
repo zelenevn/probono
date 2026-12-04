@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { entityIdPattern } from '@probono/shared'
 import { ToolsError } from './errors.ts'
+import { isRecord } from './patterns.ts'
 
 export const NAME_DIRECTORY_ENV = 'PROBONO_NAME_DIRECTORY'
 
@@ -10,17 +11,11 @@ export type ResolvedName = { account: string; status: NameStatus; endpoint?: str
 
 export type NameResolver = (name: string) => Promise<ResolvedName | null>
 
-type Entry = Record<string, unknown>
-
-function isEntry(value: unknown): value is Entry {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function broken(path: string, detail: string): never {
   throw new ToolsError('resolver_failed', `name directory ${path}: ${detail}`)
 }
 
-async function readDirectory(path: string): Promise<Entry> {
+async function readDirectory(path: string): Promise<Record<string, unknown>> {
   let text: string
   try {
     text = await readFile(path, 'utf8')
@@ -35,7 +30,7 @@ async function readDirectory(path: string): Promise<Entry> {
   } catch {
     return broken(path, 'not JSON')
   }
-  if (!isEntry(document) || !isEntry(document.providers)) {
+  if (!isRecord(document) || !isRecord(document.providers)) {
     return broken(path, 'expected an object with a providers object')
   }
   return document.providers
@@ -54,7 +49,7 @@ function endpointOf(path: string, name: string, endpoint: unknown): string | und
 }
 
 function readEntry(path: string, name: string, entry: unknown): ResolvedName {
-  if (!isEntry(entry)) return broken(path, `${name} is not an object`)
+  if (!isRecord(entry)) return broken(path, `${name} is not an object`)
   const { account, status, endpoint } = entry
   if (typeof account !== 'string' || !entityIdPattern.test(account)) {
     return broken(path, `${name} has no valid account`)

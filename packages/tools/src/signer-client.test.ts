@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { json } from '../test/support/world.ts'
+import { failure, json } from '../test/support/world.ts'
 import { ToolsError } from './errors.ts'
 import { SignerAnswerError, signerClient } from './signer-client.ts'
 
@@ -15,12 +15,6 @@ function client(reply: (seen: Seen) => Response | Promise<Response>, seen: Seen[
     return reply(entry)
   }) as typeof fetch
   return signerClient({ url: URL_BASE, token: TOKEN, fetch: fakeFetch })
-}
-
-async function failure(promise: Promise<unknown>): Promise<ToolsError> {
-  const error = await promise.catch((caught: unknown) => caught)
-  if (error instanceof ToolsError) return error
-  throw new Error(`expected a ToolsError, got ${String(error)}`)
 }
 
 const decisionBody = {

@@ -11,7 +11,12 @@ import {
 } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ENDPOINT, PAY_TO } from '../test/support/fixtures.ts'
-import { grantKeyList, mirrorKeyOf } from '../test/support/grant-payments.ts'
+import {
+  GRANT_ACCOUNT,
+  GRANT_ID,
+  grantAccountAnswer,
+  LAB_ACCOUNT,
+} from '../test/support/grant-payments.ts'
 import { FakeWorld, json, mirrorTransaction, notFound } from '../test/support/world.ts'
 import { type CliContext, runCli } from './cli.ts'
 import type { GrantView, SignerClient } from './signer-client.ts'
@@ -21,10 +26,7 @@ const lab = PrivateKey.generateED25519().publicKey
 const refund = PrivateKey.generateED25519().publicKey
 const donorKey = PrivateKey.generateED25519()
 const LAB = 'lab-a.probono.eth'
-const LAB_ACCOUNT = '0.0.4004'
 const DONOR_ACCOUNT = '0.0.8008'
-const GRANT_ID = 'grant-0011223344556677'
-const GRANT_ACCOUNT = '0.0.5005'
 const NODE_1 = 'node-1.probono.eth'
 
 const grantRequest: GrantRequest = {
@@ -100,7 +102,7 @@ const fetchAll = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input))
   if (url.origin === config.mirrorNodeUrl) {
     if (url.pathname === `/api/v1/accounts/${GRANT_ACCOUNT}`) {
-      return json({ key: mirrorKeyOf(grantKeyList({ policy, lab, refund })) })
+      return grantAccountAnswer({ policy, lab, refund })
     }
     if (url.pathname === `/api/v1/accounts/${GRANT_ACCOUNT}/tokens`) {
       return json({ tokens: [], links: { next: null } })

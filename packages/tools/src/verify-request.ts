@@ -1,4 +1,5 @@
 import type { GrantRequest } from '@probono/shared'
+import { clockOf } from './clock.ts'
 import { type Donation, givenSoFar } from './donations.ts'
 import { ToolsError } from './errors.ts'
 import { assertGrantAccountKey, readAccountKey } from './grant-account.ts'
@@ -131,7 +132,7 @@ export async function verifyRequest(
   return {
     ...subject,
     grantId: subject.request.grantId,
-    checkedAt: (deps.now ?? Date.now)(),
+    checkedAt: clockOf(deps).now(),
     checks,
     passed: checkNames.every((name) => checks[name].ok),
     allowed: mandate.allowed,

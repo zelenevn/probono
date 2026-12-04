@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { PublicKey } from '@hiero-ledger/sdk'
 import { canonicalBytes, config } from '@probono/shared'
+import { clockOf, type Sleep } from './clock.ts'
 import { countersignPayment } from './countersign.ts'
 import { ToolsError } from './errors.ts'
 import type { GrantKey } from './grant-keys.ts'
@@ -25,12 +26,10 @@ export type GrantPayerDeps = {
   policyKey: PublicKey
   newRequestId?: () => string
   now?: () => number
-  sleep?: (ms: number) => Promise<void>
+  sleep?: Sleep
   attempts?: number
   signal?: AbortSignal
 }
-
-const defaultSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
 export function newRequestId(): string {
   return `req-${randomBytes(12).toString('hex')}`
@@ -61,7 +60,7 @@ async function askSigner(
   deps: GrantPayerDeps,
 ): Promise<PaymentDecision> {
   const attempts = deps.attempts ?? SIGNER_ATTEMPTS
-  const sleep = deps.sleep ?? defaultSleep
+  const { sleep } = clockOf(deps)
   for (let attempt = 1; ; attempt += 1) {
     deps.signal?.throwIfAborted()
     try {
@@ -102,7 +101,7 @@ async function countersign(
 }
 
 export function grantPaymentSigner(deps: GrantPayerDeps): PaymentSigner {
-  const now = deps.now ?? Date.now
+  const { now } = clockOf(deps)
   return {
     async signPayment(quote) {
       if (quote.network !== HEDERA_TESTNET || quote.asset !== config.usdc.tokenId) {

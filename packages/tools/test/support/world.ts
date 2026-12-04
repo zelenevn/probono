@@ -2,6 +2,7 @@ import { config } from '@probono/shared'
 import { decodePaymentSignatureHeader } from '@x402/core/http'
 import type { PaymentPayload } from '@x402/core/types'
 import { vi } from 'vitest'
+import { ToolsError } from '../../src/errors.ts'
 import type { PaymentSigner, SignedPayment } from '../../src/payer.ts'
 import type { Quote } from '../../src/quote.ts'
 import {
@@ -128,4 +129,10 @@ export class RecordingSigner implements PaymentSigner {
     this.signed.push(payment)
     return payment
   }
+}
+
+export async function failure(promise: Promise<unknown>): Promise<ToolsError> {
+  const error = await promise.catch((caught: unknown) => caught)
+  if (error instanceof ToolsError) return error
+  throw new Error(`expected a ToolsError, got ${String(error)}`)
 }

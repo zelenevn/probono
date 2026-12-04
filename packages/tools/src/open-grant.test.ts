@@ -4,8 +4,14 @@ import { join } from 'node:path'
 import { KeyList, PrivateKey, PublicKey } from '@hiero-ledger/sdk'
 import { config } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { grantKeyList, mirrorKeyOf } from '../test/support/grant-payments.ts'
-import { json, notFound } from '../test/support/world.ts'
+import {
+  GRANT_ACCOUNT,
+  GRANT_ID,
+  grantKeyList,
+  LAB_ACCOUNT,
+  mirrorKeyOf,
+} from '../test/support/grant-payments.ts'
+import { failure, json, notFound } from '../test/support/world.ts'
 import { ToolsError } from './errors.ts'
 import { loadGrantKey } from './grant-keys.ts'
 import { type OpenGrantDeps, openGrant } from './open-grant.ts'
@@ -14,9 +20,6 @@ import type { SignerClient } from './signer-client.ts'
 const policy = PrivateKey.generateED25519().publicKey
 const refund = PrivateKey.generateED25519().publicKey
 const otherPolicy = PrivateKey.generateED25519().publicKey
-const LAB_ACCOUNT = '0.0.4004'
-const GRANT_ACCOUNT = '0.0.5005'
-const GRANT_ID = 'grant-0011223344556677'
 
 type AccountKeyFor = (lab: PublicKey) => unknown
 
@@ -69,12 +72,6 @@ function deps(overrides: Partial<OpenGrantDeps> = {}): OpenGrantDeps {
     },
     ...overrides,
   }
-}
-
-async function failure(promise: Promise<unknown>): Promise<ToolsError> {
-  const error = await promise.catch((caught: unknown) => caught)
-  if (error instanceof ToolsError) return error
-  throw new Error(`expected a ToolsError, got ${String(error)}`)
 }
 
 describe('openGrant', () => {

@@ -5,8 +5,14 @@ import { PrivateKey, PublicKey, Transaction } from '@hiero-ledger/sdk'
 import { config, type Message, toMirrorTxId } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ENDPOINT, PAY_TO } from '../test/support/fixtures.ts'
-import { grantKeyList, mirrorKeyOf, signerMadePayment } from '../test/support/grant-payments.ts'
-import { FakeWorld, json } from '../test/support/world.ts'
+import {
+  GRANT_ACCOUNT,
+  GRANT_ID,
+  grantAccountAnswer,
+  LAB_ACCOUNT,
+  signerMadePayment,
+} from '../test/support/grant-payments.ts'
+import { FakeWorld } from '../test/support/world.ts'
 import { type CliContext, runCli } from './cli.ts'
 import { assignGrantKey, createGrantKey } from './grant-keys.ts'
 import type { PaymentRequestBody, SignerClient } from './signer-client.ts'
@@ -14,9 +20,6 @@ import type { PaymentRequestBody, SignerClient } from './signer-client.ts'
 const policy = PrivateKey.generateED25519()
 const refund = PrivateKey.generateED25519().publicKey
 const labAccountKey = PrivateKey.generateED25519()
-const LAB_ACCOUNT = '0.0.4004'
-const GRANT_ID = 'grant-0011223344556677'
-const GRANT_ACCOUNT = '0.0.5005'
 const NODE_1 = 'node-1.probono.eth'
 
 let world: FakeWorld
@@ -114,7 +117,7 @@ const mirrorFetch = (async (input: string | URL | Request, init?: RequestInit) =
   const url = String(input)
   if (url === `${config.mirrorNodeUrl}/api/v1/accounts/${GRANT_ACCOUNT}`) {
     const lab = PublicKey.fromStringED25519(openedLabKey ?? '')
-    return json({ key: mirrorKeyOf(grantKeyList({ policy: policy.publicKey, lab, refund })) })
+    return grantAccountAnswer({ policy: policy.publicKey, lab, refund })
   }
   return world.fetch(input, init)
 }) as typeof fetch

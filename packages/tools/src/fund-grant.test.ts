@@ -10,9 +10,14 @@ import {
   toMirrorTxId,
 } from '@probono/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { grantKeyList, mirrorKeyOf } from '../test/support/grant-payments.ts'
+import {
+  GRANT_ACCOUNT,
+  GRANT_ID,
+  grantAccountAnswer,
+  LAB_ACCOUNT,
+} from '../test/support/grant-payments.ts'
 import { sampleQuote } from '../test/support/quotes.ts'
-import { json, mirrorTransaction, notFound } from '../test/support/world.ts'
+import { failure, json, mirrorTransaction, notFound } from '../test/support/world.ts'
 import { type Donation, readDonations, recordDonation } from './donations.ts'
 import { ToolsError } from './errors.ts'
 import { type FundDeps, fundGrant, PENDING_GRACE_MS } from './fund-grant.ts'
@@ -25,9 +30,6 @@ const refund = PrivateKey.generateED25519().publicKey
 const donorKey = PrivateKey.generateED25519()
 const DONOR_ACCOUNT = '0.0.8008'
 const LAB = 'lab-a.probono.eth'
-const LAB_ACCOUNT = '0.0.4004'
-const GRANT_ID = 'grant-0011223344556677'
-const GRANT_ACCOUNT = '0.0.5005'
 const OTHER_GRANT = 'grant-ffffffffffffffff'
 const OTHER_ACCOUNT = '0.0.6006'
 const NODE_1 = 'node-1.probono.eth'
@@ -148,7 +150,7 @@ const mirrorFetch = (async (input: string | URL) => {
     return json({ _status: { messages: [{ message: 'down' }] } }, 503)
   }
   if (url.pathname === `/api/v1/accounts/${GRANT_ACCOUNT}`) {
-    return json({ key: mirrorKeyOf(grantKeyList({ policy, lab, refund })) })
+    return grantAccountAnswer({ policy, lab, refund })
   }
   if (url.pathname === `/api/v1/accounts/${GRANT_ACCOUNT}/tokens`) {
     return json({ tokens: [{ token_id: config.usdc.tokenId, balance: Number(balance) }] })
@@ -195,12 +197,6 @@ function deps(overrides: Partial<FundDeps> = {}): FundDeps {
     },
     ...overrides,
   }
-}
-
-async function failure(promise: Promise<unknown>): Promise<ToolsError> {
-  const error = await promise.catch((caught: unknown) => caught)
-  if (error instanceof ToolsError) return error
-  throw new Error(`expected a ToolsError, got ${String(error)}`)
 }
 
 async function priorGift(overrides: Partial<Donation> = {}): Promise<Donation> {

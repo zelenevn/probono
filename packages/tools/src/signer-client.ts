@@ -1,6 +1,7 @@
 import { entityIdPattern } from '@probono/shared'
 import { ToolsError } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions, RequestFailedError } from './http.ts'
+import { amountPattern, isOneOf, isRecord, transactionIdPattern } from './patterns.ts'
 
 export const SIGNER_URL_ENV = 'POLICY_SIGNER_URL'
 export const SIGNER_TOKEN_ENV = 'POLICY_SIGNER_TOKEN'
@@ -53,7 +54,6 @@ export type SignerClientOptions = HttpOptions & { url: string; token?: string }
 
 type Answer = Record<string, unknown>
 
-const transactionIdForm = /^0\.0\.[1-9][0-9]*-[0-9]{1,19}-[0-9]{9}$/
 const grantIdForm = /^[a-z0-9-]{4,40}$/
 const anyText = /^[\s\S]+$/
 const base64 = /^[A-Za-z0-9+/]+={0,2}$/
@@ -88,10 +88,6 @@ function baseUrl(url: string): URL {
   return parsed
 }
 
-function isAnswer(value: unknown): value is Answer {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 async function readAnswer(response: Response, what: string): Promise<Answer> {
   let body: unknown
   try {
@@ -104,14 +100,14 @@ async function readAnswer(response: Response, what: string): Promise<Answer> {
     )
   }
   if (!response.ok) {
-    const code = isAnswer(body) && typeof body.error === 'string' ? body.error : 'error'
-    const detail = isAnswer(body) && typeof body.detail === 'string' ? `: ${body.detail}` : ''
+    const code = isRecord(body) && typeof body.error === 'string' ? body.error : 'error'
+    const detail = isRecord(body) && typeof body.detail === 'string' ? `: ${body.detail}` : ''
     throw new SignerAnswerError(
       response.status,
       `${what} answered ${response.status} ${code}${detail}`,
     )
   }
-  if (!isAnswer(body)) throw signerError(`the signer's answer to ${what} is not an object`)
+  if (!isRecord(body)) throw signerError(`the signer's answer to ${what} is not an object`)
   return body
 }
 
@@ -123,10 +119,8 @@ function text(answer: Answer, field: string, pattern: RegExp, what: string): str
   return value
 }
 
-const amountText = /^(0|[1-9][0-9]{0,18})$/
-
 function amount(answer: Answer, field: string, what: string): bigint {
-  return BigInt(text(answer, field, amountText, what))
+  return BigInt(text(answer, field, amountPattern, what))
 }
 
 function seconds(answer: Answer, field: string, what: string): number {
@@ -139,7 +133,7 @@ function seconds(answer: Answer, field: string, what: string): number {
 
 function termsFrom(terms: unknown, what: string): GrantTermsView | null {
   if (terms === null) return null
-  if (!isAnswer(terms)) throw signerError(`the signer's answer to ${what} has malformed terms`)
+  if (!isRecord(terms)) throw signerError(`the signer's answer to ${what} has malformed terms`)
   return {
     budget: amount(terms, 'budget', what),
     fundBy: seconds(terms, 'fundBy', what),
@@ -151,13 +145,13 @@ function grantViewFrom(answer: Answer, grantId: string): GrantView {
   const what = `GET /grants/${grantId}`
   if (answer.grantId !== grantId) throw signerError(`the signer answered ${what} for another grant`)
   const state = answer.state
-  if (!grantStates.includes(state as GrantState)) {
+  if (!isOneOf(grantStates, state)) {
     throw signerError(`the signer's answer to ${what} has an unknown state`)
   }
   return {
     grantId,
     account: text(answer, 'account', entityIdPattern, what),
-    state: state as GrantState,
+    state,
     accepted: amount(answer, 'accepted', what),
     spent: amount(answer, 'spent', what),
     terms: termsFrom(answer.terms, what),
@@ -175,7 +169,7 @@ function decisionFrom(answer: Answer): PaymentDecision {
   }
   return {
     approved: true,
-    transactionId: text(answer, 'transactionId', transactionIdForm, what),
+    transactionId: text(answer, 'transactionId', transactionIdPattern, what),
     transaction: text(answer, 'transaction', base64, what),
     lapsesAt,
   }
@@ -227,7 +221,7 @@ export function signerClient(options: SignerClientOptions): SignerClient {
       return {
         grantId: text(answer, 'grantId', grantIdForm, what),
         accountId: text(answer, 'accountId', entityIdPattern, what),
-        transactionId: text(answer, 'transactionId', transactionIdForm, what),
+        transactionId: text(answer, 'transactionId', transactionIdPattern, what),
       }
     },
     async grant(grantId) {

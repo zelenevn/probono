@@ -1,8 +1,9 @@
 import { PrivateKey, PublicKey, Transaction } from '@hiero-ledger/sdk'
 import { canonicalBytes, toMirrorTxId } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { GRANT_ACCOUNT, signerMadePayment } from '../test/support/grant-payments.ts'
+import { GRANT_ACCOUNT, GRANT_ID, signerMadePayment } from '../test/support/grant-payments.ts'
 import { sampleQuote } from '../test/support/quotes.ts'
+import { failure } from '../test/support/world.ts'
 import { ToolsError } from './errors.ts'
 import { type GrantPayerDeps, grantPaymentSigner } from './grant-payer.ts'
 import {
@@ -14,7 +15,6 @@ import {
 
 const policy = PrivateKey.generateED25519()
 const lab = PrivateKey.generateED25519()
-const GRANT_ID = 'grant-0011223344556677'
 const PROVIDER = 'node-1.probono.eth'
 const quote = sampleQuote()
 
@@ -64,12 +64,6 @@ function deps(overrides: Partial<GrantPayerDeps> = {}): GrantPayerDeps {
     sleep: async () => {},
     ...overrides,
   }
-}
-
-async function failure(promise: Promise<unknown>): Promise<ToolsError> {
-  const error = await promise.catch((caught: unknown) => caught)
-  if (error instanceof ToolsError) return error
-  throw new Error(`expected a ToolsError, got ${String(error)}`)
 }
 
 describe('grantPaymentSigner', () => {

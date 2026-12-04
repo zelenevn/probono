@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { defsSchema, entityIdPattern } from '@probono/shared'
 import { ToolsError } from './errors.ts'
+import { isRecord } from './patterns.ts'
 
 export const GRANT_KEYS_DIR_ENV = 'PROBONO_GRANT_KEYS_DIR'
 
@@ -78,10 +79,8 @@ async function readKeyFile(path: string): Promise<Record<string, unknown>> {
   } catch {
     throw storeFailed(`the key file ${path} is not JSON`)
   }
-  if (typeof parsed !== 'object' || parsed === null) {
-    throw storeFailed(`the key file ${path} is not an object`)
-  }
-  return parsed as Record<string, unknown>
+  if (!isRecord(parsed)) throw storeFailed(`the key file ${path} is not an object`)
+  return parsed
 }
 
 function parsePrivateKey(text: unknown, path: string): PrivateKey {

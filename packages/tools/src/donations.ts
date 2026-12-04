@@ -3,8 +3,10 @@ import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promis
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { entityIdPattern } from '@probono/shared'
+import { clockOf, type Sleep } from './clock.ts'
 import { ToolsError } from './errors.ts'
 import type { Given } from './mandate.ts'
+import { amountPattern, isOneOf, isRecord } from './patterns.ts'
 
 export const DONATIONS_PATH_ENV = 'PROBONO_DONATIONS_PATH'
 export const LOCK_ATTEMPTS = 20
@@ -24,12 +26,9 @@ export type Donation = {
 
 export type NewDonation = Omit<Donation, 'status' | 'at'>
 
-type LockOptions = { attempts?: number; sleep?: (ms: number) => Promise<void> }
+type LockOptions = { attempts?: number; sleep?: Sleep }
 
 const statuses: DonationStatus[] = ['pending', 'confirmed', 'failed']
-const amountText = /^(0|[1-9][0-9]{0,18})$/
-
-const defaultSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
 export function defaultDonationsPath(env: Record<string, string | undefined> = process.env) {
   const fromEnv = env[DONATIONS_PATH_ENV]
@@ -50,20 +49,17 @@ function isWholeSeconds(value: unknown): value is number {
 }
 
 function parseDonation(path: string, value: unknown): Donation {
-  if (typeof value !== 'object' || value === null) unreadable(path, 'holds a malformed entry')
-  const { grantId, account, transactionId, amount, lapsesAt, status, at } = value as Record<
-    string,
-    unknown
-  >
+  if (!isRecord(value)) unreadable(path, 'holds a malformed entry')
+  const { grantId, account, transactionId, amount, lapsesAt, status, at } = value
   if (
     typeof grantId !== 'string' ||
     typeof account !== 'string' ||
     !entityIdPattern.test(account) ||
     typeof transactionId !== 'string' ||
     typeof amount !== 'string' ||
-    !amountText.test(amount) ||
+    !amountPattern.test(amount) ||
     !isWholeSeconds(lapsesAt) ||
-    !statuses.includes(status as DonationStatus) ||
+    !isOneOf(statuses, status) ||
     typeof at !== 'string'
   ) {
     unreadable(path, 'holds a malformed entry')
@@ -74,7 +70,7 @@ function parseDonation(path: string, value: unknown): Donation {
     transactionId,
     amount: BigInt(amount),
     lapsesAt,
-    status: status as DonationStatus,
+    status,
     at,
   }
 }
@@ -147,7 +143,7 @@ export function givenSoFar(donations: Donation[], grantId: string): Given {
 
 async function acquire(lockPath: string, options: LockOptions): Promise<void> {
   const attempts = options.attempts ?? LOCK_ATTEMPTS
-  const sleep = options.sleep ?? defaultSleep
+  const { sleep } = clockOf(options)
   for (let attempt = 1; ; attempt += 1) {
     try {
       const handle = await open(lockPath, 'wx', 0o600)
@@ -184,6 +180,8 @@ export async function withDonationsLock<T>(
   try {
     return await run()
   } finally {
-    await unlink(lockPath).catch(() => undefined)
+    await unlink(lockPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') unwritable(lockPath, 'lock cannot be released', error)
+    })
   }
 }

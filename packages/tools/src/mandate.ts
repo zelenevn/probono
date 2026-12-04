@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { ToolsError } from './errors.ts'
+import { isRecord } from './patterns.ts'
 import { usdcUnits } from './usdc.ts'
 
 export const MANDATE_ENV = 'PROBONO_DONOR_MANDATE'
@@ -29,20 +30,17 @@ function usdcField(value: unknown, name: string): bigint {
 }
 
 export function parseMandate(value: unknown): Mandate {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    invalid('must be a JSON object')
-  }
-  const record = value as Record<string, unknown>
-  const unknown = Object.keys(record).filter((field) => !fields.includes(field))
+  if (!isRecord(value)) invalid('must be a JSON object')
+  const unknown = Object.keys(value).filter((field) => !fields.includes(field))
   if (unknown.length > 0) invalid(`has unknown fields: ${unknown.join(', ')}`)
-  const share = record.maxSharePercent
+  const share = value.maxSharePercent
   if (typeof share !== 'number' || !Number.isInteger(share) || share < 1 || share > 100) {
     invalid('needs maxSharePercent as a whole number from 1 to 100')
   }
   return {
-    maxPerGrant: usdcField(record.maxPerGrantUsdc, 'maxPerGrantUsdc'),
+    maxPerGrant: usdcField(value.maxPerGrantUsdc, 'maxPerGrantUsdc'),
     maxSharePercent: share,
-    totalBudget: usdcField(record.totalBudgetUsdc, 'totalBudgetUsdc'),
+    totalBudget: usdcField(value.totalBudgetUsdc, 'totalBudgetUsdc'),
   }
 }
 

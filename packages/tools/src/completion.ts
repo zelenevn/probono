@@ -1,12 +1,9 @@
 import { ToolsError } from './errors.ts'
+import { isRecord } from './patterns.ts'
 
 export type Completion = {
   answer: string
   usage: { promptTokens: number; completionTokens: number }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function tokenCount(value: unknown, name: string): number {

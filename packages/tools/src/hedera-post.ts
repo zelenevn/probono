@@ -8,8 +8,7 @@ import {
 import { postMessage } from '@probono/shared/hedera'
 import type { PayerAccount } from './account.ts'
 import { ToolsError } from './errors.ts'
-import type { SubmitTransfer } from './fund-grant.ts'
-import type { PostMessage } from './publish.ts'
+import type { PostMessage, SubmitTransfer } from './publish.ts'
 
 function operatorClient(account: PayerAccount): Client {
   return Client.forTestnet().setOperator(account.accountId, account.privateKey)

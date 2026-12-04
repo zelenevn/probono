@@ -1,3 +1,4 @@
+import type { Sleep } from './clock.ts'
 import { ToolsError } from './errors.ts'
 import { assertGrantAccountKey, parsePolicyKeyHex, readAccountKey } from './grant-account.ts'
 import { assignGrantKey, createGrantKey } from './grant-keys.ts'
@@ -10,7 +11,7 @@ export type OpenGrantDeps = MirrorOptions & {
   keysDir: string
   labAccountId: string
   policyKeyHex: string
-  sleep?: (ms: number) => Promise<void>
+  sleep?: Sleep
 }
 
 export type OpenedGrant = {

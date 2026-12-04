@@ -3,15 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { GrantRequest, InferenceRequest, Message } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { GRANT_ACCOUNT, GRANT_ID } from '../test/support/grant-payments.ts'
 import { sampleQuote } from '../test/support/quotes.ts'
-import { ToolsError } from './errors.ts'
+import { failure } from '../test/support/world.ts'
 import { assignGrantKey, createGrantKey } from './grant-keys.ts'
 import type { NameResolver } from './names.ts'
 import { type PostRequestDeps, type PostRequestInput, postRequest } from './post-request.ts'
 import { PRICE_PROBE_MAX_TOKENS } from './price-probe.ts'
 
-const GRANT_ID = 'grant-0011223344556677'
-const GRANT_ACCOUNT = '0.0.5005'
 const NODE_1 = 'node-1.probono.eth'
 const NODE_2 = 'node-2.probono.eth'
 const ENDPOINT_1 = 'http://node-1.test/v1/inference'
@@ -86,12 +85,6 @@ const input: PostRequestInput = {
     { provider: NODE_1, model: 'llama-3.1-8b-instruct', calls: 40 },
     { provider: NODE_2, model: 'qwen-2.5-7b', calls: 10 },
   ],
-}
-
-async function failure(promise: Promise<unknown>): Promise<ToolsError> {
-  const error = await promise.catch((caught: unknown) => caught)
-  if (error instanceof ToolsError) return error
-  throw new Error(`expected a ToolsError, got ${String(error)}`)
 }
 
 describe('postRequest', () => {

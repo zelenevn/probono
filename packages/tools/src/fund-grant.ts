@@ -13,6 +13,7 @@ import {
   type TopicRead,
   toMirrorTxId,
 } from '@probono/shared'
+import { clockOf, type Sleep } from './clock.ts'
 import {
   type Donation,
   givenSoFar,
@@ -28,15 +29,16 @@ import { type MandateRoom, mandateRoom } from './mandate.ts'
 import { lookupPayment, type PaymentStatus } from './mirror.ts'
 import { hashscanUrl } from './paid-call.ts'
 import { PAYMENT_VALID_SECONDS } from './payer.ts'
-import { type PostMessage, type Published, publish } from './publish.ts'
+import { type PostMessage, type Published, publish, type SubmitTransfer } from './publish.ts'
+
+export type { SubmitTransfer } from './publish.ts'
+
 import { checkNames, type Verification, type VerifyDeps, verifyRequest } from './verify-request.ts'
 
 export const SUBMIT_ATTEMPTS = 3
 export const CONFIRM_POLL_MS = 3_000
 export const CONFIRM_GRACE_MS = 15_000
 export const PENDING_GRACE_MS = 5 * 60_000
-
-export type SubmitTransfer = (signedBytes: Uint8Array) => Promise<void>
 
 export type FundInput = { grantId: string; amount?: bigint }
 
@@ -48,7 +50,7 @@ export type FundDeps = GrantReader &
     submit: SubmitTransfer
     post: PostMessage
     donationsPath: string
-    sleep?: (ms: number) => Promise<void>
+    sleep?: Sleep
   }
 
 export type Funded = {
@@ -63,12 +65,6 @@ export type Funded = {
 type SignedTransfer = { bytes: Uint8Array; transactionId: string; lapsesAt: number }
 
 type Prepared = { verification: Verification; amount: bigint; transfer: SignedTransfer }
-
-const defaultSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-
-function clockOf(deps: FundDeps) {
-  return { now: deps.now ?? Date.now, sleep: deps.sleep ?? defaultSleep }
-}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -183,13 +179,12 @@ async function signTransfer(
       .setTransactionValidDuration(PAYMENT_VALID_SECONDS)
       .freezeWith(client)
     const signed = await transfer.sign(deps.donor.privateKey)
-    const validStart = Number(
-      transactionId.validStart?.seconds?.toString() ?? Math.floor(Date.now() / 1000),
-    )
+    const validStart = transactionId.validStart
+    if (!validStart) throw new ToolsError('unexpected_error', 'the transfer has no valid start')
     return {
       bytes: signed.toBytes(),
       transactionId: toMirrorTxId(transactionId.toString()),
-      lapsesAt: validStart + PAYMENT_VALID_SECONDS + 1,
+      lapsesAt: Number(validStart.seconds.toString()) + PAYMENT_VALID_SECONDS + 1,
     }
   } finally {
     client.close()

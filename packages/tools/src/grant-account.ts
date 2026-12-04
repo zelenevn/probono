@@ -1,15 +1,22 @@
 import { PublicKey } from '@hiero-ledger/sdk'
 import { checkGrantKey, config, entityIdPattern, type GrantKeyMember } from '@probono/shared'
+import { clockOf, type Sleep } from './clock.ts'
 import { ToolsError } from './errors.ts'
-import { fetchWithTimeout, RequestFailedError } from './http.ts'
-import { isNotFoundBody, type MirrorOptions } from './mirror.ts'
+import {
+  integerAmount,
+  isNotFoundBody,
+  type MirrorOptions,
+  mirrorGet,
+  mirrorUrl,
+} from './mirror.ts'
+import { isRecord } from './patterns.ts'
 
 export const POLICY_KEY_ENV = 'PROBONO_POLICY_KEY'
 export const ACCOUNT_WAIT_ATTEMPTS = 15
 export const ACCOUNT_WAIT_MS = 2_000
 
 export type AccountReadOptions = MirrorOptions & {
-  sleep?: (ms: number) => Promise<void>
+  sleep?: Sleep
   attempts?: number
 }
 
@@ -20,8 +27,6 @@ export type GrantKeyMembers = {
 }
 
 const publicKeyHex = /^(?:[0-9a-f]{64}|0[23][0-9a-f]{64})$/
-
-const defaultSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
 export function parsePolicyKeyHex(text: string | undefined): string {
   const hex = text?.trim().replace(/^0x/i, '').toLowerCase() ?? ''
@@ -43,94 +48,45 @@ export function parsePolicyPublicKey(text: string | undefined): PublicKey {
   }
 }
 
-async function fetchAccount(accountId: string, options: MirrorOptions): Promise<Response> {
-  const base = options.mirrorNodeUrl ?? config.mirrorNodeUrl
-  try {
-    return await fetchWithTimeout(
-      new URL(`/api/v1/accounts/${accountId}`, base),
-      { headers: { accept: 'application/json' } },
-      options,
-      10_000,
-    )
-  } catch (error) {
-    if (error instanceof RequestFailedError) {
-      throw new ToolsError('mirror_error', error.message, { cause: error })
-    }
-    throw error
-  }
-}
-
 async function readOnce(accountId: string, options: MirrorOptions): Promise<unknown> {
-  const response = await fetchAccount(accountId, options)
-  let body: unknown
-  try {
-    body = await response.json()
-  } catch {
-    throw new ToolsError('mirror_error', `the Mirror Node's account ${accountId} is not JSON`)
-  }
-  if (response.status === 404 && isNotFoundBody(body)) return undefined
-  if (!response.ok) {
-    throw new ToolsError('mirror_error', `Mirror Node returned HTTP ${response.status}`)
-  }
-  if (typeof body !== 'object' || body === null || !('key' in body)) {
+  const { status, ok, body } = await mirrorGet(
+    mirrorUrl(`/api/v1/accounts/${accountId}`, options),
+    options,
+  )
+  if (status === 404 && isNotFoundBody(body)) return undefined
+  if (!ok) throw new ToolsError('mirror_error', `Mirror Node returned HTTP ${status}`)
+  if (!isRecord(body) || !('key' in body)) {
     throw new ToolsError('mirror_error', `the Mirror Node's account ${accountId} has no key`)
   }
   return body.key
-}
-
-async function readJson(url: URL, options: MirrorOptions, what: string): Promise<unknown> {
-  let response: Response
-  try {
-    response = await fetchWithTimeout(
-      url,
-      { headers: { accept: 'application/json' } },
-      options,
-      10_000,
-    )
-  } catch (error) {
-    if (error instanceof RequestFailedError) {
-      throw new ToolsError('mirror_error', error.message, { cause: error })
-    }
-    throw error
-  }
-  if (!response.ok)
-    throw new ToolsError('mirror_error', `Mirror Node returned HTTP ${response.status} for ${what}`)
-  try {
-    return await response.json()
-  } catch {
-    throw new ToolsError('mirror_error', `the Mirror Node's answer for ${what} is not JSON`)
-  }
 }
 
 export async function readUsdcBalance(
   accountId: string,
   options: MirrorOptions = {},
 ): Promise<bigint> {
-  const url = new URL(
-    `/api/v1/accounts/${accountId}/tokens`,
-    options.mirrorNodeUrl ?? config.mirrorNodeUrl,
-  )
+  const url = mirrorUrl(`/api/v1/accounts/${accountId}/tokens`, options)
   url.searchParams.set('token.id', config.usdc.tokenId)
-  const body = await readJson(url, options, `the USDC balance of ${accountId}`)
-  const tokens = (body as { tokens?: unknown } | null)?.tokens
+  const { status, ok, body } = await mirrorGet(url, options)
+  if (!ok)
+    throw new ToolsError(
+      'mirror_error',
+      `Mirror Node returned HTTP ${status} for the tokens of ${accountId}`,
+    )
+  const tokens = isRecord(body) ? body.tokens : undefined
   if (!Array.isArray(tokens)) {
     throw new ToolsError('mirror_error', `the Mirror Node lists no tokens for ${accountId}`)
   }
-  const entry = tokens.find((token) => token?.token_id === config.usdc.tokenId) as
-    | { balance?: unknown }
-    | undefined
+  const entry = tokens.find((token) => isRecord(token) && token.token_id === config.usdc.tokenId)
   if (!entry) return 0n
-  const { balance } = entry
-  if (
-    (typeof balance === 'number' && Number.isSafeInteger(balance) && balance >= 0) ||
-    (typeof balance === 'string' && /^(0|[1-9][0-9]*)$/.test(balance))
-  ) {
-    return BigInt(balance)
+  const balance = integerAmount(entry.balance)
+  if (balance === undefined || balance < 0n) {
+    throw new ToolsError(
+      'mirror_error',
+      `the Mirror Node shows a malformed USDC balance for ${accountId}`,
+    )
   }
-  throw new ToolsError(
-    'mirror_error',
-    `the Mirror Node shows a malformed USDC balance for ${accountId}`,
-  )
+  return balance
 }
 
 export async function readAccountKey(
@@ -141,7 +97,7 @@ export async function readAccountKey(
     throw new ToolsError('request_invalid', `${accountId} is not an account ID`)
   }
   const attempts = options.attempts ?? ACCOUNT_WAIT_ATTEMPTS
-  const sleep = options.sleep ?? defaultSleep
+  const { sleep } = clockOf(options)
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const key = await readOnce(accountId, options)
     if (key !== undefined) return key

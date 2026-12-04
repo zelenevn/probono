@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { InferenceRequest } from '@probono/shared'
+import { amountPattern, isOneOf, isRecord, transactionIdPattern } from './patterns.ts'
 
 export const RECORDS_DIR_ENV = 'PROBONO_RECORDS_DIR'
 
@@ -33,8 +34,6 @@ export type CallRecord = {
   receipt?: ReceiptCheck
 }
 
-const transactionIdForm = /^0\.0\.[1-9][0-9]*-[0-9]{1,19}-[0-9]{9}$/
-
 export function defaultRecordsDir(): string {
   const fromEnv = process.env[RECORDS_DIR_ENV]
   if (fromEnv) return resolve(fromEnv)
@@ -42,7 +41,7 @@ export function defaultRecordsDir(): string {
 }
 
 function recordPath(directory: string, transactionId: string): string {
-  if (!transactionIdForm.test(transactionId)) {
+  if (!transactionIdPattern.test(transactionId)) {
     throw new RangeError(`not a Mirror Node transaction id: ${transactionId}`)
   }
   return join(directory, `${transactionId}.json`)
@@ -64,20 +63,16 @@ export async function loadCallRecord(
 
 const outcomes: CallOutcome[] = ['answered', 'paid_but_no_answer', 'unknown']
 const hashText = /^[0-9a-f]{64}$/
-const amountText = /^(0|[1-9][0-9]{0,18})$/
 
 function isNullableText(value: unknown, pattern = /^[\s\S]*$/): boolean {
   return value === null || (typeof value === 'string' && pattern.test(value))
 }
 
 export function parseCallRecord(value: unknown, transactionId: string): CallRecord {
-  const record = (typeof value === 'object' && value !== null ? value : {}) as Record<
-    string,
-    unknown
-  >
+  const record = isRecord(value) ? value : {}
   const valid =
     record.transactionId === transactionId &&
-    outcomes.includes(record.outcome as CallOutcome) &&
+    isOneOf(outcomes, record.outcome) &&
     typeof record.endpoint === 'string' &&
     typeof record.request === 'object' &&
     record.request !== null &&
@@ -86,7 +81,7 @@ export function parseCallRecord(value: unknown, transactionId: string): CallReco
     hashText.test(record.reqHash) &&
     isNullableText(record.resHash, hashText) &&
     typeof record.amount === 'string' &&
-    amountText.test(record.amount) &&
+    amountPattern.test(record.amount) &&
     typeof record.asset === 'string' &&
     typeof record.payTo === 'string' &&
     isNullableText(record.providerReason) &&
