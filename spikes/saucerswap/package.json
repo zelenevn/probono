@@ -1,0 +1,22 @@
+{
+  "name": "probono-spike-saucerswap",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "routes": "node --env-file-if-exists=../../.env src/01-routes.ts",
+    "pool-cost": "node --env-file-if-exists=../../.env src/02-pool-cost.ts",
+    "quote": "node --env-file-if-exists=../../.env src/03-quote.ts"
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "2.90.1",
+    "ethers": "6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}
