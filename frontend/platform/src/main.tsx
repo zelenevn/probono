@@ -29,7 +29,19 @@ function dismissLoader() {
   window.setTimeout(() => {
     loader.removeAttribute('data-folded')
     requestAnimationFrame(() => loader.setAttribute('data-state', 'ready'))
-    loader.addEventListener('transitionend', () => loader.remove(), { once: true })
+    if (reduceMotion) {
+      loader.remove()
+      return
+    }
+    // Remove the loader only when its own fade has ended. transitionend bubbles, and the
+    // lockup's letters finish their unfold transitions first: listening to those cut the
+    // animation short halfway.
+    const onEnd = (event: TransitionEvent) => {
+      if (event.target !== loader || event.propertyName !== 'opacity') return
+      loader.removeEventListener('transitionend', onEnd)
+      loader.remove()
+    }
+    loader.addEventListener('transitionend', onEnd)
     window.setTimeout(() => loader.remove(), 3000)
   }, wait)
 }
