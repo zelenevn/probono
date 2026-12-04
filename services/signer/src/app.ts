@@ -4,7 +4,14 @@ import { type NeedsOperatorReason, planClosing, withOperatorReasons } from './cl
 import { type ClosingJob, closingJob } from './closing-job.ts'
 import { type PublishDecision, restoreReservations } from './decision-log.ts'
 import { publicKeyType } from './grant-key.ts'
-import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
+import { listGrants } from './grant-list.ts'
+import {
+  countOpenGrants,
+  grantView,
+  type LedgerSources,
+  ledgerFromFeed,
+  loadGrantLedger,
+} from './ledger.ts'
 import { fetchTopicMessagesSince, type MirrorOptions } from './mirror.ts'
 import { type GrantOpenerDeps, grantOpener } from './open-grant.ts'
 import type { PrepareTransfer } from './payment-transfer.ts'
@@ -152,6 +159,12 @@ export function signerDeps(args: SignerArgs): ServerDeps {
       )
       return grantView(record, ledger, spendable(ledger, held, now), plan)
     },
+    listGrants: (query) =>
+      listGrants(query, {
+        records: () => registry.list(),
+        readFeed: sources.readFeed,
+        ledgerOf: (record, feed) => ledgerFromFeed(record, feed, sources),
+      }),
     requestPayment: paymentDesk({
       findGrant: (grantId) => registry.find(grantId),
       loadLedger: (record) => loadGrantLedger(record, sources),

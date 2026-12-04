@@ -4,6 +4,12 @@ import type { SimpleKeyType } from '@probono/shared'
 import { MirrorNodeError } from '@probono/shared'
 import { errorMessage } from './errors.ts'
 import { grantIdPattern } from './grant-id.ts'
+import {
+  GrantListQueryError,
+  type GrantPage,
+  type PageQuery,
+  parsePageQuery,
+} from './grant-list.ts'
 import type { GrantView } from './ledger.ts'
 import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
 import { PaymentRequestError, type PaymentRequestRefusal } from './payment-request.ts'
@@ -14,6 +20,7 @@ export type ServerDeps = {
   grantsToken: string
   openGrant: (body: unknown) => Promise<OpenedGrant>
   grantView: (grantId: string) => Promise<GrantView | null>
+  listGrants: (query: PageQuery) => Promise<GrantPage>
   requestPayment: PaymentDesk
   log?: (line: string) => void
 }
@@ -107,6 +114,9 @@ function asHttpError(error: unknown): HttpError {
   if (error instanceof DecisionNotPublishedError) {
     return new HttpError(502, 'decision_not_published', error.message)
   }
+  if (error instanceof GrantListQueryError) {
+    return new HttpError(400, 'invalid_query', error.message)
+  }
   if (error instanceof MirrorNodeError) {
     return new HttpError(502, 'mirror_unavailable', error.message)
   }
@@ -120,7 +130,7 @@ function allow(request: IncomingMessage, method: string): void {
 }
 
 async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps) {
-  const { pathname } = new URL(request.url ?? '/', 'http://signer')
+  const { pathname, searchParams } = new URL(request.url ?? '/', 'http://signer')
   if (pathname === '/healthz') {
     allow(request, 'GET')
     return send(response, 200, { status: 'ok' })
@@ -128,6 +138,9 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
   if (pathname === '/policy-key') {
     allow(request, 'GET')
     return send(response, 200, deps.policyKey)
+  }
+  if (pathname === '/grants' && request.method === 'GET') {
+    return send(response, 200, await deps.listGrants(parsePageQuery(searchParams)))
   }
   if (pathname === '/grants') {
     allow(request, 'POST')
