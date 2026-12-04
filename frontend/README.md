@@ -78,6 +78,16 @@ npm run check                            # typecheck, Biome, Vitest and both bui
 npm run e2e                              # Playwright smoke suite, desktop and mobile
 ```
 
+## CI and deploys
+
+[`.github/workflows/frontend.yml`](../.github/workflows/frontend.yml) runs on every change under `frontend/`:
+
+- **Every PR and push to `main`:** `npm run check` and the Playwright smoke suite.
+- **PRs from this repository:** both Workers get a preview version under the alias `pr-<number>`. A bot comment links `https://pr-<n>-probono-landing.dadlidursl.workers.dev` and the matching platform URL. Previews never replace production.
+- **Push to `main`:** deploy the platform, then the landing page, then smoke-check the public URLs.
+
+The public build settings (sample data on, indexer on the platform's own `/api/indexer`) live in the workflow's `env`. Deploys need the repository secrets `CLOUDFLARE_API_TOKEN` (Workers edit, one account) and `CLOUDFLARE_ACCOUNT_ID`; without them the preview and deploy jobs skip with a notice.
+
 ## First integration
 
 Agree on HTTP endpoints and response formats with each service owner, using one real example.
