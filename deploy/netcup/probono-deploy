@@ -11,17 +11,28 @@
 #
 # Components and Coolify services (project probono):
 #   simple-adapter, provider-gateway  ->  probono-gateway
+#   indexer                           ->  probono-indexer
 set -eu
 set -f
 
 REGISTRY=ghcr.io/zelenevn
 GATEWAY_SERVICE=xprgamb6vgqpzfzgx5l7skcs
+INDEXER_SERVICE=fsp7yhtfawllbciw8iekyufx
 API=/root/bin/coolify-api
 WAIT_SECONDS=300
 
 die() {
   echo "probono-deploy: $*" >&2
   exit 1
+}
+
+# service_of prints the Coolify service a component runs in.
+service_of() {
+  case $1 in
+    simple-adapter | provider-gateway) echo "$GATEWAY_SERVICE" ;;
+    indexer) echo "$INDEXER_SERVICE" ;;
+    *) return 1 ;;
+  esac
 }
 
 # SSH_ORIGINAL_COMMAND is split on spaces on purpose; globbing is off (set -f).
@@ -36,10 +47,7 @@ case $commit in *[!0-9a-f]*) die "the commit must be lowercase hex" ;; esac
 
 services=""
 for component in "$@"; do
-  case $component in
-    simple-adapter | provider-gateway) service=$GATEWAY_SERVICE ;;
-    *) die "unknown component $component" ;;
-  esac
+  service=$(service_of "$component") || die "unknown component $component"
   case " $services " in *" $service "*) ;; *) services="$services $service" ;; esac
 done
 
@@ -85,7 +93,13 @@ print(json.dumps({"docker_compose_raw": base64.b64encode("\n".join(lines).encode
 '
 
 for service in $services; do
-  response=$("$API" GET "/services/$service" </dev/null | python3 -c "$SET_IMAGES" "$REGISTRY" "$commit" "$@" | "$API" PATCH "/services/$service")
+  # Only the components of this service; another service's names are not in its compose.
+  mine=""
+  for component in "$@"; do
+    if [ "$(service_of "$component")" = "$service" ]; then mine="$mine $component"; fi
+  done
+  # shellcheck disable=SC2086
+  response=$("$API" GET "/services/$service" </dev/null | python3 -c "$SET_IMAGES" "$REGISTRY" "$commit" $mine | "$API" PATCH "/services/$service")
   echo "$response" | python3 -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if "uuid" in d else "compose update refused: " + json.dumps(d))'
   "$API" POST "/services/$service/restart" </dev/null >/dev/null
   echo "restarting Coolify service $service"
@@ -93,7 +107,7 @@ done
 
 # Wait until every deployed container runs the new image, then check it is still up.
 for component in "$@"; do
-  container=$component-$GATEWAY_SERVICE
+  container=$component-$(service_of "$component")
   image=$REGISTRY/probono-$component:$commit
   waited=0
   until [ "$(docker inspect -f '{{.Config.Image}} {{.State.Running}}' "$container" 2>/dev/null)" = "$image true" ]; do
@@ -104,7 +118,8 @@ for component in "$@"; do
 done
 sleep 10
 for component in "$@"; do
-  state=$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$component-$GATEWAY_SERVICE")
-  [ "$state" = "true 0" ] || die "$component-$GATEWAY_SERVICE is not running steadily ($state)"
+  container=$component-$(service_of "$component")
+  state=$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$container")
+  [ "$state" = "true 0" ] || die "$container is not running steadily ($state)"
   echo "running $component at $commit"
 done
