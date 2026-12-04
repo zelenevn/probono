@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
-import { sharedAssets } from '../vite.shared.config.ts'
+import { minifyHtml, productionBuild, sharedAssets } from '../vite.shared.config.ts'
 
 // Static landing page: plain HTML and CSS, no JavaScript.
 // %VITE_PLATFORM_URL% in index.html is replaced at build time.
@@ -10,8 +10,8 @@ export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   envDir: frontendDir,
   publicDir: false,
-  plugins: [sharedAssets(frontendDir)],
+  plugins: [sharedAssets(frontendDir), minifyHtml()],
   server: { port: 5173, strictPort: true, fs: { allow: [frontendDir] } },
   preview: { port: 5173, strictPort: true },
-  build: { outDir: 'dist', emptyOutDir: true },
+  build: productionBuild,
 })

@@ -18,3 +18,37 @@ export function sharedAssets(frontendDir: string): Plugin {
     },
   }
 }
+
+/**
+ * Production builds only: minify the final index.html, including inline scripts and styles,
+ * and drop comments. Vite already minifies and mangles the JS and CSS bundles.
+ */
+export function minifyHtml(): Plugin {
+  return {
+    name: 'probono-minify-html',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: async (html) => {
+        const { minify } = await import('html-minifier-terser')
+        return minify(html, {
+          collapseWhitespace: true,
+          conservativeCollapse: true,
+          removeComments: true,
+          removeRedundantAttributes: true,
+          minifyCSS: true,
+          minifyJS: true,
+        })
+      },
+    },
+  }
+}
+
+/** Explicit production output: minified and mangled JS and CSS, no published source maps. */
+export const productionBuild = {
+  outDir: 'dist',
+  emptyOutDir: true,
+  minify: true,
+  cssMinify: true,
+  sourcemap: false,
+} as const
