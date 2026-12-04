@@ -31,3 +31,14 @@ export function formatFile(mediaType: string, sizeBytes: number): string {
   const size = mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(sizeBytes / 1000))} kB`
   return `${kind}, ${size}`
 }
+
+/** "PDF, 2.4 MB" when the file is known, else "Result file" for a live result link. */
+export const formatFileOr = (mediaType: string | null, sizeBytes: number | null) =>
+  mediaType !== null && sizeBytes !== null ? formatFile(mediaType, sizeBytes) : 'result file'
+
+/**
+ * A link target from a public message, or null. Anyone can post on HCS, so only http(s) URLs and
+ * platform paths become links; anything else (javascript:, data:) is shown as text.
+ */
+export const safeHref = (uri: string): string | null =>
+  /^https?:\/\/[^\s]+$/i.test(uri) || /^\/(?!\/)\S*$/.test(uri) ? uri : null

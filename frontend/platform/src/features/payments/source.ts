@@ -41,7 +41,11 @@ export type PaymentsPage = {
 const TX_LIMIT = 50
 const MESSAGE_LIMIT = 100
 
-async function mirror<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+export async function mirror<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(`${probono.mirrorNodeUrl}${path}`, {
     signal,
     headers: { accept: 'application/json' },
@@ -51,7 +55,7 @@ async function mirror<T>(path: string, schema: z.ZodType<T>, signal?: AbortSigna
 }
 
 /** The provider directory from ENS, shared with the Providers page and cached for a minute. */
-async function directory(client: QueryClient): Promise<ProviderDirectory> {
+export async function directory(client: QueryClient): Promise<ProviderDirectory> {
   try {
     return await client.fetchQuery(providersQuery)
   } catch (err) {
