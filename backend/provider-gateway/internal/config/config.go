@@ -15,6 +15,10 @@ import (
 // token ID.
 const HBAR = "0.0.0"
 
+// DefaultAddr is where the gateway listens when PROVIDER_GATEWAY_ADDR is not
+// set.
+const DefaultAddr = "127.0.0.1:8083"
+
 // maxValidSeconds is the longest a Hedera transaction can stay valid.
 const maxValidSeconds = 180
 
@@ -83,7 +87,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	var errs []error
 	cfg := Config{
-		Addr:           get("PROVIDER_GATEWAY_ADDR", "127.0.0.1:8083"),
+		Addr:           get("PROVIDER_GATEWAY_ADDR", DefaultAddr),
 		UpstreamURL:    strings.TrimRight(get("PROVIDER_GATEWAY_UPSTREAM_URL", ""), "/"),
 		UpstreamKey:    get("PROVIDER_GATEWAY_UPSTREAM_KEY", ""),
 		PricesFile:     get("PROVIDER_GATEWAY_PRICES_FILE", "prices.json"),
