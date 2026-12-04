@@ -51,4 +51,6 @@ export const productionBuild = {
   minify: true,
   cssMinify: true,
   sourcemap: false,
+  // Keep every image a separate, cacheable file instead of inlining small ones as base64.
+  assetsInlineLimit: 0,
 } as const
