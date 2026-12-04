@@ -3,7 +3,8 @@
 //
 //   npm run try [-- --free] [-- --model <id>] [-- --max-tokens <n>] [-- --prompt <text>]
 //
-// Reads AGENT_MCP_TOKEN, AGENT_MCP_HOST and AGENT_MCP_PORT from .env like the server.
+// Reads AGENT_MCP_TOKEN, AGENT_MCP_HOST and AGENT_MCP_PORT from .env like the server;
+// AGENT_MCP_URL, if set, points it at a deployed server instead.
 
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -18,7 +19,7 @@ const { values: args } = parseArgs({
   },
 });
 
-const url = new URL(`http://${process.env.AGENT_MCP_HOST ?? "127.0.0.1"}:${process.env.AGENT_MCP_PORT ?? 8090}/mcp`);
+const url = new URL(process.env.AGENT_MCP_URL ?? `http://${process.env.AGENT_MCP_HOST ?? "127.0.0.1"}:${process.env.AGENT_MCP_PORT ?? 8090}/mcp`);
 const transport = new StreamableHTTPClientTransport(url, {
   requestInit: { headers: { Authorization: `Bearer ${process.env.AGENT_MCP_TOKEN ?? ""}` } },
 });
