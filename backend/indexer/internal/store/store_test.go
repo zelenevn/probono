@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -467,7 +469,84 @@ func TestOpenAgainKeepsTheRows(t *testing.T) {
 			t.Errorf("run %d: topic cursor = %d, %v", run, cursor, err)
 		}
 		equalMaps(t, fmt.Sprintf("run %d: payment", run), states(t, ctx, s, view), map[string]string{tx: "matched #1"})
+		// The first start applies every migration, the second none.
+		if applied := s.Applied(); (run == 0) != (len(applied) == len(migrationFiles(t))) || (run == 1 && len(applied) != 0) {
+			t.Errorf("run %d: applied %v", run, applied)
+		}
 		s.Close()
+	}
+}
+
+func migrationFiles(t *testing.T) []string {
+	t.Helper()
+	files, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("migrations: %v, %v", files, err)
+	}
+	return files
+}
+
+// Every migration can be undone and done again.
+func TestMigrationsGoDownAndUp(t *testing.T) {
+	s, ctx := open(t)
+	provider, err := migrator(s.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+
+	latest, err := provider.GetDBVersion(ctx)
+	if err != nil || latest != int64(len(migrationFiles(t))) {
+		t.Fatalf("version after Open = %d, %v", latest, err)
+	}
+	if _, err := provider.DownTo(ctx, 0); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	var tables int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_name IN ('cursors', 'payments', 'receipts')`).Scan(&tables); err != nil || tables != 0 {
+		t.Errorf("tables after down = %d, %v", tables, err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	save(t, ctx, s, pay("0.0.7-100-000000001", t0, 1000))
+}
+
+// A database made before goose holds the tables already; the first migration
+// takes it over and keeps its rows.
+func TestOpenTakesOverADatabaseFromBeforeGoose(t *testing.T) {
+	databaseURL, ctx := database(t)
+	raw, err := migrations.ReadFile("migrations/00001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, found := strings.Cut(string(raw), "-- +goose Down")
+	if !found {
+		t.Fatal("no Down section in 00001_init.sql")
+	}
+	conn, err := pgx.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO cursors (source, position) VALUES ($1, 42)`, source); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close(ctx)
+
+	s, err := Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.Cursor(ctx, source); err != nil || got != 42 {
+		t.Errorf("cursor = %d, %v; want 42", got, err)
+	}
+	if applied := s.Applied(); len(applied) == 0 || applied[0] != "00001_init.sql" {
+		t.Errorf("applied = %v", applied)
 	}
 }
 

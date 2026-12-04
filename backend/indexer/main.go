@@ -98,6 +98,9 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
+	if applied := db.Applied(); len(applied) > 0 {
+		log.Info("migrations applied", "files", applied)
+	}
 
 	poll := poller.New(
 		mirror.New(cfg.MirrorURL, &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect}, mirrorLag),

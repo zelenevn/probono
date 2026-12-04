@@ -7,20 +7,27 @@ package store
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
 	"github.com/zelenevn/probono/backend/indexer/internal/payment"
 	"github.com/zelenevn/probono/backend/indexer/internal/receipt"
 )
 
-//go:embed schema.sql
-var schema string
+// migrations are goose SQL migrations, applied in the order of their numbers.
+//
+//go:embed migrations/*.sql
+var migrations embed.FS
 
 // Payment states.
 const (
@@ -60,10 +67,12 @@ func TopicSource(topic string) string {
 
 type Store struct {
 	pool *pgxpool.Pool
+	// applied are the migrations Open applied, by file name.
+	applied []string
 }
 
-// Open connects to the database and creates the tables that are missing.
-// Errors do not carry the URL, which holds the password.
+// Open connects to the database and applies the migrations it has not had
+// yet. Errors do not carry the URL, which holds the password.
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -73,15 +82,63 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
-	if _, err := pool.Exec(ctx, schema); err != nil {
+	applied, err := migrate(ctx, pool)
+	if err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("store: create tables: %w", err)
+		return nil, fmt.Errorf("store: migrate: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: pool, applied: applied}, nil
+}
+
+// Applied lists the migrations Open applied, by file name; none when the
+// database was up to date.
+func (s *Store) Applied() []string {
+	return s.applied
 }
 
 func (s *Store) Close() {
 	s.pool.Close()
+}
+
+// migrator returns goose's provider for the migrations, over a database/sql
+// view of the pool. A run holds a Postgres advisory lock, so two indexers
+// that start together do not migrate at once. Closing the provider closes
+// that view only (stdlib.OpenDBFromPool); the pool stays open.
+func migrator(pool *pgxpool.Pool) (*goose.Provider, error) {
+	fsys, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return nil, err
+	}
+	db := stdlib.OpenDBFromPool(pool)
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, fsys, goose.WithSessionLocker(locker))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return provider, nil
+}
+
+// migrate applies the migrations the database has not had and returns their
+// file names.
+func migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	provider, err := migrator(pool)
+	if err != nil {
+		return nil, err
+	}
+	defer provider.Close()
+	results, err := provider.Up(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var applied []string
+	for _, r := range results {
+		applied = append(applied, path.Base(r.Source.Path))
+	}
+	return applied, nil
 }
 
 // Cursor returns how far source has been read, or 0 when it never was.

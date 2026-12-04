@@ -1,6 +1,11 @@
 -- What the indexer has read from the ledger. Facts only: every row can be read
 -- again from the Mirror Node, and nothing derived from them is stored. Payment
 -- and receipt states are worked out when they are asked for.
+--
+-- IF NOT EXISTS: databases made before goose already hold these tables, and
+-- this migration takes them over as they are.
+
+-- +goose Up
 
 -- How far each source has been read.
 CREATE TABLE IF NOT EXISTS cursors (
@@ -40,3 +45,9 @@ CREATE TABLE IF NOT EXISTS receipts (
 CREATE UNIQUE INDEX IF NOT EXISTS receipts_first
     ON receipts (topic_id, tx_id, posted_by, amount) WHERE NOT duplicate;
 CREATE INDEX IF NOT EXISTS receipts_tx_id ON receipts (tx_id);
+
+-- +goose Down
+
+DROP TABLE IF EXISTS receipts;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS cursors;

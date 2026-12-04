@@ -165,7 +165,27 @@ The Docker image's `HEALTHCHECK` runs `/indexer healthcheck`, which asks this en
 - A new account is read from the start of the Mirror Node's history. The Mirror Node searches 60 days at a time and answers each stretch with what it holds and a link to the stretch's end; the cursor moves to that end once it is 30 seconds in the past. The first pass makes one request per 60 days before the account's first transfer.
 - A page the indexer cannot read in full, including a gap in the topic's sequence numbers, is an error and is read again on the next pass. The cursor never moves past an entry that was not understood. A message that is not a valid receipt is not an error: it is skipped.
 
-Tables are in [`internal/store/schema.sql`](./internal/store/schema.sql) and are created at start. To read everything again, empty the tables; do not move a cursor back by hand. A receipt read again below an already stored first receipt for the same payment would break the duplicate rule and stop the receipt log at that page.
+To read everything again, empty the tables; do not move a cursor back by hand. A receipt read again below an already stored first receipt for the same payment would break the duplicate rule and stop the receipt log at that page.
+
+## Schema and migrations
+
+The schema is a series of [goose](https://github.com/pressly/goose) SQL migrations in [`internal/store/migrations`](./internal/store/migrations), built into the binary. At start the indexer applies the ones the database has not had, in the order of their numbers, and logs them ("migrations applied"). It holds a Postgres advisory lock while it does, so two indexers that start together do not migrate at once. goose keeps the applied versions in the table `goose_db_version`.
+
+`00001_init.sql` creates the tables with `IF NOT EXISTS`, so a database made before goose was added is taken over as it is.
+
+To change the schema, add the next migration; never edit one that has run somewhere:
+
+```sh
+go run github.com/pressly/goose/v3/cmd/goose@v3.30.2 -dir internal/store/migrations -s create add_something sql
+```
+
+Write the `-- +goose Up` and `-- +goose Down` sections, and run the store tests: they apply every migration, take them all down and up again, and take over a database from before goose. Because the tables hold facts only, a migration that cannot keep the data can drop it instead: the indexer reads it all again from the Mirror Node.
+
+To see what a database has had, with the goose CLI:
+
+```sh
+go run github.com/pressly/goose/v3/cmd/goose@v3.30.2 -dir internal/store/migrations postgres "$INDEXER_DATABASE_URL" status
+```
 
 ## Tests
 
