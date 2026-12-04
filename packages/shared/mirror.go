@@ -10,7 +10,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"time"
 )
+
+const DefaultMirrorNodeTimeout = 10 * time.Second
 
 const (
 	defaultMirrorNodeURL = "https://testnet.mirrornode.hedera.com"
@@ -65,6 +68,7 @@ type ReadOptions struct {
 	MirrorNodeURL string
 	HTTPClient    *http.Client
 	PageSize      int
+	Timeout       time.Duration
 }
 
 type mirrorEntry struct {
@@ -93,6 +97,12 @@ func (options ReadOptions) withDefaults() (ReadOptions, error) {
 	if options.PageSize < 1 || options.PageSize > maxPageSize {
 		return options, fmt.Errorf("PageSize must be between 1 and %d, got %d", maxPageSize, options.PageSize)
 	}
+	if options.Timeout < 0 {
+		return options, fmt.Errorf("Timeout must not be negative, got %v", options.Timeout)
+	}
+	if options.Timeout == 0 {
+		options.Timeout = DefaultMirrorNodeTimeout
+	}
 	if options.MirrorNodeURL == "" {
 		options.MirrorNodeURL = defaultMirrorNodeURL
 	}
@@ -118,7 +128,7 @@ func ReadTopic(ctx context.Context, options ReadOptions) (TopicRead, error) {
 		return result, err
 	}
 	for next != nil {
-		page, err := fetchPage(ctx, options.HTTPClient, next)
+		page, err := fetchPage(ctx, options.HTTPClient, next, options.Timeout)
 		if err != nil {
 			return result, err
 		}
@@ -134,15 +144,26 @@ func ReadTopic(ctx context.Context, options ReadOptions) (TopicRead, error) {
 	return result, nil
 }
 
-func fetchPage(ctx context.Context, client *http.Client, target *url.URL) (mirrorPage, error) {
+func fetchPage(ctx context.Context, client *http.Client, target *url.URL, timeout time.Duration) (mirrorPage, error) {
 	var page mirrorPage
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	requestCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	timedOut := func(err error) error {
+		if ctx.Err() == nil && errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+			return mirrorError(err, "request to %s timed out after %v", target, timeout)
+		}
+		return nil
+	}
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return page, err
 	}
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
+		if timeoutErr := timedOut(err); timeoutErr != nil {
+			return page, timeoutErr
+		}
 		return page, mirrorError(err, "request to %s failed", target)
 	}
 	defer response.Body.Close()
@@ -150,6 +171,9 @@ func fetchPage(ctx context.Context, client *http.Client, target *url.URL) (mirro
 		return page, mirrorError(nil, "HTTP %d from %s", response.StatusCode, target)
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes)).Decode(&page); err != nil {
+		if timeoutErr := timedOut(err); timeoutErr != nil {
+			return page, timeoutErr
+		}
 		return page, mirrorError(err, "body is not the expected JSON")
 	}
 	if page.Messages == nil {

@@ -6,6 +6,7 @@ export const reasonCodes = [
   'unknown_type',
   'schema_violation',
   'budget_mismatch',
+  'deadline_order',
   'not_canonical',
 ] as const
 

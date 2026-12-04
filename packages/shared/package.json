@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    },
     "./hedera": {
       "types": "./dist/hedera.d.ts",
       "default": "./dist/hedera.js"
@@ -54,6 +58,7 @@
     "@hiero-ledger/sdk": "2.90.1",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
+    "rolldown": "1.3.4",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

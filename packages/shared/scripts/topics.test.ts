@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { config } from '../src/config.ts'
-import { topicsToCreate } from './topics.ts'
+import { fetchMirrorTopic, topicsToCreate } from './topics.ts'
 
 const empty = {
   ...config,
@@ -57,5 +57,33 @@ describe('topicsToCreate', () => {
         HEDERA_MIRROR_URL: 'https://testnet.mirrornode.hedera.com/',
       }),
     ).toEqual(['requests', 'receipts'])
+  })
+})
+
+describe('fetchMirrorTopic', () => {
+  it('gives up on a Mirror Node request that takes longer than the timeout', async () => {
+    const fetchImpl = ((_input: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+          once: true,
+        })
+      })) as typeof fetch
+    await expect(
+      fetchMirrorTopic('https://mirror.test', '0.0.10', { fetch: fetchImpl, timeoutMs: 20 }),
+    ).rejects.toThrow(/timed out after 20 ms/)
+  })
+
+  it('returns the topic once the Mirror Node has it', async () => {
+    const topic = { memo: 'm', admin_key: null, submit_key: null }
+    let calls = 0
+    const fetchImpl = (async () => {
+      calls += 1
+      return calls === 1
+        ? new Response('not yet', { status: 404 })
+        : new Response(JSON.stringify(topic))
+    }) as typeof fetch
+    await expect(
+      fetchMirrorTopic('https://mirror.test', '0.0.10', { fetch: fetchImpl, retryDelayMs: 1 }),
+    ).resolves.toEqual(topic)
   })
 })

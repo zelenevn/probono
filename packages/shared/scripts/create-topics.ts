@@ -4,12 +4,10 @@ import { type Client, TopicCreateTransaction } from '@hiero-ledger/sdk'
 import type { Config } from '../src/config.ts'
 import { renderModule } from './codegen.ts'
 import { operatorClient } from './operator.ts'
-import { topicsToCreate } from './topics.ts'
+import { fetchMirrorTopic, topicsToCreate } from './topics.ts'
 
 const root = join(import.meta.dirname, '..')
 const configPath = join(root, 'config/probono.json')
-
-type MirrorTopic = { memo: string; admin_key: unknown; submit_key: unknown }
 
 function readConfig(): Config {
   return JSON.parse(readFileSync(configPath, 'utf8')) as Config
@@ -27,18 +25,8 @@ async function createTopic(client: Client, memo: string): Promise<string> {
   return receipt.topicId.toString()
 }
 
-async function mirrorTopic(mirrorUrl: string, topicId: string): Promise<MirrorTopic> {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const response = await fetch(`${mirrorUrl}/api/v1/topics/${topicId}`)
-    if (response.ok) return (await response.json()) as MirrorTopic
-    if (response.status !== 404) throw new Error(`Mirror Node returned ${response.status}`)
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-  }
-  throw new Error(`topic ${topicId} did not appear on the Mirror Node`)
-}
-
 async function verifyOpenAndImmutable(mirrorUrl: string, topicId: string, memo: string) {
-  const topic = await mirrorTopic(mirrorUrl, topicId)
+  const topic = await fetchMirrorTopic(mirrorUrl, topicId)
   if (topic.memo !== memo || topic.admin_key !== null || topic.submit_key !== null) {
     throw new Error(
       `topic ${topicId} on the Mirror Node is not as created: ${JSON.stringify(topic)}`,

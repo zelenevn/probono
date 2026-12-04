@@ -10,12 +10,13 @@ const (
 	UnknownType        ReasonCode = "unknown_type"
 	SchemaViolation    ReasonCode = "schema_violation"
 	BudgetMismatch     ReasonCode = "budget_mismatch"
+	DeadlineOrder      ReasonCode = "deadline_order"
 	NotCanonical       ReasonCode = "not_canonical"
 )
 
 var ReasonCodes = []ReasonCode{
 	TooLarge, InvalidJSON, NotAnObject, UnsupportedVersion,
-	UnknownType, SchemaViolation, BudgetMismatch, NotCanonical,
+	UnknownType, SchemaViolation, BudgetMismatch, DeadlineOrder, NotCanonical,
 }
 
 type ValidationError struct {

@@ -19,6 +19,10 @@
     "canonical": "{\"account\":\"0.0.11719024\",\"budget\":\"200000\",\"fundBy\":1796400000,\"grantId\":\"protein-fold-01\",\"lab\":\"lab-a.probono.eth\",\"plan\":[{\"calls\":40,\"model\":\"llama-3.1-8b-instruct\",\"provider\":\"node-1.probono.eth\",\"unitPrice\":\"2500\"},{\"calls\":10,\"model\":\"qwen-2.5-7b\",\"provider\":\"node-2.probono.eth\",\"unitPrice\":\"10000\"}],\"specHash\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"specUri\":\"https://example.org/specs/protein-fold-01.md\",\"spendBy\":1797000000,\"title\":\"Protein folding baseline runs\",\"type\":\"grant.request\",\"v\":1}",
     "sha256": "8a91e0749c003a8bc27c77c2ceb1eeab98a7526d46ba898def4634574259ff4f"
   },
+  "grant.request/valid/same-deadline.json": {
+    "canonical": "{\"account\":\"0.0.11719024\",\"budget\":\"200000\",\"fundBy\":1796400000,\"grantId\":\"same-deadline\",\"lab\":\"lab-a.probono.eth\",\"plan\":[{\"calls\":40,\"model\":\"llama-3.1-8b-instruct\",\"provider\":\"node-1.probono.eth\",\"unitPrice\":\"2500\"},{\"calls\":10,\"model\":\"qwen-2.5-7b\",\"provider\":\"node-2.probono.eth\",\"unitPrice\":\"10000\"}],\"specHash\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"specUri\":\"https://example.org/specs/protein-fold-01.md\",\"spendBy\":1796400000,\"title\":\"Protein folding baseline runs\",\"type\":\"grant.request\",\"v\":1}",
+    "sha256": "820f8d688c361e702ece860487a827622deb3aed94487e8623fa5fc639b991fe"
+  },
   "grant.request/valid/unicode-title.json": {
     "canonical": "{\"account\":\"0.0.1\",\"budget\":\"0\",\"fundBy\":0,\"grantId\":\"cafe-2026\",\"lab\":\"lab-b.eth\",\"plan\":[{\"calls\":1,\"model\":\"m\",\"provider\":\"node-1.probono.eth\",\"unitPrice\":\"0\"}],\"specHash\":\"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"specUri\":\"ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi\",\"spendBy\":0,\"title\":\"Étude «café» — 研究 🧪\",\"type\":\"grant.request\",\"v\":1}",
     "sha256": "51fcf293cd4d1aab02abb0db0932177ea51ed5ff030e6c804c73d3955970e7b0"

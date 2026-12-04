@@ -29,12 +29,18 @@ export type TopicRead = {
   nextSequence: number
 }
 
-export type ReadTopicOptions = {
+export const MIRROR_NODE_TIMEOUT_MS = 10_000
+
+export type MirrorRequestOptions = {
+  fetch?: typeof fetch
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export type ReadTopicOptions = MirrorRequestOptions & {
   topicId: string
   fromSequence?: number
   mirrorNodeUrl?: string
-  fetch?: typeof fetch
-  signal?: AbortSignal
   pageSize?: number
 }
 
@@ -103,13 +109,32 @@ function nextPageUrl(next: string, base: URL, topicId: string): URL {
   return url
 }
 
-async function fetchJson(fetchImpl: typeof fetch, url: URL, signal?: AbortSignal) {
-  let response: Response
-  try {
-    response = await fetchImpl(url, { signal, headers: { accept: 'application/json' } })
-  } catch (error) {
-    throw new MirrorNodeError(`request to ${url} failed: ${String(error)}`, { cause: error })
+function checkTimeout(timeoutMs: number): void {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    throw new RangeError(`timeoutMs must be a positive integer, got ${timeoutMs}`)
   }
+}
+
+export async function fetchMirror(
+  url: URL | string,
+  options: MirrorRequestOptions = {},
+): Promise<Response> {
+  const { fetch: fetchImpl = fetch, signal, timeoutMs = MIRROR_NODE_TIMEOUT_MS } = options
+  checkTimeout(timeoutMs)
+  const timeout = AbortSignal.timeout(timeoutMs)
+  try {
+    return await fetchImpl(url, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers: { accept: 'application/json' },
+    })
+  } catch (error) {
+    const outcome = timeout.aborted ? `timed out after ${timeoutMs} ms` : `failed: ${String(error)}`
+    throw new MirrorNodeError(`request to ${url} ${outcome}`, { cause: error })
+  }
+}
+
+async function fetchJson(url: URL, options: MirrorRequestOptions) {
+  const response = await fetchMirror(url, options)
   if (!response.ok) throw new MirrorNodeError(`Mirror Node returned HTTP ${response.status}`)
   try {
     return (await response.json()) as unknown
@@ -119,8 +144,9 @@ async function fetchJson(fetchImpl: typeof fetch, url: URL, signal?: AbortSignal
 }
 
 export async function readTopic(options: ReadTopicOptions): Promise<TopicRead> {
-  const { topicId, fromSequence = 1, signal, pageSize = MAX_PAGE_SIZE } = options
-  const fetchImpl = options.fetch ?? fetch
+  const { topicId, fromSequence = 1, pageSize = MAX_PAGE_SIZE } = options
+  const { fetch, signal, timeoutMs = MIRROR_NODE_TIMEOUT_MS } = options
+  checkTimeout(timeoutMs)
   if (!entityIdPattern.test(topicId)) throw new RangeError(`not a topic id: ${topicId}`)
   if (!Number.isSafeInteger(fromSequence) || fromSequence < 1) {
     throw new RangeError(`fromSequence must be an integer of at least 1, got ${fromSequence}`)
@@ -136,7 +162,7 @@ export async function readTopic(options: ReadTopicOptions): Promise<TopicRead> {
   const result: TopicRead = { messages: [], rejected: [], nextSequence: fromSequence }
 
   while (url) {
-    const { entries, next } = parsePage(await fetchJson(fetchImpl, url, signal))
+    const { entries, next } = parsePage(await fetchJson(url, { fetch, signal, timeoutMs }))
     for (const raw of entries) {
       const { bytes, ...meta } = parseEntry(raw, topicId, result.nextSequence)
       const decoded = decodeMessage(bytes)

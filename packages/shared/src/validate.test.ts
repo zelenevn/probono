@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { loadFixtures } from '../test/support/fixtures.ts'
 import { canonicalize } from './canonical.ts'
 import { messageTypes } from './generated.ts'
+import { reasonCodes } from './reasons.ts'
 import { checkBudget, decodeMessage, encodeMessage, validateMessage } from './validate.ts'
 
 const fixtures = loadFixtures()
@@ -18,6 +19,12 @@ describe('fixtures', () => {
 
   it('live only in folders named after a known message type', () => {
     for (const fixture of fixtures) expect(messageTypes).toContain(fixture.type)
+  })
+
+  it('use invalid folders named after a known reason code', () => {
+    for (const fixture of fixtures) {
+      if (fixture.expected !== 'ok') expect(reasonCodes).toContain(fixture.expected)
+    }
   })
 
   it.each(fixtures.map((fixture) => [fixture.path, fixture] as const))('%s', (_path, fixture) => {
@@ -136,5 +143,21 @@ describe('encodeMessage', () => {
     expect(() => encodeMessage(tooLarge?.value as never)).toThrow(
       expect.objectContaining({ reason: 'too_large' }),
     )
+  })
+})
+
+describe('deadline order', () => {
+  const basic = fixtures.find((fixture) => fixture.path === 'grant.request/valid/basic.json')
+    ?.value as Record<string, unknown>
+
+  it('accepts fundBy equal to spendBy', () => {
+    expect(validateMessage({ ...basic, fundBy: 1796400000, spendBy: 1796400000 })).toMatchObject({
+      ok: true,
+    })
+  })
+
+  it('rejects spendBy before fundBy as deadline_order', () => {
+    const result = validateMessage({ ...basic, fundBy: 1796400001, spendBy: 1796400000 })
+    expect(result).toMatchObject({ ok: false, reason: 'deadline_order' })
   })
 })

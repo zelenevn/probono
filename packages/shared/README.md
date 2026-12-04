@@ -15,6 +15,7 @@ The JSON files are the source of truth. Both languages read the same `schemas/`,
 | `fixtures/expected-canonical.json` | Canonical string and hash of every valid fixture, generated; Go checks against it |
 | `vectors/canonical.json` | Canonical JSON, `reqHash` and `resHash` test vectors |
 | `vectors/wire.json` | Raw message bytes and the reason code a reader must give them |
+| `vectors/size-limit.json` | A message of exactly 1024 canonical bytes and one of 1025 |
 
 ## Topics (testnet)
 
@@ -41,6 +42,14 @@ cd packages/shared && npm install && npm run build
 ```
 
 `@probono/shared` runs in Node and in the browser. `@probono/shared/hedera` holds `postMessage` and needs `@hiero-ledger/sdk` 2.90.1 next to it.
+
+A web app that only needs the message types and the config should import `@probono/shared/browser`. It exports `config` and types only, so the bundle has no Ajv and no `new Function`:
+
+```ts
+import { config, type GrantRequest, type Message } from '@probono/shared/browser'
+```
+
+Importing `config` from `@probono/shared` instead pulls Ajv (about 260 KB) into the bundle, because the main entry compiles the validators when it loads.
 
 Post a message:
 
@@ -74,9 +83,16 @@ for (const { sequenceNumber, consensusTimestamp, payer, message } of messages) {
 }
 ```
 
-`readTopic` pages through `/api/v1/topics/<id>/messages` in ascending order until `links.next` is null. Invalid messages go to `rejected` with their reason code; they never throw. A failed request, a non-2xx status, a body of the wrong shape, an entry from another topic or a gap in sequence numbers throws `MirrorNodeError`: a failed read never looks like an empty topic. Pass `nextSequence` as `fromSequence` to continue later.
+`readTopic` pages through `/api/v1/topics/<id>/messages` in ascending order until `links.next` is null. Each request times out after `MIRROR_NODE_TIMEOUT_MS` (10 seconds); pass `timeoutMs` to change it, and `signal` to cancel the whole read. Invalid messages go to `rejected` with their reason code; they never throw. A failed request, a non-2xx status, a body of the wrong shape, an entry from another topic or a gap in sequence numbers throws `MirrorNodeError`: a failed read never looks like an empty topic. Pass `nextSequence` as `fromSequence` to continue later.
 
-Other exports: `validateMessage(value)`, `decodeMessage(bytes)`, `encodeMessage(message)`, `checkBudget(request)`, `canonicalize(value)`, `reqHash(request)`, `resHash(output)`, `sha256Hex(data)`, `toMirrorTxId`, `toSdkTxId`, `config`, `messageTypes`, `reasonCodes`, and a type per message (`GrantRequest`, `UsageReceipt`, …, union `Message`).
+Other exports:
+
+- Validation: `validateMessage(value)`, `decodeMessage(bytes)`, `encodeMessage(message)`, `checkBudget(request)`, `isMessageType(value)`, `MAX_MESSAGE_BYTES`, `MessageError`, `reasonCodes`.
+- Canonical JSON and hashes: `canonicalize(value)`, `canonicalBytes(value)`, `CanonicalError`, `canonicalRequest(request)`, `reqHash(request)`, `resHash(output)`, `InvalidRequestError`, `sha256Hex(data)`.
+- Mirror Node: `MIRROR_NODE_TIMEOUT_MS`, `MirrorNodeError`.
+- IDs: `toMirrorTxId`, `toSdkTxId`, `entityIdPattern`.
+- Config and schemas: `config`, `messageTypes`, `messageSchemas`, `defsSchema`, `inferenceRequestSchema`, `configSchema`, `configDocument`.
+- Types: one per message (`GrantRequest`, `UsageReceipt`, …), the union `Message`, `MessageByType`, `MessageType`, `ReasonCode`, `ValidationResult`, `Config`, `TopicConfig`, `ReadTopicOptions`, `TopicRead`, `TopicMessage`, `RejectedTopicMessage`, `InferenceRequest`, `ChatMessage`.
 
 The validator uses Ajv, which compiles schemas with `new Function`. That works in Node and browsers but not in Cloudflare Workers or under a CSP without `unsafe-eval`.
 
@@ -105,9 +121,15 @@ for _, m := range read.Messages {
 }
 ```
 
-`ReadTopic` follows the same rules as in TypeScript and returns `*shared.MirrorNodeError` on any failed or malformed response. It uses plain HTTP; there is no Hedera SDK dependency and no Go post helper.
+`ReadTopic` follows the same rules as in TypeScript and returns `*shared.MirrorNodeError` on any failed or malformed response. Each request times out after `DefaultMirrorNodeTimeout` (10 seconds); set `ReadOptions.Timeout` to change it, and cancel `ctx` to stop the whole read. It uses plain HTTP; there is no Hedera SDK dependency and no Go post helper.
 
-Other functions: `ValidateValue`, `DecodeMessage`, `EncodeMessage`, `CheckBudget`, `Canonicalize`, `ReqHash`, `ReqHashJSON`, `ResHash`, `SHA256Hex`, `ToMirrorTxID`, `ToSDKTxID`, `MessageTypes`. Validation errors are `*shared.ValidationError` with `Reason` and `Detail`. Optional fields are pointers; `GrantClosed` encodes a nil `Refunds` as `[]`.
+Other exports:
+
+- Functions: `LoadConfig`, `ValidateValue`, `DecodeMessage`, `EncodeMessage`, `CheckBudget`, `MessageTypes`, `Canonicalize`, `CanonicalRequestJSON`, `ReqHash`, `ReqHashJSON`, `ResHash`, `SHA256Hex`, `ToMirrorTxID`, `ToSDKTxID`.
+- Constants and variables: `MaxMessageBytes`, `DefaultMirrorNodeTimeout`, `ReasonCodes` and one `ReasonCode` constant per code (`TooLarge`, …, `DeadlineOrder`, `NotCanonical`), `ErrInvalidRequest`, `ErrNotCanonicalizable`.
+- Types: one struct per message, the `Message` interface, `Config`, `ReadOptions`, `TopicRead`, `TopicMessage`, `RejectedTopicMessage`, `InferenceRequest`, `ValidationError`, `MirrorNodeError`.
+
+Validation errors are `*shared.ValidationError` with `Reason` and `Detail`. Optional fields are pointers; `GrantClosed` encodes a nil `Refunds` as `[]`.
 
 ## Who wrote a message
 
@@ -131,26 +153,29 @@ The Mirror Node field `payer_account_id` identifies the sender: it is the accoun
 | `grantId`, `decisionId` | `^[a-z0-9-]{4,40}$` |
 | Free text | At least one character, at most the stated length |
 
-Rules beyond JSON Schema: in `grant.request`, `budget` must equal the sum of `calls × unitPrice` over the plan, computed with BigInt / `math/big`.
+Rules beyond JSON Schema, both in `grant.request`: `budget` must equal the sum of `calls × unitPrice` over the plan, computed with BigInt / `math/big`; and `fundBy` must not be after `spendBy` (equal is allowed).
 
 Conditional fields: `treasury.decision.failedRule` is required when `verdict` is `rejected` and absent when `approved`. `policy.decision.txId` is required when `approved`, `reason` when refused, each absent otherwise, and `resolvedAccount` implies `ensBlock`.
 
 ## Reason codes
 
-Checks run in this order; the first failure is reported.
+Checks run in this order, the same in both languages; the first failure is reported. Steps 1, 2 and 11 run only when reading raw bytes.
 
-| Code | Meaning |
-| --- | --- |
-| `too_large` | More than 1024 bytes (raw bytes when reading, canonical bytes when writing) |
-| `invalid_json` | Not UTF-8, not JSON, a byte order mark, or data after the JSON value |
-| `not_an_object` | The JSON value is not an object |
-| `unsupported_version` | `v` is missing or not `1` |
-| `unknown_type` | `type` is missing or not a known message type |
-| `schema_violation` | The message does not match its schema |
-| `not_canonical` | The bytes are not the canonical JSON of the message, or a string cannot be canonicalised (lone surrogate, invalid UTF-8) |
-| `budget_mismatch` | `grant.request` budget is not the sum of its plan |
+| Step | Code | Meaning |
+| --- | --- | --- |
+| 1 | `too_large` | More than 1024 raw bytes |
+| 2 | `invalid_json` | Not UTF-8, not JSON, a byte order mark, or data after the JSON value |
+| 3 | `not_an_object` | The JSON value is not an object |
+| 4 | `unsupported_version` | `v` is missing or not `1` |
+| 5 | `unknown_type` | `type` is missing or not a known message type |
+| 6 | `schema_violation` | The message does not match its schema |
+| 7 | `not_canonical` | A string cannot be canonicalised (lone surrogate, invalid UTF-8) |
+| 8 | `budget_mismatch` | `grant.request` budget is not the sum of its plan |
+| 9 | `deadline_order` | `grant.request` `fundBy` is after `spendBy` |
+| 10 | `too_large` | The canonical form is more than 1024 bytes |
+| 11 | `not_canonical` | The bytes are not the canonical JSON of the message |
 
-`validateMessage` / `ValidateValue` check a parsed value and skip the byte-level checks. `decodeMessage` / `DecodeMessage` check raw bytes and add them.
+`validateMessage` / `ValidateValue` (and `encodeMessage` / `EncodeMessage`) check a parsed value: steps 3 to 10. `decodeMessage` / `DecodeMessage` check raw bytes: all eleven.
 
 ## Hashing
 
@@ -193,4 +218,4 @@ Tests fail if `src/generated.ts` or `expected-canonical.json` is stale, if a typ
 | `npm run topics:create` | Creates the two topics. Refuses any network but testnet and does nothing if the config already holds IDs. |
 | `npm run generate` | Regenerates `src/generated.ts` and `fixtures/expected-canonical.json` |
 
-The network commands read `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the repo-root `.env`. The key is never printed or written.
+The network commands read `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the repo-root `.env`. The key is never printed or written. A DER-encoded key (hex starting with `30`) carries its own type and is used as is. For a raw hex key, the account's key type is read from the Mirror Node and must be `ED25519` or `ECDSA_SECP256K1`; any other type, or none, stops the command.

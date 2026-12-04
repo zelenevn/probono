@@ -32,6 +32,9 @@ func (request GrantRequest) checkRules() *ValidationError {
 	if !CheckBudget(request) {
 		return fail(BudgetMismatch, fmt.Sprintf("budget %s is not the sum of calls × unitPrice", request.Budget))
 	}
+	if request.FundBy > request.SpendBy {
+		return fail(DeadlineOrder, fmt.Sprintf("fundBy %d is after spendBy %d", request.FundBy, request.SpendBy))
+	}
 	return nil
 }
 

@@ -1,5 +1,6 @@
 import { AccountId, Client, PrivateKey } from '@hiero-ledger/sdk'
 import { config } from '../src/config.ts'
+import { fetchMirror } from '../src/mirror.ts'
 
 function requireEnv(name: string): string {
   const value = process.env[name]
@@ -7,15 +8,24 @@ function requireEnv(name: string): string {
   return value
 }
 
-async function parseKey(accountId: string, keyText: string): Promise<PrivateKey> {
+export async function parseKey(
+  accountId: string,
+  keyText: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PrivateKey> {
   const trimmed = keyText.trim().replace(/^0x/, '')
   if (trimmed.startsWith('30')) return PrivateKey.fromStringDer(trimmed)
-  const response = await fetch(`${config.mirrorNodeUrl}/api/v1/accounts/${accountId}`)
+  const response = await fetchMirror(`${config.mirrorNodeUrl}/api/v1/accounts/${accountId}`, {
+    fetch: fetchImpl,
+  })
   if (!response.ok) throw new Error(`Mirror Node returned ${response.status} for ${accountId}`)
-  const account = (await response.json()) as { key?: { _type?: string } }
-  return account.key?._type === 'ECDSA_SECP256K1'
-    ? PrivateKey.fromStringECDSA(trimmed)
-    : PrivateKey.fromStringED25519(trimmed)
+  const account = (await response.json()) as { key?: { _type?: unknown } | null } | null
+  const keyType = account?.key?._type
+  if (keyType === 'ECDSA_SECP256K1') return PrivateKey.fromStringECDSA(trimmed)
+  if (keyType === 'ED25519') return PrivateKey.fromStringED25519(trimmed)
+  throw new Error(
+    `Unsupported key type ${JSON.stringify(keyType)} on ${accountId}: expected ED25519 or ECDSA_SECP256K1`,
+  )
 }
 
 export async function operatorClient(): Promise<{ client: Client; operatorId: string }> {

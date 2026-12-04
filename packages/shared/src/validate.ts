@@ -51,6 +51,9 @@ export function validateMessage(value: unknown): ValidationResult {
   if (message.type === 'grant.request' && !checkBudget(message)) {
     return fail('budget_mismatch', `budget ${message.budget} is not the sum of calls × unitPrice`)
   }
+  if (message.type === 'grant.request' && message.fundBy > message.spendBy) {
+    return fail('deadline_order', `fundBy ${message.fundBy} is after spendBy ${message.spendBy}`)
+  }
   if (size > MAX_MESSAGE_BYTES) {
     return fail('too_large', `${size} bytes, the limit is ${MAX_MESSAGE_BYTES}`)
   }

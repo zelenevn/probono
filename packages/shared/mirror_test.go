@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -217,5 +218,38 @@ func TestReadTopicRefusesBadOptions(t *testing.T) {
 		if _, err := ReadTopic(context.Background(), options); err == nil {
 			t.Errorf("accepted %+v", options)
 		}
+	}
+}
+
+func TestReadTopicTimesOutEachRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	_, err := ReadTopic(context.Background(), ReadOptions{
+		TopicID: testTopic, FromSequence: 1, MirrorNodeURL: server.URL, Timeout: 20 * time.Millisecond,
+	})
+	var mirrorErr *MirrorNodeError
+	if !errors.As(err, &mirrorErr) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a MirrorNodeError from the deadline, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "timed out after 20ms") {
+		t.Fatalf("error does not name the timeout: %v", err)
+	}
+}
+
+func TestReadOptionsTimeoutDefaultsToTenSeconds(t *testing.T) {
+	if DefaultMirrorNodeTimeout != 10*time.Second {
+		t.Fatalf("DefaultMirrorNodeTimeout is %v", DefaultMirrorNodeTimeout)
+	}
+	options, err := ReadOptions{TopicID: testTopic, FromSequence: 1}.withDefaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.Timeout != DefaultMirrorNodeTimeout {
+		t.Fatalf("default timeout is %v", options.Timeout)
+	}
+	if _, err := (ReadOptions{TopicID: testTopic, FromSequence: 1, Timeout: -time.Second}).withDefaults(); err == nil {
+		t.Fatal("a negative timeout was accepted")
 	}
 }

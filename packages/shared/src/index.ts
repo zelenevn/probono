@@ -11,6 +11,7 @@ export {
   resHash,
 } from './inference.ts'
 export {
+  MIRROR_NODE_TIMEOUT_MS,
   MirrorNodeError,
   type ReadTopicOptions,
   type RejectedTopicMessage,
