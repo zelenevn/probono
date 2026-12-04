@@ -1,0 +1,123 @@
+// Command indexer copies the escrow account's payments and the receipt log
+// from the Hedera Mirror Node into Postgres, matches each payment to its
+// receipt and serves both over a read-only HTTP API.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/zelenevn/probono/backend/indexer/internal/config"
+	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
+	"github.com/zelenevn/probono/backend/indexer/internal/poller"
+	"github.com/zelenevn/probono/backend/indexer/internal/server"
+	"github.com/zelenevn/probono/backend/indexer/internal/store"
+)
+
+const (
+	mirrorTimeout   = 10 * time.Second
+	startupTimeout  = 20 * time.Second
+	shutdownTimeout = 10 * time.Second
+	// mirrorLag is how far the Mirror Node may trail consensus, or one of its
+	// clusters trail another. A payment is called unmatched only once the
+	// receipt log has been read this long after its receipt window closed,
+	// and a transfer cursor moves to the end of an empty search window only
+	// once that end is this far in the past.
+	mirrorLag = 30 * time.Second
+)
+
+// noRedirect makes a client return a redirect instead of following it: the
+// Mirror Node client has no reason to talk to a host the config does not
+// name.
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(log); err != nil {
+		log.Error("indexer stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	db, err := store.Open(startCtx, cfg.DatabaseURL)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	poll := poller.New(
+		mirror.New(cfg.MirrorURL, &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect}, mirrorLag),
+		db,
+		poller.Config{Escrow: cfg.Escrow, Asset: cfg.Asset, Topic: cfg.ReceiptTopic, Interval: cfg.PollInterval},
+		log,
+	)
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		poll.Run(ctx)
+	}()
+
+	api := server.New(server.Config{
+		Asset:         cfg.Asset,
+		Symbol:        cfg.Symbol,
+		Decimals:      cfg.Decimals,
+		ReceiptTopic:  cfg.ReceiptTopic,
+		ReceiptWindow: cfg.ReceiptWindow,
+		MirrorLag:     mirrorLag,
+		CORSOrigins:   cfg.CORSOrigins,
+	}, db, poll.IndexedAt, log)
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           api.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Addr, "mirror", cfg.MirrorURL, "asset", cfg.Asset,
+			"escrow", cfg.Escrow, "receipt_topic", cfg.ReceiptTopic, "receipt_window", cfg.ReceiptWindow.String(),
+			"poll_interval", cfg.PollInterval.String())
+		errc <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return err
+	}
+	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	// The poller stops with ctx; wait for it so the pool closes under no one.
+	<-polled
+	return nil
+}
