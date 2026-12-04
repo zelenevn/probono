@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "usage.receipt",
+  "grantId": "protein-fold-01",
+  "provider": "node-1.probono.eth",
+  "txId": "0.0.7162784-1796375473-285836711",
+  "model": "llama-3.1-8b-instruct",
+  "modelHash": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6",
+  "seed": 42,
+  "tokensIn": 812,
+  "tokensOut": -1,
+  "amount": "10000",
+  "reqHash": "0707070707070707070707070707070707070707070707070707070707070707",
+  "resHash": "1818181818181818181818181818181818181818181818181818181818181818"
+}

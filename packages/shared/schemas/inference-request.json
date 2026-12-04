@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/inference-request.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["model", "template", "messages", "seed", "temperature", "maxTokens"],
+  "properties": {
+    "model": { "type": "string" },
+    "template": { "type": "string" },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "type": "string" },
+          "content": { "type": "string" }
+        }
+      }
+    },
+    "seed": { "$ref": "defs.json#/$defs/count" },
+    "temperature": { "const": 0 },
+    "maxTokens": { "$ref": "defs.json#/$defs/count" }
+  }
+}

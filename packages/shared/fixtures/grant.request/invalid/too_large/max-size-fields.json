@@ -1,0 +1,39 @@
+{
+  "v": 1,
+  "type": "grant.request",
+  "grantId": "protein-fold-01",
+  "lab": "lab-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eth",
+  "title": "研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研研",
+  "specUri": "https://example.org/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+  "specHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "plan": [
+    {
+      "provider": "p0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eth",
+      "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "calls": 1,
+      "unitPrice": "1000000000000000000"
+    },
+    {
+      "provider": "p1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eth",
+      "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "calls": 1,
+      "unitPrice": "1000000000000000000"
+    },
+    {
+      "provider": "p2-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eth",
+      "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "calls": 1,
+      "unitPrice": "1000000000000000000"
+    },
+    {
+      "provider": "p3-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.eth",
+      "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "calls": 1,
+      "unitPrice": "1000000000000000000"
+    }
+  ],
+  "budget": "4000000000000000000",
+  "fundBy": 1796400000,
+  "spendBy": 1797000000,
+  "account": "0.0.11719024"
+}

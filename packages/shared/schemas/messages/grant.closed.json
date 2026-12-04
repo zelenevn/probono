@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/grant.closed.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "grantId", "spent", "refunds"],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "grant.closed" },
+    "grantId": { "$ref": "../defs.json#/$defs/id" },
+    "spent": { "$ref": "../defs.json#/$defs/amount" },
+    "refunds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["to", "amount", "txId"],
+        "properties": {
+          "to": { "$ref": "../defs.json#/$defs/account" },
+          "amount": { "$ref": "../defs.json#/$defs/amount" },
+          "txId": { "$ref": "../defs.json#/$defs/txId" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/audit.result.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "txId", "provider", "verdict", "method"],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "audit.result" },
+    "txId": { "$ref": "../defs.json#/$defs/txId" },
+    "provider": { "$ref": "../defs.json#/$defs/agentName" },
+    "verdict": { "enum": ["pass", "fail"] },
+    "method": { "type": "string", "minLength": 1 }
+  }
+}

@@ -1,0 +1,352 @@
+{
+  "canonical": [
+    {
+      "name": "key ordering at every depth",
+      "input": {
+        "b": 1,
+        "a": {
+          "d": true,
+          "c": []
+        },
+        "A": ""
+      },
+      "canonical": "{\"A\":\"\",\"a\":{\"c\":[],\"d\":true},\"b\":1}",
+      "sha256": "7c31f7b3f3c1017d661cf2ef552d11a6e64956b067525a07477cf8e2d06fa910"
+    },
+    {
+      "name": "keys ordered by UTF-16 code units, astral before U+FFFF",
+      "input": {
+        "￿": 1,
+        "😀": 2,
+        "z": 3,
+        "é": 4
+      },
+      "canonical": "{\"z\":3,\"é\":4,\"😀\":2,\"￿\":1}",
+      "sha256": "2cf74f408357d3ed8279f1e3564838939ce61155434ef1767e02708235f5955d"
+    },
+    {
+      "name": "HTML characters stay raw (Go escapes them by default)",
+      "input": {
+        "html": "<script>a && b</script>"
+      },
+      "canonical": "{\"html\":\"<script>a && b</script>\"}",
+      "sha256": "19dab6358ca68208afc2c6761af0fc374a7e16cdcc2adfd2eb64511fbac4e18a"
+    },
+    {
+      "name": "U+2028 and U+2029 stay raw (Go always escapes them)",
+      "input": {
+        "ls": "a b c"
+      },
+      "canonical": "{\"ls\":\"a b c\"}",
+      "sha256": "b9e1ce6b381475dee44e8e69cef8d51a159b62041189e370f427b2d7c1ba9c8b"
+    },
+    {
+      "name": "non-ASCII text as raw UTF-8",
+      "input": {
+        "text": "Grüße, 研究, Ελληνικά, עברית"
+      },
+      "canonical": "{\"text\":\"Grüße, 研究, Ελληνικά, עברית\"}",
+      "sha256": "d3fd215c4eeb0966cf959f023fe42f2a241552a1ea72837e3ffd4545f8035140"
+    },
+    {
+      "name": "characters outside the Basic Multilingual Plane",
+      "input": {
+        "emoji": "🧪😀𝄞",
+        "key": {
+          "𝒳": "𐍈"
+        }
+      },
+      "canonical": "{\"emoji\":\"🧪😀𝄞\",\"key\":{\"𝒳\":\"𐍈\"}}",
+      "sha256": "79ea9666353d832df74fd69dbe206283cca7d9cc38af8eedcd0867572783bae5"
+    },
+    {
+      "name": "quotes and backslashes",
+      "input": {
+        "q": "say \"hi\" \\ path\\to\\file"
+      },
+      "canonical": "{\"q\":\"say \\\"hi\\\" \\\\ path\\\\to\\\\file\"}",
+      "sha256": "65d6c3328a1b82bd5b644932b41cd16a55d446c39e386b45ad548f1da9602033"
+    },
+    {
+      "name": "control characters: short escapes where defined, \\u00xx otherwise, DEL raw",
+      "input": {
+        "c": "\b\f\n\r\t\u0000\u0001\u001f"
+      },
+      "canonical": "{\"c\":\"\\b\\f\\n\\r\\t\\u0000\\u0001\\u001f\"}",
+      "sha256": "52e4eda71e6a613e8a105c9434bc5f3ac72a7c75d9a34858cb351ff862f81fe7"
+    },
+    {
+      "name": "solidus is not escaped",
+      "input": {
+        "url": "https://example.org/a/b"
+      },
+      "canonical": "{\"url\":\"https://example.org/a/b\"}",
+      "sha256": "2d2b07c13ef5085d51c3a7cc698f01e3afdc895193fc5bcd20b76b41bf8ea229"
+    },
+    {
+      "name": "integers: zero, negatives, the safe limits",
+      "input": {
+        "n": [0, -1, 9007199254740991, -9007199254740991]
+      },
+      "canonical": "{\"n\":[0,-1,9007199254740991,-9007199254740991]}",
+      "sha256": "9865c628036ff2e59e127da0efe0c5f7bb4655b981608640ec0528f4662ddd4e"
+    },
+    {
+      "name": "booleans, empty containers and nesting",
+      "input": {
+        "t": true,
+        "f": false,
+        "e": {},
+        "a": [],
+        "deep": [
+          [
+            {
+              "x": [{}]
+            }
+          ]
+        ]
+      },
+      "canonical": "{\"a\":[],\"deep\":[[{\"x\":[{}]}]],\"e\":{},\"f\":false,\"t\":true}",
+      "sha256": "fe1e01e8af0de58f89d5f6d9a4156f5929c8880f8640d640457feaac98bb1afd"
+    },
+    {
+      "name": "empty string and empty key",
+      "input": {
+        "": ""
+      },
+      "canonical": "{\"\":\"\"}",
+      "sha256": "86cfeee6df382a203f626305afbca44d228cac67acd151ccf2db29530c548fea"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "null at the top",
+      "input": null
+    },
+    {
+      "name": "null inside an object",
+      "input": {
+        "a": null
+      }
+    },
+    {
+      "name": "a fraction",
+      "input": {
+        "a": 1.5
+      }
+    },
+    {
+      "name": "an integer above 2^53 - 1",
+      "input": {
+        "a": 9007199254740992
+      }
+    },
+    {
+      "name": "a negative fraction in an array",
+      "input": [-0.5]
+    }
+  ],
+  "numberForms": [
+    {
+      "json": "{\"n\":1.0}",
+      "canonical": "{\"n\":1}"
+    },
+    {
+      "json": "{\"n\":1e2}",
+      "canonical": "{\"n\":100}"
+    },
+    {
+      "json": "{\"n\":-0}",
+      "canonical": "{\"n\":0}"
+    },
+    {
+      "json": "{\"n\":100e-2}",
+      "canonical": "{\"n\":1}"
+    },
+    {
+      "json": "{\"n\":1.0000000000000000001}",
+      "canonical": "{\"n\":1}"
+    }
+  ],
+  "requests": [
+    {
+      "name": "minimal request",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 42,
+        "temperature": 0,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ]
+      },
+      "canonical": "{\"maxTokens\":256,\"messages\":[{\"content\":\"Hello\",\"role\":\"user\"}],\"model\":\"llama-3.1-8b-instruct\",\"seed\":42,\"temperature\":0,\"template\":\"llama3-chat\"}",
+      "reqHash": "36b6dc596a263e25d3bd5ad9384047637bd2d5ffd0eba87c87ec749f40607e0f"
+    },
+    {
+      "name": "system and user turns, unicode and newlines",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 42,
+        "temperature": 0,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are terse.\nAnswer in one line."
+          },
+          {
+            "role": "user",
+            "content": "Résumé of 研究 <b>&</b>   \"quoted\" 🧪"
+          }
+        ]
+      },
+      "canonical": "{\"maxTokens\":256,\"messages\":[{\"content\":\"You are terse.\\nAnswer in one line.\",\"role\":\"system\"},{\"content\":\"Résumé of 研究 <b>&</b>   \\\"quoted\\\" 🧪\",\"role\":\"user\"}],\"model\":\"llama-3.1-8b-instruct\",\"seed\":42,\"temperature\":0,\"template\":\"llama3-chat\"}",
+      "reqHash": "1de7d596b51bb7e3d2d1266a6c9e557adf97ecac17812b81e4c17a283e38c2ea"
+    },
+    {
+      "name": "empty message list, large seed",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 9007199254740991,
+        "temperature": 0,
+        "maxTokens": 1,
+        "messages": []
+      },
+      "canonical": "{\"maxTokens\":1,\"messages\":[],\"model\":\"llama-3.1-8b-instruct\",\"seed\":9007199254740991,\"temperature\":0,\"template\":\"llama3-chat\"}",
+      "reqHash": "4452aad74973ac51426a44a06524768e3a7bb35828324a31c3f0c5509484e7d0"
+    }
+  ],
+  "invalidRequests": [
+    {
+      "name": "temperature is not 0",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 42,
+        "temperature": 1,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ]
+      }
+    },
+    {
+      "name": "temperature is a fraction",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 42,
+        "temperature": 0.5,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing template",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "seed": 42,
+        "temperature": 0,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown field",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 42,
+        "temperature": 0,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "topP": 1
+      }
+    },
+    {
+      "name": "message with an extra field",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": 42,
+        "temperature": 0,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "x",
+            "name": "a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative seed",
+      "input": {
+        "model": "llama-3.1-8b-instruct",
+        "template": "llama3-chat",
+        "seed": -1,
+        "temperature": 0,
+        "maxTokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ]
+      }
+    }
+  ],
+  "responses": [
+    {
+      "name": "plain text",
+      "output": "The answer is 42.",
+      "resHash": "97b38b2ebda1ca4cf4ea291005d97d07c7053db2aed3ef866c04b49ecfb3448d"
+    },
+    {
+      "name": "leading and trailing whitespace kept",
+      "output": "  spaced\n\n",
+      "resHash": "0689e1e35f77be2ef2910454e8b34eb8ed00e217b385d4d6af43239d86b0808f"
+    },
+    {
+      "name": "CRLF kept as is",
+      "output": "line one\r\nline two",
+      "resHash": "8ec4c37982ffc5a839234595530d36fa868683bc09ea40fe9960cb64c7847e33"
+    },
+    {
+      "name": "unicode, astral and U+2028 kept raw",
+      "output": "Grüße 🧪 a b",
+      "resHash": "5e00ec9adc0d7bac507564a9170dc995c857ab429910b5a12781d4bb60e26512"
+    },
+    {
+      "name": "empty output",
+      "output": "",
+      "resHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

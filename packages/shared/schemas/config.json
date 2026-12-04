@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/config.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["network", "mirrorNodeUrl", "topics", "usdc", "facilitator"],
+  "properties": {
+    "network": { "const": "testnet" },
+    "mirrorNodeUrl": { "type": "string", "pattern": "^https://[^/]+$" },
+    "topics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "receipts"],
+      "properties": {
+        "requests": { "$ref": "#/$defs/topic" },
+        "receipts": { "$ref": "#/$defs/topic" }
+      }
+    },
+    "usdc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tokenId", "decimals"],
+      "properties": {
+        "tokenId": { "$ref": "defs.json#/$defs/account" },
+        "decimals": { "type": "integer", "minimum": 0, "maximum": 18 }
+      }
+    },
+    "facilitator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "feePayer"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^https://[^/]+$" },
+        "feePayer": { "$ref": "defs.json#/$defs/account" }
+      }
+    }
+  },
+  "$defs": {
+    "topic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "memo"],
+      "properties": {
+        "id": { "anyOf": [{ "const": "" }, { "$ref": "defs.json#/$defs/account" }] },
+        "memo": { "type": "string", "pattern": "^probono:[a-z]+:v[0-9]+$" }
+      }
+    }
+  }
+}

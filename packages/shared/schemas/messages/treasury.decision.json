@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/treasury.decision.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "type",
+    "decisionId",
+    "donor",
+    "policyHash",
+    "inputsHash",
+    "quote",
+    "slippageLimit",
+    "action",
+    "amount",
+    "reason",
+    "verdict"
+  ],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "treasury.decision" },
+    "decisionId": { "$ref": "../defs.json#/$defs/id" },
+    "donor": { "$ref": "../defs.json#/$defs/agentName" },
+    "policyHash": { "$ref": "../defs.json#/$defs/hash" },
+    "inputsHash": { "$ref": "../defs.json#/$defs/hash" },
+    "quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hbarIn", "usdcOut", "at"],
+      "properties": {
+        "hbarIn": { "$ref": "../defs.json#/$defs/amount" },
+        "usdcOut": { "$ref": "../defs.json#/$defs/amount" },
+        "at": { "$ref": "../defs.json#/$defs/time" }
+      }
+    },
+    "slippageLimit": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "action": { "enum": ["full", "partial", "wait", "skip"] },
+    "amount": { "$ref": "../defs.json#/$defs/amount" },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "verdict": { "enum": ["approved", "rejected"] },
+    "failedRule": { "type": "string", "minLength": 1 }
+  },
+  "if": { "required": ["verdict"], "properties": { "verdict": { "const": "rejected" } } },
+  "then": { "required": ["failedRule"] },
+  "else": { "not": { "required": ["failedRule"] } }
+}
