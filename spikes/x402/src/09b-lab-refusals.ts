@@ -55,6 +55,11 @@ const cases: { name: string; bytes: Uint8Array; expected: string | "accepted" }[
     expected: "valid_start_in_future",
   },
   {
+    name: "fee payer is not the facilitator",
+    bytes: await signedByPolicy(honestTransfer(TransactionId.generate(AccountId.fromString(ATTACKER)))),
+    expected: "fee_payer_mismatch",
+  },
+  {
     name: "max fee 1000 HBAR and a memo",
     bytes: await signedByPolicy(honestTransfer().setMaxTransactionFee(new Hbar(1000)).setTransactionMemo("anything")),
     expected: "body_mismatch",

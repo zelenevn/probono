@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "type": "grant.result",
+  "grantId": "protein-fold-01",
+  "resultUri": "https://example.org/results/protein-fold-01.json",
+  "resultHash": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+}

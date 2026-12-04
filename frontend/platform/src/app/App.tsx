@@ -1,15 +1,31 @@
 import { QueryClientProvider } from '@tanstack/react-query'
+import { lazy } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router'
-import { DecisionPage } from '../features/decisions/DecisionPage'
-import { DonorPage } from '../features/donor/DonorPage'
-import { GrantListPage } from '../features/grants/GrantListPage'
-import { GrantPage } from '../features/grants/GrantPage'
-import { LabPage } from '../features/labs/LabPage'
-import { LabUsagePage } from '../features/labs/LabUsagePage'
-import { ProvidersPage } from '../features/providers/ProvidersPage'
 import { Layout } from './Layout'
 import { NotFoundPage } from './NotFoundPage'
 import { queryClient } from './queryClient'
+
+// One chunk per screen, so a visitor downloads only the code of the page they open. viem and
+// the ENS stack, for instance, load only with the provider directory.
+const GrantListPage = lazy(() =>
+  import('../features/grants/GrantListPage').then((m) => ({ default: m.GrantListPage })),
+)
+const GrantPage = lazy(() =>
+  import('../features/grants/GrantPage').then((m) => ({ default: m.GrantPage })),
+)
+const ProvidersPage = lazy(() =>
+  import('../features/providers/ProvidersPage').then((m) => ({ default: m.ProvidersPage })),
+)
+const LabPage = lazy(() => import('../features/labs/LabPage').then((m) => ({ default: m.LabPage })))
+const LabUsagePage = lazy(() =>
+  import('../features/labs/LabUsagePage').then((m) => ({ default: m.LabUsagePage })),
+)
+const DonorPage = lazy(() =>
+  import('../features/donor/DonorPage').then((m) => ({ default: m.DonorPage })),
+)
+const DecisionPage = lazy(() =>
+  import('../features/decisions/DecisionPage').then((m) => ({ default: m.DecisionPage })),
+)
 
 export function App() {
   return (

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/policy.decision.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "grantId", "provider", "amount", "approved"],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "policy.decision" },
+    "grantId": { "$ref": "../defs.json#/$defs/id" },
+    "provider": { "$ref": "../defs.json#/$defs/agentName" },
+    "resolvedAccount": { "$ref": "../defs.json#/$defs/account" },
+    "ensBlock": { "$ref": "../defs.json#/$defs/count" },
+    "amount": { "$ref": "../defs.json#/$defs/amount" },
+    "approved": { "type": "boolean" },
+    "txId": { "$ref": "../defs.json#/$defs/txId" },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 120 }
+  },
+  "dependentRequired": { "resolvedAccount": ["ensBlock"] },
+  "if": { "required": ["approved"], "properties": { "approved": { "const": true } } },
+  "then": { "required": ["txId"], "not": { "required": ["reason"] } },
+  "else": { "required": ["reason"], "not": { "required": ["txId"] } }
+}

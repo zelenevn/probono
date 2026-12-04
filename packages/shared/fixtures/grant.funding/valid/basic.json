@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "grant.funding",
+  "grantId": "protein-fold-01",
+  "donor": "donor-a.probono.eth",
+  "amount": "200000",
+  "txId": "0.0.11700642-1796375104-992618021",
+  "checks": {
+    "labName": true,
+    "accountKey": true,
+    "providers": true,
+    "budget": true,
+    "mandate": true
+  }
+}

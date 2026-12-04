@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://probono.invalid/schemas/messages/grant.funding.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "grantId", "donor", "amount", "txId", "checks"],
+  "properties": {
+    "v": { "$ref": "../defs.json#/$defs/version" },
+    "type": { "const": "grant.funding" },
+    "grantId": { "$ref": "../defs.json#/$defs/id" },
+    "donor": { "$ref": "../defs.json#/$defs/agentName" },
+    "amount": { "$ref": "../defs.json#/$defs/amount" },
+    "txId": { "$ref": "../defs.json#/$defs/txId" },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["labName", "accountKey", "providers", "budget", "mandate"],
+      "properties": {
+        "labName": { "type": "boolean" },
+        "accountKey": { "type": "boolean" },
+        "providers": { "type": "boolean" },
+        "budget": { "type": "boolean" },
+        "mandate": { "type": "boolean" }
+      }
+    }
+  }
+}

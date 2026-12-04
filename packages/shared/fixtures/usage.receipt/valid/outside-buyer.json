@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "usage.receipt",
+  "provider": "node-1.probono.eth",
+  "txId": "0.0.7162784-1796331822-098994921",
+  "model": "llama-3.1-8b-instruct",
+  "modelHash": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6",
+  "seed": 9007199254740991,
+  "tokensIn": 0,
+  "tokensOut": 0,
+  "amount": "0",
+  "reqHash": "2929292929292929292929292929292929292929292929292929292929292929",
+  "resHash": "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"
+}

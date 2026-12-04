@@ -1,0 +1,70 @@
+{
+  "audit.result/valid/pass.json": {
+    "canonical": "{\"method\":\"rerun-seed-match\",\"provider\":\"node-1.probono.eth\",\"txId\":\"0.0.7162784-1796375473-285836711\",\"type\":\"audit.result\",\"v\":1,\"verdict\":\"pass\"}",
+    "sha256": "af4af181833233f7b82dd0d97ea4a75c84ae1ae242c419f30bdff1461d909b0e"
+  },
+  "grant.closed/valid/no-refunds.json": {
+    "canonical": "{\"grantId\":\"cafe-2026\",\"refunds\":[],\"spent\":\"0\",\"type\":\"grant.closed\",\"v\":1}",
+    "sha256": "dfb56ade31bc0cdcc4721602d89674b8e0ccbe39ba9612dbb3bd54eaf14ba93f"
+  },
+  "grant.closed/valid/with-refund.json": {
+    "canonical": "{\"grantId\":\"protein-fold-01\",\"refunds\":[{\"amount\":\"10000\",\"to\":\"0.0.11700992\",\"txId\":\"0.0.11700642-1796375104-992618021\"}],\"spent\":\"190000\",\"type\":\"grant.closed\",\"v\":1}",
+    "sha256": "10d87c3038beb3e89088e13eb0e4eb168c5aea67bc492871fd30b7c921f3cf18"
+  },
+  "grant.funding/valid/basic.json": {
+    "canonical": "{\"amount\":\"200000\",\"checks\":{\"accountKey\":true,\"budget\":true,\"labName\":true,\"mandate\":true,\"providers\":true},\"donor\":\"donor-a.probono.eth\",\"grantId\":\"protein-fold-01\",\"txId\":\"0.0.11700642-1796375104-992618021\",\"type\":\"grant.funding\",\"v\":1}",
+    "sha256": "4659cc5bf812d626a1b2f7a98acd1f30bb2bcf019a55ac0345a937d40da9e3a1"
+  },
+  "grant.request/valid/basic.json": {
+    "canonical": "{\"account\":\"0.0.11719024\",\"budget\":\"200000\",\"fundBy\":1796400000,\"grantId\":\"protein-fold-01\",\"lab\":\"lab-a.probono.eth\",\"plan\":[{\"calls\":40,\"model\":\"llama-3.1-8b-instruct\",\"provider\":\"node-1.probono.eth\",\"unitPrice\":\"2500\"},{\"calls\":10,\"model\":\"qwen-2.5-7b\",\"provider\":\"node-2.probono.eth\",\"unitPrice\":\"10000\"}],\"specHash\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"specUri\":\"https://example.org/specs/protein-fold-01.md\",\"spendBy\":1797000000,\"title\":\"Protein folding baseline runs\",\"type\":\"grant.request\",\"v\":1}",
+    "sha256": "8a91e0749c003a8bc27c77c2ceb1eeab98a7526d46ba898def4634574259ff4f"
+  },
+  "grant.request/valid/same-deadline.json": {
+    "canonical": "{\"account\":\"0.0.11719024\",\"budget\":\"200000\",\"fundBy\":1796400000,\"grantId\":\"same-deadline\",\"lab\":\"lab-a.probono.eth\",\"plan\":[{\"calls\":40,\"model\":\"llama-3.1-8b-instruct\",\"provider\":\"node-1.probono.eth\",\"unitPrice\":\"2500\"},{\"calls\":10,\"model\":\"qwen-2.5-7b\",\"provider\":\"node-2.probono.eth\",\"unitPrice\":\"10000\"}],\"specHash\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"specUri\":\"https://example.org/specs/protein-fold-01.md\",\"spendBy\":1796400000,\"title\":\"Protein folding baseline runs\",\"type\":\"grant.request\",\"v\":1}",
+    "sha256": "820f8d688c361e702ece860487a827622deb3aed94487e8623fa5fc639b991fe"
+  },
+  "grant.request/valid/unicode-title.json": {
+    "canonical": "{\"account\":\"0.0.1\",\"budget\":\"0\",\"fundBy\":0,\"grantId\":\"cafe-2026\",\"lab\":\"lab-b.eth\",\"plan\":[{\"calls\":1,\"model\":\"m\",\"provider\":\"node-1.probono.eth\",\"unitPrice\":\"0\"}],\"specHash\":\"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f\",\"specUri\":\"ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi\",\"spendBy\":0,\"title\":\"Étude «café» — 研究 🧪\",\"type\":\"grant.request\",\"v\":1}",
+    "sha256": "51fcf293cd4d1aab02abb0db0932177ea51ed5ff030e6c804c73d3955970e7b0"
+  },
+  "grant.result/valid/basic.json": {
+    "canonical": "{\"grantId\":\"protein-fold-01\",\"resultHash\":\"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\",\"resultUri\":\"https://example.org/results/protein-fold-01.json\",\"type\":\"grant.result\",\"v\":1}",
+    "sha256": "d4e1f9b2385dee5c8ccb2876aba32700ddcf6fd7ce4fbf5402ab1c6c44f7c7ad"
+  },
+  "policy.decision/valid/approved.json": {
+    "canonical": "{\"amount\":\"10000\",\"approved\":true,\"ensBlock\":7123456,\"grantId\":\"protein-fold-01\",\"provider\":\"node-1.probono.eth\",\"resolvedAccount\":\"0.0.11718303\",\"txId\":\"0.0.7162784-1796375473-285836711\",\"type\":\"policy.decision\",\"v\":1}",
+    "sha256": "7897ca54a5b5f57caf5fa3d859f74dc9ba05f114f3ac94a391f39110342afd62"
+  },
+  "policy.decision/valid/refused-not-looked-up.json": {
+    "canonical": "{\"amount\":\"99999999\",\"approved\":false,\"grantId\":\"protein-fold-01\",\"provider\":\"node-9.probono.eth\",\"reason\":\"amount above per-call cap\",\"type\":\"policy.decision\",\"v\":1}",
+    "sha256": "599188ed6035ef2437baf0373fb365ad8555243ce8ffc33f3f4fe2451b54e57f"
+  },
+  "policy.decision/valid/refused-unresolved.json": {
+    "canonical": "{\"amount\":\"10000\",\"approved\":false,\"ensBlock\":7123460,\"grantId\":\"protein-fold-01\",\"provider\":\"ghost.probono.eth\",\"reason\":\"provider name did not resolve\",\"type\":\"policy.decision\",\"v\":1}",
+    "sha256": "f828ebdb2983af0e94d5afb20eb66e8bda05b3942d7bb210a087e3ab73f6b48d"
+  },
+  "provider.delisted/valid/basic.json": {
+    "canonical": "{\"provider\":\"node-2.probono.eth\",\"reason\":\"two failed audits\",\"type\":\"provider.delisted\",\"v\":1}",
+    "sha256": "ac740edccc7e6c9551bd3b2068317b8d8af941592eac1abd0c96a13702af98e2"
+  },
+  "treasury.decision/valid/approved.json": {
+    "canonical": "{\"action\":\"full\",\"amount\":\"500000000\",\"decisionId\":\"td-0001\",\"donor\":\"donor-a.probono.eth\",\"inputsHash\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"policyHash\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"quote\":{\"at\":1796375000,\"hbarIn\":\"500000000\",\"usdcOut\":\"1250000\"},\"reason\":\"Grant budget uncovered; quote within slippage limit\",\"slippageLimit\":50,\"type\":\"treasury.decision\",\"v\":1,\"verdict\":\"approved\"}",
+    "sha256": "757691ff73c641f2e95dacdc37ecaeefee0efba133402c4ce70185eec80efe8c"
+  },
+  "treasury.decision/valid/rejected.json": {
+    "canonical": "{\"action\":\"wait\",\"amount\":\"0\",\"decisionId\":\"td-0002\",\"donor\":\"donor-a.probono.eth\",\"failedRule\":\"slippage\",\"inputsHash\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"policyHash\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"quote\":{\"at\":1796375100,\"hbarIn\":\"500000000\",\"usdcOut\":\"900000\"},\"reason\":\"Quote worse than slippage limit\",\"slippageLimit\":50,\"type\":\"treasury.decision\",\"v\":1,\"verdict\":\"rejected\"}",
+    "sha256": "87713f2b6c22582df14ea0e22dc616ce6263581288b8a87645a1a996633d643c"
+  },
+  "treasury.swap/valid/basic.json": {
+    "canonical": "{\"decisionId\":\"td-0001\",\"hbarIn\":\"500000000\",\"minOut\":\"1243750\",\"txId\":\"0.0.11700642-1796375104-992618021\",\"type\":\"treasury.swap\",\"usdcOut\":\"1249000\",\"v\":1}",
+    "sha256": "2dee39bbd6e43c796f00e93f5ccf89997d8a07283a2f9e6e7f8518bc5118c733"
+  },
+  "usage.receipt/valid/grant.json": {
+    "canonical": "{\"amount\":\"10000\",\"grantId\":\"protein-fold-01\",\"model\":\"llama-3.1-8b-instruct\",\"modelHash\":\"f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6\",\"provider\":\"node-1.probono.eth\",\"reqHash\":\"0707070707070707070707070707070707070707070707070707070707070707\",\"resHash\":\"1818181818181818181818181818181818181818181818181818181818181818\",\"seed\":42,\"tokensIn\":812,\"tokensOut\":256,\"txId\":\"0.0.7162784-1796375473-285836711\",\"type\":\"usage.receipt\",\"v\":1}",
+    "sha256": "36ab148831ca215e0ed6b876d68a53aa8023e18ed31b8f5a20c00c30e68dfe0b"
+  },
+  "usage.receipt/valid/outside-buyer.json": {
+    "canonical": "{\"amount\":\"0\",\"model\":\"llama-3.1-8b-instruct\",\"modelHash\":\"f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6\",\"provider\":\"node-1.probono.eth\",\"reqHash\":\"2929292929292929292929292929292929292929292929292929292929292929\",\"resHash\":\"3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a\",\"seed\":9007199254740991,\"tokensIn\":0,\"tokensOut\":0,\"txId\":\"0.0.7162784-1796331822-098994921\",\"type\":\"usage.receipt\",\"v\":1}",
+    "sha256": "84fc1f82652f1b7a08fce8c326a23f986fffde16ba039eeabae2b38730f95dcd"
+  }
+}

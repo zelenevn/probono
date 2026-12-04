@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "policy.decision",
+  "grantId": "protein-fold-01",
+  "provider": "ghost.probono.eth",
+  "ensBlock": 7123460,
+  "amount": "10000",
+  "approved": false
+}

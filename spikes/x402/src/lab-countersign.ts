@@ -21,6 +21,9 @@ function assertBodiesMatchRequest(bytes: Uint8Array, request: PaymentRequest, cl
   if (!transactionId) {
     refuse("body_mismatch", "received transaction has no transaction ID");
   }
+  if (transactionId.accountId?.toString() !== request.feePayer) {
+    refuse("fee_payer_mismatch", `fee payer ${transactionId.accountId} is not ${request.feePayer}`);
+  }
   const expected = readNodeCopies(
     buildFrozenTransfer(request, client, {
       transactionId,

@@ -146,15 +146,15 @@ export function ProvidersPage() {
   )
 }
 
-/** Live mode with no names: discovery is moving, so this must not read as "no providers". */
+/** Live mode with an empty `agent-index`: no provider has been admitted yet. */
 function EmptyDirectory() {
   return (
     <div className={s.empty}>
-      <h2 className="pb-card__title">Provider names aren't listed here yet</h2>
+      <h2 className="pb-card__title">No providers admitted yet</h2>
       <p className={s.muted}>
-        Provider discovery is moving to the operator resolver for{' '}
-        <span className="mono">{PROVIDERS_NAME}</span>, and this page can't list provider names
-        until that is finished. Providers published there still resolve on Sepolia.
+        The operator admits a provider by writing its records under{' '}
+        <span className="mono">{PROVIDERS_NAME}</span> and adding its label to the{' '}
+        <span className="mono">agent-index</span> record there. That record is empty right now.
       </p>
       <ExtLink href={ENS_APP_PROVIDERS}>View {PROVIDERS_NAME} in the ENS app</ExtLink>
     </div>

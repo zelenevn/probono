@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { mocksReady } from '../mocks/ready'
 import { isHederaTxId, toMirrorTxId } from '../shared/txid'
 import { env } from './env'
 
@@ -40,6 +41,7 @@ export class IndexerError extends Error {
 }
 
 export async function get<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+  await mocksReady
   const res = await fetch(`${env.indexerUrl}${path}`, { signal })
   if (!res.ok) throw new IndexerError(`Indexer responded ${res.status} for ${path}`, res.status)
   return schema.parse(await res.json())

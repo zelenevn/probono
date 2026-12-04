@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "treasury.decision",
+  "decisionId": "td-0002",
+  "donor": "donor-a.probono.eth",
+  "policyHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+  "inputsHash": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+  "quote": {
+    "hbarIn": "500000000",
+    "usdcOut": "900000",
+    "at": 1796375100
+  },
+  "slippageLimit": 50,
+  "action": "wait",
+  "amount": "0",
+  "reason": "Quote worse than slippage limit",
+  "verdict": "rejected"
+}
