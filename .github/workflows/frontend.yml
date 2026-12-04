@@ -7,8 +7,8 @@ name: frontend
 #   comment links them. Fork PRs get the check only: they never see the Cloudflare secrets.
 # Push to main: check, then deploy both Workers to production (platform first, then landing).
 #
-# Needs the repository secrets CLOUDFLARE_API_TOKEN (Workers edit, one account) and
-# CLOUDFLARE_ACCOUNT_ID. Without them the preview and deploy jobs skip with a notice.
+# Needs CLOUDFLARE_API_TOKEN (Workers edit, one account) and CLOUDFLARE_ACCOUNT_ID as secrets of
+# the CLOUDFLARE environment. Without them the preview and deploy jobs skip with a notice.
 #
 # The repository only allows actions owned by zelenevn, so every step is shell: git for the
 # checkout and a checksum-verified Node tarball for the runtime.
@@ -95,6 +95,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    # The Cloudflare secrets live in this environment, which has no branch restrictions.
+    environment: CLOUDFLARE
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -178,7 +180,7 @@ jobs:
       group: frontend-deploy
       cancel-in-progress: false
     environment:
-      name: production
+      name: CLOUDFLARE
       url: ${{ env.LANDING_URL }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
