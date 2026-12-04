@@ -17,7 +17,8 @@
     "fallback:spend": "tsx src/08-fallback-spend-account.ts",
     "step6:tamper": "tsx src/06b-tampered-copy.ts",
     "step9:policy-first": "tsx src/09-policy-builds-lab-countersigns.ts",
-    "test:lab-refusals": "tsx src/09b-lab-refusals.ts"
+    "test:lab-refusals": "tsx src/09b-lab-refusals.ts",
+    "pay:gateway": "tsx src/10-pay-gateway.ts"
   },
   "dependencies": {
     "@hiero-ledger/proto": "2.32.0",
