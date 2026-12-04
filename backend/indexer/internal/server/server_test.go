@@ -27,17 +27,20 @@ type fakeStore struct {
 	receipts []store.ReceiptRow
 	err      error
 	view     store.View
-	limit    int
+	// page is what the server asked for; limit its page size.
+	page  store.Page
+	limit int
 }
 
-func (f *fakeStore) Payments(_ context.Context, v store.View, limit int) ([]store.PaymentRow, error) {
-	f.view, f.limit = v, limit
-	return f.payments, f.err
+// Both return at most the asked number of rows, as the store does.
+func (f *fakeStore) Payments(_ context.Context, v store.View, page store.Page) ([]store.PaymentRow, error) {
+	f.view, f.page, f.limit = v, page, page.Limit-1
+	return f.payments[:min(len(f.payments), page.Limit)], f.err
 }
 
-func (f *fakeStore) Receipts(_ context.Context, v store.View, limit int) ([]store.ReceiptRow, error) {
-	f.view, f.limit = v, limit
-	return f.receipts, f.err
+func (f *fakeStore) Receipts(_ context.Context, v store.View, page store.Page) ([]store.ReceiptRow, error) {
+	f.view, f.page, f.limit = v, page, page.Limit-1
+	return f.receipts[:min(len(f.receipts), page.Limit)], f.err
 }
 
 var testConfig = Config{
@@ -79,8 +82,8 @@ func TestPayments(t *testing.T) {
 	unmatched := paid
 	unmatched.TxID = "0.0.7162784-1796375000-000000001"
 	s := &fakeStore{payments: []store.PaymentRow{
-		{Payment: paid, Status: store.Matched, Receipt: &store.ReceiptRef{Sequence: 12, Consensus: 1796375129000000001, PostedBy: "0.0.11718303"}},
-		{Payment: unmatched, Status: store.Unmatched},
+		{ID: 7, Payment: paid, Status: store.Matched, Receipt: &store.ReceiptRef{Sequence: 12, Consensus: 1796375129000000001, PostedBy: "0.0.11718303"}},
+		{ID: 6, Payment: unmatched, Status: store.Unmatched},
 	}}
 
 	rec := get(t, newServer(s, indexedAt), http.MethodGet, "/payments")
@@ -90,18 +93,18 @@ func TestPayments(t *testing.T) {
 		t.Fatalf("status %d, headers %v", rec.Code, rec.Header())
 	}
 	want := store.View{Asset: usdc, Topic: topic, Window: 5 * time.Minute, Lag: 30 * time.Second}
-	if s.view != want || s.limit != defaultLimit {
-		t.Errorf("store asked for %+v, limit %d", s.view, s.limit)
+	if s.view != want || s.page != (store.Page{Limit: defaultLimit + 1}) {
+		t.Errorf("store asked for %+v, page %+v", s.view, s.page)
 	}
 	const body = `{"payments":[` +
-		`{"txId":"0.0.7162784-1796375119-497923059","consensusTimestamp":"1796375125.509209325",` +
+		`{"id":7,"txId":"0.0.7162784-1796375119-497923059","consensusTimestamp":"1796375125.509209325",` +
 		`"settledAt":"2026-12-04T09:05:25.509209325Z","payer":"0.0.11719024","payee":"0.0.11718303","asset":"0.0.429274",` +
 		`"amount":{"value":"10000","decimals":6,"symbol":"USDC"},"status":"matched",` +
 		`"receipt":{"sequence":12,"consensusTimestamp":"1796375129.000000001","postedBy":"0.0.11718303"}},` +
-		`{"txId":"0.0.7162784-1796375000-000000001","consensusTimestamp":"1796375125.509209325",` +
+		`{"id":6,"txId":"0.0.7162784-1796375000-000000001","consensusTimestamp":"1796375125.509209325",` +
 		`"settledAt":"2026-12-04T09:05:25.509209325Z","payer":"0.0.11719024","payee":"0.0.11718303","asset":"0.0.429274",` +
 		`"amount":{"value":"10000","decimals":6,"symbol":"USDC"},"status":"unmatched","receipt":null}],` +
-		`"receiptTopic":"0.0.11730527","receiptWindowSeconds":300,"indexedAt":"2026-12-04T18:30:00.5Z"}`
+		`"next":null,"receiptTopic":"0.0.11730527","receiptWindowSeconds":300,"indexedAt":"2026-12-04T18:30:00.5Z"}`
 	if got := strings.TrimSpace(rec.Body.String()); got != body {
 		t.Errorf("body:\n got %s\nwant %s", got, body)
 	}
@@ -110,7 +113,7 @@ func TestPayments(t *testing.T) {
 func TestPaymentsBeforeTheFirstPass(t *testing.T) {
 	rec := get(t, newServer(&fakeStore{}, time.Time{}), http.MethodGet, "/payments")
 
-	const body = `{"payments":[],"receiptTopic":"0.0.11730527","receiptWindowSeconds":300,"indexedAt":null}`
+	const body = `{"payments":[],"next":null,"receiptTopic":"0.0.11730527","receiptWindowSeconds":300,"indexedAt":null}`
 	if got := strings.TrimSpace(rec.Body.String()); got != body {
 		t.Errorf("body = %s", got)
 	}
@@ -125,8 +128,8 @@ func TestReceipts(t *testing.T) {
 	junk := valid
 	junk.Sequence, junk.PostedBy = 11, "0.0.6666"
 	s := &fakeStore{receipts: []store.ReceiptRow{
-		{Receipt: valid},
-		{Receipt: junk, Reason: store.NotFromPayee},
+		{ID: 4, Receipt: valid},
+		{ID: 3, Receipt: junk, Reason: store.NotFromPayee},
 	}}
 
 	rec := get(t, newServer(s, indexedAt), http.MethodGet, "/receipts?limit=2")
@@ -269,5 +272,63 @@ func TestCORS(t *testing.T) {
 	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != app ||
 		rec.Header().Get("Access-Control-Allow-Methods") != http.MethodGet {
 		t.Errorf("preflight: status %d, headers %v", rec.Code, rec.Header())
+	}
+}
+
+// A list asks the store for one entry more than the page holds; when it gets
+// it, the page ends one short and next points below its last entry.
+func TestPages(t *testing.T) {
+	var payments []store.PaymentRow
+	var receipts []store.ReceiptRow
+	for id := int64(9); id >= 5; id-- {
+		payments = append(payments, store.PaymentRow{ID: id, Status: store.Settled})
+		receipts = append(receipts, store.ReceiptRow{ID: id, Receipt: receipt.Receipt{Message: []byte(`{}`)}})
+	}
+	s := &fakeStore{payments: payments, receipts: receipts}
+	h := newServer(s, time.Time{})
+
+	for _, path := range []string{"/payments", "/receipts"} {
+		var page struct {
+			Payments []struct{ ID int64 } `json:"payments"`
+			Receipts []struct{ ID int64 } `json:"receipts"`
+			Next     *string              `json:"next"`
+		}
+		rec := get(t, h, http.MethodGet, path+"?limit=2")
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		ids := append(page.Payments, page.Receipts...)
+		if len(ids) != 2 || ids[0].ID != 9 || ids[1].ID != 8 {
+			t.Errorf("%s: page = %+v", path, ids)
+		}
+		if s.page != (store.Page{Limit: 3}) {
+			t.Errorf("%s: store asked for %+v", path, s.page)
+		}
+		if page.Next == nil || *page.Next != path+"?before=8&limit=2" {
+			t.Errorf("%s: next = %v", path, page.Next)
+		}
+
+		get(t, h, http.MethodGet, path+"?limit=2&before=8")
+		if s.page != (store.Page{Limit: 3, Before: 8}) {
+			t.Errorf("%s: store asked for %+v", path, s.page)
+		}
+
+		// All five fit: no next page.
+		rec = get(t, h, http.MethodGet, path+"?limit=5")
+		page.Next = nil
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Next != nil {
+			t.Errorf("%s: next on the last page = %v, %v", path, page.Next, err)
+		}
+
+		for _, raw := range []string{"0", "-1", "ten", "1.5", "9223372036854775808"} {
+			rec := get(t, h, http.MethodGet, path+"?before="+raw)
+			var body errorBody
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s?before=%s: %v", path, raw, err)
+			}
+			if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_before" {
+				t.Errorf("%s?before=%s: status %d, code %q", path, raw, rec.Code, body.Error.Code)
+			}
+		}
 	}
 }

@@ -3,7 +3,7 @@
   "info": {
     "title": "Probono indexer",
     "version": "0.1.0",
-    "description": "Links what the Hedera ledger keeps apart: payments out of the escrow account and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nThe indexer reads the Mirror Node once a minute, so a new payment or receipt can take up to a minute to appear."
+    "description": "Links what the Hedera ledger keeps apart: payments out of the escrow account and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nThe indexer reads the Mirror Node once a minute, so a new payment or receipt can take up to a minute to appear.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
   },
   "servers": [
     {
@@ -19,6 +19,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/before"
           }
         ],
         "responses": {
@@ -48,6 +51,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/before"
           }
         ],
         "responses": {
@@ -98,7 +104,7 @@
       "limit": {
         "name": "limit",
         "in": "query",
-        "description": "How many entries to return at most.",
+        "description": "The page size: how many entries a page holds at most.",
         "required": false,
         "schema": {
           "type": "integer",
@@ -106,11 +112,21 @@
           "maximum": 1000,
           "default": 100
         }
+      },
+      "before": {
+        "name": "before",
+        "in": "query",
+        "description": "The page holds entries with an `id` below this one. Leave it out for the newest page; `next` in an answer carries it.",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "responses": {
       "InvalidLimit": {
-        "description": "`limit` is not an integer from 1 to 1000 (code `invalid_limit`).",
+        "description": "`limit` is not an integer from 1 to 1000 (code `invalid_limit`), or `before` is not a positive integer (code `invalid_before`).",
         "content": {
           "application/json": {
             "schema": {
@@ -134,12 +150,16 @@
       "PaymentList": {
         "type": "object",
         "required": [
+          "next",
           "payments",
           "receiptTopic",
           "receiptWindowSeconds",
           "indexedAt"
         ],
         "properties": {
+          "next": {
+            "$ref": "#/components/schemas/Next"
+          },
           "payments": {
             "type": "array",
             "description": "Newest first.",
@@ -161,6 +181,7 @@
       "Payment": {
         "type": "object",
         "required": [
+          "id",
           "txId",
           "consensusTimestamp",
           "settledAt",
@@ -172,6 +193,9 @@
           "receipt"
         ],
         "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
           "txId": {
             "type": "string",
             "description": "Hedera transaction ID in the Mirror Node form; HashScan takes it as it is.",
@@ -293,12 +317,16 @@
       "ReceiptList": {
         "type": "object",
         "required": [
+          "next",
           "receipts",
           "receiptTopic",
           "receiptWindowSeconds",
           "indexedAt"
         ],
         "properties": {
+          "next": {
+            "$ref": "#/components/schemas/Next"
+          },
           "receipts": {
             "type": "array",
             "description": "Newest first.",
@@ -320,6 +348,7 @@
       "Receipt": {
         "type": "object",
         "required": [
+          "id",
           "sequence",
           "consensusTimestamp",
           "postedAt",
@@ -331,6 +360,9 @@
           "message"
         ],
         "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
           "sequence": {
             "type": "integer",
             "description": "Sequence number on the receipt log.",
@@ -459,6 +491,7 @@
                 "type": "string",
                 "enum": [
                   "invalid_limit",
+                  "invalid_before",
                   "store_unavailable",
                   "not_found",
                   "method_not_allowed"
@@ -467,6 +500,23 @@
             }
           }
         }
+      },
+      "Next": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The path of the next page, older entries; `null` on the last page.",
+        "examples": [
+          "/payments?before=101&limit=100"
+        ]
+      },
+      "Id": {
+        "type": "integer",
+        "description": "Counts up in the order the indexer stored the entries; pages follow it.",
+        "examples": [
+          101
+        ]
       }
     }
   }

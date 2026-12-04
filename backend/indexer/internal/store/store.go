@@ -262,8 +262,17 @@ type View struct {
 	Lag time.Duration
 }
 
+// Page picks a slice of a list, newest first: at most Limit entries, those
+// with an ID below Before, or the newest ones when Before is 0.
+type Page struct {
+	Before int64
+	Limit  int
+}
+
 // PaymentRow is a payment with its state.
 type PaymentRow struct {
+	// ID counts up in the order payments were stored.
+	ID int64
 	payment.Payment
 	Status string
 	// Receipt is the receipt that matched the payment, or nil.
@@ -277,16 +286,16 @@ type ReceiptRef struct {
 	PostedBy  string
 }
 
-// Payments returns the newest payments in the view's asset, newest first, at
-// most limit, each with its state.
+// Payments returns a page of the payments in the view's asset, newest first,
+// each with its state.
 //
 // A payment is matched by the first receipt that names it, comes from its
 // payee, states its amount and reached consensus within the window. Only one
 // receipt can be that: later ones with the same payment, sender and amount
 // are stored as duplicates.
-func (s *Store) Payments(ctx context.Context, v View, limit int) ([]PaymentRow, error) {
+func (s *Store) Payments(ctx context.Context, v View, page Page) ([]PaymentRow, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT p.tx_id, p.consensus_ns, p.payer, p.payee, p.asset, p.amount,
+		`SELECT p.id, p.tx_id, p.consensus_ns, p.payer, p.payee, p.asset, p.amount,
 		        r.seq, r.consensus_ns, r.posted_by,
 		        CASE WHEN r.seq IS NOT NULL                          THEN 'matched'
 		             WHEN c.checked_ns >= p.consensus_ns + $3 + $4   THEN 'unmatched'
@@ -297,10 +306,10 @@ func (s *Store) Payments(ctx context.Context, v View, limit int) ([]PaymentRow, 
 		       AND r.amount = p.amount::text AND NOT r.duplicate
 		       AND r.consensus_ns <= p.consensus_ns + $3
 		 LEFT JOIN cursors c ON c.source = $5
-		 WHERE p.asset = $1
-		 ORDER BY p.consensus_ns DESC
-		 LIMIT $6`,
-		v.Asset, v.Topic, v.Window.Nanoseconds(), v.Lag.Nanoseconds(), TopicSource(v.Topic), limit)
+		 WHERE p.asset = $1 AND ($6::bigint = 0 OR p.id < $6)
+		 ORDER BY p.id DESC
+		 LIMIT $7`,
+		v.Asset, v.Topic, v.Window.Nanoseconds(), v.Lag.Nanoseconds(), TopicSource(v.Topic), page.Before, page.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: payments: %w", err)
 	}
@@ -308,7 +317,7 @@ func (s *Store) Payments(ctx context.Context, v View, limit int) ([]PaymentRow, 
 		var p PaymentRow
 		var seq, consensus *int64
 		var postedBy *string
-		err := row.Scan(&p.TxID, &p.Consensus, &p.Payer, &p.Payee, &p.Asset, &p.Amount,
+		err := row.Scan(&p.ID, &p.TxID, &p.Consensus, &p.Payer, &p.Payee, &p.Asset, &p.Amount,
 			&seq, &consensus, &postedBy, &p.Status)
 		if err == nil && seq != nil {
 			p.Receipt = &ReceiptRef{Sequence: *seq, Consensus: *consensus, PostedBy: *postedBy}
@@ -323,18 +332,20 @@ func (s *Store) Payments(ctx context.Context, v View, limit int) ([]PaymentRow, 
 
 // ReceiptRow is a receipt with its verdict.
 type ReceiptRow struct {
+	// ID counts up in the order receipts were stored.
+	ID int64
 	receipt.Receipt
 	// Reason is why the receipt is not valid, or "" when it is.
 	Reason string
 }
 
-// Receipts returns the newest receipts on the view's topic, newest first, at
-// most limit, each with the reason it is not valid, if any. The reasons are
-// checked in order, so a stranger's copy of a receipt is not from the payee
-// rather than a duplicate.
-func (s *Store) Receipts(ctx context.Context, v View, limit int) ([]ReceiptRow, error) {
+// Receipts returns a page of the receipts on the view's topic, newest first,
+// each with the reason it is not valid, if any. The reasons are checked in
+// order, so a stranger's copy of a receipt is not from the payee rather than
+// a duplicate.
+func (s *Store) Receipts(ctx context.Context, v View, page Page) ([]ReceiptRow, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT r.topic_id, r.seq, r.consensus_ns, r.posted_by, r.tx_id, r.amount, r.message,
+		`SELECT r.id, r.topic_id, r.seq, r.consensus_ns, r.posted_by, r.tx_id, r.amount, r.message,
 		        CASE WHEN p.tx_id IS NULL                          THEN 'no_transfer'
 		             WHEN r.posted_by <> p.payee                   THEN 'not_from_payee'
 		             WHEN r.amount <> p.amount::text               THEN 'amount_mismatch'
@@ -343,17 +354,17 @@ func (s *Store) Receipts(ctx context.Context, v View, limit int) ([]ReceiptRow, 
 		             ELSE '' END
 		 FROM receipts r
 		 LEFT JOIN payments p ON p.tx_id = r.tx_id AND p.asset = $1
-		 WHERE r.topic_id = $2
-		 ORDER BY r.seq DESC
-		 LIMIT $4`,
-		v.Asset, v.Topic, v.Window.Nanoseconds(), limit)
+		 WHERE r.topic_id = $2 AND ($4::bigint = 0 OR r.id < $4)
+		 ORDER BY r.id DESC
+		 LIMIT $5`,
+		v.Asset, v.Topic, v.Window.Nanoseconds(), page.Before, page.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: receipts: %w", err)
 	}
 	receipts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ReceiptRow, error) {
 		var r ReceiptRow
 		var message string
-		err := row.Scan(&r.Topic, &r.Sequence, &r.Consensus, &r.PostedBy, &r.TxID, &r.Amount, &message, &r.Reason)
+		err := row.Scan(&r.ID, &r.Topic, &r.Sequence, &r.Consensus, &r.PostedBy, &r.TxID, &r.Amount, &message, &r.Reason)
 		r.Message = []byte(message)
 		return r, err
 	})
