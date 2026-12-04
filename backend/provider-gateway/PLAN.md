@@ -245,6 +245,7 @@ type Upstream interface {
 type Config struct {
 	Network, Asset, PayTo, FeePayer string
 	PublicURL                       string // for Resource.URL
+	MaxTimeoutSeconds               int    // for Requirements.MaxTimeoutSeconds
 	MaxBodyBytes                    int64
 	UpstreamTimeout, ConfirmTimeout time.Duration
 	ModelsRefresh                   time.Duration
