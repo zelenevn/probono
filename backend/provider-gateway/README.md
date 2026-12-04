@@ -1,14 +1,298 @@
 # Provider gateway
 
-What a provider installs in front of its own model to sell inference on the market, one paid HTTP request at a time. **Not built yet:** the task is T06c.
+What a provider runs in front of its own model to sell chat completions on the market, one paid HTTP request at a time. Payment is x402 v2 on Hedera, through a facilitator (Blocky402 by default).
 
-- OpenAI-compatible endpoint (`POST /v1/chat/completions`) behind x402.
-- Unpaid request: returns 402 with the amount, the asset, its `payTo` account and the facilitator's fee payer.
-- Paid request: the facilitator verifies the payment, the upstream runs the model, then the facilitator settles. The answer is returned only after the Mirror Node shows the payment as successful.
-- The upstream is any OpenAI-compatible server on the provider's side: a model server, a third-party API, or [`simple-adapter`](../simple-adapter). The gateway maps each model name it sells to one upstream.
-- Fixed price per request by output-size tier.
-- Later: a `usage.receipt` for each paid call (T07) and a manifest.
-
-Host it publicly early and announce it to other teams (Most Profitable Agent needs outside revenue).
+- OpenAI-compatible: `POST /v1/chat/completions` and `GET /v1/models`.
+- One upstream per gateway: any OpenAI-compatible server on the provider's side, such as Ollama, vLLM, a third-party API or the [simple adapter](../simple-adapter).
+- Fixed price per request by output-size tier, from a JSON price file. HBAR by default, or a token.
+- The upstream runs before the payment is settled, so a failed call is not charged. The answer is sent only after the Mirror Node shows the payment as `SUCCESS`.
+- The gateway holds no Hedera key. It names the payee account; the facilitator's fee payer pays the network fee.
 
 Decisions: [x402 payer and wire format](../../docs/decisions/0001-x402-payer.md), [provider gateway and upstreams](../../docs/decisions/0003-provider-gateway-and-upstreams.md).
+
+## Request flow
+
+1. The caller sends an ordinary chat completion request. The gateway prices it and answers 402 with the price.
+2. The caller signs a Hedera transfer for that price and sends the same request again with the payment in `PAYMENT-SIGNATURE`.
+3. The gateway checks the payment against its own requirements, has the facilitator verify it, calls the upstream, has the facilitator settle it, waits for the Mirror Node, then sends the upstream's answer with `PAYMENT-RESPONSE`.
+
+Unpaid request:
+
+```sh
+curl -i http://127.0.0.1:8083/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "llama3.2:3b", "max_tokens": 256, "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+```
+HTTP/1.1 402 Payment Required
+Cache-Control: no-store
+Content-Type: application/json
+Payment-Required: eyJ4NDAyVmVyc2lvbiI6Mi...
+```
+
+```json
+{
+  "x402Version": 2,
+  "error": "payment_required",
+  "resource": {
+    "url": "http://127.0.0.1:8083/v1/chat/completions",
+    "description": "OpenAI-compatible chat completion",
+    "mimeType": "application/json"
+  },
+  "accepts": [{
+    "scheme": "exact",
+    "network": "hedera:testnet",
+    "asset": "0.0.0",
+    "amount": "1000000",
+    "payTo": "0.0.xxxxx",
+    "maxTimeoutSeconds": 180,
+    "extra": {"feePayer": "0.0.7162784"}
+  }]
+}
+```
+
+- The body is the same object as the Base64 JSON in `PAYMENT-REQUIRED`, so `curl` shows the price. The gateway writes it on one line.
+- `amount` is in the asset's smallest unit: tinybars for HBAR (1,000,000 is 0.01 HBAR). Here the 512-token tier of [`prices.example.json`](./prices.example.json) covers `max_tokens: 256`.
+- `resource.url` is `PROVIDER_GATEWAY_PUBLIC_URL` plus the path.
+- `feePayer` is the facilitator's account that pays the network fee, read from its `GET /supported` at start unless `PROVIDER_GATEWAY_FEE_PAYER` is set.
+- `error` says why the 402 was sent: `payment_required` (no payment), `invalid_payment` (the header is not a v2 payment with a transaction, or appears twice), `payment_requirements_mismatch` (the payment's `accepted` differs from the gateway's requirements in any field, `extra` included), `payment_verification_failed` (the facilitator rejected it), `payment_settlement_failed` (the facilitator refused to settle). A rejected 402 carries a fresh `PAYMENT-REQUIRED`.
+
+A paid request is the same request with `PAYMENT-SIGNATURE: <Base64 JSON PaymentPayload>`, as the x402 v2 client in `@x402/core` and `@x402/hedera` builds it ([`spikes/x402`](../../spikes/x402/README.md) uses it). The client must echo the requirements exactly: the gateway sends its own copy to the facilitator, never the client's.
+
+The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESPONSE` (Base64 JSON: `success`, `payer`, `transaction`, `network`) and `Cache-Control: private`. No other upstream header is passed on.
+
+## Endpoints
+
+| Method and path | Paid | Answer |
+| --- | --- | --- |
+| `POST /v1/chat/completions` | yes | The upstream's answer, after payment |
+| `GET /v1/models` | no | `{"object": "list", "data": [...]}`: the upstream's models that have a price |
+| `GET /healthz` | no | `ok` |
+
+- Any other path is 404 `not_found`. A wrong method on these three paths is 405 `method_not_allowed` with `Allow`.
+- The request body is passed to the upstream as sent. The gateway reads only `model`, `max_tokens`, `max_completion_tokens`, `stream` and `n`, and adds `max_tokens` when the request has no output limit.
+- Streaming is buffered: with `"stream": true` the gateway reads the whole upstream stream, settles, waits for the Mirror Node, then sends every event at once.
+- The model list is the upstream's `GET {upstream}/models`, cached. It is fetched on the first request that needs it and again when the copy is older than `PROVIDER_GATEWAY_MODELS_REFRESH`; there is no background refresh. If a refresh fails, the stale copy is used and the refresh is retried after 5 s at the earliest. With no copy at all, both endpoints answer 502 `upstream_unavailable`.
+
+## Config
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PROVIDER_GATEWAY_UPSTREAM_URL` | required | The upstream's base URL, ending in `/v1` or its equivalent. http or https, no credentials, query or fragment. |
+| `PROVIDER_GATEWAY_UPSTREAM_KEY` | empty | Sent to the upstream as `Authorization: Bearer`, only when set |
+| `PROVIDER_GATEWAY_PAY_TO` | required | Hedera account that is paid, like `0.0.1234`. Not `0.0.0`. |
+| `PROVIDER_GATEWAY_ADDR` | `127.0.0.1:8083` | Listen address. The Docker image sets `0.0.0.0:8083`. |
+| `PROVIDER_GATEWAY_PUBLIC_URL` | `http://` + the listen address | The address callers use, sent in the 402 as the resource URL. Same rules as the upstream URL. |
+| `PROVIDER_GATEWAY_PRICES_FILE` | `prices.json` | Price file, relative to the working directory. The Docker image sets `/etc/provider-gateway/prices.json`. |
+| `PROVIDER_GATEWAY_NETWORK` | `hedera:testnet` | x402 network; must start with `hedera:` |
+| `PROVIDER_GATEWAY_ASSET` | `0.0.0` | `0.0.0` is HBAR, amounts in tinybars. A token ID, like USDC `0.0.429274` on testnet, switches to that token, amounts in its smallest unit. |
+| `PROVIDER_GATEWAY_FACILITATOR_URL` | `https://api.testnet.blocky402.com` | x402 facilitator: `GET /supported`, `POST /verify`, `POST /settle` |
+| `PROVIDER_GATEWAY_FEE_PAYER` | empty | The facilitator's fee payer. When empty, read from `GET /supported` at start; the gateway does not start if that fails. |
+| `PROVIDER_GATEWAY_MIRROR_URL` | `https://testnet.mirrornode.hedera.com` | Hedera Mirror Node |
+| `PROVIDER_GATEWAY_MAX_TIMEOUT_SECONDS` | `180` | `maxTimeoutSeconds` in the 402, 1 to 180 |
+| `PROVIDER_GATEWAY_MAX_BODY_BYTES` | `1048576` | Request body cap, 1024 to 16777216 |
+| `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT` | `75s` | Deadline for one upstream call, at most `180s` |
+| `PROVIDER_GATEWAY_CONFIRM_TIMEOUT` | `30s` | How long to wait for the Mirror Node, at most `5m` |
+| `PROVIDER_GATEWAY_MODELS_REFRESH` | `5m` | Age at which the cached model list is fetched again, at most `24h` |
+
+- The gateway checks every setting at start and reports all errors at once.
+- Write account and token IDs without leading zeros (`0.0.1234`, not `0.0.01234`). The config accepts leading zeros but the Mirror Node check does not, so every paid request would be settled and then withheld.
+- The payment is settled only after the upstream answers. The caller's transaction is valid for about 112 s after it signs (decision 0001, "Timing and validity window"), and verify, the upstream call and settle must all fit. Keep `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT` well below that.
+- Use a payee account that is not the facilitator's fee payer. The Mirror Node check requires the payee's net credit to equal the price, and a fee payer's net includes the fee.
+
+## Prices
+
+[`prices.example.json`](./prices.example.json):
+
+```json
+{
+  "models": {
+    "llama3.2:3b": [
+      {"max_output_tokens": 512, "amount": "1000000"},
+      {"max_output_tokens": 2048, "amount": "3000000"},
+      {"max_output_tokens": 4096, "amount": "5000000"}
+    ]
+  }
+}
+```
+
+- Each model has tiers in ascending order of `max_output_tokens`. `amount` is a positive integer string in the asset's smallest unit, without leading zeros. Amounts need not grow with the tier.
+- `"*"` is an optional entry that prices every model without its own entry.
+- A model is sold when the upstream lists it and the file prices it, by name or through `"*"`. Anything else is 404 `model_not_found`, with one message for both cases.
+- The file is read once at start. The gateway does not start on an unknown key, a model listed twice, an empty model name, a model without tiers, tiers out of order, or an amount that is not a positive integer.
+- Keep amounts below 2^63. The file accepts larger ones but the Mirror Node check does not, so such a payment would be settled and then withheld.
+
+Rules the caller meets:
+
+| Request | Price |
+| --- | --- |
+| `max_tokens` or `max_completion_tokens` set | The smallest tier whose `max_output_tokens` covers the limit |
+| Both set | The larger of the two counts, so an upstream that reads only one cannot produce more than was paid for |
+| Neither set | The top tier, and the gateway adds `"max_tokens": <top tier>` at the start of the body; no other byte changes |
+| Limit above the top tier | 400 |
+| `n` above 1 | 400. `n` of 1 or `null` is accepted. |
+
+The gateway refuses with 400 a body that two JSON parsers could read differently:
+
+- one of `model`, `max_tokens`, `max_completion_tokens`, `stream`, `n` twice;
+- a key that differs from one of these only in case, or any key containing a NUL;
+- a limit that is `null`, not an integer literal (`1e3` and `1.0` are refused), or below 1;
+- the keys `n_predict`, `max_new_tokens` and `best_of`, in any case, which some upstreams read as a limit or a multiplier;
+- a body that is not one UTF-8 JSON object, a missing or empty `model`, a non-boolean `stream`.
+
+## Errors
+
+Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code": "..."}}`, with fixed messages. A facilitator's or upstream's own error text goes to the log only.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `invalid_request` | Body unreadable, refused by the pricing rules above, limit above the top tier, `n` above 1 |
+| 402 | none: an x402 body | No payment, or a payment that is invalid, mismatched, rejected at verify or refused at settle (see "Request flow") |
+| 404 | `model_not_found` | The model is not listed by the upstream or has no price |
+| 404 | `not_found` | No such endpoint |
+| 405 | `method_not_allowed` | Wrong method on a known path |
+| 409 | `payment_replayed` | The payment is in flight or was already presented; or the settled transaction was already used here |
+| 413 | `body_too_large` | Body over `PROVIDER_GATEWAY_MAX_BODY_BYTES` |
+| 500 | `internal_error` | The 402 could not be encoded |
+| 502 | `facilitator_unavailable` | `/verify` failed: unreachable, 5xx or an unexpected answer |
+| 502 | `upstream_unavailable` | No model list; the upstream failed, redirected, answered 401 or 403, or sent more than 16 MiB. Not charged. |
+| 504 | `upstream_timeout` | No upstream answer within `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT`. Not charged. |
+| upstream's 4xx or 5xx | upstream's | Passed through with the upstream's body and `Cache-Control: no-store`, except 401 and 403. Not charged. |
+| 502 | `settlement_failed` | `/settle` failed: unreachable, 5xx or an unexpected answer. The answer is withheld. |
+| 502 | `transaction_rejected` | The settled transaction ID is malformed, or its valid start is more than 5 minutes back or 1 minute ahead. The answer is withheld. |
+| 502 | `payment_unconfirmed` | The Mirror Node did not show the expected payment as `SUCCESS` within `PROVIDER_GATEWAY_CONFIRM_TIMEOUT`, or showed another result, payee or amount. The answer is withheld. |
+
+Types are `invalid_request_error` (400, 405, 409, 413), `not_found_error` (404) and `api_error` (5xx). An upstream 401 or 403 is about the gateway's own key, and vendors quote the key in such bodies, so the caller gets the fixed 502.
+
+## What the caller pays for
+
+- The payment is settled only after the upstream has answered with a 2xx. The caller pays for any 2xx answer, whatever it contains.
+- Not charged: a refused request, a rejected payment, an upstream error, timeout or non-2xx status, and a caller that disconnects before the upstream answers (the upstream call is cancelled).
+- Charged: a caller that disconnects after the upstream answered. Settle and the Mirror Node wait no longer follow the caller's cancellation, so a settle is never abandoned halfway.
+- A payment can be taken and the answer withheld: after a `settlement_failed` (the facilitator may or may not have submitted it), `transaction_rejected`, a `payment_replayed` on the settled transaction, or a `payment_unconfirmed`, for example when the Mirror Node shows the payment only after `PROVIDER_GATEWAY_CONFIRM_TIMEOUT`. From `transaction_rejected` on, the response normally carries `PAYMENT-RESPONSE` with the transaction ID (it is left out if a field is over 128 bytes).
+- What the operator sees: one log line at level `ERROR` with `outcome` `settle_failed`, `transaction_malformed`, `transaction_stale` or `confirm_failed` (`WARN` and `transaction_replay` for the repeat), the model, the amount, the payer and, after a settle, the transaction ID. For `confirm_failed`, `err` says what the Mirror Node last showed. The gateway has no refund: the operator looks the transaction up and settles it with the caller by hand.
+
+## Replay
+
+- A payment is identified by the SHA-256 of its decoded transaction bytes. Only canonical standard Base64 is accepted, so one transaction has one fingerprint.
+- While a payment is in flight, the same payment gets 409.
+- If settle is never attempted (bad request, rejected payment, upstream failure), the payment is released and the caller may send it again while it is still valid.
+- Once settle has been attempted, the payment is refused for 5 minutes.
+- Each settled transaction ID is kept for 10 minutes and accepted once. A settled transaction whose valid start is more than 5 minutes back or 1 minute ahead is not accepted, so it cannot come back after it is forgotten.
+- The guard is in memory, in one process. It is lost on restart and not shared between replicas.
+
+## Log
+
+JSON lines on stdout (`log/slog`). At start: `listening` with the address, public URL, upstream URL, network, asset and payee, and `fee payer read from the facilitator` when it was. A failed model list refresh is a `WARN` line.
+
+One `chat completion` line per chat request:
+
+| Field | Value |
+| --- | --- |
+| `outcome` | `served`, `payment_required`, or what stopped the request, such as `upstream_timeout` or `confirm_failed` |
+| `status` | HTTP status sent |
+| `model`, `amount` | Requested model; price in smallest units |
+| `payment` | First 12 hex characters of the payment fingerprint |
+| `payer` | Payer account, as the facilitator's `/verify` reported it |
+| `reason` | The facilitator's reason for a rejected verify or settle |
+| `upstream_status` | Upstream HTTP status |
+| `transaction` | Settled transaction ID |
+| `upstream_ms`, `settle_ms`, `confirm_ms`, `duration_ms` | Durations |
+| `err` | Error text, capped at 512 bytes |
+
+Level is `INFO` for a served or refused request, `WARN` for an upstream error status, a timeout and a refused settle, `ERROR` when a payment may have been taken without an answer or a dependency failed. `GET /v1/models` and `/healthz` are not logged per request. The line never holds the request or response body, the payment header or a key.
+
+## Run
+
+```sh
+cd backend/provider-gateway
+go test ./...
+cp .env.example .env                    # then set the upstream and the payee
+cp prices.example.json prices.json      # then set your models and prices
+set -a; . ./.env; set +a
+go run .
+```
+
+[`.env.example`](./.env.example) in this folder has only the gateway's settings; the root `.env.example` has them too, for running the whole stack.
+
+Tests use `httptest` fakes and never call a real facilitator, Mirror Node or model. [`main_test.go`](./main_test.go) runs the real handler and clients against fakes and checks that the upstream key, the payment header and the transaction bytes appear in no response and no log line.
+
+CI ([`.github/workflows/provider-gateway.yml`](../../.github/workflows/provider-gateway.yml)) runs on pull requests and pushes to `main` that touch this folder. It checks `gofmt` and that `go mod tidy` changes nothing, then runs `go vet` and `go test -race`.
+
+### With the simple adapter as upstream
+
+Run the [simple adapter](../simple-adapter) on `127.0.0.1:8085`, then in the gateway's `.env`:
+
+```sh
+PROVIDER_GATEWAY_UPSTREAM_URL=http://127.0.0.1:8085/v1
+PROVIDER_GATEWAY_UPSTREAM_KEY=<the adapter's SIMPLE_ADAPTER_SECRET>
+```
+
+The gateway learns the adapter's model names from its `GET /v1/models`. Price them by name (`claude-opus-5-5`, or an alias such as `gpt`) or with a `"*"` entry:
+
+```json
+{"models": {"*": [{"max_output_tokens": 1024, "amount": "1000000"}, {"max_output_tokens": 8192, "amount": "5000000"}]}}
+```
+
+- The adapter refuses a request without `max_tokens` or above `SIMPLE_ADAPTER_MAX_TOKENS`. Keep the top tier at or below that limit, since a request without a limit gets the top tier's `max_tokens`.
+- The adapter accepts only `model`, `messages`, `max_tokens`, `seed`, `temperature` and `"stream": false`. A request with `max_completion_tokens`, `n` or `"stream": true` gets the adapter's 400, passed through and not charged.
+
+## Docker
+
+From this folder, with a filled-in `.env` and `prices.json`:
+
+```sh
+make run     # rebuild the image, replace the container, wait for /healthz
+make logs    # follow the logs
+make stop    # remove the container
+```
+
+- `make run` mounts `./prices.json` read-only at `/etc/provider-gateway/prices.json` (`PRICES=...` for another file) and stops early if `.env` or the price file is missing.
+- It publishes the gateway on `127.0.0.1:8083` (`PORT=...`, `HOST=...`). The gateway speaks plain HTTP and the payment header is a signed transaction in transit: put a TLS proxy in front of it and set `PROVIDER_GATEWAY_PUBLIC_URL` to the proxy's address. `HOST=0.0.0.0` publishes it on every interface.
+- It passes `-e PROVIDER_GATEWAY_ADDR=0.0.0.0:8083` and the price file path after `--env-file`, so a `.env` that sets them for `go run` does not break the container.
+- It waits up to 30 s for `/healthz`, since the gateway reads the fee payer from the facilitator before it listens, and prints the container's last log lines if the gateway exits at startup.
+- Docker context: Colima's default profile when it is running, otherwise the current context. `DOCKER_CONTEXT=...` overrides both.
+- Inside the container, `127.0.0.1` is the container itself. An upstream on the host or in another container must be reached by a name the container can resolve. For the simple adapter in Docker, put both on one network:
+
+```sh
+docker network create provider-node
+(cd ../simple-adapter && make run) && docker network connect provider-node simple-adapter
+make run NETWORK=provider-node    # with PROVIDER_GATEWAY_UPSTREAM_URL=http://simple-adapter:8085/v1
+```
+
+A new adapter container is not on the network: run `docker network connect` again after each adapter `make run`.
+
+The same by hand:
+
+```sh
+cd backend/provider-gateway
+docker build -t provider-gateway .
+docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
+  -v "$PWD/prices.json:/etc/provider-gateway/prices.json:ro" provider-gateway
+```
+
+- The image sets `PROVIDER_GATEWAY_ADDR=0.0.0.0:8083` and `PROVIDER_GATEWAY_PRICES_FILE=/etc/provider-gateway/prices.json`. With the root `.env`, add `-e` for either if it is set there; `-e` wins.
+- The image holds no prices and no `.env`. The price file must be readable by uid 65532.
+- Distroless static (Debian 13, nonroot) with CA certificates, running as uid 65532. Base images are pinned by digest.
+- `.dockerignore` sends only `go.mod` and the Go sources. `.env`, `*.pem`, `*.key`, `keys/`, JSON and Markdown files stay out, even inside `internal/`.
+- No `HEALTHCHECK`: the image has no shell or curl. Point the orchestrator's HTTP probe at `/healthz`.
+
+## Security
+
+- **The upstream key** goes only to the configured upstream host as a bearer token. Redirects are not followed. In an upstream body returned to the caller, every occurrence of the key is replaced with `[redacted]`, and a 401 or 403 body is never returned. Errors from the upstream client never contain a response body, and the upstream URL cannot carry credentials or a query, so the startup log line is safe.
+- **The payment header** is never logged or echoed. Errors about it are fixed strings; only a 12-character prefix of its fingerprint is logged. A facilitator answer that quotes the payment is withheld from the log.
+- **No Hedera key.** The gateway names the payee account and never signs. The facilitator submits the transaction and its fee payer pays the fee.
+- The gateway sends its own requirements to the facilitator and checks the Mirror Node record itself: transaction ID, result `SUCCESS`, and the payee's exact credit in the configured asset.
+- Values from the caller, the facilitator and the Mirror Node are capped before they reach a log line or `PAYMENT-RESPONSE`.
+
+## Not built / not verified
+
+- No `usage.receipt` on HCS (T07) and no manifest (`GET /manifest`). Prices come from a file; the loader is marked `TODO` for prices from the manifest or a provider tool.
+- No real testnet payment has been made against this code yet. Tests use fakes; the wire format comes from the spike in decision 0001.
+- Token assets such as USDC are implemented in the Mirror Node check (`token_transfers`) but never exercised, here or in the spike.
+- The replay guard is in memory: lost on restart, not shared between replicas.
+- One upstream per gateway.
+- No rate limiting and no cap on concurrent requests. Each paid request can hold a connection for the upstream timeout plus settle plus the Mirror Node wait.
+- No refund for a payment taken without an answer; see "What the caller pays for".
+- The Docker image has not been built in this change.
