@@ -57,14 +57,12 @@ jobs:
           fi
 
       - name: go mod tidy
-        # The gateway uses the standard library only, so tidy must neither
-        # change go.mod nor create a go.sum.
         run: |
           go mod tidy
           changed=$(git status --porcelain -- go.mod go.sum)
           if [ -n "$changed" ]; then
             echo "$changed"
-            git diff -- go.mod
+            git diff -- go.mod go.sum
             exit 1
           fi
 

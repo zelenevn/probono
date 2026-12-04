@@ -31,3 +31,6 @@ keys/
 
 # local price file for the provider gateway
 backend/provider-gateway/prices.json
+
+# receipts the provider gateway has not posted yet
+backend/provider-gateway/receipts/
