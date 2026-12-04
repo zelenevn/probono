@@ -111,14 +111,98 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestUnauthorized(t *testing.T) {
+	const want = `{"error":{"message":"missing or invalid bearer token","code":"unauthorized"}}`
 	for _, auth := range []string{"", "Bearer ", "Bearer wrong", testSecret, "Basic " + testSecret, "Bearer " + testSecret + "x"} {
-		v := &fakeVendor{}
-		rec := post(t, newTestServer(t, v), auth, validBody)
-		if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "unauthorized" {
-			t.Errorf("auth %q: status = %d, body = %s", auth, rec.Code, rec.Body)
+		for _, endpoint := range []struct{ method, path, body string }{
+			{http.MethodPost, "/v1/chat/completions", validBody},
+			{http.MethodGet, "/v1/models", ""},
+		} {
+			v := &fakeVendor{}
+			req := httptest.NewRequest(endpoint.method, endpoint.path, strings.NewReader(endpoint.body))
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rec := httptest.NewRecorder()
+			newTestServer(t, v).ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized || strings.TrimSpace(rec.Body.String()) != want {
+				t.Errorf("%s, auth %q: status = %d, body = %s", endpoint.path, auth, rec.Code, rec.Body)
+			}
+			if len(v.calls) != 0 {
+				t.Errorf("%s, auth %q: vendor was called", endpoint.path, auth)
+			}
 		}
-		if len(v.calls) != 0 {
-			t.Errorf("auth %q: vendor was called", auth)
+	}
+}
+
+func getModels(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+testSecret)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestModels(t *testing.T) {
+	tests := []struct {
+		name   string
+		models map[string]Route
+		want   string
+	}{
+		{
+			// Sorted by name; aliases do not reveal the vendor model.
+			"allow-list", testConfig.Models,
+			`{"object":"list","data":[` +
+				`{"id":"cheap","object":"model","created":0,"owned_by":"anthropic"},` +
+				`{"id":"claude-opus-5-5","object":"model","created":0,"owned_by":"anthropic"},` +
+				`{"id":"gpt","object":"model","created":0,"owned_by":"openai"}]}`,
+		},
+		{"empty", nil, `{"object":"list","data":[]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig
+			cfg.Models = tt.models
+			v := &fakeVendor{}
+			s, err := New(cfg, map[string]upstream.Client{"anthropic": v, "openai": v}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := s.Handler()
+			for range 3 {
+				rec := getModels(t, h)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+				}
+				if got := strings.TrimSpace(rec.Body.String()); got != tt.want {
+					t.Fatalf("body =\n%s\nwant\n%s", got, tt.want)
+				}
+				if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+					t.Errorf("Content-Type = %q", ct)
+				}
+			}
+			if len(v.calls) != 0 {
+				t.Error("vendor was called")
+			}
+		})
+	}
+}
+
+// TestModelsAreRequestable checks that every listed id is accepted as the
+// model of a chat completion.
+func TestModelsAreRequestable(t *testing.T) {
+	h := newTestServer(t, &fakeVendor{})
+	var list modelList
+	if err := json.Unmarshal(getModels(t, h).Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != len(testConfig.Models) {
+		t.Fatalf("listed %d models, want %d", len(list.Data), len(testConfig.Models))
+	}
+	for _, m := range list.Data {
+		rec := post(t, h, "Bearer "+testSecret, `{"model":"`+m.ID+`","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, body = %s", m.ID, rec.Code, rec.Body)
 		}
 	}
 }

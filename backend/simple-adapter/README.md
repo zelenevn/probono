@@ -50,6 +50,19 @@ Errors are `{"error": {"message", "code"}}`:
 
 The vendor's own error is logged, never returned.
 
+`GET /v1/models` with the same secret lists the names a caller may send as `model`, so the provider gateway can learn them:
+
+```json
+{"object": "list", "data": [
+  {"id": "claude-opus-5-5", "object": "model", "created": 0, "owned_by": "anthropic"},
+  {"id": "gpt", "object": "model", "created": 0, "owned_by": "openai"}
+]}
+```
+
+- One entry per name in `SIMPLE_ADAPTER_MODELS`, sorted by `id`. An alias is listed under its name, without the vendor model behind it.
+- `owned_by` is the vendor. `created` is always 0: the adapter does not know a model's release date.
+- No vendor call. A missing or wrong secret gets the same 401 as chat completions.
+
 `GET /healthz` answers `ok` without a secret.
 
 ## API docs

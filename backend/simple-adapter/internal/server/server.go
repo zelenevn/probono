@@ -1,5 +1,5 @@
-// Package server serves the OpenAI-compatible chat completions endpoint and
-// its OpenAPI description.
+// Package server serves the OpenAI-compatible chat completions and models
+// endpoints and their OpenAPI description.
 package server
 
 import (
@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("GET /v1/models", s.listModels)
 	mux.HandleFunc("GET /openapi.json", serveStatic("application/json", openAPISpec))
 	mux.HandleFunc("GET /docs", serveStatic("text/html; charset=utf-8", docsPage))
 	return mux
@@ -148,6 +151,23 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			CompletionTokensDetails: completionTokensDetails{ReasoningTokens: resp.Usage.ReasoningTokens},
 		},
 	})
+}
+
+// listModels lists the names callers may request, not the vendor models behind
+// them, so an alias stays an alias. It is not logged on success because the
+// provider gateway polls it.
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		s.log.Warn("unauthorized request", "remote", r.RemoteAddr)
+		writeError(w, http.StatusUnauthorized, codeUnauthorized, "missing or invalid bearer token")
+		return
+	}
+
+	data := make([]modelEntry, 0, len(s.cfg.Models))
+	for _, name := range slices.Sorted(maps.Keys(s.cfg.Models)) {
+		data = append(data, modelEntry{ID: name, Object: "model", OwnedBy: s.cfg.Models[name].Vendor})
+	}
+	writeJSON(w, http.StatusOK, modelList{Object: "list", Data: data})
 }
 
 // authorized compares hashes so the comparison takes the same time whatever

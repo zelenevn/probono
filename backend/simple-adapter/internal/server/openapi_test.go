@@ -82,6 +82,8 @@ func TestSpecSchemasMatchTypes(t *testing.T) {
 		{"ChatCompletion", chatResponse{}},
 		{"Choice", chatChoice{}},
 		{"Usage", chatUsage{}},
+		{"ModelList", modelList{}},
+		{"Model", modelEntry{}},
 	}
 	for _, tt := range tests {
 		props := get(t, schemas, tt.schema, "properties").(map[string]any)

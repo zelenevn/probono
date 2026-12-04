@@ -68,6 +68,9 @@ func TestSecretsStayPrivate(t *testing.T) {
 		},
 		{"wrong adapter secret, anthropic model", "claude-opus-5-5", "Bearer " + testSecret[:len(testSecret)-1], 200, anthropicOK, 401},
 		{"wrong adapter secret, openai model", "gpt", "Bearer " + testSecret[:len(testSecret)-1], 200, openAIOK, 401},
+		// No model: the request lists the models instead of running one.
+		{"list models", "", "Bearer " + testSecret, 200, anthropicOK, 200},
+		{"list models, wrong adapter secret", "", "Bearer " + testSecret[:len(testSecret)-1], 200, anthropicOK, 401},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -99,8 +102,11 @@ func TestSecretsStayPrivate(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(
-				`{"model":"`+tt.model+`","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`))
+			req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			if tt.model != "" {
+				req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(
+					`{"model":"`+tt.model+`","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`))
+			}
 			req.Header.Set("Authorization", tt.auth)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
@@ -110,6 +116,9 @@ func TestSecretsStayPrivate(t *testing.T) {
 			}
 			if tt.wantStatus == http.StatusUnauthorized && (anthropicCalled || openAICalled) {
 				t.Error("a vendor was called without a valid adapter secret")
+			}
+			if tt.model == "" && (anthropicCalled || openAICalled) {
+				t.Error("listing the models called a vendor")
 			}
 
 			var headers strings.Builder

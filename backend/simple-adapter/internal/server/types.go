@@ -50,6 +50,21 @@ type completionTokensDetails struct {
 	ReasoningTokens int64 `json:"reasoning_tokens"`
 }
 
+type modelList struct {
+	Object string       `json:"object"`
+	Data   []modelEntry `json:"data"`
+}
+
+// modelEntry follows the OpenAI model object. Created is always 0: the adapter
+// does not know when the vendor released a model, and a fixed value keeps the
+// list stable.
+type modelEntry struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+}
+
 // toUpstream validates the request, picks its route and maps it to an upstream
 // request. Leading system messages become the system prompt.
 func (r chatRequest) toUpstream(routes map[string]Route, maxTokens int64) (Route, upstream.Request, error) {

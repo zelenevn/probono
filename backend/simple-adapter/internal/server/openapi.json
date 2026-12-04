@@ -110,6 +110,43 @@
         }
       }
     },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "summary": "List the model names callers may request",
+        "description": "Lists the allow-list (`SIMPLE_ADAPTER_MODELS`) by the names a chat completion takes as `model`, sorted by `id`. An alias is listed under its name; the vendor model behind it is not shown. The vendor is not called.",
+        "security": [
+          { "adapterSecret": [] }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model names. `data` is never null.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ModelList" },
+                "examples": {
+                  "basic": {
+                    "value": {
+                      "object": "list",
+                      "data": [
+                        { "id": "claude-opus-5-5", "object": "model", "created": 0, "owned_by": "anthropic" },
+                        { "id": "gpt", "object": "model", "created": 0, "owned_by": "openai" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`: missing or wrong adapter secret.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "healthz",
@@ -276,6 +313,47 @@
                 "description": "The part of `completion_tokens` spent on reasoning."
               }
             }
+          }
+        }
+      },
+      "ModelList": {
+        "type": "object",
+        "required": ["object", "data"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "list"
+          },
+          "data": {
+            "type": "array",
+            "description": "Sorted by `id`.",
+            "items": { "$ref": "#/components/schemas/Model" }
+          }
+        }
+      },
+      "Model": {
+        "type": "object",
+        "required": ["id", "object", "created", "owned_by"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "A model name from the allow-list, as a chat completion takes it in `model`.",
+            "examples": ["claude-opus-5-5"]
+          },
+          "object": {
+            "type": "string",
+            "const": "model"
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64",
+            "const": 0,
+            "description": "Always 0: the adapter does not know when the vendor released the model."
+          },
+          "owned_by": {
+            "type": "string",
+            "enum": ["anthropic", "openai"],
+            "description": "The vendor that serves the model."
           }
         }
       },
