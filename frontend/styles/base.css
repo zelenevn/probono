@@ -208,7 +208,8 @@ a:hover {
 code,
 kbd,
 samp,
-pre {
+pre,
+.mono {
   font-family: var(--font-mono);
   font-size: 0.9em;
   font-variant-ligatures: none; /* keep hashes literal: no == or -> ligatures */
