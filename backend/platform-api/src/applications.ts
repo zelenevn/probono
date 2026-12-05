@@ -32,6 +32,7 @@ const ALL_PER_HOUR = 30
 const MAX_FORM_FIELDS = 40
 const MAX_FORM_VALUE = 4_000
 const MAX_LABEL = 40
+const MAX_APPLICATION_BYTES = 256 * 1024
 const accountPattern = new RegExp(defsSchema.$defs.account.pattern)
 const labelPattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/
 const noncePattern = /^[A-Za-z0-9_-]{8,128}$/
@@ -386,6 +387,7 @@ export function applicationRoutes(deps: ApplicationDeps): Route[] {
       method: 'POST',
       pattern: /^\/applications$/,
       access: 'signed',
+      maxBodyBytes: MAX_APPLICATION_BYTES,
       handle: async ({ json }) => {
         const record = await submit(await json(), deps)
         return { status: 201, body: { id: record.id, status: record.status } }

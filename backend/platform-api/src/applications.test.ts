@@ -287,6 +287,15 @@ describe('POST /applications from a wallet', () => {
     expect(read.body.ownerKeyOnAgentAccount).toBe(true)
   })
 
+  it('accepts a form with as many and as long fields as the limits allow', async () => {
+    const form: Record<string, string> = { ...labForm('long-lab') }
+    for (let index = 0; Object.keys(form).length < 40; index += 1) {
+      form[`extra${index}`] = 'x'.repeat(4_000)
+    }
+    const answer = await post(walletBody({ form }))
+    expect(answer.status).toBe(201)
+  })
+
   it('accepts a donor and a provider with its endpoint and models', async () => {
     const donor = await post(
       walletBody({ role: 'donor', form: { label: 'kind-donor', agentAccount: AGENT } }),
