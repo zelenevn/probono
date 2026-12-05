@@ -86,6 +86,7 @@ const fieldName = /^[A-Za-z][A-Za-z0-9]{0,39}$/
 const MAX_FIELDS = 12
 const MAX_FIELD_CHARS = 2_000
 const applicationId = /^app-[0-9a-f]{16}$/
+const nonceForm = /^[0-9a-f]{32}$/
 
 function invalid(detail: string): never {
   throw new ToolsError('request_invalid', detail)
@@ -153,6 +154,8 @@ export function buildAgentApplication(
 ): AgentApplicationBody {
   const form = applicationForm(input, applicant.accountId)
   const issuedAt = (clock.now ?? Date.now)()
+  const nonce = clock.nonce?.() ?? randomBytes(16).toString('hex')
+  if (!nonceForm.test(nonce)) invalid('the nonce must be 32 lowercase hex characters')
   const application: AgentApplication = {
     role: input.role,
     ensName: applicationName(input.role, input.label),
@@ -160,7 +163,7 @@ export function buildAgentApplication(
     agentAccount: form.agentAccount as string,
     network: APPLICATION_NETWORK,
     formHash: `sha256:${sha256Hex(canonicalize(form))}`,
-    nonce: clock.nonce?.() ?? randomBytes(16).toString('hex'),
+    nonce,
     issuedAt: new Date(issuedAt).toISOString(),
     expiresAt: new Date(issuedAt + APPLICATION_TTL_SECONDS * 1000).toISOString(),
   }

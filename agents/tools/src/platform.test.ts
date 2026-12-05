@@ -268,3 +268,47 @@ describe('uploads', () => {
     expect(seen).toEqual([])
   })
 })
+
+describe('the agent application, byte for byte', () => {
+  const fixedKey = PrivateKey.fromStringED25519('11'.repeat(32))
+  const fixed = () =>
+    buildAgentApplication(
+      { role: 'lab', label: 'amr-lab', agentAccount: '0.0.5005', fields: { labName: 'AMR Lab' } },
+      { accountId: APPLICANT, privateKey: fixedKey },
+      { now: () => Date.parse('2026-12-05T18:22:00.000Z'), nonce: () => NONCE },
+    )
+  const formText = '{"agentAccount":"0.0.5005","labName":"AMR Lab","label":"amr-lab"}'
+  const signedText =
+    '{"agentAccount":"0.0.5005","applicantAccount":"0.0.4004","ensName":"amr-lab.labs.probono.eth","expiresAt":"2026-12-05T18:32:00.000Z","formHash":"sha256:918a4672791da6d2a2fb3c493fa28c9f0fc1fe5c3ecf2d89daac648ffba3edd8","issuedAt":"2026-12-05T18:22:00.000Z","network":"hedera:testnet","nonce":"0123456789abcdef0123456789abcdef","role":"lab"}'
+  const signature =
+    '70fa4df08909e31aaa97e5132d2c2c40d940f4e217bcb485d12de2d54079c693373deebf714cab075eb39e70cc42e1b478aa254c69d00e4e5078365f55b97a0c'
+
+  it('signs exactly the canonical bytes of the literal application', () => {
+    const body = fixed()
+    expect(canonicalize(body.form)).toBe(formText)
+    expect(`sha256:${sha256Hex(formText)}`).toBe(
+      'sha256:918a4672791da6d2a2fb3c493fa28c9f0fc1fe5c3ecf2d89daac648ffba3edd8',
+    )
+    expect(Buffer.from(canonicalBytes(body.application))).toEqual(Buffer.from(signedText, 'utf8'))
+    expect(body.signature).toBe(signature)
+    expect(body.publicKey).toBe(
+      '302a300506032b6570032100d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737',
+    )
+  })
+
+  it.each([
+    ['upper-case hex', 'ABCDEF0123456789ABCDEF0123456789'],
+    ['31 characters', '0123456789abcdef0123456789abcde'],
+    ['letters outside hex', 'nonce-0123456789abcdef0123456789'],
+  ])('refuses a nonce in %s', (_name, nonce) => {
+    expect(() =>
+      buildAgentApplication(
+        labInput,
+        { accountId: APPLICANT, privateKey: accountKey },
+        {
+          nonce: () => nonce,
+        },
+      ),
+    ).toThrow(/32 lowercase hex/)
+  })
+})
