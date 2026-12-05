@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zelenevn/probono/backend/indexer/internal/grant"
 	"github.com/zelenevn/probono/backend/indexer/internal/store"
 )
 
@@ -69,17 +71,63 @@ func TestDocsEndpoints(t *testing.T) {
 }
 
 // Every operation in the spec reaches a handler rather than the catch-all's
-// 404 or a 405.
+// 404 or a 405, and answers with a status it lists. A path parameter takes
+// the spec's example; the store is empty, so a grant is unknown_grant, a 404
+// of the endpoint's own.
 func TestSpecPathsAreServed(t *testing.T) {
+	spec := loadSpec(t)
 	h := newServer(&fakeStore{}, time.Time{})
-	for path, item := range walk(t, loadSpec(t), "paths").(map[string]any) {
-		for method := range item.(map[string]any) {
-			rec := get(t, h, strings.ToUpper(method), path)
-			if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
-				t.Errorf("%s %s: status = %d", method, path, rec.Code)
+	for path, item := range walk(t, spec, "paths").(map[string]any) {
+		for method, op := range item.(map[string]any) {
+			target := path
+			for _, param := range parameters(t, spec, op) {
+				if param["in"] == "path" {
+					example := walk(t, param, "schema", "examples").([]any)[0].(string)
+					target = strings.ReplaceAll(target, "{"+param["name"].(string)+"}", example)
+				}
+			}
+			if strings.ContainsAny(target, "{}") {
+				t.Fatalf("%s %s: a path parameter has no example", method, path)
+			}
+			rec := get(t, h, strings.ToUpper(method), target)
+			if rec.Code == http.StatusMethodNotAllowed || rec.Code == http.StatusNotFound && errorCode(t, rec) == "not_found" {
+				t.Errorf("%s %s: status = %d", method, target, rec.Code)
+			}
+			if walk(t, op, "responses", strconv.Itoa(rec.Code)) == nil {
+				t.Errorf("%s %s: status %d is not in the spec", method, target, rec.Code)
 			}
 		}
 	}
+}
+
+// parameters lists the parameters of an operation, with a reference to
+// components/parameters replaced by what it refers to.
+func parameters(t *testing.T, spec map[string]any, op any) []map[string]any {
+	t.Helper()
+	list, _ := walk(t, op, "parameters").([]any)
+	var params []map[string]any
+	for _, p := range list {
+		param := p.(map[string]any)
+		if ref, ok := param["$ref"].(string); ok {
+			name, found := strings.CutPrefix(ref, "#/components/parameters/")
+			if !found {
+				t.Fatalf("parameter reference %q", ref)
+			}
+			param = walk(t, spec, "components", "parameters", name).(map[string]any)
+		}
+		params = append(params, param)
+	}
+	return params
+}
+
+// specErrorCodes are the error codes the spec lists.
+func specErrorCodes(t *testing.T) []string {
+	t.Helper()
+	var codes []string
+	for _, code := range walk(t, loadSpec(t), "components", "schemas", "Error", "properties", "error", "properties", "code", "enum").([]any) {
+		codes = append(codes, code.(string))
+	}
+	return codes
 }
 
 // The schemas list exactly the fields the Go types write, and require all of
@@ -96,6 +144,13 @@ func TestSpecSchemasMatchTypes(t *testing.T) {
 		{"ReceiptRef", receiptRef{}},
 		{"ReceiptList", receiptList{}},
 		{"Receipt", receiptBody{}},
+		{"GrantList", grantList{}},
+		{"GrantAnswer", grantAnswer{}},
+		{"Grant", grantBody{}},
+		{"PlanLine", planLineBody{}},
+		{"RequestRef", requestRef{}},
+		{"AccountCreation", accountCreation{}},
+		{"NoticeRef", noticeRef{}},
 		{"Error", errorBody{}},
 	}
 	for _, test := range tests {
@@ -159,6 +214,19 @@ func TestSpecEnums(t *testing.T) {
 	for _, test := range tests {
 		if got := enum(test.got); !slices.Equal(got, test.want) {
 			t.Errorf("%s = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+// The spec states a grant ID as the server checks it.
+func TestSpecGrantID(t *testing.T) {
+	spec := loadSpec(t)
+	for name, got := range map[string]any{
+		"parameters.grantId": walk(t, spec, "components", "parameters", "grantId", "schema", "pattern"),
+		"Grant.grantId":      walk(t, spec, "components", "schemas", "Grant", "properties", "grantId", "pattern"),
+	} {
+		if got != grant.IDPattern {
+			t.Errorf("%s pattern = %v, want %s", name, got, grant.IDPattern)
 		}
 	}
 }

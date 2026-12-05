@@ -1,6 +1,7 @@
-// Command indexer copies the escrow account's payments and the receipt log
-// from the Hedera Mirror Node into Postgres, matches each payment to its
-// receipt and serves both over a read-only HTTP API.
+// Command indexer copies the escrow account's payments, the receipt log and
+// the grants on the request feed from the Hedera Mirror Node into Postgres,
+// matches each payment to its receipt and serves them over a read-only HTTP
+// API.
 package main
 
 import (
@@ -29,9 +30,15 @@ const (
 	// mirrorLag is how far the Mirror Node may trail consensus, or one of its
 	// clusters trail another. A payment is called unmatched only once the
 	// receipt log has been read this long after its receipt window closed,
-	// and a transfer cursor moves to the end of an empty search window only
-	// once that end is this far in the past.
+	// a transfer cursor moves to the end of an empty search window only once
+	// that end is this far in the past, and a grant.request whose account
+	// the Mirror Node does not show, or shows no creation record of, is
+	// refused only once it is this old.
 	mirrorLag = 30 * time.Second
+	// feedLookups is how many grant accounts one pass asks the Mirror Node
+	// about, at most two requests each. Anyone can post on the request feed;
+	// past this many new requests, the rest wait for the next pass.
+	feedLookups = 100
 )
 
 // noRedirect makes a client return a redirect instead of following it: the
@@ -105,7 +112,16 @@ func run(log *slog.Logger) error {
 	poll := poller.New(
 		mirror.New(cfg.MirrorURL, &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect}, mirrorLag),
 		db,
-		poller.Config{Escrow: cfg.Escrow, Asset: cfg.Asset, Topic: cfg.ReceiptTopic, Interval: cfg.PollInterval},
+		poller.Config{
+			Escrow:   cfg.Escrow,
+			Asset:    cfg.Asset,
+			Topic:    cfg.ReceiptTopic,
+			Feed:     cfg.RequestFeed,
+			Operator: cfg.Operator,
+			Lookups:  feedLookups,
+			Lag:      mirrorLag,
+			Interval: cfg.PollInterval,
+		},
 		log,
 	)
 	polled := make(chan struct{})
@@ -121,6 +137,8 @@ func run(log *slog.Logger) error {
 		ReceiptTopic:  cfg.ReceiptTopic,
 		ReceiptWindow: cfg.ReceiptWindow,
 		MirrorLag:     mirrorLag,
+		RequestFeed:   cfg.RequestFeed,
+		Operator:      cfg.Operator,
 		CORSOrigins:   cfg.CORSOrigins,
 	}, db, poll.IndexedAt, log)
 	srv := &http.Server{
@@ -136,7 +154,7 @@ func run(log *slog.Logger) error {
 	go func() {
 		log.Info("listening", "addr", cfg.Addr, "mirror", cfg.MirrorURL, "asset", cfg.Asset,
 			"escrow", cfg.Escrow, "receipt_topic", cfg.ReceiptTopic, "receipt_window", cfg.ReceiptWindow.String(),
-			"poll_interval", cfg.PollInterval.String())
+			"request_feed", cfg.RequestFeed, "operator", cfg.Operator, "poll_interval", cfg.PollInterval.String())
 		errc <- srv.ListenAndServe()
 	}()
 

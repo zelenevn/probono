@@ -11,13 +11,13 @@ Turns public ledger data into the state the app and agents read. It has no autho
 
 Payments and receipts (T09). Once a minute the indexer reads the escrow account's transfers and the receipt log from the Mirror Node, keeps both in Postgres, matches each payment to its receipt and serves the result at `GET /payments` and `GET /receipts`.
 
-Not built yet: grants, contributions, the request feed, and telling which grant a payment belongs to.
+Grants (T15, first part). In the same pass it reads the request feed, keeps each grant whose account the policy signer opened for it, with the `grant.result` and `grant.closed` notices posted for it, and serves them at `GET /grants` and `GET /grants/{grantId}`.
+
+Still to come in T15: contributions, grant states and payments per grant, all read from the grants' own accounts.
 
 ## The escrow account
 
-Donors pay into one escrow account. A lab, with the policy signer's co-signature, pays providers out of it through x402 at the provider gateway. Every transfer out of the escrow is a payment.
-
-The escrow does not exist yet; until it does, the labs' own accounts stand in for it. `INDEXER_ESCROW_ACCOUNT` therefore takes one account, or a few, comma-separated.
+Each grant has its own account, opened by the policy signer; there is no shared escrow (see "Grants"). Payments are still read from the accounts in `INDEXER_ESCROW_ACCOUNT`, until they are read from the grants' accounts. Meanwhile the labs' own accounts are set there, one or a few, comma-separated, and this README calls them the escrow. A lab, with the policy signer's co-signature, pays providers out of it through x402 at the provider gateway. Every transfer out of the escrow is a payment.
 
 A payment is a successful `CRYPTOTRANSFER` whose fee another account paid, in which the escrow's balance in USDC goes down and exactly one other account goes up by the same amount. That is the shape of an x402 payment: the facilitator pays the network fee, so the escrow's debit is the price and nothing else. Not read as payments: transfers into the escrow, transfers the escrow sent and paid the fee for itself (a refund, say), transfers that split the amount between several accounts, and transfers in another asset. An executed scheduled transfer counts like any other.
 
@@ -57,12 +57,48 @@ An invalid receipt carries the first reason that applies:
 | `duplicate` | An earlier receipt from the payee names the same payment and amount. |
 | `late` | Reached consensus after the receipt window. |
 
+## Grants
+
+A grant starts with the policy signer (`backend/policy-signer`): it opens a Hedera account for the grant, the grant's own, with its operator account paying the fee. The lab then posts a `grant.request` naming that account in `account` on the request feed, the HCS topic `0.0.11726411` (`INDEXER_REQUEST_FEED`). Donors pay into the grant's account and providers are paid out of it; the indexer does not read those transfers yet.
+
+The feed has no submit key: anyone can post anything there. A `grant.request` becomes a grant when all of these hold:
+
+1. it passes the rules every reader of the feed applies (`packages/shared/validate.go`): at most 1024 bytes of UTF-8, a `grant.request` by the [schema](../../packages/shared/schemas/messages/grant.request.json), a `budget` equal to the sum of `calls` × `unitPrice` over the plan, `fundBy` not after `spendBy`, and canonical JSON (RFC 8785) byte for byte;
+2. the Mirror Node shows that the account was created by a successful `CRYPTOCREATEACCOUNT` whose fee the operator paid (the account in its transaction ID is `INDEXER_OPERATOR_ACCOUNT`), with the transaction memo `probono:grant:<grantId> lab:<labAccountId>` for the request's `grantId`;
+3. the account's memo is `probono:grant:<grantId>` for the same `grantId`;
+4. it was posted by the `labAccountId` of that creation memo: the account that paid for the HCS message, which the network sets and the message cannot;
+5. it is the first request on the feed, by sequence number, that passes the rules above for its `grantId`, and the first for its `account`.
+
+These rules follow the policy signer's: it finds its grant accounts by rules 2 and 3 when it rebuilds its registry, and takes a grant's terms from the first request posted by the lab ("The registry" and "A grant's state" in its README). The lab account is not visible on the account itself, so it travels in the creation memo, which only the operator could have written. Nothing else is checked: the ENS name in `lab` is taken as it is.
+
+The signer's rebuild also skips a grant account that was deleted, and one whose key does not hold its own policy key. The indexer checks neither: a deletion comes after the request, and judging by it would make the grants depend on when the feed was read; the policy key is the signer's, and the indexer is not given it. So `/grants` can list a grant the signer no longer keeps, or one that a signer with another policy key opened through the same operator (the signer's network tests make such accounts, though they post their requests on topics of their own).
+
+Because rule 5 counts only requests that pass the others, a stranger who posts a request for a lab's grant first cannot take the lab's place, and a lab that posts a broken request can post it again. A later request for a grant ID or an account already taken is skipped, as is any message that fails rule 1. A request that fails rule 2, 3 or 4 is refused: it is logged at Info with its sequence number and the reason, and not stored.
+
+| Reason | Meaning |
+| --- | --- |
+| `no_account` | The Mirror Node does not show the account, or no account can have its ID. |
+| `not_created_by_operator` | No successful `CRYPTOCREATEACCOUNT` paid by the operator created the account. |
+| `creation_memo_mismatch` | The creation transaction's memo is not `probono:grant:<grantId> lab:<labAccountId>` for the request's grant ID. |
+| `account_memo_mismatch` | The account's memo is not `probono:grant:<grantId>` for the request's grant ID. |
+| `not_from_lab` | Posted by another account than the lab the creation memo names. |
+
+Grants are read from the configured feed for the configured operator. Set to another feed or another `INDEXER_OPERATOR_ACCOUNT`, the indexer reads the feed from its start and judges every request by the new setting, as an empty database would: the grants whose accounts the old operator created are no longer listed, and only the new operator's `grant.closed` counts. They stay stored, and are listed again if the setting goes back.
+
+### Results and closings
+
+Every `grant.result` and `grant.closed` that passes the shared rules is kept, with the account that posted it, whoever that is. Which one counts is worked out when a grant is read: a `grant.result` counts when the grant's lab account posted it, a `grant.closed` when the configured operator did. Of those that count, the first by sequence number is the one shown. A notice may come before or after the request on the feed; as for the signer, the order does not matter.
+
+### Live and finished
+
+A grant is live until it is finished. It is finished when a `grant.closed` from the operator names it, or once more than an hour has passed since its `spendBy`: in that hour the signer may still return money. A grant whose budget is spent stays live. This stands in for the signer's grant states (`open`, `active` and the rest), which need the contributions the indexer does not read yet. Whether a grant is live is worked out when the API answers.
+
 ## Run
 
 Needs Docker, or Go 1.26 and a Postgres.
 
 ```sh
-cp .env.example .env    # set INDEXER_ESCROW_ACCOUNT
+cp .env.example .env    # set INDEXER_ESCROW_ACCOUNT and INDEXER_OPERATOR_ACCOUNT
 docker-compose up -d --build
 curl http://127.0.0.1:8084/payments
 ```
@@ -77,13 +113,13 @@ set -a; . ./.env; set +a
 go run .
 ```
 
-Settings are in [`.env.example`](./.env.example). Required: `INDEXER_DATABASE_URL` and `INDEXER_ESCROW_ACCOUNT`. Defaults: testnet USDC, the shared receipt log `0.0.11726414`, a 5-minute receipt window and a one-minute poll. The provider gateway posts to the scratch topic `0.0.11730527` for now; set `INDEXER_RECEIPT_TOPIC` to read it.
+Settings are in [`.env.example`](./.env.example). Required: `INDEXER_DATABASE_URL`, `INDEXER_ESCROW_ACCOUNT` and `INDEXER_OPERATOR_ACCOUNT`, the policy signer's operator account (its `HEDERA_OPERATOR_ID`; on testnet `0.0.11700642`, the operator of the signer that opened the two grants on the feed). Defaults: testnet USDC, the shared receipt log `0.0.11726414`, the request feed `0.0.11726411`, a 5-minute receipt window and a one-minute poll. The provider gateway posts to the scratch topic `0.0.11730527` for now; set `INDEXER_RECEIPT_TOPIC` to read it.
 
 ## API
 
 Read-only, JSON, no authentication: everything it serves is public ledger data. CORS allows any origin unless `INDEXER_CORS_ORIGINS` lists the allowed ones.
 
-Both lists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries (for one escrow account and one receipt topic, the order of consensus).
+The lists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries (for one escrow account, one receipt topic and one request feed and operator, the order of consensus).
 
 - `limit` is the page size, 1 to 1000, default 100.
 - `before` asks for the entries with an `id` below it; without it the page is the newest one.
@@ -93,10 +129,11 @@ A new entry goes on the first page and leaves the later ones as they were, so a 
 
 The API is described in OpenAPI 3.1 at `GET /openapi.json` ([`internal/server/openapi.json`](./internal/server/openapi.json)) and shown with Swagger UI at `GET /docs`; the bare address redirects there. Live: https://indexer.fluffyliberta.com/docs. A test checks the spec against the code: its paths are served, its schemas list exactly the fields the API writes, and its enums are the states and reasons the store gives.
 
-Both lists also carry:
+The answers also carry:
 
-- `receiptTopic` and `receiptWindowSeconds`, the rules the states were worked out by;
-- `indexedAt`, the time the list is complete up to: everything the Mirror Node showed then is in it. It is `null` until every source has been read once after a start.
+- `receiptTopic` and `receiptWindowSeconds` (payments and receipts), the rules the states were worked out by;
+- `requestFeed` (grants), the feed the grants were read from;
+- `indexedAt`, the time the answer is complete up to: everything the Mirror Node showed then is in it. It is `null` until a pass after a start has read every source as far as it could, and it never goes back. While the request feed waits at a `grant.request` that cannot be decided on yet (see "How it reads the ledger"), it stays just before that request, on every list: a request too young to decide on holds it back by at most 30 seconds, a backlog of more new requests than a pass checks until the backlog is read.
 
 ### `GET /payments`
 
@@ -160,7 +197,67 @@ The newest receipts on the receipt log, newest first.
 - `reason` is one of the reasons above, `null` when `state` is `valid`.
 - `message` is the `usage.receipt` byte for byte as posted. It holds text anyone can post; the API sends it as `application/json` with `X-Content-Type-Options: nosniff`.
 
-Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, `400 invalid_before`, `503 store_unavailable`.
+### `GET /grants`
+
+The newest grants on the request feed, newest first: every accepted grant, live or finished.
+
+```json
+{
+  "grants": [
+    {
+      "id": 2,
+      "grantId": "grant-618cd77275eef0b0",
+      "account": "0.0.11728979",
+      "labAccount": "0.0.11728963",
+      "lab": "lab-signer-test.probono.eth",
+      "title": "Policy signer network test",
+      "specUri": "https://example.org/specs/signer-network-test.md",
+      "specHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "plan": [
+        {
+          "provider": "node-1.probono.eth",
+          "model": "test-model",
+          "calls": 2,
+          "unitPrice": { "value": "10000", "decimals": 6, "symbol": "USDC" }
+        }
+      ],
+      "budget": { "value": "20000", "decimals": 6, "symbol": "USDC" },
+      "fundBy": 1796390537,
+      "spendBy": 1796394137,
+      "live": false,
+      "request": {
+        "sequence": 2,
+        "consensusTimestamp": "1796390517.791053722",
+        "postedAt": "2026-12-04T13:21:57.791053722Z",
+        "postedBy": "0.0.11728963"
+      },
+      "accountCreation": {
+        "txId": "0.0.11700642-1796390511-532265363",
+        "consensusTimestamp": "1796390516.179154232",
+        "createdAt": "2026-12-04T13:21:56.179154232Z"
+      },
+      "result": null,
+      "closed": null
+    }
+  ],
+  "next": "/grants?before=2&limit=1",
+  "requestFeed": "0.0.11726411",
+  "indexedAt": "2026-12-05T10:14:03.118402211Z"
+}
+```
+
+- `grantId`, `account`, `lab`, `title`, `specUri`, `specHash`, `plan`, `budget`, `fundBy` and `spendBy` are the request's. `fundBy` and `spendBy` are Unix seconds, as in the request and the signer.
+- `budget.value` and `unitPrice.value` are integer strings in the smallest unit.
+- `labAccount` is the lab the creation memo names, the account that posted the request.
+- `request` is the `grant.request` on the feed; `accountCreation` is the transaction that created the grant's account, its `txId` in the Mirror Node form.
+- `result` and `closed` are the notices that count (`{sequence, consensusTimestamp, postedBy}`), `null` while there is none.
+- `live` is `false` once the grant is finished; see "Live and finished".
+
+### `GET /grants/{grantId}`
+
+One grant, by its grant ID: `{"grant": {...}, "requestFeed": "0.0.11726411", "indexedAt": "..."}`, with the grant as in the list. `404 unknown_grant` when the feed has no grant with that ID, also for a request that was refused or not read yet; `400 invalid_grant_id` when the ID does not match `^[a-z0-9-]{4,40}$`.
+
+Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, `400 invalid_before`, `400 invalid_grant_id`, `404 unknown_grant`, `503 store_unavailable`.
 
 ### `GET /healthz`
 
@@ -170,10 +267,13 @@ The Docker image's `HEALTHCHECK` runs `/indexer healthcheck`, which asks this en
 
 ## How it reads the ledger
 
-- One cursor per source: for the escrow's transfers, the consensus time of the last entry read; for the receipt log, the sequence number of the last message. Each pass asks the Mirror Node for what came after it, 100 entries at a time.
-- A page and the new cursor are stored in one database transaction. A payment is keyed by its transaction ID, a receipt by its topic and sequence number. A crash between the two leaves nothing half done, and reading a page twice changes nothing.
+- One cursor per source: for the escrow's transfers, the consensus time of the last entry read; for the receipt log and the request feed, the sequence number of the last message. The feed's cursor is its own and the operator's (`feed:<topic>:<operator>`), apart from the receipt log's even when both are set to the same topic. Each pass asks the Mirror Node for what came after it, 100 entries at a time, and reads the request feed last.
+- A page and the new cursor are stored in one database transaction. A payment is keyed by its transaction ID, a receipt by its topic and sequence number. A crash between the two leaves nothing half done, and reading a page twice changes nothing: a grant already stored for its grant ID or account, and a notice already stored, are left as they are.
+- Before a new `grant.request` is stored, the indexer asks the Mirror Node for its account and the transaction that created it. If the Mirror Node does not answer (a network error, a status other than 200 or 404, a body it cannot read), the cursor stops before that request: what came before it is stored, the read ends with an error, and the next pass asks again.
+- A 404 for the account means `no_account`, and an account shown with no record at its creation time means `not_created_by_operator`, but only once the request reached consensus at least 30 seconds before. The account and its creation are two requests, and one Mirror Node cluster may trail another, so for a younger request neither is an answer yet: the read stops before the request the same way, but nothing failed, and the next pass asks again. An ID no account can have (a number past the range the Mirror Node stores, which the schema allows) is `no_account` without asking.
+- Anyone can post on the feed, so a pass asks the Mirror Node about at most 100 grant accounts, and asks about each only once. Past that, the read stops before the next request that needs an answer, as for a young one, and the next pass goes on from there: a flood of requests delays grants but cannot keep a pass from ending, and the payments and receipts are read first in every pass.
 - Before reading the receipt log, the indexer asks the Mirror Node how far it has taken in the ledger (the end of its newest block). Once the log has been read to its end, that time is stored with its cursor. It is what lets a payment be called `unmatched`.
-- The database holds ledger facts only. States are worked out in the queries that read them. With an empty database the indexer reads every source from the start and arrives at the same rows and the same answers.
+- The database holds ledger facts only. States, which notice counts and whether a grant is live are worked out in the queries that read them. With an empty database the indexer reads every source from the start and arrives at the same rows and the same answers.
 - A new account is read from the start of the Mirror Node's history. The Mirror Node searches 60 days at a time and answers each stretch with what it holds and a link to the stretch's end; the cursor moves to that end once it is 30 seconds in the past. The first pass makes one request per 60 days before the account's first transfer.
 - A page the indexer cannot read in full, including a gap in the topic's sequence numbers, is an error and is read again on the next pass. The cursor never moves past an entry that was not understood. A message that is not a valid receipt is not an error: it is skipped.
 
@@ -183,7 +283,7 @@ To read everything again, empty the tables; do not move a cursor back by hand. A
 
 The schema is a series of [goose](https://github.com/pressly/goose) SQL migrations in [`internal/store/migrations`](./internal/store/migrations), built into the binary. At start the indexer applies the ones the database has not had, in the order of their numbers, and logs them ("migrations applied"). It holds a Postgres advisory lock while it does, so two indexers that start together do not migrate at once. goose keeps the applied versions in the table `goose_db_version`.
 
-`00001_init.sql` creates the tables with `IF NOT EXISTS`, so a database made before goose was added is taken over as it is. `00002_ids.sql` gives payments and receipts an identity column `id` as their primary key, the one the API pages by; the natural keys (`tx_id`, `(topic_id, seq)`) stay unique, which keeps reading a page again harmless. Rows stored before it are numbered by consensus time.
+`00001_init.sql` creates the tables with `IF NOT EXISTS`, so a database made before goose was added is taken over as it is. `00002_ids.sql` gives payments and receipts an identity column `id` as their primary key, the one the API pages by; the natural keys (`tx_id`, `(topic_id, seq)`) stay unique, which keeps reading a page again harmless. Rows stored before it are numbered by consensus time. `00003_grants.sql` adds `grants` and `grant_notices` for the request feed, each with an `id` the same way (only grants are paged by it so far). A grant is also unique per grant ID and per account on its feed, among the grants of the operator that created its account, which is how the first request for either stays the grant. Taken down, it drops the feed's cursors with the tables, so the feed is read again from its start when they come back.
 
 To change the schema, add the next migration; never edit one that has run somewhere:
 
@@ -212,4 +312,4 @@ docker-compose up -d postgres
 INDEXER_TEST_DATABASE_URL=postgres://indexer:indexer@127.0.0.1:5432/indexer go test ./...
 ```
 
-Each test works in its own schema and drops it at the end. The receipt tests read the shared fixtures in `packages/shared/fixtures` and are skipped when the indexer is copied out of the repository.
+Each test works in its own schema and drops it at the end. The receipt and grant tests read the shared fixtures in `packages/shared/fixtures`, and the defs test the shared schemas; they are skipped when the indexer is copied out of the repository.

@@ -14,8 +14,9 @@ const testDatabaseURL = "postgres://indexer:secret-password@localhost:5432/index
 // empty override unsets the key.
 func env(overrides map[string]string) func(string) string {
 	values := map[string]string{
-		"INDEXER_DATABASE_URL":   testDatabaseURL,
-		"INDEXER_ESCROW_ACCOUNT": "0.0.11669075",
+		"INDEXER_DATABASE_URL":     testDatabaseURL,
+		"INDEXER_ESCROW_ACCOUNT":   "0.0.11669075",
+		"INDEXER_OPERATOR_ACCOUNT": "0.0.11700642",
 	}
 	maps.Copy(values, overrides)
 	return func(key string) string { return values[key] }
@@ -37,12 +38,15 @@ func TestLoadDefaults(t *testing.T) {
 		PollInterval:  time.Minute,
 		ReceiptTopic:  "0.0.11726414",
 		ReceiptWindow: 5 * time.Minute,
+		RequestFeed:   "0.0.11726411",
+		Operator:      "0.0.11700642",
 		CORSOrigins:   []string{"*"},
 	}
 	if cfg.Addr != want.Addr || cfg.DatabaseURL != want.DatabaseURL || cfg.MirrorURL != want.MirrorURL ||
 		cfg.Asset != want.Asset || cfg.Symbol != want.Symbol || cfg.Decimals != want.Decimals ||
 		!slices.Equal(cfg.Escrow, want.Escrow) || cfg.PollInterval != want.PollInterval ||
 		cfg.ReceiptTopic != want.ReceiptTopic || cfg.ReceiptWindow != want.ReceiptWindow ||
+		cfg.RequestFeed != want.RequestFeed || cfg.Operator != want.Operator ||
 		!slices.Equal(cfg.CORSOrigins, want.CORSOrigins) {
 		t.Errorf("config = %+v, want %+v", cfg, want)
 	}
@@ -50,14 +54,16 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadSettings(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"INDEXER_ADDR":           "0.0.0.0:9000",
-		"INDEXER_MIRROR_URL":     "https://mainnet.mirrornode.hedera.com/",
-		"INDEXER_ASSET":          "0.0.0",
-		"INDEXER_ESCROW_ACCOUNT": " 0.0.11669075, 0.0.11719024 ,,0.0.11669075",
-		"INDEXER_POLL_INTERVAL":  "500ms",
-		"INDEXER_RECEIPT_TOPIC":  "0.0.11730527",
-		"INDEXER_RECEIPT_WINDOW": "90s",
-		"INDEXER_CORS_ORIGINS":   "https://app.example.com, http://localhost:5173",
+		"INDEXER_ADDR":             "0.0.0.0:9000",
+		"INDEXER_MIRROR_URL":       "https://mainnet.mirrornode.hedera.com/",
+		"INDEXER_ASSET":            "0.0.0",
+		"INDEXER_ESCROW_ACCOUNT":   " 0.0.11669075, 0.0.11719024 ,,0.0.11669075",
+		"INDEXER_POLL_INTERVAL":    "500ms",
+		"INDEXER_RECEIPT_TOPIC":    "0.0.11730527",
+		"INDEXER_RECEIPT_WINDOW":   "90s",
+		"INDEXER_REQUEST_FEED":     "0.0.11730600",
+		"INDEXER_OPERATOR_ACCOUNT": " 0.0.7162784 ",
+		"INDEXER_CORS_ORIGINS":     "https://app.example.com, http://localhost:5173",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +83,9 @@ func TestLoadSettings(t *testing.T) {
 	}
 	if cfg.ReceiptTopic != "0.0.11730527" || cfg.ReceiptWindow != 90*time.Second {
 		t.Errorf("receipt topic %q, window %v", cfg.ReceiptTopic, cfg.ReceiptWindow)
+	}
+	if cfg.RequestFeed != "0.0.11730600" || cfg.Operator != "0.0.7162784" {
+		t.Errorf("request feed %q, operator %q", cfg.RequestFeed, cfg.Operator)
 	}
 	if !slices.Equal(cfg.CORSOrigins, []string{"https://app.example.com", "http://localhost:5173"}) {
 		t.Errorf("origins = %v", cfg.CORSOrigins)
@@ -116,8 +125,14 @@ func TestLoadErrors(t *testing.T) {
 		{"only separators", "INDEXER_ESCROW_ACCOUNT", " , ,"},
 		{"an account with a leading zero", "INDEXER_ESCROW_ACCOUNT", "0.0.011669075"},
 		{"the HBAR ID as an account", "INDEXER_ESCROW_ACCOUNT", "0.0.0"},
+		{"no operator account", "INDEXER_OPERATOR_ACCOUNT", ""},
+		{"several operator accounts", "INDEXER_OPERATOR_ACCOUNT", "0.0.11700642,0.0.11669075"},
+		{"an operator with a leading zero", "INDEXER_OPERATOR_ACCOUNT", "0.0.011700642"},
+		{"the HBAR ID as the operator", "INDEXER_OPERATOR_ACCOUNT", "0.0.0"},
 		{"a receipt topic that is not an ID", "INDEXER_RECEIPT_TOPIC", "receipts"},
 		{"the HBAR ID as a topic", "INDEXER_RECEIPT_TOPIC", "0.0.0"},
+		{"a request feed that is not an ID", "INDEXER_REQUEST_FEED", "requests"},
+		{"the HBAR ID as the request feed", "INDEXER_REQUEST_FEED", "0.0.0"},
 		{"a zero poll interval", "INDEXER_POLL_INTERVAL", "0s"},
 		{"a poll interval that is not a duration", "INDEXER_POLL_INTERVAL", "3"},
 		{"a negative receipt window", "INDEXER_RECEIPT_WINDOW", "-5m"},

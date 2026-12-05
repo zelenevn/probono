@@ -58,7 +58,7 @@ Settings, all from `.env` (written by setup):
 
 - **Gateway:** upstream `http://ollama:11434/v1`; paid in testnet USDC to the provider account; one price for the model, 0.001 USDC, as a single tier of 256 output tokens (`.state/prices.json`); receipts on, signed by the provider's key, posted to the scratch receipt topic under the name `provider.providers.probono.eth`.
 - **Signer:** the root operator pays for grant accounts, refunds and its messages; throwaway policy and refund keys; `PER_CALL_CAP_USDC` 0.01; the scratch topics (`REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`); the name file as its provider directory, chosen with `PROBONO_NAME_SOURCE=file` (allowed because both topics are scratch topics; the startup line says `names resolved with the stand-in provider directory`); closing job at its defaults (first run 136 s after start, then every 30 s).
-- **Indexer:** watches the lab's own account as the escrow (as `deploy/netcup` does) and the scratch receipt topic, polling every 15 s.
+- **Indexer:** watches the lab's own account as the escrow (as `deploy/netcup` does) and the scratch receipt topic, polling every 15 s. It reads grants from the scratch request feed and takes the root operator as the signer's operator, so `GET /grants` lists the grants this stack opens.
 
 The model can be changed before setup with `LOCAL_MODEL=<ollama model> ./setup.sh`; the price file names it.
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "Probono indexer",
     "version": "0.1.0",
-    "description": "Links what the Hedera ledger keeps apart: payments out of the escrow account and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nThe indexer reads the Mirror Node once a minute, so a new payment or receipt can take up to a minute to appear.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
+    "description": "Links what the Hedera ledger keeps apart: payments out of the escrow account and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nIt also lists the grants on the request feed. A `grant.request` is a grant when the account it names was opened for it by the policy signer's operator, it was posted by the lab the account was opened for, and it is the first such request for its grant ID and its account. With each grant come the `grant.result` that counts, the first from the grant's lab, and the `grant.closed` that counts, the first from the operator. A grant is live until it is finished: the operator closed it, or more than an hour has passed since its `spendBy`.\n\nThe indexer reads the Mirror Node once a minute, so a new payment, receipt or grant can take up to a minute to appear.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
   },
   "servers": [
     {
@@ -76,6 +76,70 @@
         }
       }
     },
+    "/grants": {
+      "get": {
+        "operationId": "listGrants",
+        "summary": "Grants on the request feed, newest first, live or finished",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/before"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidLimit"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/grants/{grantId}": {
+      "get": {
+        "operationId": "getGrant",
+        "summary": "One grant, by its grant ID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/grantId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidGrantId"
+          },
+          "404": {
+            "$ref": "#/components/responses/UnknownGrant"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "healthz",
@@ -122,6 +186,19 @@
           "type": "integer",
           "minimum": 1
         }
+      },
+      "grantId": {
+        "name": "grantId",
+        "in": "path",
+        "description": "The grant ID the `grant.request` states.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{4,40}$",
+          "examples": [
+            "grant-bf5599b2d4d33f01"
+          ]
+        }
       }
     },
     "responses": {
@@ -137,6 +214,26 @@
       },
       "StoreUnavailable": {
         "description": "The indexer's database cannot be read; retry later (code `store_unavailable`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidGrantId": {
+        "description": "The grant ID is not 4 to 40 of `a-z`, `0-9` and `-` (code `invalid_grant_id`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UnknownGrant": {
+        "description": "The request feed has no grant with this ID (code `unknown_grant`): no request for it, a request that was refused, or one the indexer has not read yet.",
         "content": {
           "application/json": {
             "schema": {
@@ -431,6 +528,314 @@
           }
         }
       },
+      "GrantList": {
+        "type": "object",
+        "required": [
+          "grants",
+          "next",
+          "requestFeed",
+          "indexedAt"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            }
+          },
+          "next": {
+            "$ref": "#/components/schemas/Next"
+          },
+          "requestFeed": {
+            "$ref": "#/components/schemas/RequestFeed"
+          },
+          "indexedAt": {
+            "$ref": "#/components/schemas/IndexedAt"
+          }
+        }
+      },
+      "GrantAnswer": {
+        "type": "object",
+        "required": [
+          "grant",
+          "requestFeed",
+          "indexedAt"
+        ],
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/Grant"
+          },
+          "requestFeed": {
+            "$ref": "#/components/schemas/RequestFeed"
+          },
+          "indexedAt": {
+            "$ref": "#/components/schemas/IndexedAt"
+          }
+        }
+      },
+      "Grant": {
+        "type": "object",
+        "description": "A grant: its terms as the `grant.request` states them (packages/shared/schemas/messages/grant.request.json), with what the ledger shows about it. The title, the spec URI and the names are text the lab posted.",
+        "required": [
+          "id",
+          "grantId",
+          "account",
+          "labAccount",
+          "lab",
+          "title",
+          "specUri",
+          "specHash",
+          "plan",
+          "budget",
+          "fundBy",
+          "spendBy",
+          "live",
+          "request",
+          "accountCreation",
+          "result",
+          "closed"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "grantId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{4,40}$",
+            "examples": [
+              "grant-bf5599b2d4d33f01"
+            ]
+          },
+          "account": {
+            "type": "string",
+            "description": "The grant's own account, opened for it by the policy signer. Donors pay into it and providers are paid out of it.",
+            "examples": [
+              "0.0.11728969"
+            ]
+          },
+          "labAccount": {
+            "type": "string",
+            "description": "The lab the account was opened for, as the memo of the transaction that created it names it; the account that posted the request.",
+            "examples": [
+              "0.0.11728963"
+            ]
+          },
+          "lab": {
+            "type": "string",
+            "description": "The ENS name the request gives for the lab. The indexer does not check it.",
+            "examples": [
+              "lab-signer-test.probono.eth"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "examples": [
+              "Policy signer network test"
+            ]
+          },
+          "specUri": {
+            "type": "string",
+            "description": "Where the lab published what the grant is for.",
+            "examples": [
+              "https://example.org/specs/signer-network-test.md"
+            ]
+          },
+          "specHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The SHA-256 of the spec, as the request states it.",
+            "examples": [
+              "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ]
+          },
+          "plan": {
+            "type": "array",
+            "description": "The calls the budget pays for, in the order the request gives them.",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/PlanLine"
+            }
+          },
+          "budget": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "The sum of `calls` × `unitPrice` over the plan."
+          },
+          "fundBy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Unix seconds, as the request states it: the time the grant is to be funded by.",
+            "examples": [
+              1796390537
+            ]
+          },
+          "spendBy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Unix seconds, as the request states it: the time the grant is to be spent by; not before `fundBy`.",
+            "examples": [
+              1796394137
+            ]
+          },
+          "live": {
+            "type": "boolean",
+            "description": "`false` once the grant is finished: the operator posted a `grant.closed` for it, or more than an hour has passed since `spendBy`. A spent budget does not finish a grant. Worked out when the API answers."
+          },
+          "request": {
+            "$ref": "#/components/schemas/RequestRef"
+          },
+          "accountCreation": {
+            "$ref": "#/components/schemas/AccountCreation"
+          },
+          "result": {
+            "description": "The `grant.result` that counts: the first on the feed for the grant posted by `labAccount`. `null` while there is none.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoticeRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closed": {
+            "description": "The `grant.closed` that counts: the first on the feed for the grant posted by the policy signer's operator. `null` while there is none.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NoticeRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PlanLine": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "calls",
+          "unitPrice"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "The provider's ENS name.",
+            "examples": [
+              "node-1.probono.eth"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "examples": [
+              "test-model"
+            ]
+          },
+          "calls": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "examples": [
+              2
+            ]
+          },
+          "unitPrice": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "The price of one call."
+          }
+        }
+      },
+      "RequestRef": {
+        "type": "object",
+        "description": "The `grant.request` on the request feed.",
+        "required": [
+          "sequence",
+          "consensusTimestamp",
+          "postedAt",
+          "postedBy"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "description": "Sequence number on the request feed.",
+            "examples": [
+              2
+            ]
+          },
+          "consensusTimestamp": {
+            "$ref": "#/components/schemas/ConsensusTimestamp"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The consensus time in UTC.",
+            "examples": [
+              "2026-12-04T13:21:57.791053722Z"
+            ]
+          },
+          "postedBy": {
+            "$ref": "#/components/schemas/PostedBy"
+          }
+        }
+      },
+      "AccountCreation": {
+        "type": "object",
+        "description": "The transaction that created the grant's account, paid for by the policy signer's operator.",
+        "required": [
+          "txId",
+          "consensusTimestamp",
+          "createdAt"
+        ],
+        "properties": {
+          "txId": {
+            "type": "string",
+            "description": "Hedera transaction ID in the Mirror Node form; HashScan takes it as it is.",
+            "examples": [
+              "0.0.11700642-1796390511-532265363"
+            ]
+          },
+          "consensusTimestamp": {
+            "$ref": "#/components/schemas/ConsensusTimestamp"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The consensus time in UTC.",
+            "examples": [
+              "2026-12-04T13:21:56.179154232Z"
+            ]
+          }
+        }
+      },
+      "NoticeRef": {
+        "type": "object",
+        "description": "A `grant.result` or `grant.closed` on the request feed.",
+        "required": [
+          "sequence",
+          "consensusTimestamp",
+          "postedBy"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "description": "Sequence number on the request feed.",
+            "examples": [
+              7
+            ]
+          },
+          "consensusTimestamp": {
+            "$ref": "#/components/schemas/ConsensusTimestamp"
+          },
+          "postedBy": {
+            "$ref": "#/components/schemas/PostedBy"
+          }
+        }
+      },
       "ConsensusTimestamp": {
         "type": "string",
         "pattern": "^[0-9]+\\.[0-9]{9}$",
@@ -441,7 +846,7 @@
       },
       "PostedBy": {
         "type": "string",
-        "description": "The account that paid for the message. The network sets it, so it says who posted the receipt, whatever the receipt claims.",
+        "description": "The account that paid for the message. The network sets it, so it says who posted the message, whatever the message claims.",
         "examples": [
           "0.0.11716993"
         ]
@@ -460,13 +865,20 @@
           300
         ]
       },
+      "RequestFeed": {
+        "type": "string",
+        "description": "The HCS topic grants are read from.",
+        "examples": [
+          "0.0.11726411"
+        ]
+      },
       "IndexedAt": {
         "type": [
           "string",
           "null"
         ],
         "format": "date-time",
-        "description": "Everything the Mirror Node showed at this time is in the list; `null` until the indexer has read every source once after a start.",
+        "description": "Everything the Mirror Node showed at this time is in the answer; `null` until a pass after a start has read every source as far as it could. It never goes back. While the request feed waits at a `grant.request` the indexer cannot decide on yet (too young for every Mirror Node cluster to show its account, or past the accounts one pass asks about), it stays just before that request, for every list.",
         "examples": [
           "2026-12-04T20:24:26.409506486Z"
         ]
@@ -492,6 +904,8 @@
                 "enum": [
                   "invalid_limit",
                   "invalid_before",
+                  "invalid_grant_id",
+                  "unknown_grant",
                   "store_unavailable",
                   "not_found",
                   "method_not_allowed"

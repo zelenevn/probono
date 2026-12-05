@@ -8,31 +8,40 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zelenevn/probono/backend/indexer/internal/grant"
 	"github.com/zelenevn/probono/backend/indexer/internal/payment"
 	"github.com/zelenevn/probono/backend/indexer/internal/receipt"
 	"github.com/zelenevn/probono/backend/indexer/internal/store"
 )
 
 const (
-	usdc  = "0.0.429274"
-	topic = "0.0.11730527"
+	usdc     = "0.0.429274"
+	topic    = "0.0.11730527"
+	feed     = "0.0.11726411"
+	operator = "0.0.11700642"
 )
 
 type fakeStore struct {
 	payments []store.PaymentRow
 	receipts []store.ReceiptRow
+	grants   []store.GrantRow
 	err      error
 	view     store.View
+	// grantView is what the server asked grants about; grantID the grant it
+	// asked for.
+	grantView store.GrantView
+	grantID   string
 	// page is what the server asked for; limit its page size.
 	page  store.Page
 	limit int
 }
 
-// Both return at most the asked number of rows, as the store does.
+// The lists return at most the asked number of rows, as the store does.
 func (f *fakeStore) Payments(_ context.Context, v store.View, page store.Page) ([]store.PaymentRow, error) {
 	f.view, f.page, f.limit = v, page, page.Limit-1
 	return f.payments[:min(len(f.payments), page.Limit)], f.err
@@ -43,18 +52,55 @@ func (f *fakeStore) Receipts(_ context.Context, v store.View, page store.Page) (
 	return f.receipts[:min(len(f.receipts), page.Limit)], f.err
 }
 
+func (f *fakeStore) Grants(_ context.Context, v store.GrantView, page store.Page) ([]store.GrantRow, error) {
+	f.grantView, f.page, f.limit = v, page, page.Limit-1
+	return f.grants[:min(len(f.grants), page.Limit)], f.err
+}
+
+func (f *fakeStore) Grant(_ context.Context, v store.GrantView, grantID string) (store.GrantRow, bool, error) {
+	f.grantView, f.grantID = v, grantID
+	if f.err != nil {
+		return store.GrantRow{}, false, f.err
+	}
+	for _, g := range f.grants {
+		if g.GrantID == grantID {
+			return g, true, nil
+		}
+	}
+	return store.GrantRow{}, false, nil
+}
+
 var testConfig = Config{
 	Asset: usdc, Symbol: "USDC", Decimals: 6,
 	ReceiptTopic: topic, ReceiptWindow: 5 * time.Minute, MirrorLag: 30 * time.Second,
+	RequestFeed: feed, Operator: operator,
 	CORSOrigins: []string{"*"},
 }
 
-func newServer(s *fakeStore, indexedAt time.Time, origins ...string) http.Handler {
+func newAPI(s *fakeStore, indexedAt time.Time, origins ...string) *Server {
 	cfg := testConfig
 	if len(origins) > 0 {
 		cfg.CORSOrigins = origins
 	}
-	return New(cfg, s, func() time.Time { return indexedAt }, slog.New(slog.NewTextHandler(io.Discard, nil))).Handler()
+	return New(cfg, s, func() time.Time { return indexedAt }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func newServer(s *fakeStore, indexedAt time.Time, origins ...string) http.Handler {
+	return newAPI(s, indexedAt, origins...).Handler()
+}
+
+// errorCode reads the code of an error answer. Every code the API answers
+// with must be one the spec lists.
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body errorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("error body %q: %v", rec.Body.String(), err)
+	}
+	if codes := specErrorCodes(t); !slices.Contains(codes, body.Error.Code) {
+		t.Errorf("code %q is not one of the spec's %v", body.Error.Code, codes)
+	}
+	return body.Error.Code
 }
 
 func get(t *testing.T, h http.Handler, method, target string, header ...string) *httptest.ResponseRecorder {
@@ -183,18 +229,14 @@ func TestLimit(t *testing.T) {
 	s := &fakeStore{}
 	h := newServer(s, time.Time{})
 
-	for _, path := range []string{"/payments", "/receipts"} {
+	for _, path := range []string{"/payments", "/receipts", "/grants"} {
 		if rec := get(t, h, http.MethodGet, path+"?limit=7"); rec.Code != http.StatusOK || s.limit != 7 {
 			t.Errorf("%s?limit=7: status %d, store limit %d", path, rec.Code, s.limit)
 		}
 		for _, raw := range []string{"0", "-1", "1001", "ten", "1.5"} {
 			rec := get(t, h, http.MethodGet, path+"?limit="+raw)
-			var body errorBody
-			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-				t.Fatalf("%s?limit=%s: %v", path, raw, err)
-			}
-			if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_limit" {
-				t.Errorf("%s?limit=%s: status %d, code %q", path, raw, rec.Code, body.Error.Code)
+			if code := errorCode(t, rec); rec.Code != http.StatusBadRequest || code != "invalid_limit" {
+				t.Errorf("%s?limit=%s: status %d, code %q", path, raw, rec.Code, code)
 			}
 		}
 	}
@@ -204,10 +246,10 @@ func TestWhenTheStoreFails(t *testing.T) {
 	s := &fakeStore{err: errors.New("store: connection refused to db.internal")}
 	h := newServer(s, time.Time{})
 
-	for _, path := range []string{"/payments", "/receipts"} {
+	for _, path := range []string{"/payments", "/receipts", "/grants", "/grants/grant-bf5599b2d4d33f01"} {
 		rec := get(t, h, http.MethodGet, path)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Errorf("%s: status = %d", path, rec.Code)
+		if code := errorCode(t, rec); rec.Code != http.StatusServiceUnavailable || code != "store_unavailable" {
+			t.Errorf("%s: status %d, code %q", path, rec.Code, code)
 		}
 		// The store's error stays in the log.
 		if strings.Contains(rec.Body.String(), "db.internal") {
@@ -222,20 +264,29 @@ func TestRouting(t *testing.T) {
 	if rec := get(t, h, http.MethodGet, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
 		t.Errorf("/healthz: status %d, body %q", rec.Code, rec.Body.String())
 	}
-	for _, path := range []string{"/payments", "/receipts"} {
-		if rec := get(t, h, http.MethodPost, path); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
-			t.Errorf("POST %s: status %d, Allow %q", path, rec.Code, rec.Header().Get("Allow"))
+	for _, path := range []string{"/payments", "/receipts", "/grants", "/grants/grant-bf5599b2d4d33f01"} {
+		for _, method := range []string{http.MethodPost, http.MethodDelete} {
+			rec := get(t, h, method, path)
+			if code := errorCode(t, rec); rec.Code != http.StatusMethodNotAllowed || code != "method_not_allowed" ||
+				rec.Header().Get("Allow") != http.MethodGet {
+				t.Errorf("%s %s: status %d, code %q, Allow %q", method, path, rec.Code, code, rec.Header().Get("Allow"))
+			}
 		}
 	}
-	if rec := get(t, h, http.MethodGet, "/grants"); rec.Code != http.StatusNotFound {
-		t.Errorf("GET /grants: status %d", rec.Code)
+	// A grant ID is one whole segment; anything else is no endpoint.
+	for _, path := range []string{"/grants/", "/grants/grant-bf5599b2d4d33f01/result"} {
+		rec := get(t, h, http.MethodGet, path)
+		if code := errorCode(t, rec); rec.Code != http.StatusNotFound || code != "not_found" {
+			t.Errorf("GET %s: status %d, code %q", path, rec.Code, code)
+		}
 	}
 }
 
 func TestCORS(t *testing.T) {
 	const app, stranger = "https://app.example.com", "https://evil.example.com"
-	open := newServer(&fakeStore{}, time.Time{})
-	listed := newServer(&fakeStore{}, time.Time{}, app, "http://localhost:5173")
+	grants := []store.GrantRow{{ID: 1, Grant: grant.Grant{Terms: grant.Terms{GrantID: "grant-bf5599b2d4d33f01"}}}}
+	open := newServer(&fakeStore{grants: grants}, time.Time{})
+	listed := newServer(&fakeStore{grants: grants}, time.Time{}, app, "http://localhost:5173")
 
 	tests := []struct {
 		name      string
@@ -249,29 +300,33 @@ func TestCORS(t *testing.T) {
 		{"a listed origin", listed, app, app, "Origin"},
 		{"an origin that is not listed", listed, stranger, "", "Origin"},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			var header []string
-			if test.origin != "" {
-				header = []string{"Origin", test.origin}
-			}
-			rec := get(t, test.h, http.MethodGet, "/receipts", header...)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d", rec.Code)
-			}
-			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != test.wantAllow {
-				t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, test.wantAllow)
-			}
-			if got := rec.Header().Get("Vary"); got != test.wantVary {
-				t.Errorf("Vary = %q, want %q", got, test.wantVary)
-			}
-		})
+	for _, path := range []string{"/receipts", "/grants", "/grants/grant-bf5599b2d4d33f01"} {
+		for _, test := range tests {
+			t.Run(path+", "+test.name, func(t *testing.T) {
+				var header []string
+				if test.origin != "" {
+					header = []string{"Origin", test.origin}
+				}
+				rec := get(t, test.h, http.MethodGet, path, header...)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d", rec.Code)
+				}
+				if got := rec.Header().Get("Access-Control-Allow-Origin"); got != test.wantAllow {
+					t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, test.wantAllow)
+				}
+				if got := rec.Header().Get("Vary"); got != test.wantVary {
+					t.Errorf("Vary = %q, want %q", got, test.wantVary)
+				}
+			})
+		}
 	}
 
-	rec := get(t, listed, http.MethodOptions, "/payments", "Origin", app, "Access-Control-Request-Method", "GET")
-	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != app ||
-		rec.Header().Get("Access-Control-Allow-Methods") != http.MethodGet {
-		t.Errorf("preflight: status %d, headers %v", rec.Code, rec.Header())
+	for _, path := range []string{"/payments", "/grants", "/grants/grant-bf5599b2d4d33f01"} {
+		rec := get(t, listed, http.MethodOptions, path, "Origin", app, "Access-Control-Request-Method", "GET")
+		if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != app ||
+			rec.Header().Get("Access-Control-Allow-Methods") != http.MethodGet {
+			t.Errorf("preflight %s: status %d, headers %v", path, rec.Code, rec.Header())
+		}
 	}
 }
 
@@ -280,24 +335,27 @@ func TestCORS(t *testing.T) {
 func TestPages(t *testing.T) {
 	var payments []store.PaymentRow
 	var receipts []store.ReceiptRow
+	var grants []store.GrantRow
 	for id := int64(9); id >= 5; id-- {
 		payments = append(payments, store.PaymentRow{ID: id, Status: store.Settled})
 		receipts = append(receipts, store.ReceiptRow{ID: id, Receipt: receipt.Receipt{Message: []byte(`{}`)}})
+		grants = append(grants, store.GrantRow{ID: id})
 	}
-	s := &fakeStore{payments: payments, receipts: receipts}
+	s := &fakeStore{payments: payments, receipts: receipts, grants: grants}
 	h := newServer(s, time.Time{})
 
-	for _, path := range []string{"/payments", "/receipts"} {
+	for _, path := range []string{"/payments", "/receipts", "/grants"} {
 		var page struct {
 			Payments []struct{ ID int64 } `json:"payments"`
 			Receipts []struct{ ID int64 } `json:"receipts"`
+			Grants   []struct{ ID int64 } `json:"grants"`
 			Next     *string              `json:"next"`
 		}
 		rec := get(t, h, http.MethodGet, path+"?limit=2")
 		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
 			t.Fatal(err)
 		}
-		ids := append(page.Payments, page.Receipts...)
+		ids := slices.Concat(page.Payments, page.Receipts, page.Grants)
 		if len(ids) != 2 || ids[0].ID != 9 || ids[1].ID != 8 {
 			t.Errorf("%s: page = %+v", path, ids)
 		}
@@ -322,13 +380,239 @@ func TestPages(t *testing.T) {
 
 		for _, raw := range []string{"0", "-1", "ten", "1.5", "9223372036854775808"} {
 			rec := get(t, h, http.MethodGet, path+"?before="+raw)
-			var body errorBody
-			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-				t.Fatalf("%s?before=%s: %v", path, raw, err)
-			}
-			if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_before" {
-				t.Errorf("%s?before=%s: status %d, code %q", path, raw, rec.Code, body.Error.Code)
+			if code := errorCode(t, rec); rec.Code != http.StatusBadRequest || code != "invalid_before" {
+				t.Errorf("%s?before=%s: status %d, code %q", path, raw, rec.Code, code)
 			}
 		}
+	}
+}
+
+// The two grants on the testnet feed as the store gives them, newest first:
+// the second closed with its result in, the first live with no notice yet.
+func testnetGrants() []store.GrantRow {
+	terms := grant.Terms{
+		Lab:      "lab-signer-test.probono.eth",
+		Title:    "Policy signer network test",
+		SpecURI:  "https://example.org/specs/signer-network-test.md",
+		SpecHash: strings.Repeat("c", 64),
+		Plan:     []grant.PlanLine{{Provider: "node-1.probono.eth", Model: "test-model", Calls: 2, UnitPrice: "10000"}},
+		Budget:   "20000",
+	}
+	first, second := terms, terms
+	first.GrantID, first.Account, first.FundBy, first.SpendBy = "grant-bf5599b2d4d33f01", "0.0.11728969", 1796392307, 1796395907
+	second.GrantID, second.Account, second.FundBy, second.SpendBy = "grant-618cd77275eef0b0", "0.0.11728979", 1796390537, 1796394137
+	return []store.GrantRow{
+		{
+			ID: 2,
+			Grant: grant.Grant{
+				Topic: feed, Sequence: 2, Consensus: 1796390517791053722, LabAccount: "0.0.11728963", Terms: second,
+				AccountCreated: 1796390516179154232, CreationTxID: "0.0.11700642-1796390511-532265363",
+			},
+			Result: &store.NoticeRef{Sequence: 7, Consensus: 1796391000000000001, PostedBy: "0.0.11728963"},
+			Closed: &store.NoticeRef{Sequence: 9, Consensus: 1796394200000000000, PostedBy: operator},
+		},
+		{
+			ID: 1,
+			Grant: grant.Grant{
+				Topic: feed, Sequence: 1, Consensus: 1796390507393995708, LabAccount: "0.0.11728963", Terms: first,
+				AccountCreated: 1796390506253854104, CreationTxID: "0.0.11700642-1796390501-487525582",
+			},
+			// Live is the store's word, even with spendBy long past: the
+			// server does not work it out again.
+			Live: true,
+		},
+	}
+}
+
+// clock is when the grant tests ask; the store judges liveness at it.
+var clock = time.Date(2026, 12, 5, 10, 14, 3, 0, time.UTC)
+
+const (
+	closedGrantJSON = `{"id":2,"grantId":"grant-618cd77275eef0b0","account":"0.0.11728979","labAccount":"0.0.11728963",` +
+		`"lab":"lab-signer-test.probono.eth","title":"Policy signer network test",` +
+		`"specUri":"https://example.org/specs/signer-network-test.md",` +
+		`"specHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",` +
+		`"plan":[{"provider":"node-1.probono.eth","model":"test-model","calls":2,` +
+		`"unitPrice":{"value":"10000","decimals":6,"symbol":"USDC"}}],` +
+		`"budget":{"value":"20000","decimals":6,"symbol":"USDC"},"fundBy":1796390537,"spendBy":1796394137,"live":false,` +
+		`"request":{"sequence":2,"consensusTimestamp":"1796390517.791053722","postedAt":"2026-12-04T13:21:57.791053722Z",` +
+		`"postedBy":"0.0.11728963"},` +
+		`"accountCreation":{"txId":"0.0.11700642-1796390511-532265363","consensusTimestamp":"1796390516.179154232",` +
+		`"createdAt":"2026-12-04T13:21:56.179154232Z"},` +
+		`"result":{"sequence":7,"consensusTimestamp":"1796391000.000000001","postedBy":"0.0.11728963"},` +
+		`"closed":{"sequence":9,"consensusTimestamp":"1796394200.000000000","postedBy":"0.0.11700642"}}`
+	liveGrantJSON = `{"id":1,"grantId":"grant-bf5599b2d4d33f01","account":"0.0.11728969","labAccount":"0.0.11728963",` +
+		`"lab":"lab-signer-test.probono.eth","title":"Policy signer network test",` +
+		`"specUri":"https://example.org/specs/signer-network-test.md",` +
+		`"specHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",` +
+		`"plan":[{"provider":"node-1.probono.eth","model":"test-model","calls":2,` +
+		`"unitPrice":{"value":"10000","decimals":6,"symbol":"USDC"}}],` +
+		`"budget":{"value":"20000","decimals":6,"symbol":"USDC"},"fundBy":1796392307,"spendBy":1796395907,"live":true,` +
+		`"request":{"sequence":1,"consensusTimestamp":"1796390507.393995708","postedAt":"2026-12-04T13:21:47.393995708Z",` +
+		`"postedBy":"0.0.11728963"},` +
+		`"accountCreation":{"txId":"0.0.11700642-1796390501-487525582","consensusTimestamp":"1796390506.253854104",` +
+		`"createdAt":"2026-12-04T13:21:46.253854104Z"},` +
+		`"result":null,"closed":null}`
+)
+
+func newGrantServer(s *fakeStore, indexedAt time.Time) http.Handler {
+	api := newAPI(s, indexedAt)
+	api.now = func() time.Time { return clock }
+	return api.Handler()
+}
+
+func TestGrants(t *testing.T) {
+	s := &fakeStore{grants: testnetGrants()}
+
+	rec := get(t, newGrantServer(s, indexedAt), http.MethodGet, "/grants")
+
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" ||
+		rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("status %d, headers %v", rec.Code, rec.Header())
+	}
+	if want := (store.GrantView{Feed: feed, Operator: operator, Now: clock}); s.grantView != want ||
+		s.page != (store.Page{Limit: defaultLimit + 1}) {
+		t.Errorf("store asked for %+v, page %+v", s.grantView, s.page)
+	}
+	const body = `{"grants":[` + closedGrantJSON + `,` + liveGrantJSON + `],` +
+		`"next":null,"requestFeed":"0.0.11726411","indexedAt":"2026-12-04T18:30:00.5Z"}`
+	if got := strings.TrimSpace(rec.Body.String()); got != body {
+		t.Errorf("body:\n got %s\nwant %s", got, body)
+	}
+}
+
+func TestGrantsBeforeTheFirstPass(t *testing.T) {
+	rec := get(t, newGrantServer(&fakeStore{}, time.Time{}), http.MethodGet, "/grants")
+
+	const body = `{"grants":[],"next":null,"requestFeed":"0.0.11726411","indexedAt":null}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != body {
+		t.Errorf("status %d, body %s", rec.Code, got)
+	}
+}
+
+func TestGrant(t *testing.T) {
+	s := &fakeStore{grants: testnetGrants()}
+	h := newGrantServer(s, indexedAt)
+
+	tests := []struct {
+		grantID, grant string
+	}{
+		{"grant-618cd77275eef0b0", closedGrantJSON},
+		{"grant-bf5599b2d4d33f01", liveGrantJSON},
+	}
+	for _, test := range tests {
+		s.grantView = store.GrantView{}
+		rec := get(t, h, http.MethodGet, "/grants/"+test.grantID)
+
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" ||
+			rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: status %d, headers %v", test.grantID, rec.Code, rec.Header())
+		}
+		if want := (store.GrantView{Feed: feed, Operator: operator, Now: clock}); s.grantView != want || s.grantID != test.grantID {
+			t.Errorf("%s: store asked for %+v, grant %q", test.grantID, s.grantView, s.grantID)
+		}
+		body := `{"grant":` + test.grant + `,"requestFeed":"0.0.11726411","indexedAt":"2026-12-04T18:30:00.5Z"}`
+		if got := strings.TrimSpace(rec.Body.String()); got != body {
+			t.Errorf("%s: body:\n got %s\nwant %s", test.grantID, got, body)
+		}
+	}
+}
+
+// Amounts go out as the request states them, also past what an int64 holds,
+// and a plan keeps its order.
+func TestGrantAmounts(t *testing.T) {
+	g := testnetGrants()[1]
+	g.Plan = []grant.PlanLine{
+		{Provider: "node-2.probono.eth", Model: "big", Calls: 1, UnitPrice: "9999999999999999999"},
+		{Provider: "node-1.probono.eth", Model: "free", Calls: 9007199254740991, UnitPrice: "0"},
+	}
+	g.Budget = "9999999999999999999"
+	h := newGrantServer(&fakeStore{grants: []store.GrantRow{g}}, indexedAt)
+
+	rec := get(t, h, http.MethodGet, "/grants/"+g.GrantID)
+
+	var got struct {
+		Grant struct {
+			Plan   json.RawMessage `json:"plan"`
+			Budget json.RawMessage `json:"budget"`
+		} `json:"grant"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	const plan = `[{"provider":"node-2.probono.eth","model":"big","calls":1,` +
+		`"unitPrice":{"value":"9999999999999999999","decimals":6,"symbol":"USDC"}},` +
+		`{"provider":"node-1.probono.eth","model":"free","calls":9007199254740991,` +
+		`"unitPrice":{"value":"0","decimals":6,"symbol":"USDC"}}]`
+	if string(got.Grant.Plan) != plan {
+		t.Errorf("plan:\n got %s\nwant %s", got.Grant.Plan, plan)
+	}
+	if string(got.Grant.Budget) != `{"value":"9999999999999999999","decimals":6,"symbol":"USDC"}` {
+		t.Errorf("budget = %s", got.Grant.Budget)
+	}
+}
+
+// Liveness is judged when the request comes, not when the server started.
+func TestGrantViewFollowsTheClock(t *testing.T) {
+	s := &fakeStore{grants: testnetGrants()}
+	api := newAPI(s, indexedAt)
+	now := clock
+	api.now = func() time.Time { return now }
+	h := api.Handler()
+
+	for _, path := range []string{"/grants", "/grants/grant-bf5599b2d4d33f01"} {
+		for _, at := range []time.Time{clock, clock.Add(time.Hour)} {
+			now = at
+			if rec := get(t, h, http.MethodGet, path); rec.Code != http.StatusOK || !s.grantView.Now.Equal(at) {
+				t.Errorf("%s at %v: status %d, store asked at %v", path, at, rec.Code, s.grantView.Now)
+			}
+		}
+	}
+}
+
+func TestUnknownGrant(t *testing.T) {
+	s := &fakeStore{grants: testnetGrants()}
+	h := newGrantServer(s, indexedAt)
+
+	rec := get(t, h, http.MethodGet, "/grants/grant-0000000000000000")
+
+	if code := errorCode(t, rec); rec.Code != http.StatusNotFound || code != "unknown_grant" {
+		t.Errorf("status %d, code %q", rec.Code, code)
+	}
+	if s.grantID != "grant-0000000000000000" {
+		t.Errorf("store asked for %q", s.grantID)
+	}
+}
+
+func TestInvalidGrantID(t *testing.T) {
+	tests := []struct {
+		name, segment string
+		valid         bool
+	}{
+		{"shortest", "abcd", true},
+		{"longest", strings.Repeat("a", 40), true},
+		{"dashes and digits only", "0-0-", true},
+		{"too short", "abc", false},
+		{"too long", strings.Repeat("a", 41), false},
+		{"upper case", "Grant-bf5599b2d4d33f01", false},
+		{"underscore", "grant_bf5599b2d4d33f01", false},
+		{"dot", "grant.bf5599b2d4d33f01", false},
+		{"escaped space", "grant%20bf5599b2d4d33f01", false},
+		{"escaped slash", "grant%2Fbf5599b2d4d33f01", false},
+		{"not ASCII", "gr%C3%A4nt-bf5599b2d4d33f01", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := &fakeStore{}
+			rec := get(t, newGrantServer(s, indexedAt), http.MethodGet, "/grants/"+test.segment)
+			code := errorCode(t, rec)
+			switch {
+			case test.valid && (rec.Code != http.StatusNotFound || code != "unknown_grant" || s.grantID == ""):
+				t.Errorf("status %d, code %q, store asked for %q", rec.Code, code, s.grantID)
+			// An ID that cannot be one is not looked up.
+			case !test.valid && (rec.Code != http.StatusBadRequest || code != "invalid_grant_id" || s.grantID != ""):
+				t.Errorf("status %d, code %q, store asked for %q", rec.Code, code, s.grantID)
+			}
+		})
 	}
 }

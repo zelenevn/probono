@@ -18,11 +18,13 @@ const HBAR = "0.0.0"
 // DefaultAddr is where the indexer listens when INDEXER_ADDR is not set.
 const DefaultAddr = "127.0.0.1:8084"
 
-// usdcTestnet is the settlement token on testnet and receiptLog the shared
-// receipt log (packages/shared/config/probono.json).
+// usdcTestnet is the settlement token on testnet, receiptLog the shared
+// receipt log and requestFeed the request feed
+// (packages/shared/config/probono.json).
 const (
 	usdcTestnet = "0.0.429274"
 	receiptLog  = "0.0.11726414"
+	requestFeed = "0.0.11726411"
 )
 
 // knownAssets are the assets whose symbol and decimals need no setting.
@@ -53,8 +55,9 @@ type Config struct {
 	Decimals int
 
 	// Escrow is the escrow account providers are paid from: a transfer out
-	// of it is a payment. Until the escrow exists, the labs' own accounts
-	// stand in for it, so it may name several.
+	// of it is a payment. Payments are read from it until they are read from
+	// the grants' own accounts; meanwhile the labs' own accounts stand in for
+	// it, so it may name several.
 	Escrow       []string
 	PollInterval time.Duration
 
@@ -63,6 +66,12 @@ type Config struct {
 	// ReceiptWindow is how long after its payment a receipt still counts. A
 	// payment with no receipt by then is unmatched.
 	ReceiptWindow time.Duration
+
+	// RequestFeed is the HCS topic labs post grant.request to.
+	RequestFeed string
+	// Operator is the policy signer's operator account: only accounts it
+	// created are grant accounts, and only its grant.closed closes a grant.
+	Operator string
 
 	// CORSOrigins are the origins a browser may read the API from; a single
 	// "*" allows any.
@@ -85,6 +94,8 @@ func Load(getenv func(string) string) (Config, error) {
 		MirrorURL:    strings.TrimRight(get("INDEXER_MIRROR_URL", "https://testnet.mirrornode.hedera.com"), "/"),
 		Asset:        get("INDEXER_ASSET", usdcTestnet),
 		ReceiptTopic: get("INDEXER_RECEIPT_TOPIC", receiptLog),
+		RequestFeed:  get("INDEXER_REQUEST_FEED", requestFeed),
+		Operator:     get("INDEXER_OPERATOR_ACCOUNT", ""),
 	}
 
 	if err := checkDatabaseURL(cfg.DatabaseURL); err != nil {
@@ -133,8 +144,18 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("INDEXER_ESCROW_ACCOUNT must name the escrow account, like 0.0.1234"))
 	}
 
+	switch {
+	case cfg.Operator == "":
+		errs = append(errs, errors.New("INDEXER_OPERATOR_ACCOUNT must name the policy signer's operator account, like 0.0.1234"))
+	case !entityID.MatchString(cfg.Operator) || cfg.Operator == HBAR:
+		errs = append(errs, fmt.Errorf("INDEXER_OPERATOR_ACCOUNT: %q is not an account ID like 0.0.1234", cfg.Operator))
+	}
+
 	if !entityID.MatchString(cfg.ReceiptTopic) || cfg.ReceiptTopic == HBAR {
 		errs = append(errs, errors.New("INDEXER_RECEIPT_TOPIC must be a topic ID like 0.0.1234"))
+	}
+	if !entityID.MatchString(cfg.RequestFeed) || cfg.RequestFeed == HBAR {
+		errs = append(errs, errors.New("INDEXER_REQUEST_FEED must be a topic ID like 0.0.1234"))
 	}
 
 	var err error
