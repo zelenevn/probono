@@ -83,6 +83,10 @@ const nextSteps: Record<ReasonCode, string> = {
   grant_unknown: 'This agent holds no key for that grant. Use a grant this agent opened.',
   grant_key_invalid:
     'The new grant account’s key is wrong, so the grant must not be used. Stop and report the grant ID.',
+  platform_unreachable:
+    'The platform API did not answer. Nothing was submitted, uploaded or posted; try once more later.',
+  platform_error:
+    'The platform API refused or failed for the reason in the detail. Nothing was posted; fix what it names, or stop and tell the owner.',
   signer_unreachable: 'The policy signer did not answer. Try once more later; nothing was spent.',
   signer_error:
     'The policy signer answered with an error. Check the grant ID; report it if it persists.',

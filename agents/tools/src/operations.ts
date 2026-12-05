@@ -32,6 +32,14 @@ import { nameResolverFrom } from './names.ts'
 import { openGrant } from './open-grant.ts'
 import { paidCall } from './paid-call.ts'
 import { type PaymentSigner, singleKeyPaymentSigner } from './payer.ts'
+import {
+  type ApplicationInput,
+  applicationName,
+  buildAgentApplication,
+  PLATFORM_URL_ENV,
+  type PlatformClient,
+  platformClient,
+} from './platform.ts'
 import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
 import { quoteProvider } from './quote.ts'
@@ -85,6 +93,34 @@ function assertPaysTo(providerName: string, account: string, payTo: string): voi
     )
   }
 }
+
+export function platformFrom(context: ToolsContext): PlatformClient {
+  if (context.platform) return context.platform
+  return platformClient({ url: setting(context.env, PLATFORM_URL_ENV), fetch: context.fetch })
+}
+
+export const applyFor = testnetOnly(async (context, input: ApplicationInput) => {
+  const platform = platformFrom(context)
+  const applicant = await loadPayerAccount(context.env, { fetch: context.fetch })
+  const body = buildAgentApplication(input, applicant)
+  const submitted = await platform.submitApplication(body)
+  return {
+    ...submitted,
+    ensName: applicationName(input.role, input.label),
+    applicantAccount: body.application.applicantAccount,
+    agentAccount: body.application.agentAccount,
+  }
+})
+
+export const applicationsFor = testnetOnly(async (context, id?: string) => {
+  const platform = platformFrom(context)
+  const account = setting(context.env, PAYER_ID_ENV)
+  const applications = await platform.listApplications(account)
+  return {
+    account,
+    applications: id === undefined ? applications : applications.filter((entry) => entry.id === id),
+  }
+})
 
 export const priceOf = testnetOnly(async (context, provider: string, model: string) =>
   livePrice(provider, model, {

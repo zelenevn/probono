@@ -266,7 +266,56 @@ const cases: Case[] = [
   },
 ]
 
+const platform: ToolsReasonCode[] = ['config_invalid', 'platform_unreachable', 'platform_error']
+
+for (const tools of [labTools, donorTools, buyerTools]) {
+  cases.push(
+    {
+      tool: 'apply_for_name',
+      tools,
+      args: {
+        role: 'lab',
+        label: 'amr-lab',
+        fields: { labName: 'AMR Lab', website: 'https://amr.example' },
+      },
+      bad: { role: 'buyer', label: 'amr-lab' },
+      method: 'apply',
+      refusals: [...platform, 'request_invalid', 'payer_invalid'],
+      check: (data) =>
+        expect(data).toEqual({
+          applicationId: 'app-0123456789abcdef',
+          status: 'submitted',
+          ensName: 'amr-lab.labs.probono.eth',
+          applicantAccount: '0.0.4004',
+          agentAccount: '0.0.4004',
+        }),
+    },
+    {
+      tool: 'application_status',
+      tools,
+      args: { application_id: 'app-0123456789abcdef' },
+      bad: { application_id: 'nope' },
+      method: 'applications',
+      refusals: platform,
+      check: (data) =>
+        expect(data).toEqual({
+          account: '0.0.4004',
+          applications: [
+            {
+              id: 'app-0123456789abcdef',
+              role: 'lab',
+              status: 'name_issued',
+              ensName: 'amr-lab.labs.probono.eth',
+              submittedAt: '2026-12-04T11:00:00.000Z',
+            },
+          ],
+        }),
+    },
+  )
+}
+
 const strictInputs = new Set(['open_grant', 'donor_standing', 'budget'])
+const noLedgerTransaction = new Set(['apply_for_name'])
 
 describe.each(cases)('$tool', (entry) => {
   const spec = entry.tools.find((tool) => tool.name === entry.tool)
@@ -282,7 +331,7 @@ describe.each(cases)('$tool', (entry) => {
     )
   })
 
-  if (spec.kind !== 'read') {
+  if (spec.kind !== 'read' && !noLedgerTransaction.has(entry.tool)) {
     it('lists every transaction it made with its HashScan link', async () => {
       const { runtime } = testRuntime(entry.tools)
       const result = await callTool(entry.tool, entry.args, runtime)
@@ -351,6 +400,8 @@ describe('roles', () => {
       'job_items',
       'synthesis_prompt',
       'build_report',
+      'apply_for_name',
+      'application_status',
     ],
     donor: [
       'list_requests',
@@ -361,8 +412,10 @@ describe('roles', () => {
       'fund_grant',
       'grant_status',
       'donor_standing',
+      'apply_for_name',
+      'application_status',
     ],
-    buyer: ['quote_question', 'ask', 'budget'],
+    buyer: ['quote_question', 'ask', 'budget', 'apply_for_name', 'application_status'],
   }
 
   it.each(Object.keys(expected) as Role[])('the %s role exposes exactly its tools', (role) => {
@@ -392,5 +445,31 @@ describe('the listed input schemas', () => {
     if (!paidCall) throw new Error('no paid_call')
     const schema = toolListing(paidCall).inputSchema as { required?: string[] }
     expect(schema.required).toEqual(['grant_id', 'provider', 'model', 'prompt', 'max_usdc'])
+  })
+})
+
+describe('applying for a name', () => {
+  const args = { role: 'donor', label: 'amr-fund' }
+
+  it('counts against no ceiling, even when the session has no calls or USDC left', async () => {
+    const { runtime, decisions } = testRuntime(labTools, undefined, {
+      config: { sessionMaxCalls: 0, sessionMaxUnits: 0n },
+    })
+    expect(await callTool('apply_for_name', args, runtime)).toMatchObject({ ok: true })
+    expect(decisions).toMatchObject([
+      { tool: 'apply_for_name', stage: 'after', ok: true, inputs: args },
+    ])
+  })
+
+  it('logs a refusal while paused, and reading the status still works', async () => {
+    const { runtime, decisions } = testRuntime(donorTools, undefined, { paused: true })
+    expect(await callTool('apply_for_name', args, runtime)).toMatchObject({
+      reason: 'agent_paused',
+    })
+    expect(await callTool('application_status', {}, runtime)).toMatchObject({ ok: true })
+    expect(decisions.map((entry) => [entry.tool, entry.reason])).toEqual([
+      ['apply_for_name', 'agent_paused'],
+      ['application_status', null],
+    ])
   })
 })

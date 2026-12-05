@@ -98,6 +98,8 @@ export {
 } from './names.ts'
 export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts'
 export {
+  applicationsFor,
+  applyFor,
   checkReceiptFor,
   donorStandingFor,
   executeSwapFor,
@@ -133,6 +135,18 @@ export {
   type SignedPayment,
   singleKeyPaymentSigner,
 } from './payer.ts'
+export {
+  type AgentApplicationBody,
+  type ApplicationInput,
+  type ApplicationRole,
+  type ApplicationSummary,
+  applicationRoles,
+  buildAgentApplication,
+  PLATFORM_URL_ENV,
+  type PlatformClient,
+  platformClient,
+  type SubmittedApplication,
+} from './platform.ts'
 export {
   type PlanInput,
   type PostRequestDeps,

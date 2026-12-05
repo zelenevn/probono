@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { formatUsdc, type GrantView, readReport, ToolsError } from '@probono/tools'
 import { z } from 'zod'
+import { applicationTools } from './application-tools.ts'
 import type { Backend } from './backend.ts'
 import type { ServerConfig } from './config.ts'
 import {
@@ -334,4 +335,5 @@ export const labTools: readonly ToolSpec[] = [
   postResult,
   checkReceipt,
   ...jobTools,
+  ...applicationTools,
 ]

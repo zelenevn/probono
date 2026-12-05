@@ -1,0 +1,194 @@
+import { PrivateKey, PublicKey } from '@hiero-ledger/sdk'
+import { canonicalBytes, canonicalize, sha256Hex } from '@probono/shared'
+import { describe, expect, it } from 'vitest'
+import { failure, json } from '../test/support/world.ts'
+import {
+  APPLICATION_TTL_SECONDS,
+  type ApplicationInput,
+  buildAgentApplication,
+  platformClient,
+} from './platform.ts'
+
+const BASE = 'http://platform.test'
+const APPLICANT = '0.0.4004'
+const accountKey = PrivateKey.generateED25519()
+const ecdsaKey = PrivateKey.generateECDSA()
+const NOW = Date.parse('2026-12-05T18:00:00.000Z')
+const NONCE = '0123456789abcdef0123456789abcdef'
+
+type Seen = { url: string; init: RequestInit | undefined }
+
+function recording(reply: (seen: Seen) => Response, seen: Seen[] = []) {
+  return (async (input: string | URL, init?: RequestInit) => {
+    const entry = { url: String(input), init }
+    seen.push(entry)
+    return reply(entry)
+  }) as typeof fetch
+}
+
+const labInput: ApplicationInput = {
+  role: 'lab',
+  label: 'amr-lab',
+  fields: { labName: '  AMR Lab ', website: 'https://amr.example', description: 'Resistance.' },
+}
+
+function build(input: ApplicationInput, key: PrivateKey = accountKey) {
+  return buildAgentApplication(
+    input,
+    { accountId: APPLICANT, privateKey: key },
+    {
+      now: () => NOW,
+      nonce: () => NONCE,
+    },
+  )
+}
+
+describe('buildAgentApplication', () => {
+  it('builds the agent form of POST /applications, signed over the application', async () => {
+    const body = build(labInput)
+    const form = {
+      labName: 'AMR Lab',
+      website: 'https://amr.example',
+      description: 'Resistance.',
+      label: 'amr-lab',
+      agentAccount: APPLICANT,
+    }
+    expect(body.role).toBe('lab')
+    expect(body.form).toEqual(form)
+    expect(body.application).toEqual({
+      role: 'lab',
+      ensName: 'amr-lab.labs.probono.eth',
+      applicantAccount: APPLICANT,
+      agentAccount: APPLICANT,
+      network: 'hedera:testnet',
+      formHash: `sha256:${sha256Hex(canonicalize(form))}`,
+      nonce: NONCE,
+      issuedAt: '2026-12-05T18:00:00.000Z',
+      expiresAt: new Date(NOW + APPLICATION_TTL_SECONDS * 1000).toISOString(),
+    })
+    expect(body.publicKey).toBe(accountKey.publicKey.toStringDer())
+    const signature = Buffer.from(body.signature, 'hex')
+    expect(accountKey.publicKey.verify(canonicalBytes(body.application), signature)).toBe(true)
+  })
+
+  it('names the agent account given, for a provider with its endpoint and models', async () => {
+    const body = build(
+      {
+        role: 'provider',
+        label: 'open-models',
+        agentAccount: '0.0.5005',
+        fields: { endpoint: 'https://models.example/v1', models: 'llama-3.3-70b,qwen' },
+      },
+      ecdsaKey,
+    )
+    expect(body.application).toMatchObject({
+      ensName: 'open-models.providers.probono.eth',
+      applicantAccount: APPLICANT,
+      agentAccount: '0.0.5005',
+    })
+    expect(body.form).toMatchObject({ agentAccount: '0.0.5005', models: 'llama-3.3-70b,qwen' })
+    const key = PublicKey.fromString(body.publicKey)
+    expect(key.verify(canonicalBytes(body.application), Buffer.from(body.signature, 'hex'))).toBe(
+      true,
+    )
+  })
+
+  it('makes a fresh nonce by default', () => {
+    const account = { accountId: APPLICANT, privateKey: accountKey }
+    const first = buildAgentApplication(labInput, account)
+    const second = buildAgentApplication(labInput, account)
+    expect(first.application.nonce).toMatch(/^[0-9a-f]{32}$/)
+    expect(first.application.nonce).not.toBe(second.application.nonce)
+  })
+
+  it.each([
+    ['a label with capitals', { ...labInput, label: 'AMR' }],
+    ['a label with a dot', { ...labInput, label: 'amr.lab' }],
+    ['an agent account that is not an account ID', { ...labInput, agentAccount: '4004' }],
+    ['a field named label', { ...labInput, fields: { label: 'other' } }],
+    ['a field named agentAccount', { ...labInput, fields: { agentAccount: '0.0.1' } }],
+    ['an empty field', { ...labInput, fields: { website: '  ' } }],
+    ['a provider without an endpoint', { role: 'provider', label: 'p', fields: { models: 'm' } }],
+    [
+      'a provider whose endpoint is not http',
+      { role: 'provider', label: 'p', fields: { endpoint: 'ftp://x', models: 'm' } },
+    ],
+    [
+      'a provider without models',
+      { role: 'provider', label: 'p', fields: { endpoint: 'https://x.example' } },
+    ],
+  ])('refuses %s as request_invalid', async (_name, input) => {
+    expect(() => build(input as ApplicationInput)).toThrow(/request_invalid/)
+  })
+})
+
+describe('platformClient', () => {
+  it('posts an application and returns its ID and status', async () => {
+    const seen: Seen[] = []
+    const client = platformClient({
+      url: BASE,
+      fetch: recording(() => json({ id: 'app-0123456789abcdef', status: 'submitted' }, 201), seen),
+    })
+    const body = build(labInput)
+    await expect(client.submitApplication(body)).resolves.toEqual({
+      id: 'app-0123456789abcdef',
+      status: 'submitted',
+    })
+    expect(seen[0]?.url).toBe(`${BASE}/applications`)
+    expect(seen[0]?.init?.method).toBe('POST')
+    expect(new Headers(seen[0]?.init?.headers).get('content-type')).toBe('application/json')
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual(body)
+  })
+
+  it('lists the applications of an account, newest first as answered', async () => {
+    const seen: Seen[] = []
+    const applications = [
+      {
+        id: 'app-0123456789abcdef',
+        role: 'lab',
+        status: 'name_issued',
+        ensName: 'amr-lab.labs.probono.eth',
+        submittedAt: '2026-12-05T18:00:00.000Z',
+      },
+    ]
+    const client = platformClient({
+      url: `${BASE}/`,
+      fetch: recording(() => json({ applications }), seen),
+    })
+    await expect(client.listApplications(APPLICANT)).resolves.toEqual(applications)
+    expect(seen[0]?.url).toBe(`${BASE}/applications?account=${APPLICANT}`)
+  })
+
+  it('turns a refusal into platform_error with its code and detail', async () => {
+    const client = platformClient({
+      url: BASE,
+      fetch: recording(() => json({ error: 'name_taken', detail: 'amr-lab is taken' }, 409)),
+    })
+    const error = await failure(client.submitApplication(build(labInput)))
+    expect(error.reason).toBe('platform_error')
+    expect(error.detail).toContain('409 name_taken: amr-lab is taken')
+  })
+
+  it('reports a platform it cannot reach as platform_unreachable', async () => {
+    const client = platformClient({
+      url: BASE,
+      fetch: recording(() => {
+        throw new TypeError('fetch failed')
+      }),
+    })
+    expect((await failure(client.listApplications(APPLICANT))).reason).toBe('platform_unreachable')
+  })
+
+  it('refuses a malformed answer as platform_error', async () => {
+    const client = platformClient({ url: BASE, fetch: recording(() => json({ id: 7 }, 201)) })
+    expect((await failure(client.submitApplication(build(labInput)))).reason).toBe('platform_error')
+  })
+
+  it.each([
+    ['not a URL', 'platform'],
+    ['another scheme', 'ftp://platform.test'],
+    ['credentials', 'https://user:pass@platform.test'],
+  ])('refuses an address that is %s as config_invalid', (_name, url) => {
+    expect(() => platformClient({ url })).toThrow(/config_invalid/)
+  })
+})
