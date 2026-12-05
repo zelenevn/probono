@@ -38,7 +38,7 @@ set client_min_messages = warning;
 \getenv secret :source
 select format('create role %I login', :'login')
 where not exists (select from pg_roles where rolname = :'login') \gexec
-select format('alter role %I with login nosuperuser nocreatedb nocreaterole noinherit password %L', :'login', :'secret') \gexec
+select format('alter role %I with login nosuperuser nocreatedb nocreaterole noinherit nobypassrls noreplication connection limit -1 password %L', :'login', :'secret') \gexec
 \unset secret
 select format(
   'do $refuse$ begin raise exception %L; end $refuse$',

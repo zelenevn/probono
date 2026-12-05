@@ -96,6 +96,12 @@ schemas_after=$(docker exec "$db" psql -U probono_admin -d probono -qAt -c \
   "select string_agg(nspname || ':' || pg_get_userbyid(nspowner), ',' order by nspname) from pg_namespace where nspname not like 'pg_%' and nspname <> 'information_schema'")
 [ "$schemas_before" = "$schemas_after" ] || fail "a rerun changed the schemas"
 
+echo "== a role whose attributes were changed is reset"
+docker exec "$db" psql -U probono_admin -d probono -qc "alter role indexer bypassrls replication connection limit 3"
+run_setup >/dev/null 2>&1
+[ "$(docker exec "$db" psql -U probono_admin -d probono -qAt -c "select rolbypassrls || ',' || rolreplication || ',' || rolconnlimit from pg_roles where rolname = 'indexer'")" = "false,false,-1" ] \
+  || fail "the attributes of indexer were not reset"
+
 echo "== isolation"
 for name in $logins; do
   [ "$(as "$name" -c 'show search_path')" = "$name" ] || fail "$name has another search_path"
