@@ -15,7 +15,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 | [`ens/`](./ens) | ENSv2 namespace on Sepolia: labs, donors, providers | ENS | Frontend engineer |
 | [`spikes/`](./spikes) | Throwaway experiments for the technical risks | — | Everyone |
 | [`docs/`](./docs) | Decisions, Hedera ledger setup, notes | Markdown | Everyone |
-| [`deploy/`](./deploy) | Deploy to netcup: GitHub Actions to Coolify, compose, deploy script | Shell, Coolify | Everyone |
+| [`deploy/`](./deploy) | Deploy: the backend to Dokploy ([`deploy/dokploy`](./deploy/dokploy)), the old netcup/Coolify stack, the local stack | Compose, GitHub Actions | Everyone |
 
 ## Build order
 

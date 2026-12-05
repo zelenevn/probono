@@ -1,0 +1,248 @@
+# The whole backend on Dokploy (https://dokploy.zlnck.dev, project "probono",
+# compose service "backend"). Dokploy clones this repository, builds every
+# image from source on the server and runs this file; see README.md here.
+#
+# Public, through Dokploy's Traefik (domains are set in Dokploy, not here):
+#   provider-gateway  https://probono-api.zlnck.dev      :8083
+#   indexer           https://probono-indexer.zlnck.dev  :8084
+#   policy-signer     https://probono-signer.zlnck.dev   :8081
+#   auditor           https://probono-auditor.zlnck.dev  :8082
+# Private, on the stack's own network only: simple-adapter (holds the vendor
+# key, takes no payment), both Postgres databases, the auditor worker and
+# Ollama (the auditor's reference model server).
+#
+# Secrets and per-deploy settings are Dokploy environment variables of the
+# compose service; ${VAR:?...} marks the ones without which nothing starts.
+# Non-secret config files are in ./config and mounted read-only.
+#
+# Topology: the shared request feed and ENS names on Sepolia (probono.eth),
+# as packages/shared/config/probono.json says. Receipts go to RECEIPT_TOPIC,
+# by default the scratch topic the netcup gateway and indexer use while the
+# receipt fields are provisional; set it to 0.0.11726414 for the shared log.
+
+name: probono
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+
+x-auditor-build: &auditor-build
+  # The build context is the repository root: the auditor imports packages/shared.
+  context: ../..
+  dockerfile: backend/auditor/Dockerfile
+
+services:
+  simple-adapter:
+    <<: *hardened
+    build:
+      context: ../../backend/simple-adapter
+      args:
+        # One compile job at a time: the vendor SDKs need about 2.5 GB each.
+        GOFLAGS: -p=1
+    image: probono/simple-adapter:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      SIMPLE_ADAPTER_ADDR: 0.0.0.0:8085
+      SIMPLE_ADAPTER_SECRET: ${SIMPLE_ADAPTER_SECRET:?set SIMPLE_ADAPTER_SECRET in Dokploy}
+      SIMPLE_ADAPTER_MODELS: ${SIMPLE_ADAPTER_MODELS:-anthropic:claude-haiku-5-5,anthropic:claude-opus-5-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+  provider-gateway:
+    <<: *hardened
+    build:
+      context: ../../backend/provider-gateway
+    image: probono/provider-gateway:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      PROVIDER_GATEWAY_ADDR: 0.0.0.0:8083
+      PROVIDER_GATEWAY_PUBLIC_URL: ${PROVIDER_GATEWAY_PUBLIC_URL:-https://probono-api.zlnck.dev}
+      PROVIDER_GATEWAY_UPSTREAM_URL: http://simple-adapter:8085/v1
+      PROVIDER_GATEWAY_UPSTREAM_KEY: ${SIMPLE_ADAPTER_SECRET}
+      PROVIDER_GATEWAY_PAY_TO: ${PROVIDER_GATEWAY_PAY_TO:?set PROVIDER_GATEWAY_PAY_TO in Dokploy}
+      # Testnet USDC; the amounts in prices.json are in its smallest unit (6 decimals).
+      PROVIDER_GATEWAY_ASSET: ${HEDERA_USDC_TOKEN_ID:-0.0.429274}
+      PROVIDER_GATEWAY_PRICES_FILE: /etc/provider-gateway/prices.json
+      # Receipts are on when the key (of PROVIDER_GATEWAY_PAY_TO) is set; then
+      # the name must be the provider's ENS name.
+      PROVIDER_GATEWAY_ACCOUNT_KEY: ${PROVIDER_GATEWAY_ACCOUNT_KEY:-}
+      PROVIDER_GATEWAY_PROVIDER_NAME: ${PROVIDER_GATEWAY_PROVIDER_NAME:-}
+      PROVIDER_GATEWAY_RECEIPT_TOPIC: ${RECEIPT_TOPIC:-0.0.11730527}
+      PROVIDER_GATEWAY_RECEIPTS_DIR: /var/lib/provider-gateway/receipts
+    volumes:
+      - ./config/prices.json:/etc/provider-gateway/prices.json:ro
+      # Receipts not yet on the topic; must survive a restart.
+      - receipts:/var/lib/provider-gateway/receipts
+    depends_on:
+      - simple-adapter
+
+  policy-signer:
+    <<: *hardened
+    build:
+      context: ../..
+      dockerfile: backend/policy-signer/Dockerfile
+    image: probono/policy-signer:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      HEDERA_NETWORK: testnet
+      HEDERA_OPERATOR_ID: ${HEDERA_OPERATOR_ID:?set HEDERA_OPERATOR_ID in Dokploy}
+      HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:?set HEDERA_OPERATOR_KEY in Dokploy}
+      POLICY_KEY: ${POLICY_KEY:?set POLICY_KEY in Dokploy}
+      REFUND_KEY: ${REFUND_KEY:?set REFUND_KEY in Dokploy}
+      POLICY_SIGNER_TOKEN: ${POLICY_SIGNER_TOKEN:?set POLICY_SIGNER_TOKEN in Dokploy}
+      POLICY_SIGNER_URL: http://0.0.0.0:8081
+      GRANT_REGISTRY_PATH: /var/lib/policy-signer/grants.json
+      # Provider names come from ENS on Sepolia (probono.eth).
+      PROBONO_NAME_SOURCE: ens
+      SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
+      PER_CALL_CAP_USDC: ${PER_CALL_CAP_USDC:-1.00}
+      REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
+      RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
+    volumes:
+      # The grant registry; it can be rebuilt from the ledger, but keep it.
+      - signer-registry:/var/lib/policy-signer
+
+  indexer-db:
+    <<: *hardened
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: indexer
+      POSTGRES_PASSWORD: ${INDEXER_DB_PASSWORD:?set INDEXER_DB_PASSWORD in Dokploy}
+      POSTGRES_DB: indexer
+    volumes:
+      # Everything here can be read again from the Mirror Node.
+      - indexer-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U indexer -d indexer"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  indexer:
+    <<: *hardened
+    build:
+      context: ../../backend/indexer
+    image: probono/indexer:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      INDEXER_ADDR: 0.0.0.0:8084
+      INDEXER_DATABASE_URL: postgres://indexer:${INDEXER_DB_PASSWORD}@indexer-db:5432/indexer
+      # The policy signer's operator: only accounts it created are grant accounts.
+      INDEXER_OPERATOR_ACCOUNT: ${HEDERA_OPERATOR_ID}
+      INDEXER_REQUEST_FEED: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
+      INDEXER_RECEIPT_TOPIC: ${RECEIPT_TOPIC:-0.0.11730527}
+      INDEXER_FACILITATOR: ${INDEXER_FACILITATOR:-0.0.7162784}
+      INDEXER_CORS_ORIGINS: ${INDEXER_CORS_ORIGINS:-*}
+    depends_on:
+      indexer-db:
+        condition: service_healthy
+
+  auditor-db:
+    <<: *hardened
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: auditor
+      POSTGRES_PASSWORD: ${AUDITOR_DB_PASSWORD:?set AUDITOR_DB_PASSWORD in Dokploy}
+      POSTGRES_DB: auditor
+    volumes:
+      # Accepted audits without a verdict cannot be read again: back this up.
+      - auditor-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auditor -d auditor"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  auditor:
+    <<: *hardened
+    build: *auditor-build
+    image: probono/auditor:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      AUDITOR_ADDR: 0.0.0.0:8082
+      AUDITOR_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD}@auditor-db:5432/auditor
+      AUDITOR_INDEXER_URL: http://indexer:8084
+      # Until both are set the auditor refuses to start (and restarts); the rest runs.
+      AUDITOR_ACCOUNT_ID: ${AUDITOR_ACCOUNT_ID:-}
+      AUDITOR_ACCOUNT_KEY: ${AUDITOR_ACCOUNT_KEY:-}
+      AUDITOR_RECEIPT_TOPIC: ${RECEIPT_TOPIC:-0.0.11730527}
+      AUDITOR_TOKEN: ${AUDITOR_TOKEN:-}
+      AUDITOR_REGISTRY_FILE: /etc/auditor/registry.json
+      # ENS delisting: on when the key is set (see backend/auditor/.env.example).
+      AUDITOR_ENS_PRIVATE_KEY: ${AUDITOR_ENS_PRIVATE_KEY:-}
+      AUDITOR_ENS_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
+    volumes:
+      - ./config/auditor-registry.json:/etc/auditor/registry.json:ro
+    depends_on:
+      auditor-db:
+        condition: service_healthy
+      indexer:
+        condition: service_started
+
+  auditor-worker:
+    <<: *hardened
+    # Same build and image as the auditor (cached), so compose never tries to pull it.
+    build: *auditor-build
+    image: probono/auditor:latest
+    entrypoint: ["/auditor-worker"]
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      AUDITOR_WORKER_ADDR: 0.0.0.0:8086
+      AUDITOR_WORKER_ID: dokploy-ollama
+      AUDITOR_WORKER_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD}@auditor-db:5432/auditor
+      AUDITOR_WORKER_REFERENCE_URL: http://ollama:11434/v1
+      AUDITOR_WORKER_MODELS_FILE: /etc/auditor/worker-models.json
+    volumes:
+      - ./config/worker-models.json:/etc/auditor/worker-models.json:ro
+    healthcheck:
+      # The image's own check is the auditor's.
+      test: ["CMD", "/auditor-worker", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      auditor-db:
+        condition: service_healthy
+      # The auditor migrates the database; the worker only waits for it.
+      auditor:
+        condition: service_started
+      ollama:
+        condition: service_healthy
+
+  ollama:
+    <<: *hardened
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    environment:
+      # Must match config/worker-models.json.
+      REFERENCE_MODEL: ${REFERENCE_MODEL:-llama3.2:3b}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ollama serve & server=$$!
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        ollama pull "$$REFERENCE_MODEL" || exit 1
+        wait $$server
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", 'ollama show "$$REFERENCE_MODEL" >/dev/null 2>&1']
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 15m
+
+volumes:
+  receipts:
+  signer-registry:
+  indexer-pgdata:
+  auditor-pgdata:
+  ollama:
