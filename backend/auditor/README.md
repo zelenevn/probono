@@ -302,7 +302,7 @@ A delisted provider stays delisted. There is no way back through the auditor in 
 
 ## Schema
 
-Goose SQL migrations in [`internal/store/migrations`](./internal/store/migrations), embedded in the binary. Only the auditor applies them. A worker checks the schema version it needs: it waits up to two minutes for an auditor to migrate, and fails at once on a schema newer than itself.
+Goose SQL migrations in [`internal/store/migrations`](./internal/store/migrations), embedded in the binary. Only the auditor applies them, under an advisory lock whose key is the auditor's own, not goose's default, as other services migrate in the same database on Dokploy. They and goose's table `goose_db_version` are created in the connection's current schema, the first on its `search_path`: on Dokploy the login `auditor`, which the worker uses too, has `search_path = auditor` and owns that schema in the shared database `probono`. A worker checks the schema version it needs: it waits up to two minutes for an auditor to migrate, and fails at once on a schema newer than itself.
 
 | Table | Holds |
 | --- | --- |

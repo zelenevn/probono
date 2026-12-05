@@ -30,6 +30,11 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+// migrationLockID is the key of the advisory lock a migration run holds. It
+// is the indexer's own, not goose's default: advisory locks are per database,
+// and other services migrate in the same one.
+const migrationLockID int64 = 0x7062696e6478 // "pbindx"
+
 // Payment states.
 const (
 	// Settled: the transfer is on the ledger and its receipt may still come.
@@ -111,7 +116,7 @@ func migrator(pool *pgxpool.Pool) (*goose.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	locker, err := lock.NewPostgresSessionLocker()
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(migrationLockID))
 	if err != nil {
 		return nil, err
 	}

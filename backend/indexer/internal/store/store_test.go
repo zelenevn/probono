@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3/lock"
 
 	"github.com/zelenevn/probono/backend/indexer/internal/grant"
 	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
@@ -998,6 +999,15 @@ func tables(t *testing.T, ctx context.Context, pool *pgxpool.Pool) []string {
 }
 
 // Every migration can be undone and done again.
+// Other services migrate in the same database, and an advisory lock is
+// per database: with goose's default key their migrations would wait for each
+// other.
+func TestMigrationLockIsOurOwn(t *testing.T) {
+	if migrationLockID == lock.DefaultLockID {
+		t.Errorf("migrationLockID is goose's default, %d", lock.DefaultLockID)
+	}
+}
+
 func TestMigrationsGoDownAndUp(t *testing.T) {
 	s, ctx := open(t)
 	provider, err := migrator(s.pool)

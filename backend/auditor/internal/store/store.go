@@ -35,6 +35,11 @@ var migrations embed.FS
 // reads and writes. A worker waits for it; only the auditor migrates.
 const SchemaVersion = 2
 
+// migrationLockID is the key of the advisory lock a migration run holds. It
+// is the auditor's own, not goose's default: advisory locks are per database,
+// and other services migrate in the same one.
+const migrationLockID int64 = 0x706261756474 // "pbaudt"
+
 type Store struct {
 	pool *pgxpool.Pool
 	// failpoint, when set, is asked at the named steps of a settle and makes
@@ -70,13 +75,13 @@ func (s *Store) Ping(ctx context.Context) error {
 }
 
 // Migrate applies the migrations the database has not had and returns their
-// file names. A run holds a Postgres advisory lock of goose's own.
+// file names. A run holds a Postgres advisory lock, migrationLockID.
 func (s *Store) Migrate(ctx context.Context) ([]string, error) {
 	fsys, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		return nil, err
 	}
-	locker, err := lock.NewPostgresSessionLocker()
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(migrationLockID))
 	if err != nil {
 		return nil, err
 	}

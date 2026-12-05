@@ -10,8 +10,10 @@
 #   platform-api      https://probono-platform-api.zlnck.dev  :8087
 #   web-runner        https://probono-web-runner.zlnck.dev :8088
 # Private, on the stack's own network only: simple-adapter (holds the vendor
-# key, takes no payment), both Postgres databases, the auditor worker and
-# Ollama (the auditor's reference model server).
+# key, takes no payment), the auditor worker and Ollama (the auditor's
+# reference model server). The indexer and the auditor keep their data in the
+# shared Postgres instance probono-db-hr40lv (database probono, one login and
+# schema each), reached over Dokploy's network.
 #
 # Secrets and per-deploy settings are Dokploy environment variables of the
 # compose service; ${VAR:?...} marks the ones without which nothing starts.
@@ -110,22 +112,6 @@ services:
       # The grant registry; it can be rebuilt from the ledger, but keep it.
       - signer-registry:/var/lib/policy-signer
 
-  indexer-db:
-    <<: *hardened
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: indexer
-      POSTGRES_PASSWORD: ${INDEXER_DB_PASSWORD:?set INDEXER_DB_PASSWORD in Dokploy}
-      POSTGRES_DB: indexer
-    volumes:
-      # Everything here can be read again from the Mirror Node.
-      - indexer-pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U indexer -d indexer"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
   indexer:
     <<: *hardened
     build:
@@ -135,32 +121,18 @@ services:
     cap_drop: [ALL]
     environment:
       INDEXER_ADDR: 0.0.0.0:8084
-      INDEXER_DATABASE_URL: postgres://indexer:${INDEXER_DB_PASSWORD}@indexer-db:5432/indexer
+      INDEXER_DATABASE_URL: postgres://indexer:${PROBONO_DB_INDEXER_PASSWORD:-}@probono-db-hr40lv:5432/probono
       # The policy signer's operator: only accounts it created are grant accounts.
       INDEXER_OPERATOR_ACCOUNT: ${HEDERA_OPERATOR_ID}
       INDEXER_REQUEST_FEED: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       INDEXER_RECEIPT_TOPIC: ${RECEIPT_TOPIC:-0.0.11730527}
       INDEXER_FACILITATOR: ${INDEXER_FACILITATOR:-0.0.7162784}
       INDEXER_CORS_ORIGINS: ${INDEXER_CORS_ORIGINS:-*}
+    networks: [default, dokploy-network]
     depends_on:
-      indexer-db:
-        condition: service_healthy
-
-  auditor-db:
-    <<: *hardened
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: auditor
-      POSTGRES_PASSWORD: ${AUDITOR_DB_PASSWORD:?set AUDITOR_DB_PASSWORD in Dokploy}
-      POSTGRES_DB: auditor
-    volumes:
-      # Accepted audits without a verdict cannot be read again: back this up.
-      - auditor-pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U auditor -d auditor"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
+      db-setup:
+        condition: service_completed_successfully
+        required: false
 
   auditor:
     <<: *hardened
@@ -170,7 +142,7 @@ services:
     cap_drop: [ALL]
     environment:
       AUDITOR_ADDR: 0.0.0.0:8082
-      AUDITOR_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD}@auditor-db:5432/auditor
+      AUDITOR_DATABASE_URL: postgres://auditor:${PROBONO_DB_AUDITOR_PASSWORD:-}@probono-db-hr40lv:5432/probono
       AUDITOR_INDEXER_URL: http://indexer:8084
       # Until both are set the auditor refuses to start (and restarts); the rest runs.
       AUDITOR_ACCOUNT_ID: ${AUDITOR_ACCOUNT_ID:-}
@@ -183,9 +155,11 @@ services:
       AUDITOR_ENS_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
     volumes:
       - ./config/auditor-registry.json:/etc/auditor/registry.json:ro
+    networks: [default, dokploy-network]
     depends_on:
-      auditor-db:
-        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
+        required: false
       indexer:
         condition: service_started
 
@@ -200,7 +174,7 @@ services:
     environment:
       AUDITOR_WORKER_ADDR: 0.0.0.0:8086
       AUDITOR_WORKER_ID: dokploy-ollama
-      AUDITOR_WORKER_DATABASE_URL: postgres://auditor:${AUDITOR_DB_PASSWORD}@auditor-db:5432/auditor
+      AUDITOR_WORKER_DATABASE_URL: postgres://auditor:${PROBONO_DB_AUDITOR_PASSWORD:-}@probono-db-hr40lv:5432/probono
       AUDITOR_WORKER_REFERENCE_URL: http://ollama:11434/v1
       AUDITOR_WORKER_MODELS_FILE: /etc/auditor/worker-models.json
     volumes:
@@ -212,9 +186,11 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
+    networks: [default, dokploy-network]
     depends_on:
-      auditor-db:
-        condition: service_healthy
+      db-setup:
+        condition: service_completed_successfully
+        required: false
       # The auditor migrates the database; the worker only waits for it.
       auditor:
         condition: service_started
@@ -297,8 +273,14 @@ services:
 volumes:
   receipts:
   signer-registry:
+  # The indexer's and the auditor's databases before the shared instance, no
+  # longer mounted: kept until they are removed by hand (see README.md).
   indexer-pgdata:
   auditor-pgdata:
   ollama:
   platform-api-state:
   web-runner-state:
+
+networks:
+  dokploy-network:
+    external: true

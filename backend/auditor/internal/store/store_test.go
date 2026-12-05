@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pressly/goose/v3/lock"
+
 	"github.com/zelenevn/probono/backend/auditor/internal/fake"
 	"github.com/zelenevn/probono/backend/auditor/rating"
 	"github.com/zelenevn/probono/packages/shared"
@@ -205,6 +207,15 @@ func TestMigrateAndSchemaVersion(t *testing.T) {
 	}
 	if err := s.WaitForSchema(ctx, 0); err != nil {
 		t.Errorf("WaitForSchema on a migrated database: %v", err)
+	}
+}
+
+// Other services migrate in the same database, and an advisory lock is
+// per database: with goose's default key their migrations would wait for each
+// other.
+func TestMigrationLockIsOurOwn(t *testing.T) {
+	if migrationLockID == lock.DefaultLockID {
+		t.Errorf("migrationLockID is goose's default, %d", lock.DefaultLockID)
 	}
 }
 

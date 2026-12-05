@@ -5,10 +5,10 @@ The whole backend runs on Dokploy at https://dokploy.zlnck.dev, project `probono
 | Service | Address | Notes |
 | --- | --- | --- |
 | `provider-gateway` | https://probono-api.zlnck.dev | x402 gateway in front of `simple-adapter` (Anthropic). Prices in [`config/prices.json`](./config/prices.json) |
-| `indexer` | https://probono-indexer.zlnck.dev | Reads the request feed and the receipt topic; Postgres `indexer-db` |
+| `indexer` | https://probono-indexer.zlnck.dev | Reads the request feed and the receipt topic; schema `indexer` in the shared Postgres `probono-db-hr40lv` |
 | `policy-signer` | https://probono-signer.zlnck.dev | Opens grants and decides payments; names from ENS on Sepolia (`probono.eth`) |
-| `auditor` | https://probono-auditor.zlnck.dev | Audits receipts; Postgres `auditor-db`, `auditor-worker` with Ollama (`llama3.2:3b`) as the reference. Registry in [`config/auditor-registry.json`](./config/auditor-registry.json) |
-| `simple-adapter`, `indexer-db`, `auditor-db`, `auditor-worker`, `ollama` | not public | Only on the stack's own network |
+| `auditor` | https://probono-auditor.zlnck.dev | Audits receipts; schema `auditor` in the shared Postgres `probono-db-hr40lv`, `auditor-worker` with Ollama (`llama3.2:3b`) as the reference. Registry in [`config/auditor-registry.json`](./config/auditor-registry.json) |
+| `simple-adapter`, `auditor-worker`, `ollama` | not public | Only on the stack's own network |
 | `platform-api` | https://probono-platform-api.zlnck.dev | Registration, `/config`, request checks, specifications and reports; holds no key. State in the volume `platform-api-state` |
 | `web-runner` | https://probono-web-runner.zlnck.dev | Opens grants and runs paid calls for labs signed in with a wallet; opens grants at `policy-signer` with its token; volume `web-runner-state` holds those grants' lab keys |
 
@@ -37,7 +37,6 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `ANTHROPIC_API_KEY` | yes | The adapter's vendor key |
 | `PROVIDER_GATEWAY_PAY_TO` | yes | The account the gateway is paid to |
 | `PROVIDER_GATEWAY_ACCOUNT_KEY`, `PROVIDER_GATEWAY_PROVIDER_NAME` | for receipts | The key of `PAY_TO` and the provider's ENS name; receipts are off while the key is empty |
-| `INDEXER_DB_PASSWORD`, `AUDITOR_DB_PASSWORD` | yes | The two Postgres passwords |
 | `AUDITOR_ACCOUNT_ID`, `AUDITOR_ACCOUNT_KEY` | for the auditor | Its own Hedera account; without them only the auditor fails to start |
 | `AUDITOR_TOKEN`, `AUDITOR_ENS_PRIVATE_KEY` | no | Bearer token for `POST /audits`; ENS delisting |
 | `RECEIPT_TOPIC`, `REQUEST_FEED_TOPIC_ID`, `SEPOLIA_RPC_URL`, `PER_CALL_CAP_USDC`, `SIMPLE_ADAPTER_MODELS`, `INDEXER_CORS_ORIGINS`, `REFERENCE_MODEL` | no | Defaults in `compose.yaml` |
@@ -45,6 +44,7 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 | `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` | for the platform API | The admin token (32+ characters) and the frontend's origins, comma-separated; without either only the platform API fails to start. `PLATFORM_API_PUBLIC_URL`, `POLICY_SIGNER_PUBLIC_URL` and `WEB_RUNNER_URL` have defaults in `compose.yaml` |
 | `WEB_RUNNER_ALLOWED_ORIGINS`, `PROBONO_POLICY_KEY` | for the web runner | The platform's origins, comma-separated, and the policy public key as raw hex (the signer's `GET /policy-key`); it also uses `POLICY_SIGNER_TOKEN`. Without them only the web runner fails to start |
+| `PROBONO_DB_INDEXER_PASSWORD`, `PROBONO_DB_AUDITOR_PASSWORD` | for the indexer and the auditor | Passwords of the logins `indexer` and `auditor` on the shared Postgres (database `probono`); the auditor worker uses `auditor`'s. Without them only these three fail to start |
 
 A change to a variable takes effect at the next deploy (Dokploy → Deploy, or run the workflow).
 
@@ -63,3 +63,48 @@ gh variable set DOKPLOY_COMPOSE_ID -R zelenevn/probono -e dokploy -b <composeId>
 ## netcup
 
 The netcup stack (Coolify, [`deploy/netcup`](../netcup/README.md)) belongs to another developer. Its workflow `deploy.yml` no longer runs on push; it can still be run by hand with `confirm` set to `netcup`.
+
+## Indexer and auditor: moving to the shared Postgres
+
+The indexer and the auditor (with its worker) used to have a Postgres container each, `indexer-db` and `auditor-db`. They now use the shared instance `probono-db-hr40lv` (database `probono`) over `dokploy-network`, as the logins `indexer` and `auditor`; each login owns the schema of its name and has it as its `search_path`, so goose's `goose_db_version` and every table land there. `db-setup` creates the logins and schemas. The old volumes `indexer-pgdata` and `auditor-pgdata` stay declared in `compose.yaml` but are no longer mounted, so the old data stays on the server until it is removed by hand (step 5).
+
+| Table | Rebuildable | If it is lost |
+| --- | --- | --- |
+| indexer: `cursors`, `transfers`, `receipts`, `grants`, `grant_notices` | yes: ledger facts, read again from the Mirror Node from the start | The indexer re-reads everything; until it has, `/payments`, `/receipts` and `/grants` are incomplete (`indexedAt` is `null` after the start) and the auditor answers `payment_not_indexed` (retried). The `id`s, the API's page cursors, are numbered afresh |
+| auditor: `audits` | no | Lab requests and answers, kept nowhere else. Audits without a verdict are lost (the lab would have to send them again); settled ones lose their detail and `POST /audits` answers `already_audited` |
+| auditor: `jobs`, `results` | no | The queue and the workers' findings: audits waiting for a run or a settle would never be settled |
+| auditor: `outbox` | posted rows yes (imported from the topic at start), unposted no | Verdicts and delistings decided but not yet posted are never posted; the transaction ID of a try in progress is forgotten |
+| auditor: `delisting_actions` | no | Pending ENS or names-file actions are not retried; the hash of a sent ENS transaction is forgotten, so another may be sent |
+| auditor: `providers` | mostly: registry and topic at start | Scores are recomputed from the topic, but unposted outbox rows no longer count |
+| auditor: `binding`, `workers` | yes | Rewritten at start from the settings and by the workers' heartbeats |
+
+So the indexer is not copied: it re-indexes into its empty schema. The auditor's whole database is copied by [`migrate-auditor-db.sh`](./migrate-auditor-db.sh), by hand, never automatically: `pg_dump --data-only` of the old database, restored as the login `auditor` with `search_path` set to `auditor` in one transaction, then every table compared (row count and a checksum of its rows) and the identity sequences too. It stops at the first error, and refuses to run while any other session of `auditor` is open, when the two sides are at different migrations, or when the new schema already holds an audit, job, result, delisting action or outbox row of its own.
+
+The order, on the server, as root:
+
+1. **Variables.** Set `PROBONO_DB_INDEXER_PASSWORD` and `PROBONO_DB_AUDITOR_PASSWORD` in Dokploy, the same values `db-setup` gives the two logins.
+2. **Deploy.** `db-setup` creates the logins and schemas; the indexer starts reading from the start, the auditor migrates its schema, binds it and imports its posted messages from the topic. If `indexer-db` and `auditor-db` are still running (orphans of the old file), remove the containers only: `docker rm -f <container>` keeps their volumes. Then stop the auditor and its worker at once, so that the new schema takes no audit before the copy:
+
+   ```sh
+   P=$(docker ps -a --filter label=com.docker.compose.service=auditor --format '{{.Label "com.docker.compose.project"}}' | head -1)
+   docker stop $(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=auditor) \
+               $(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=auditor-worker)
+   docker volume ls --filter name=pgdata     # expect ${P}_indexer-pgdata and ${P}_auditor-pgdata
+   ```
+
+3. **Copy.** Start the old database on its volume, temporarily, with no network; with existing data it needs no password variable, and `--rm` removes the container (not the volume) when it stops. Then run the script from Dokploy's checkout of this repository (`/etc/dokploy/compose/$P/code`):
+
+   ```sh
+   docker run -d --rm --name probono-old-auditor-db --network none \
+     -v "${P}_auditor-pgdata:/var/lib/postgresql/data" postgres:17-alpine
+   until docker exec probono-old-auditor-db pg_isready -q -U auditor -d auditor; do sleep 1; done
+   NEW=$(docker ps -q --filter name=probono-db-hr40lv)
+   # only if the shared instance asks for a password over its local socket:
+   # read -rs PGPASSWORD && export PGPASSWORD
+   /etc/dokploy/compose/$P/code/deploy/dokploy/migrate-auditor-db.sh probono-old-auditor-db "$NEW"
+   docker stop probono-old-auditor-db
+   ```
+
+   Then start the auditor and the worker again (`docker start` with the same two containers, or Deploy in Dokploy). If the script refuses because the new schema holds rows of its own, nothing was copied: the new auditor took audits before step 2's stop, and which data wins has to be decided first.
+4. **Check.** The auditor starts (its log shows the reconcile, with no score warning), `GET https://probono-auditor.zlnck.dev/healthz` shows the `unsettledAudits` and `unpostedMessages` of before, `GET /providers` the same scores. The indexer's `/healthz` answers and `indexedAt` in its answers stops being `null` once it has read every source; `/grants` lists the grants again.
+5. **Remove the old volumes**, once both are checked: `docker volume rm ${P}_indexer-pgdata ${P}_auditor-pgdata`, then drop their two lines from `compose.yaml` and the old `INDEXER_DB_PASSWORD` and `AUDITOR_DB_PASSWORD` from Dokploy.
