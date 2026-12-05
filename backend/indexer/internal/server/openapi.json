@@ -48,6 +48,39 @@
         }
       }
     },
+    "/payments/{txId}": {
+      "get": {
+        "operationId": "getPayment",
+        "summary": "One payment, by its transaction ID, with the receipt that matched it",
+        "description": "One of the payments `/payments` lists, as it is there, with the `usage.receipt` that matched it: the whole message, where the payment carries only a reference to it. Whether the payment has a valid receipt is its `status`: `matched` says a receipt from the payee states the paid amount and came within the receipt window.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/txId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The payment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidTxId"
+          },
+          "404": {
+            "$ref": "#/components/responses/PaymentNotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/receipts": {
       "get": {
         "operationId": "listReceipts",
@@ -243,6 +276,19 @@
           ]
         }
       },
+      "txId": {
+        "name": "txId",
+        "in": "path",
+        "description": "The payment's transaction ID in the Mirror Node form, `shard.realm.num-seconds-nanos`: the `txId` of an item of `/payments`. Leading zeros in the seconds are allowed, as a `usage.receipt` may write them, and ignored. The SDK form, `0.0.7162784@1796402565.237310203`, is not taken.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-[0-9]{1,19}-[0-9]{9}$",
+          "examples": [
+            "0.0.7162784-1796402565-237310203"
+          ]
+        }
+      },
       "grantIdFilter": {
         "name": "grantId",
         "in": "query",
@@ -298,6 +344,26 @@
           }
         }
       },
+      "InvalidTxId": {
+        "description": "The transaction ID is not in the Mirror Node form, `shard.realm.num-seconds-nanos` (code `invalid_tx_id`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PaymentNotFound": {
+        "description": "No payment `/payments` lists has this transaction ID (code `payment_not_found`): no transfer out of a grant's account has it, the transfer is not a payment, or the indexer has not read it yet.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "UnknownGrant": {
         "description": "The request feed has no grant with this ID (code `unknown_grant`): no request for it, a request that was refused, or one the indexer has not read yet.",
         "content": {
@@ -329,6 +395,38 @@
             "items": {
               "$ref": "#/components/schemas/Payment"
             }
+          },
+          "receiptTopic": {
+            "$ref": "#/components/schemas/ReceiptTopic"
+          },
+          "receiptWindowSeconds": {
+            "$ref": "#/components/schemas/ReceiptWindowSeconds"
+          },
+          "indexedAt": {
+            "$ref": "#/components/schemas/IndexedAt"
+          }
+        }
+      },
+      "PaymentAnswer": {
+        "type": "object",
+        "required": [
+          "payment",
+          "receiptMessage",
+          "receiptTopic",
+          "receiptWindowSeconds",
+          "indexedAt"
+        ],
+        "properties": {
+          "payment": {
+            "$ref": "#/components/schemas/Payment"
+          },
+          "receiptMessage": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The usage.receipt that matched the payment, the one `payment.receipt` points at, byte for byte as posted (packages/shared/schemas/messages/usage.receipt.json); `null` unless `payment.status` is `matched`. It holds text anyone can post.",
+            "additionalProperties": true
           },
           "receiptTopic": {
             "$ref": "#/components/schemas/ReceiptTopic"
@@ -982,6 +1080,8 @@
                   "invalid_before",
                   "invalid_grant_id",
                   "unknown_grant",
+                  "invalid_tx_id",
+                  "payment_not_found",
                   "store_unavailable",
                   "not_found",
                   "method_not_allowed"

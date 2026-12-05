@@ -309,51 +309,106 @@ func (v View) paymentArgs(more ...any) []any {
 	return append([]any{v.Asset, v.Feed, v.Operator, v.Facilitator}, more...)
 }
 
+// selectPayments reads payments with their state. It goes after withPayments;
+// the query that uses it may add columns, then goes on with paymentsFrom. A
+// payment is matched by the first receipt that names it,
+// comes from its payee, states its amount and reached consensus within the
+// window. Only one receipt can be that: later ones with the same payment,
+// sender and amount are stored as duplicates.
+const selectPayments = `
+	SELECT p.id, p.grant_id, p.tx_id, p.consensus_ns, p.payer, p.payee, p.asset, p.amount,
+	       r.seq, r.consensus_ns, r.posted_by,
+	       CASE WHEN r.seq IS NOT NULL                        THEN 'matched'
+	            WHEN c.checked_ns >= p.consensus_ns + $6 + $7 THEN 'unmatched'
+	            ELSE 'settled' END`
+
+// paymentsFrom joins each payment p to the receipt that matched it, r. $5 is
+// the receipt topic, $6 the window and $7 the lag in nanoseconds, and $8 the
+// topic's cursor; the query that uses it adds the WHERE, from $9 on.
+const paymentsFrom = `
+	FROM payments p
+	LEFT JOIN receipts r
+	       ON r.topic_id = $5 AND r.tx_id = p.tx_id AND r.posted_by = p.payee
+	      AND r.amount = p.amount::text AND NOT r.duplicate
+	      AND r.consensus_ns <= p.consensus_ns + $6
+	LEFT JOIN cursors c ON c.source = $8`
+
+// stateArgs are the arguments $1 to $8 of withPayments and paymentsFrom, then
+// more.
+func (v View) stateArgs(more ...any) []any {
+	return append(v.paymentArgs(v.Topic, v.Window.Nanoseconds(), v.Lag.Nanoseconds(), TopicSource(v.Topic)), more...)
+}
+
+// scanPayment reads a row of selectPayments, and the columns a query added
+// to it into more.
+func scanPayment(row pgx.CollectableRow, more ...any) (PaymentRow, error) {
+	var p PaymentRow
+	var seq, consensus *int64
+	var postedBy *string
+	err := row.Scan(append([]any{&p.ID, &p.GrantID, &p.TxID, &p.Consensus, &p.Payer, &p.Payee, &p.Asset, &p.Amount,
+		&seq, &consensus, &postedBy, &p.Status}, more...)...)
+	if err == nil && seq != nil {
+		p.Receipt = &ReceiptRef{Sequence: *seq, Consensus: *consensus, PostedBy: *postedBy}
+	}
+	return p, err
+}
+
 // Payments returns a page of the payments in the view's asset, newest first,
 // each with its state.
 //
-// A payment is matched by the first receipt that names it, comes from its
-// payee, states its amount and reached consensus within the window. Only one
-// receipt can be that: later ones with the same payment, sender and amount
-// are stored as duplicates.
-//
 // grantID picks one grant's payments; "" picks every grant's.
 func (s *Store) Payments(ctx context.Context, v View, page Page, grantID string) ([]PaymentRow, error) {
-	rows, err := s.pool.Query(ctx, withPayments+`
-		SELECT p.id, p.grant_id, p.tx_id, p.consensus_ns, p.payer, p.payee, p.asset, p.amount,
-		       r.seq, r.consensus_ns, r.posted_by,
-		       CASE WHEN r.seq IS NOT NULL                        THEN 'matched'
-		            WHEN c.checked_ns >= p.consensus_ns + $6 + $7 THEN 'unmatched'
-		            ELSE 'settled' END
-		FROM payments p
-		LEFT JOIN receipts r
-		       ON r.topic_id = $5 AND r.tx_id = p.tx_id AND r.posted_by = p.payee
-		      AND r.amount = p.amount::text AND NOT r.duplicate
-		      AND r.consensus_ns <= p.consensus_ns + $6
-		LEFT JOIN cursors c ON c.source = $8
+	rows, err := s.pool.Query(ctx, withPayments+selectPayments+paymentsFrom+`
 		WHERE ($9::text = '' OR p.grant_id = $9) AND ($10::bigint = 0 OR p.id < $10)
 		ORDER BY p.id DESC
 		LIMIT $11`,
-		v.paymentArgs(v.Topic, v.Window.Nanoseconds(), v.Lag.Nanoseconds(), TopicSource(v.Topic),
-			grantID, page.Before, page.Limit)...)
+		v.stateArgs(grantID, page.Before, page.Limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: payments: %w", err)
 	}
 	payments, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PaymentRow, error) {
-		var p PaymentRow
-		var seq, consensus *int64
-		var postedBy *string
-		err := row.Scan(&p.ID, &p.GrantID, &p.TxID, &p.Consensus, &p.Payer, &p.Payee, &p.Asset, &p.Amount,
-			&seq, &consensus, &postedBy, &p.Status)
-		if err == nil && seq != nil {
-			p.Receipt = &ReceiptRef{Sequence: *seq, Consensus: *consensus, PostedBy: *postedBy}
-		}
-		return p, err
+		return scanPayment(row)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: payments: %w", err)
 	}
 	return payments, nil
+}
+
+// PaymentReceipt is a payment with the receipt that matched it.
+type PaymentReceipt struct {
+	PaymentRow
+	// Message is the matched receipt's message as posted, or nil when the
+	// payment is not matched.
+	Message []byte
+}
+
+// Payment returns the payment with the transaction ID among those Payments
+// lists for the view, with its state as there; false when there is none. A
+// transaction ID names one payment at most (see withPayments).
+func (s *Store) Payment(ctx context.Context, v View, txID string) (PaymentReceipt, bool, error) {
+	rows, err := s.pool.Query(ctx, withPayments+selectPayments+`, r.message`+paymentsFrom+`
+		WHERE p.tx_id = $9`,
+		v.stateArgs(txID)...)
+	if err != nil {
+		return PaymentReceipt{}, false, fmt.Errorf("store: payment %s: %w", txID, err)
+	}
+	p, err := pgx.CollectOneRow(rows, func(row pgx.CollectableRow) (PaymentReceipt, error) {
+		var message *string
+		payment, err := scanPayment(row, &message)
+		p := PaymentReceipt{PaymentRow: payment}
+		if err == nil && message != nil {
+			p.Message = []byte(*message)
+		}
+		return p, err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PaymentReceipt{}, false, nil
+	}
+	if err != nil {
+		return PaymentReceipt{}, false, fmt.Errorf("store: payment %s: %w", txID, err)
+	}
+	return p, true, nil
 }
 
 // ReceiptRow is a receipt with its verdict.

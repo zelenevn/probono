@@ -38,6 +38,7 @@ var (
 // Store is the store as the API reads it.
 type Store interface {
 	Payments(ctx context.Context, v store.View, page store.Page, grantID string) ([]store.PaymentRow, error)
+	Payment(ctx context.Context, v store.View, txID string) (store.PaymentReceipt, bool, error)
 	Receipts(ctx context.Context, v store.View, page store.Page) ([]store.ReceiptRow, error)
 	Grants(ctx context.Context, v store.GrantView, page store.Page) ([]store.GrantRow, error)
 	Grant(ctx context.Context, v store.GrantView, grantID string) (store.GrantRow, bool, error)
@@ -87,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /payments", s.listPayments)
+	mux.HandleFunc("GET /payments/{txId}", s.getPayment)
 	mux.HandleFunc("GET /receipts", s.listReceipts)
 	mux.HandleFunc("GET /grants", s.listGrants)
 	mux.HandleFunc("GET /grants/{grantId}", s.getGrant)
@@ -98,8 +100,8 @@ func (s *Server) Handler() http.Handler {
 		http.Redirect(w, r, "/docs", http.StatusFound)
 	})
 	// Without these the catch-all would answer a wrong method with 404.
-	for _, path := range []string{"/healthz", "/payments", "/receipts", "/grants", "/grants/{grantId}",
-		"/grants/{grantId}/payments", "/openapi.json", "/docs"} {
+	for _, path := range []string{"/healthz", "/payments", "/payments/{txId}", "/receipts", "/grants",
+		"/grants/{grantId}", "/grants/{grantId}/payments", "/openapi.json", "/docs"} {
 		mux.HandleFunc(path, methodNotAllowed)
 	}
 	mux.HandleFunc("/", notFound)
@@ -166,17 +168,26 @@ func (s *Server) view() store.View {
 type listHeader struct {
 	// Next is the path of the next page, older entries, or null on the last
 	// page.
-	Next                 *string `json:"next"`
-	ReceiptTopic         string  `json:"receiptTopic"`
-	ReceiptWindowSeconds int64   `json:"receiptWindowSeconds"`
-	// IndexedAt is the time the list is complete up to, or null until a
+	Next *string `json:"next"`
+	receiptHeader
+}
+
+// receiptHeader is what an answer about payments or receipts carries besides
+// them: the rules their states were worked out by.
+type receiptHeader struct {
+	ReceiptTopic         string `json:"receiptTopic"`
+	ReceiptWindowSeconds int64  `json:"receiptWindowSeconds"`
+	// IndexedAt is the time the answer is complete up to, or null until a
 	// pass has read every source as far as it could.
 	IndexedAt *string `json:"indexedAt"`
 }
 
 func (s *Server) header(next *string) listHeader {
-	return listHeader{
-		Next:                 next,
+	return listHeader{Next: next, receiptHeader: s.receiptHeader()}
+}
+
+func (s *Server) receiptHeader() receiptHeader {
+	return receiptHeader{
 		ReceiptTopic:         s.cfg.ReceiptTopic,
 		ReceiptWindowSeconds: int64(s.cfg.ReceiptWindow / time.Second),
 		IndexedAt:            s.indexedAtField(),
@@ -299,28 +310,69 @@ func (s *Server) writePayments(w http.ResponseWriter, r *http.Request, page stor
 	// An empty list is [], not null.
 	list := paymentList{Payments: make([]paymentBody, 0, len(payments)), listHeader: s.header(next)}
 	for _, p := range payments {
-		body := paymentBody{
-			ID:                 p.ID,
-			GrantID:            p.GrantID,
-			TxID:               p.TxID,
-			ConsensusTimestamp: mirror.FormatTimestamp(p.Consensus),
-			SettledAt:          formatTime(p.Consensus),
-			Payer:              p.Payer,
-			Payee:              p.Payee,
-			Asset:              p.Asset,
-			Amount:             s.amount(strconv.FormatInt(p.Amount, 10)),
-			Status:             p.Status,
-		}
-		if p.Receipt != nil {
-			body.Receipt = &receiptRef{
-				Sequence:           p.Receipt.Sequence,
-				ConsensusTimestamp: mirror.FormatTimestamp(p.Receipt.Consensus),
-				PostedBy:           p.Receipt.PostedBy,
-			}
-		}
-		list.Payments = append(list.Payments, body)
+		list.Payments = append(list.Payments, s.paymentBody(p))
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) paymentBody(p store.PaymentRow) paymentBody {
+	body := paymentBody{
+		ID:                 p.ID,
+		GrantID:            p.GrantID,
+		TxID:               p.TxID,
+		ConsensusTimestamp: mirror.FormatTimestamp(p.Consensus),
+		SettledAt:          formatTime(p.Consensus),
+		Payer:              p.Payer,
+		Payee:              p.Payee,
+		Asset:              p.Asset,
+		Amount:             s.amount(strconv.FormatInt(p.Amount, 10)),
+		Status:             p.Status,
+	}
+	if p.Receipt != nil {
+		body.Receipt = &receiptRef{
+			Sequence:           p.Receipt.Sequence,
+			ConsensusTimestamp: mirror.FormatTimestamp(p.Receipt.Consensus),
+			PostedBy:           p.Receipt.PostedBy,
+		}
+	}
+	return body
+}
+
+type paymentAnswer struct {
+	Payment paymentBody `json:"payment"`
+	// ReceiptMessage is the usage.receipt that matched the payment, as
+	// posted; null unless the payment is matched.
+	ReceiptMessage json.RawMessage `json:"receiptMessage"`
+	receiptHeader
+}
+
+// getPayment answers /payments/{txId}: one of the payments /payments lists,
+// by its transaction ID, with the message of the receipt that matched it. The
+// ID is taken with leading zeros in its seconds too, as a usage.receipt may
+// state it, and looked up as the Mirror Node writes it. A value that is no
+// transaction ID cannot name a payment, so the store is not asked about it.
+func (s *Server) getPayment(w http.ResponseWriter, r *http.Request) {
+	txID, ok := mirror.TxID(r.PathValue("txId"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_tx_id",
+			"a transaction ID is in the Mirror Node form, 0.0.7162784-1796402565-237310203")
+		return
+	}
+	p, found, err := s.store.Payment(r.Context(), s.view(), txID)
+	if err != nil {
+		s.storeFailed(w, r, "reading a payment failed", err)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "payment_not_found", "no payment out of a grant's account has this transaction ID")
+		return
+	}
+	// A nil message goes out as null.
+	writeJSON(w, http.StatusOK, paymentAnswer{
+		Payment:        s.paymentBody(p.PaymentRow),
+		ReceiptMessage: json.RawMessage(p.Message),
+		receiptHeader:  s.receiptHeader(),
+	})
 }
 
 type receiptList struct {

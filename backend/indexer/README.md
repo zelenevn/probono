@@ -11,7 +11,7 @@ Turns public ledger data into the state the app and agents read. It has no autho
 
 Grants (T15). Once a minute the indexer reads the request feed from the Mirror Node, keeps in Postgres each grant whose account the policy signer opened for it, with the `grant.result` and `grant.closed` notices posted for it, and serves them at `GET /grants` and `GET /grants/{grantId}`.
 
-Payments and receipts (T09, per grant since T15). In the same pass it reads every movement of USDC on the grants' accounts and the receipt log, keeps both, picks out the payments to providers, matches each to its receipt and serves the result at `GET /payments`, `GET /grants/{grantId}/payments` and `GET /receipts`.
+Payments and receipts (T09, per grant since T15). In the same pass it reads every movement of USDC on the grants' accounts and the receipt log, keeps both, picks out the payments to providers, matches each to its receipt and serves the result at `GET /payments`, `GET /grants/{grantId}/payments` and `GET /receipts`. One payment, with the whole receipt that matched it, is at `GET /payments/{txId}` (T23, for the auditor).
 
 Still to come in T15: contributions and refunds, which the indexer already keeps but does not serve; the grant states built on them; and the check that what came into a grant's account equals what went out of it plus what is left.
 
@@ -185,6 +185,57 @@ An example; the payment is made up, the grant and the payee are on testnet:
 - `amount.value` is an integer string in the asset's smallest unit.
 - `receipt` is the receipt that matched, `null` unless `status` is `matched`.
 
+### `GET /payments/{txId}`
+
+One payment, by its transaction ID, with the `usage.receipt` that matched it. It is one of the payments `/payments` lists, worked out by the same rules, so it answers whether a payment has a valid receipt: `matched` says a receipt posted by the payee states the paid amount and came within the receipt window. The auditor (`backend/auditor`) asks it before it runs a call again.
+
+`txId` is in the Mirror Node form, `shard.realm.num-seconds-nanos`: the `txId` of an item of `/payments`, as in `/payments/0.0.7162784-1796402565-237310203`. Leading zeros in the seconds are taken and ignored (`0.0.7162784-0001796402565-237310203` is the same payment), since a `usage.receipt` may write them; the answer's `txId` is without them, as the Mirror Node writes it. The SDK form, `0.0.7162784@1796402565.237310203`, is not taken.
+
+- `400 invalid_tx_id` when the value is not a transaction ID in that form.
+- `404 payment_not_found` when no payment `/payments` lists has that transaction ID: no transfer out of a grant's account has it, the transfer is not a payment (a refund, a contribution), or the indexer has not read it yet.
+
+The example is the payment above with its receipt, made up with it:
+
+```json
+{
+  "payment": {
+    "id": 3,
+    "grantId": "grant-bf5599b2d4d33f01",
+    "txId": "0.0.7162784-1796402565-237310203",
+    "consensusTimestamp": "1796402576.772887104",
+    "settledAt": "2026-12-04T16:42:56.772887104Z",
+    "payer": "0.0.11728969",
+    "payee": "0.0.11716993",
+    "asset": "0.0.429274",
+    "amount": { "value": "10000", "decimals": 6, "symbol": "USDC" },
+    "status": "matched",
+    "receipt": { "sequence": 5, "consensusTimestamp": "1796402580.373057825", "postedBy": "0.0.11716993" }
+  },
+  "receiptMessage": {
+    "amount": "10000",
+    "grantId": "grant-bf5599b2d4d33f01",
+    "model": "claude-opus-5-5",
+    "modelHash": "1b4f0e9851971998e732078544c96b36c3d01cedf7caa332359d6f1d83567014",
+    "provider": "test.providers.probono.eth",
+    "reqHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+    "resHash": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+    "seed": 42,
+    "tokensIn": 812,
+    "tokensOut": 356,
+    "txId": "0.0.7162784-1796402565-237310203",
+    "type": "usage.receipt",
+    "v": 1
+  },
+  "receiptTopic": "0.0.11730527",
+  "receiptWindowSeconds": 300,
+  "indexedAt": "2026-12-04T19:22:52.534630805Z"
+}
+```
+
+- `payment` is the object an item of `/payments` is, field for field.
+- `receiptMessage` is the message of the receipt `payment.receipt` points at, byte for byte as posted (shown spread out here), as `/receipts` serves `message`; `null` unless `payment.status` is `matched`. A receipt that is not valid for the payment (not from the payee, another amount, late, a duplicate) is never served here; `/receipts` lists it with its reason.
+- `receiptTopic`, `receiptWindowSeconds` and `indexedAt` are as on `/payments`. A `settled` payment may still turn `matched` or `unmatched`; the other two are final while the receipt topic and window stay as they are.
+
 ### `GET /receipts`
 
 The newest receipts on the receipt log, newest first. The example is the receipt of the payment above, made up with it:
@@ -280,7 +331,7 @@ One grant, by its grant ID: `{"grant": {...}, "requestFeed": "0.0.11726411", "in
 
 One grant's payments, newest first: the answer of `/payments?grantId=…`, in pages the same way, with `next` pointing at this path (`/grants/grant-bf5599b2d4d33f01/payments?before=3&limit=1`). A grant with no payments gives an empty list. `404 unknown_grant` and `400 invalid_grant_id` as for `/grants/{grantId}`.
 
-Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, `400 invalid_before`, `400 invalid_grant_id`, `404 unknown_grant`, `503 store_unavailable`.
+Errors are `{"error": {"message": "...", "code": "..."}}`: `400 invalid_limit`, `400 invalid_before`, `400 invalid_grant_id`, `400 invalid_tx_id`, `404 unknown_grant`, `404 payment_not_found`, `503 store_unavailable`.
 
 ### `GET /healthz`
 
