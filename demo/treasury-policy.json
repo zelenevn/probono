@@ -1,0 +1,9 @@
+{
+  "maxSwapHbar": "3",
+  "maxDailyHbar": "10",
+  "maxSlippageBps": 100,
+  "maxDeviationBps": 800,
+  "maxQuoteAgeSeconds": 120,
+  "minReserveHbar": "3",
+  "verifiedGrantsOnly": true
+}

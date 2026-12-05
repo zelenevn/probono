@@ -10,6 +10,7 @@
     "run": "node scripts/run-demo.ts",
     "verify": "node scripts/verify.ts",
     "rebuild": "node scripts/rebuild.ts",
+    "pool": "node scripts/pool.ts",
     "typecheck": "tsc -p .",
     "lint": "biome check .",
     "format": "biome check --write .",
@@ -19,7 +20,8 @@
   "dependencies": {
     "@hiero-ledger/sdk": "2.90.1",
     "@probono/shared": "file:../packages/shared",
-    "@probono/tools": "file:../agents/tools"
+    "@probono/tools": "file:../agents/tools",
+    "ethers": "6.16.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

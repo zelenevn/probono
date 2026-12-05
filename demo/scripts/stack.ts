@@ -22,6 +22,7 @@ export const mirrorUrl = 'https://testnet.mirrornode.hedera.com'
 export const REPORT_PORT = 8099
 export const defaultResultBaseUrl = `http://127.0.0.1:${REPORT_PORT}/reports`
 export const OPERATOR_LIMIT_UNITS = 100_000n
+export const MANDATE_TOTAL_UNITS = 150_000n
 export const OPERATOR_HBAR_LIMIT_TINYBAR = 2_000_000_000n
 
 export type Env = Record<string, string>

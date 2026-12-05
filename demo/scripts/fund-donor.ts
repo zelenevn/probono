@@ -14,6 +14,7 @@ import {
 } from '@probono/tools'
 import {
   demoRoot,
+  MANDATE_TOTAL_UNITS,
   mandateFile,
   mirrorUrl,
   need,
@@ -169,7 +170,7 @@ const budget = BigInt(plannedCalls(job)) * (await unitPrice(job.settings.model))
 const mandate = {
   maxPerGrantUsdc: formatUsdc(budget),
   maxSharePercent: 100,
-  totalBudgetUsdc: formatUsdc(OPERATOR_LIMIT_UNITS),
+  totalBudgetUsdc: formatUsdc(MANDATE_TOTAL_UNITS),
 }
 await writeFile(mandateFile, `${JSON.stringify(mandate, null, 2)}\n`, { mode: 0o600 })
 process.stdout.write(
