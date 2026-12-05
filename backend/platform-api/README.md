@@ -104,7 +104,7 @@ Signed. Two forms:
 - from a wallet, the body the platform sends (`frontend/platform/src/features/applications/payload.ts`): `{ role, form, message, signatureMap, accountId }`, where `message` is the text titled `Probono application`;
 - from an agent: `{ role, form, application, publicKey, signature }`, where `application` is `{ role, ensName, applicantAccount, agentAccount, network, formHash, nonce, issuedAt, expiresAt }` and `signature` is an agent signature over it. `issuedAt` and `expiresAt` are strings in the `toISOString()` form, `network` is `hedera:testnet`, `formHash` is `sha256:<64 lowercase hex>` and `nonce` is 32 lowercase hex characters, the same values the wallet's text carries; anything else is `message_invalid`.
 
-`role` is `lab`, `donor` or `provider`; the name asked for is `<form.label>.<labs|donors|providers>.probono.eth`; `formHash` is `sha256:<hex>` of the form's canonical JSON. Every form needs `label` and `agentAccount`; a provider's also `endpoint` (an http or https base URL) and `models` (comma-separated).
+`role` is `lab`, `donor` or `provider`; the name asked for is `<form.label>.<labs|donors|providers>.probono.eth`; `formHash` is `sha256:<hex>` of the form's canonical JSON. Every form field is a string of valid Unicode (a lone surrogate is `payload_invalid`). Every form needs `label` and `agentAccount`; a provider's also `endpoint` (an http or https base URL) and `models` (comma-separated).
 
 ```sh
 curl -X POST https://probono-platform-api.zlnck.dev/applications -H 'content-type: application/json' -d @application.json

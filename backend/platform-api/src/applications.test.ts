@@ -372,6 +372,19 @@ describe('POST /applications from a wallet', () => {
     )
   })
 
+  it('refuses a form with an invalid Unicode character as payload_invalid', async () => {
+    await expectRefusal(
+      walletBody({ form: { ...labForm('odd-lab'), description: 'broken \ud800 text' } }),
+      400,
+      'payload_invalid',
+    )
+    await expectRefusal(
+      walletBody({ form: { ...labForm('odd-key'), '\udc00key': 'value' } }),
+      400,
+      'payload_invalid',
+    )
+  })
+
   it('refuses a signed text that disagrees with the payload', async () => {
     await expectRefusal(walletBody({ lines: { Role: 'donor' } }), 400, 'message_invalid')
     await expectRefusal(

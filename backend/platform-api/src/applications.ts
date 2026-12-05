@@ -116,6 +116,9 @@ function readForm(role: Role, value: unknown): Record<string, string> {
   if (entries.length > MAX_FORM_FIELDS)
     payloadInvalid(`form has more than ${MAX_FORM_FIELDS} fields`)
   for (const [key, field] of entries) {
+    if (!key.isWellFormed() || (typeof field === 'string' && !field.isWellFormed())) {
+      payloadInvalid('the form holds an invalid Unicode character')
+    }
     if (typeof field !== 'string' || field.length > MAX_FORM_VALUE) {
       payloadInvalid(`form.${key} must be a string of at most ${MAX_FORM_VALUE} characters`)
     }
