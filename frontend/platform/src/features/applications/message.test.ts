@@ -87,3 +87,35 @@ describe('form hashing', () => {
     expect(newNonce()).not.toBe(a)
   })
 })
+
+describe('application template (byte for byte)', () => {
+  it('matches the contract sample', () => {
+    const expected =
+      'localhost:5174 wants you to sign a Probono application with your Hedera account:\n' +
+      '0.0.4823001\n\nProbono application\n\n' +
+      'Role: provider\n' +
+      'Requested name: node-a.providers.probono.eth\n' +
+      'Applicant account: 0.0.4823001\n' +
+      'Agent account: 0.0.4823001\n' +
+      'Network: hedera:testnet\n' +
+      'Form hash: sha256:' +
+      'b'.repeat(64) +
+      '\n' +
+      'Version: 1\n' +
+      'Nonce: 0123456789abcdef0123456789abcdef\n' +
+      'Issued At: 2026-12-05T18:00:00.000Z\n' +
+      'Expiration Time: 2026-12-05T18:10:00.000Z'
+    const text = buildApplicationMessage({
+      domain: 'localhost:5174',
+      role: 'provider',
+      ensName: 'node-a.providers.probono.eth',
+      applicantAccount: '0.0.4823001',
+      agentAccount: '0.0.4823001',
+      network: 'hedera:testnet',
+      formHash: `sha256:${'b'.repeat(64)}`,
+      nonce: '0123456789abcdef0123456789abcdef',
+      issuedAt: new Date('2026-12-05T18:00:00.000Z'),
+    })
+    expect(new TextEncoder().encode(text)).toEqual(new TextEncoder().encode(expected))
+  })
+})

@@ -86,3 +86,38 @@ export type SignedBody = { accountId: string; message: string; signatureMap: str
 
 /** The domain line for this page. */
 export const pageDomain = (): string => window.location.host
+
+// The exact templates the services parse line by line. Byte-for-byte tests in message.test.ts.
+
+type Common = { domain: string; accountId: string; nonce?: string; now?: Date }
+
+/** Web runner sign-in (POST /session). */
+export const signInMessage = (c: Common): string =>
+  buildSignedMessage({
+    ...c,
+    purpose: 'sign in to Probono',
+    title: 'Probono sign-in',
+    lines: [['Network', 'hedera:testnet']],
+  })
+
+/** Specification or report upload (POST /specs/{grantId}, POST /reports/{grantId}). */
+export const uploadMessage = (
+  c: Common & { kind: 'spec' | 'report'; grantId: string; sha256: string },
+): string => {
+  if (!/^[0-9a-f]{64}$/.test(c.sha256))
+    throw new Error('Upload message: SHA-256 must be 64 lowercase hex characters.')
+  return buildSignedMessage({
+    domain: c.domain,
+    accountId: c.accountId,
+    nonce: c.nonce,
+    now: c.now,
+    purpose: 'sign a Probono upload',
+    title: 'Probono upload',
+    lines: [
+      ['Kind', c.kind],
+      ['Grant', c.grantId],
+      ['SHA-256', c.sha256],
+      ['Network', 'hedera:testnet'],
+    ],
+  })
+}

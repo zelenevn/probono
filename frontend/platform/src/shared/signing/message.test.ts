@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSignedMessage, parseSignedMessage } from './message'
+import { buildSignedMessage, parseSignedMessage, signInMessage, uploadMessage } from './message'
 
 const spec = {
   domain: 'probono-platform.dadlidursl.workers.dev',
@@ -41,5 +41,59 @@ describe('buildSignedMessage', () => {
     expect(() => buildSignedMessage({ ...spec, lines: [['Title', 'Résumé']] })).toThrow()
     expect(() => buildSignedMessage({ ...spec, lines: [['Title', 'a\nb']] })).toThrow()
     expect(() => buildSignedMessage({ ...spec, lines: [['Title', '']] })).toThrow()
+  })
+})
+
+const common = {
+  domain: 'localhost:5174',
+  accountId: '0.0.4823001',
+  nonce: '0123456789abcdef0123456789abcdef',
+  now: new Date('2026-12-05T18:00:00.000Z'),
+}
+
+describe('contract templates (byte for byte)', () => {
+  it('sign-in', () => {
+    const expected =
+      'localhost:5174 wants you to sign in to Probono with your Hedera account:\n' +
+      '0.0.4823001\n' +
+      '\n' +
+      'Probono sign-in\n' +
+      '\n' +
+      'Network: hedera:testnet\n' +
+      'Version: 1\n' +
+      'Nonce: 0123456789abcdef0123456789abcdef\n' +
+      'Issued At: 2026-12-05T18:00:00.000Z\n' +
+      'Expiration Time: 2026-12-05T18:10:00.000Z'
+    expect(new TextEncoder().encode(signInMessage(common))).toEqual(
+      new TextEncoder().encode(expected),
+    )
+  })
+
+  it('upload', () => {
+    const sha = 'a'.repeat(64)
+    const expected =
+      'localhost:5174 wants you to sign a Probono upload with your Hedera account:\n' +
+      '0.0.4823001\n' +
+      '\n' +
+      'Probono upload\n' +
+      '\n' +
+      'Kind: report\n' +
+      'Grant: grant-bf5599b2d4d33f01\n' +
+      `SHA-256: ${sha}\n` +
+      'Network: hedera:testnet\n' +
+      'Version: 1\n' +
+      'Nonce: 0123456789abcdef0123456789abcdef\n' +
+      'Issued At: 2026-12-05T18:00:00.000Z\n' +
+      'Expiration Time: 2026-12-05T18:10:00.000Z'
+    const text = uploadMessage({
+      ...common,
+      kind: 'report',
+      grantId: 'grant-bf5599b2d4d33f01',
+      sha256: sha,
+    })
+    expect(new TextEncoder().encode(text)).toEqual(new TextEncoder().encode(expected))
+    expect(() =>
+      uploadMessage({ ...common, kind: 'spec', grantId: 'g-1', sha256: 'ABC' }),
+    ).toThrow()
   })
 })
