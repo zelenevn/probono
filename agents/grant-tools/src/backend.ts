@@ -45,6 +45,9 @@ import {
   ToolsError,
   type TreasuryQuote,
   treasuryQuoteFor,
+  type Uploaded,
+  type UploadKind,
+  uploadFor,
   type Verification,
   verifyRequestFor,
   waitForFundingFor,
@@ -71,6 +74,7 @@ export type Backend = {
   executeSwap(decisionId: string, reserve: (tinybar: bigint) => void): Promise<Executed>
   grantLedger(grantId: string): Promise<GrantLedger>
   apply(input: ApplicationInput): Promise<AppliedName>
+  upload(kind: UploadKind, grantId: string, bytes: Uint8Array): Promise<Uploaded>
   applications(id?: string): Promise<{ account: string; applications: ApplicationSummary[] }>
 }
 
@@ -107,6 +111,7 @@ export function liveBackend(context: ToolsContext): Backend {
     executeSwap: bound(executeSwapFor),
     grantLedger: bound(grantLedgerFor),
     apply: bound(applyFor),
+    upload: bound(uploadFor),
     applications: bound(applicationsFor),
     usdcBalance: async () => {
       const account = context.env.AGENT_ACCOUNT_ID?.trim()

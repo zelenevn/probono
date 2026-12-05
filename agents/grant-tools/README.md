@@ -39,7 +39,17 @@ When the owner points `PROBONO_JOB_DIR` at a job folder (the demo's is [`demo/`]
 
 A paper whose call was refused shows the refusal's reason code from the decision log, because a refused call leaves no call record.
 
-`post_result` takes either `result` (text, as before) or `from_report: true`, never both. With `from_report` it reads `<reports>/<grantId>.html`, posts its SHA-256 as `resultHash` and `<PROBONO_RESULT_BASE_URL>/<grantId>.html` as `resultUri`. It refuses with `input_invalid` if the report has not been built and with `config_invalid` if no base URL is set. Before this change the tool posted either the URI the agent gave or `urn:sha256:<hash>` of the text; neither pointed at bytes anyone could fetch.
+### Uploads to the platform API
+
+When `PROBONO_PLATFORM_API_URL` is set, the specification and the report are hosted by the platform API (`backend/platform-api`), signed by the lab's account key (`uploadFor` in `agents/tools`: `PUT /specs/<grantId>` or `PUT /reports/<grantId>` with `X-Probono-Account`, `X-Probono-Public-Key`, `X-Probono-Timestamp` and `X-Probono-Signature` over `{kind, grantId, sha256, timestamp}`):
+
+- `publish_request` without `spec_uri` uploads the specification's text and publishes the address and SHA-256 the upload returned. With `spec_uri` the agent says where the specification already is, and nothing is uploaded.
+- `post_result` with `from_report: true` uploads `<reports>/<grantId>.html` first and posts the result only after the upload succeeded, with the address the upload returned. `PROBONO_RESULT_BASE_URL` is then not needed.
+- A failed upload (`platform_unreachable`, `platform_error`, or an answer whose hash or size is not that of the bytes sent) refuses to post, because a posted message cannot be replaced.
+
+Without the setting both tools behave as before.
+
+`post_result` takes either `result` (text, as before) or `from_report: true`, never both. With `from_report` it reads `<reports>/<grantId>.html`, posts its SHA-256 as `resultHash` and `<PROBONO_RESULT_BASE_URL>/<grantId>.html` as `resultUri`. It refuses with `input_invalid` if the report has not been built and with `config_invalid` if neither the platform API nor a base URL is set. Before this change the tool posted either the URI the agent gave or `urn:sha256:<hash>` of the text; neither pointed at bytes anyone could fetch.
 
 For the address to work, whatever serves `PROBONO_RESULT_BASE_URL` must serve the file `build_report` wrote, byte for byte, at `<base>/<grantId>.html`: copy `<reports>/<grantId>.html` there after the run (any static host; the file needs nothing else). The demo serves it on `127.0.0.1:8099` only while it verifies.
 

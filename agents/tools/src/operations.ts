@@ -39,6 +39,7 @@ import {
   PLATFORM_URL_ENV,
   type PlatformClient,
   platformClient,
+  type UploadKind,
 } from './platform.ts'
 import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
@@ -111,6 +112,14 @@ export const applyFor = testnetOnly(async (context, input: ApplicationInput) => 
     agentAccount: body.application.agentAccount,
   }
 })
+
+export const uploadFor = testnetOnly(
+  async (context, kind: UploadKind, grantId: string, bytes: Uint8Array) => {
+    const platform = platformFrom(context)
+    const uploader = await loadPayerAccount(context.env, { fetch: context.fetch })
+    return platform.upload(kind, grantId, bytes, uploader)
+  },
+)
 
 export const applicationsFor = testnetOnly(async (context, id?: string) => {
   const platform = platformFrom(context)

@@ -39,3 +39,24 @@ describe('PROBONO_RESULT_BASE_URL', () => {
     expect(config.resultBaseUrl).toBe('https://reports.example.org/grants')
   })
 })
+
+describe('PROBONO_PLATFORM_API_URL', () => {
+  it('is unset by default, so uploads are off', () => {
+    expect(loadConfig(base).platformUrl).toBeNull()
+  })
+
+  it('keeps an http or https address without its trailing slash', () => {
+    const config = loadConfig({ ...base, PROBONO_PLATFORM_API_URL: 'https://platform.example/' })
+    expect(config.platformUrl).toBe('https://platform.example')
+  })
+
+  it.each([
+    ['not a URL', 'platform'],
+    ['another scheme', 'ftp://platform.example'],
+    ['credentials', 'https://user:pass@platform.example'],
+  ])('stops the server at start for an address that is %s', (_name, url) => {
+    expect(() => loadConfig({ ...base, PROBONO_PLATFORM_API_URL: url })).toThrow(
+      /PROBONO_PLATFORM_API_URL/,
+    )
+  })
+})

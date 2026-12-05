@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -267,6 +268,11 @@ export function successes(): Backend {
       applicantAccount: '0.0.4004',
       agentAccount: input.agentAccount ?? '0.0.4004',
     }),
+    upload: async (kind, grantId, bytes) => ({
+      url: `https://platform.example/${kind}s/${grantId}`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+    }),
     applications: async (id) => ({
       account: '0.0.4004',
       applications: [
@@ -362,6 +368,7 @@ export function untouchable(): Backend {
     executeSwap: touched,
     grantLedger: touched,
     apply: touched,
+    upload: touched,
     applications: touched,
   }
 }
@@ -383,6 +390,7 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     reportsDir: join(dataDir, 'reports'),
     jobDir: null,
     resultBaseUrl: null,
+    platformUrl: null,
     ...overrides,
   }
 }

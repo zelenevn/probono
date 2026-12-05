@@ -24,6 +24,7 @@ export type ServerConfig = {
   reportsDir: string
   jobDir: string | null
   resultBaseUrl: string | null
+  platformUrl: string | null
 }
 
 export const DEFAULT_SESSION_MAX_USDC = '0.10'
@@ -95,6 +96,24 @@ function resultBaseUrl(env: Env): string | null {
   return text.replace(/\/+$/, '')
 }
 
+function platformUrl(env: Env): string | null {
+  const text = value(env, 'PROBONO_PLATFORM_API_URL')
+  if (text === undefined) return null
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new ConfigError('PROBONO_PLATFORM_API_URL must be an http or https URL')
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new ConfigError('PROBONO_PLATFORM_API_URL must be an http or https URL')
+  }
+  if (url.username || url.password) {
+    throw new ConfigError('PROBONO_PLATFORM_API_URL must not carry credentials')
+  }
+  return text.replace(/\/+$/, '')
+}
+
 function secretVariants(env: Env): string[] {
   return secretNames
     .map((name) => value(env, name))
@@ -129,6 +148,7 @@ export function loadConfig(env: Env): ServerConfig {
     reportsDir: resolve(value(env, 'PROBONO_REPORTS_DIR') ?? join(dataDir, 'reports')),
     jobDir: value(env, 'PROBONO_JOB_DIR') ? resolve(value(env, 'PROBONO_JOB_DIR') as string) : null,
     resultBaseUrl: resultBaseUrl(env),
+    platformUrl: platformUrl(env),
   }
 }
 

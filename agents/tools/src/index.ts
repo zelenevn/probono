@@ -117,6 +117,7 @@ export {
   proposeSwapFor,
   type ToolsContext,
   treasuryQuoteFor,
+  uploadFor,
   verifyRequestFor,
   waitForFundingFor,
 } from './operations.ts'
@@ -146,6 +147,8 @@ export {
   type PlatformClient,
   platformClient,
   type SubmittedApplication,
+  type Uploaded,
+  type UploadKind,
 } from './platform.ts'
 export {
   type PlanInput,

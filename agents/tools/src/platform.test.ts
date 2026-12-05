@@ -6,6 +6,7 @@ import {
   APPLICATION_TTL_SECONDS,
   type ApplicationInput,
   buildAgentApplication,
+  MAX_UPLOAD_BYTES,
   platformClient,
 } from './platform.ts'
 
@@ -190,5 +191,80 @@ describe('platformClient', () => {
     ['credentials', 'https://user:pass@platform.test'],
   ])('refuses an address that is %s as config_invalid', (_name, url) => {
     expect(() => platformClient({ url })).toThrow(/config_invalid/)
+  })
+})
+
+describe('uploads', () => {
+  const GRANT = 'grant-0011223344556677'
+  const bytes = new TextEncoder().encode('# Specification\n\nSummarise three texts.\n')
+  const sha256 = sha256Hex(bytes)
+  const applicant = { accountId: APPLICANT, privateKey: accountKey }
+  const stored = (kind: string) => ({
+    url: `${BASE}/${kind}s/${GRANT}.${kind === 'spec' ? 'md' : 'html'}`,
+    sha256,
+    bytes: bytes.length,
+  })
+
+  it.each([
+    ['spec', 'specs'],
+    ['report', 'reports'],
+  ] as const)('puts a %s with the signed headers and returns where it is', async (kind, path) => {
+    const seen: Seen[] = []
+    const client = platformClient({
+      url: BASE,
+      now: () => NOW,
+      fetch: recording(() => json(stored(kind), 201), seen),
+    })
+    await expect(client.upload(kind, GRANT, bytes, applicant)).resolves.toEqual(stored(kind))
+    expect(seen[0]?.url).toBe(`${BASE}/${path}/${GRANT}`)
+    expect(seen[0]?.init?.method).toBe('PUT')
+    expect(Buffer.from(seen[0]?.init?.body as Uint8Array)).toEqual(Buffer.from(bytes))
+    const headers = new Headers(seen[0]?.init?.headers)
+    expect(headers.get('x-probono-account')).toBe(APPLICANT)
+    expect(headers.get('x-probono-public-key')).toBe(accountKey.publicKey.toStringDer())
+    expect(headers.get('x-probono-timestamp')).toBe(String(NOW / 1000))
+    const signed = { kind, grantId: GRANT, sha256, timestamp: NOW / 1000 }
+    const signature = Buffer.from(headers.get('x-probono-signature') ?? '', 'hex')
+    expect(accountKey.publicKey.verify(canonicalBytes(signed), signature)).toBe(true)
+  })
+
+  it('refuses an answer whose hash is not the hash of the bytes sent', async () => {
+    const client = platformClient({
+      url: BASE,
+      fetch: recording(() => json({ ...stored('spec'), sha256: 'ab'.repeat(32) }, 201)),
+    })
+    const error = await failure(client.upload('spec', GRANT, bytes, applicant))
+    expect(error.reason).toBe('platform_error')
+    expect(error.detail).toContain('sha256')
+  })
+
+  it('refuses an answer whose address is not http or https', async () => {
+    const client = platformClient({
+      url: BASE,
+      fetch: recording(() => json({ ...stored('spec'), url: 'javascript:alert(1)' }, 201)),
+    })
+    expect((await failure(client.upload('spec', GRANT, bytes, applicant))).reason).toBe(
+      'platform_error',
+    )
+  })
+
+  it('passes a refusal through as platform_error', async () => {
+    const client = platformClient({
+      url: BASE,
+      fetch: recording(() => json({ error: 'not_grant_lab', detail: 'wrong uploader' }, 403)),
+    })
+    const error = await failure(client.upload('report', GRANT, bytes, applicant))
+    expect(error).toMatchObject({ reason: 'platform_error' })
+    expect(error.detail).toContain('403 not_grant_lab')
+  })
+
+  it('refuses more than 1 MB before sending anything', async () => {
+    const seen: Seen[] = []
+    const client = platformClient({ url: BASE, fetch: recording(() => json({}), seen) })
+    const big = new Uint8Array(MAX_UPLOAD_BYTES + 1)
+    expect((await failure(client.upload('report', GRANT, big, applicant))).reason).toBe(
+      'request_invalid',
+    )
+    expect(seen).toEqual([])
   })
 })

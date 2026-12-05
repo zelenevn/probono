@@ -10,6 +10,11 @@ export const PLATFORM_URL_ENV = 'PROBONO_PLATFORM_API_URL'
 export const PLATFORM_TIMEOUT_MS = 20_000
 export const APPLICATION_TTL_SECONDS = 600
 export const APPLICATION_NETWORK = 'hedera:testnet'
+export const MAX_UPLOAD_BYTES = 1024 * 1024
+
+export type UploadKind = 'spec' | 'report'
+
+export type Uploaded = { url: string; sha256: string; bytes: number }
 
 export const applicationRoles = ['lab', 'donor', 'provider'] as const
 
@@ -56,11 +61,17 @@ export type Applicant = { accountId: string; privateKey: PrivateKey }
 
 export type ApplicationClock = { now?: () => number; nonce?: () => string }
 
-export type PlatformClientOptions = HttpOptions & { url: string }
+export type PlatformClientOptions = HttpOptions & { url: string; now?: () => number }
 
 export type PlatformClient = {
   submitApplication(body: AgentApplicationBody): Promise<SubmittedApplication>
   listApplications(account: string): Promise<ApplicationSummary[]>
+  upload(
+    kind: UploadKind,
+    grantId: string,
+    bytes: Uint8Array,
+    uploader: Applicant,
+  ): Promise<Uploaded>
 }
 
 type Answer = Record<string, unknown>
@@ -255,9 +266,63 @@ export function platformCaller(options: PlatformClientOptions): PlatformCall {
   }
 }
 
+const uploadPaths: Record<UploadKind, string> = { spec: 'specs', report: 'reports' }
+const grantIdForm = /^[a-z0-9-]{4,40}$/
+
+export function uploadHeaders(
+  kind: UploadKind,
+  grantId: string,
+  sha256: string,
+  uploader: Applicant,
+  timestamp: number,
+): Record<string, string> {
+  const signed = { kind, grantId, sha256, timestamp }
+  const signature = uploader.privateKey.sign(canonicalBytes(signed))
+  return {
+    'x-probono-account': uploader.accountId,
+    'x-probono-public-key': uploader.privateKey.publicKey.toStringDer(),
+    'x-probono-timestamp': String(timestamp),
+    'x-probono-signature': Buffer.from(signature).toString('hex'),
+  }
+}
+
+function uploadedFrom(answer: Answer, what: string, sha256: string, size: number): Uploaded {
+  const url = text(answer, 'url', what)
+  if (!httpUrl(url))
+    throw platformError(`the platform's answer to ${what} has no http or https url`)
+  if (answer.sha256 !== sha256) {
+    throw platformError(
+      `the platform's answer to ${what} names sha256 ${String(answer.sha256)}, not ${sha256} of the bytes sent`,
+    )
+  }
+  if (answer.bytes !== size) {
+    throw platformError(
+      `the platform's answer to ${what} names ${String(answer.bytes)} bytes, not ${size}`,
+    )
+  }
+  return { url, sha256, bytes: size }
+}
+
 export function platformClient(options: PlatformClientOptions): PlatformClient {
   const call = platformCaller(options)
+  const now = options.now ?? Date.now
   return {
+    async upload(kind, grantId, bytes, uploader) {
+      if (!grantIdForm.test(grantId)) invalid(`${grantId} is not a grant ID`)
+      if (bytes.length > MAX_UPLOAD_BYTES) {
+        invalid(
+          `the ${kind} is ${bytes.length} bytes; the platform takes at most ${MAX_UPLOAD_BYTES}`,
+        )
+      }
+      const sha256 = sha256Hex(bytes)
+      const path = `${uploadPaths[kind]}/${grantId}`
+      const headers = uploadHeaders(kind, grantId, sha256, uploader, Math.floor(now() / 1000))
+      const answer = await call('PUT', path, {
+        headers: { 'content-type': 'application/octet-stream', ...headers },
+        body: new Uint8Array(bytes),
+      })
+      return uploadedFrom(answer, `PUT /${path}`, sha256, bytes.length)
+    },
     async submitApplication(body) {
       const what = 'POST /applications'
       const answer = await call('POST', 'applications', {
