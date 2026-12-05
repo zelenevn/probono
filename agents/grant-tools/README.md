@@ -71,7 +71,7 @@ Every result that moved money or posted a message lists the transaction IDs with
 
 ## Controls in the server
 
-On top of what the functions already enforce (the grant's plan, prices and budget at the policy signer, the per-call cap, the donor's mandate and the funding gap), the server adds, from configuration:
+The server adds its own controls, from configuration, on top of the limits enforced elsewhere; for what enforces each limit (the ledger, the policy signer, tool code or this server's process), see ["Spending controls"](../README.md#spending-controls) in `agents/README.md`. The server's own controls:
 
 - **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_HBAR` caps, separately, the HBAR `execute_swap` may swap; `AGENT_SESSION_MAX_CALLS` caps how many money-moving calls, swaps included, it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
   - on success, the amount paid or given;
