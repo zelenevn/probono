@@ -5,7 +5,7 @@ import { loadGrantKey } from './grant-keys.ts'
 import { grantPaymentSigner } from './grant-payer.ts'
 import type { NameResolver } from './names.ts'
 import { type PaidCallResult, paidCall } from './paid-call.ts'
-import { assertActive } from './price-probe.ts'
+import { assertActive, noEndpoint, unresolved } from './price-probe.ts'
 import type { SignerClient } from './signer-client.ts'
 
 export type GrantCallInput = {
@@ -28,11 +28,11 @@ export type GrantCallDeps = {
 export type GrantCallResult = PaidCallResult & { grantId: string; grantAccount: string }
 
 export async function payableProvider(name: string, resolve: NameResolver, override?: string) {
-  const resolved = await resolve(name)
-  if (!resolved) throw new ToolsError('name_unresolved', `${name} does not resolve`)
+  const resolved = await resolve(name, 'providers')
+  if (!resolved) throw new ToolsError('name_unresolved', unresolved(name))
   assertActive(name, resolved)
   const endpoint = override ?? resolved.endpoint
-  if (!endpoint) throw new ToolsError('name_unresolved', `${name} names no endpoint to call`)
+  if (!endpoint) throw new ToolsError('name_unresolved', noEndpoint(name, 'called'))
   return { account: resolved.account, endpoint }
 }
 

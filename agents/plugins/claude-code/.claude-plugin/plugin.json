@@ -30,7 +30,7 @@
     "ens_name": {
       "type": "string",
       "title": "Your Probono name",
-      "description": "The lab's or donor's name in the name directory, like lab-a.probono.eth. Written into grant requests and funding messages."
+      "description": "The lab's or donor's name in the name directory, like lab-a.labs.probono.eth. Written into grant requests and funding messages."
     },
     "policy_signer_url": {
       "type": "string",
@@ -49,10 +49,23 @@
       "title": "Policy public key",
       "description": "The policy signer's public key as raw hex, from your own configuration. Every grant account is checked against it."
     },
+    "name_source": {
+      "type": "string",
+      "title": "Where names are read",
+      "description": "ens reads every name from ENS on Sepolia. file reads the stand-in name directory instead, and is refused unless both topics below are your own scratch topics.",
+      "options": ["ens", "file"],
+      "default": "ens"
+    },
+    "sepolia_rpc_url": {
+      "type": "string",
+      "title": "Sepolia RPC URL",
+      "description": "The Ethereum Sepolia RPC that ENS names are read through. Leave empty for the keyless public RPC. An Alchemy URL carries its API key, so it is kept in the system keychain.",
+      "sensitive": true
+    },
     "name_directory": {
       "type": "file",
-      "title": "Name directory file",
-      "description": "The stand-in name directory (JSON) that maps lab, donor and provider names to accounts and endpoints."
+      "title": "Name directory file (file source only)",
+      "description": "The stand-in name directory (JSON) that maps lab, donor and provider names to accounts and endpoints. Used only when names are read from file."
     },
     "donor_mandate": {
       "type": "file",

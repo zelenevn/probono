@@ -42,8 +42,8 @@ const SPENDS = [
   'REFUND_KEY, POLICY_SIGNER_TOKEN or the configured topics.',
 ].join(' ')
 
-const PROVIDER_NAME = 'node-1.probono.eth'
-const LAB_NAME = 'lab-tools-test.probono.eth'
+const PROVIDER_NAME = 'node-1.providers.probono.eth'
+const LAB_NAME = 'lab-tools-test.labs.probono.eth'
 const UNIT_PRICE = 10_000n
 const CALLS = 2n
 
@@ -51,7 +51,7 @@ const policyKey = PrivateKey.generateED25519()
 const refundKey = PrivateKey.generateED25519()
 const labAccountKey = PrivateKey.generateED25519()
 const donorAccountKey = PrivateKey.generateED25519()
-const DONOR_NAME = 'donor-tools-test.probono.eth'
+const DONOR_NAME = 'donor-tools-test.donors.probono.eth'
 const grantsToken = randomBytes(32).toString('hex')
 
 let runDir: string
@@ -126,7 +126,11 @@ beforeAll(async () => {
     JSON.stringify({
       block: 1,
       providers: {
-        [PROVIDER_NAME]: { account: payeeAccountId, status: 'active', endpoint: provider.url },
+        [PROVIDER_NAME]: {
+          account: payeeAccountId,
+          status: 'active',
+          endpoints: { http: provider.url },
+        },
         [LAB_NAME]: { account: labAccountId, status: 'active' },
       },
     }),
@@ -141,7 +145,7 @@ beforeAll(async () => {
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
     receiptTopicId,
-    providerDirectoryPath: names,
+    names: { source: 'file' as const, path: names },
     perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
   }
@@ -173,6 +177,7 @@ beforeAll(async () => {
     POLICY_SIGNER_TOKEN: grantsToken,
     PROBONO_POLICY_KEY: policyKey.publicKey.toStringRaw(),
     PROBONO_GRANT_KEYS_DIR: join(runDir, 'grant-keys'),
+    PROBONO_NAME_SOURCE: 'file',
     PROBONO_NAME_DIRECTORY: names,
     PROBONO_RECORDS_DIR: join(runDir, 'records'),
     REQUEST_FEED_TOPIC_ID: requestTopicId,

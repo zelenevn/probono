@@ -22,6 +22,14 @@ describe('config', () => {
         requests: { memo: 'probono:requests:v1' },
         receipts: { memo: 'probono:receipts:v1' },
       },
+      ens: {
+        chainId: 11155111,
+        parent: 'probono.eth',
+        operator: '0xA166AB3eA874981B6758D110F7640aDa73974824',
+        namespaces: ['labs', 'donors', 'providers'],
+        indexKey: 'agent-index',
+        endpointProtocols: ['openai', 'http'],
+      },
     })
   })
 })

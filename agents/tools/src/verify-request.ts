@@ -5,7 +5,7 @@ import { ToolsError, type ToolsReasonCode } from './errors.ts'
 import { assertGrantAccountKey, readAccountKeyIfShown } from './grant-account.ts'
 import { type Mandate, mandateRoom } from './mandate.ts'
 import type { MirrorOptions } from './mirror.ts'
-import type { NameResolver } from './names.ts'
+import { type NameResolver, type Namespace, namespaceName } from './names.ts'
 import { livePrice, type QuoteFn } from './price-probe.ts'
 
 export const checkNames = ['labName', 'accountKey', 'providers', 'budget', 'mandate'] as const
@@ -55,18 +55,24 @@ async function outcome(run: () => Promise<string>): Promise<CheckResult> {
   }
 }
 
-async function resolvedName(name: string, deps: VerifyDeps) {
-  const resolved = await deps.resolve(name)
-  if (!resolved) fail(`${name} does not resolve`)
+async function resolvedName(name: string, namespace: Namespace, deps: VerifyDeps) {
+  const resolved = await deps.resolve(name, namespace)
+  if (!resolved) fail(`${name} does not resolve under ${namespaceName(namespace)}`)
   return resolved
 }
 
+const atBlock = (block: number | undefined) =>
+  block === undefined ? '' : ` (Sepolia block ${block})`
+
 async function checkLabName({ request, payer }: RequestToVerify, deps: VerifyDeps) {
-  const resolved = await resolvedName(request.lab, deps)
+  const resolved = await resolvedName(request.lab, 'labs', deps)
+  const block = atBlock(resolved.block)
   if (resolved.account !== payer) {
-    fail(`${request.lab} resolves to ${resolved.account}, but ${payer} paid for the message`)
+    fail(
+      `${request.lab} resolves to ${resolved.account}, but ${payer} paid for the message${block}`,
+    )
   }
-  return `${request.lab} resolves to ${payer}, which paid for the message`
+  return `${request.lab} resolves to ${payer}, which paid for the message${block}`
 }
 
 async function checkAccountKey({ request }: RequestToVerify, deps: VerifyDeps) {
@@ -78,7 +84,7 @@ async function checkAccountKey({ request }: RequestToVerify, deps: VerifyDeps) {
 
 async function checkProviders({ request }: RequestToVerify, deps: VerifyDeps) {
   for (const line of request.plan) {
-    const resolved = await resolvedName(line.provider, deps)
+    const resolved = await resolvedName(line.provider, 'providers', deps)
     if (resolved.status !== 'active') fail(`${line.provider} has status ${resolved.status}`)
   }
   return 'every provider resolves and is active'

@@ -1,0 +1,181 @@
+name: probono-local
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  ollama:
+    <<: *hardened
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    environment:
+      LOCAL_MODEL: ${LOCAL_MODEL:?run ./setup.sh first}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ollama serve & server=$$!
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        ollama pull "$$LOCAL_MODEL" || exit 1
+        wait $$server
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", 'ollama show "$$LOCAL_MODEL" >/dev/null 2>&1']
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 15m
+
+  provider-gateway:
+    <<: *hardened
+    build:
+      context: ../../backend/provider-gateway
+    image: probono-local/provider-gateway:dev
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      PROVIDER_GATEWAY_ADDR: 0.0.0.0:8083
+      PROVIDER_GATEWAY_PUBLIC_URL: http://127.0.0.1:${LOCAL_GATEWAY_PORT:-8083}
+      PROVIDER_GATEWAY_UPSTREAM_URL: ${LOCAL_UPSTREAM_URL:-http://ollama:11434/v1}
+      PROVIDER_GATEWAY_UPSTREAM_KEY: ${LOCAL_UPSTREAM_KEY:-}
+      PROVIDER_GATEWAY_PAY_TO: ${PROVIDER_ACCOUNT_ID:?run ./setup.sh first}
+      PROVIDER_GATEWAY_ASSET: ${HEDERA_USDC_TOKEN_ID:?run ./setup.sh first}
+      PROVIDER_GATEWAY_PRICES_FILE: /etc/provider-gateway/prices.json
+      PROVIDER_GATEWAY_ACCOUNT_KEY: ${PROVIDER_ACCOUNT_KEY:?run ./setup.sh first}
+      PROVIDER_GATEWAY_PROVIDER_NAME: ${PROVIDER_NAME:?run ./setup.sh first}
+      PROVIDER_GATEWAY_RECEIPT_TOPIC: ${RECEIPT_LOG_TOPIC_ID:?run ./setup.sh first}
+      PROVIDER_GATEWAY_RECEIPTS_DIR: /var/lib/provider-gateway/receipts
+    volumes:
+      - ./.state/prices.json:/etc/provider-gateway/prices.json:ro
+      - receipts:/var/lib/provider-gateway/receipts
+    ports:
+      - "127.0.0.1:${LOCAL_GATEWAY_PORT:-8083}:8083"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/provider-gateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  policy-signer:
+    <<: *hardened
+    build:
+      context: ../..
+      dockerfile: backend/policy-signer/Dockerfile
+    image: probono-local/policy-signer:dev
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      HEDERA_NETWORK: testnet
+      HEDERA_OPERATOR_ID: ${HEDERA_OPERATOR_ID:?run ./setup.sh first}
+      HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:?run ./setup.sh first}
+      POLICY_KEY: ${POLICY_KEY:?run ./setup.sh first}
+      REFUND_KEY: ${REFUND_KEY:?run ./setup.sh first}
+      POLICY_SIGNER_TOKEN: ${POLICY_SIGNER_TOKEN:?run ./setup.sh first}
+      POLICY_SIGNER_URL: http://0.0.0.0:8081
+      GRANT_REGISTRY_PATH: /var/lib/policy-signer/grants.json
+      PROBONO_NAME_SOURCE: file
+      PROVIDER_DIRECTORY_PATH: /etc/probono/names.json
+      PER_CALL_CAP_USDC: ${PER_CALL_CAP_USDC:-0.01}
+      REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:?run ./setup.sh first}
+      RECEIPT_LOG_TOPIC_ID: ${RECEIPT_LOG_TOPIC_ID:?run ./setup.sh first}
+    volumes:
+      - ./.state/names.json:/etc/probono/names.json:ro
+      - signer-registry:/var/lib/policy-signer
+    ports:
+      - "127.0.0.1:${LOCAL_SIGNER_PORT:-8081}:8081"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8081/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+  indexer-db:
+    <<: *hardened
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: indexer
+      POSTGRES_PASSWORD: ${INDEXER_DB_PASSWORD:?run ./setup.sh first}
+      POSTGRES_DB: indexer
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U indexer -d indexer"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  indexer:
+    <<: *hardened
+    build:
+      context: ../../backend/indexer
+    image: probono-local/indexer:dev
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      INDEXER_ADDR: 0.0.0.0:8084
+      INDEXER_DATABASE_URL: postgres://indexer:${INDEXER_DB_PASSWORD}@indexer-db:5432/indexer
+      INDEXER_ESCROW_ACCOUNT: ${LAB_ACCOUNT_ID:?run ./setup.sh first}
+      INDEXER_RECEIPT_TOPIC: ${RECEIPT_LOG_TOPIC_ID:?run ./setup.sh first}
+      INDEXER_POLL_INTERVAL: ${INDEXER_POLL_INTERVAL:-15s}
+      INDEXER_CORS_ORIGINS: "*"
+    ports:
+      - "127.0.0.1:${LOCAL_INDEXER_PORT:-8084}:8084"
+    depends_on:
+      indexer-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/indexer", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  simple-adapter:
+    <<: *hardened
+    profiles: [vendor]
+    build:
+      context: ../../backend/simple-adapter
+      args:
+        GOFLAGS: -p=1
+    image: probono-local/simple-adapter:dev
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      SIMPLE_ADAPTER_ADDR: 0.0.0.0:8085
+      SIMPLE_ADAPTER_SECRET: ${SIMPLE_ADAPTER_SECRET:-}
+      SIMPLE_ADAPTER_MODELS: ${SIMPLE_ADAPTER_MODELS:-anthropic:claude-haiku-5-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+  simple-adapter-probe:
+    <<: *hardened
+    profiles: [vendor]
+    image: busybox:1.37
+    network_mode: service:simple-adapter
+    command: ["sleep", "infinity"]
+    depends_on:
+      - simple-adapter
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8085/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  ollama:
+  receipts:
+  signer-registry:
+  pgdata:

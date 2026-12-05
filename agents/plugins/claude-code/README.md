@@ -32,11 +32,13 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 | --- | --- | --- |
 | `role` | all | `lab`, `donor` or `buyer`. The server exposes only that role's tools. |
 | `account_id`, `private_key` | all | Your own testnet account. The key is stored in the system keychain. |
-| `ens_name` | lab, donor | Your name in the name directory, like `lab-a.probono.eth` |
+| `ens_name` | lab, donor | Your ENS name, like `lab-a.labs.probono.eth` or `donor-a.donors.probono.eth` |
 | `policy_signer_url` | lab, donor | Default `http://localhost:8081` |
 | `policy_signer_token` | lab | Bearer token for opening grants; stored in the keychain |
 | `policy_key` | lab, donor | The policy signer's public key, raw hex, from your own configuration |
-| `name_directory` | all | Path of the name directory file |
+| `name_source` | all | `ens` (default) reads every name from ENS on Sepolia. `file` reads `name_directory` instead and is refused unless `request_topic` and `receipt_topic` are both your own scratch topics |
+| `sepolia_rpc_url` | all | The Sepolia RPC names are read through. Empty: the keyless public RPC `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used; if it is down, name lookups fail rather than fall back. Stored in the keychain, because an Alchemy URL carries its API key |
+| `name_directory` | all, with `name_source=file` | Path of the stand-in name directory file |
 | `donor_mandate` | donor | Path of the mandate file |
 | `treasury_policy` | donor | Path of the treasury policy file; without it the swap tools refuse with `config_invalid` |
 | `request_topic`, `receipt_topic` | lab, donor | Leave empty for the shared Probono topics |
@@ -74,9 +76,9 @@ or, inside a session, ask for `@agent-probono:lab` or `@agent-probono:donor`. Th
 
 ```sh
 AGENT_DATA_DIR=~/.probono/donor \
-AGENT_ACCOUNT_ID=0.0.1234567 AGENT_ACCOUNT_KEY=... AGENT_ENS_NAME=donor-a.probono.eth \
+AGENT_ACCOUNT_ID=0.0.1234567 AGENT_ACCOUNT_KEY=... AGENT_ENS_NAME=donor-a.donors.probono.eth \
 POLICY_SIGNER_URL=https://signer.example PROBONO_POLICY_KEY=... \
-PROBONO_NAME_DIRECTORY=/path/names.json PROBONO_DONOR_MANDATE=/path/mandate.json \
+SEPOLIA_RPC_URL=https://eth-sepolia.g.alchemy.com/v2/... PROBONO_DONOR_MANDATE=/path/mandate.json \
 PROBONO_TREASURY_POLICY=/path/treasury-policy.json \
 node ~/.claude/plugins/cache/probono/probono/<version>/dist/run-donor.mjs
 ```

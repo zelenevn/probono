@@ -27,13 +27,16 @@ npm start
 | `POLICY_SIGNER_URL` | no | Listen address, default `http://localhost:8081` |
 | `GRANT_REGISTRY_PATH` | no, new | Registry file, default `backend/policy-signer/.data/grants.json` (git-ignored) |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
-| `PROVIDER_DIRECTORY_PATH` | no, new | The stand-in provider directory, see "Resolving the provider's name". Unset: every payment is refused with `resolver_failed` |
+| `PROBONO_NAME_SOURCE` | no, new | Where provider names are read: `ens` (default) or `file`, see "Resolving the provider's name". Any other value refuses to start |
+| `SEPOLIA_RPC_URL` | no, new | The Sepolia RPC that ENS names are read through, `http` or `https`. Unset: `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used. The startup line says "the configured RPC" and shows no part of the URL, which can carry an API key |
+| `PROVIDER_DIRECTORY_PATH` | with `file` | The stand-in provider directory. Needed with `PROBONO_NAME_SOURCE=file`; set while names come from ENS, it refuses to start |
 | `PER_CALL_CAP_USDC` | no, new | Most one payment may move, in whole USDC with at most 6 decimals (`1.00` is 1,000,000 units). Unset: no cap beyond the plan's unit price. Zero, negative or more than 6 decimals: the service refuses to start |
 | `CLOSING_INTERVAL_SECONDS` | no, new | How often the closing job looks at every grant, whole seconds, default 30, from 1 to 3,600 |
 | `CLOSING_STARTUP_DELAY_SECONDS` | no, new | How long after startup the closing job first runs, whole seconds, default and minimum 136; a smaller value refuses to start, see "After a restart" under "Returning money" |
-| `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset. `RECEIPT_LOG_TOPIC_ID` is checked from this task on |
+| `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset |
+| `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | The request feed and the receipt log. Unset (or a `0.0.xxxxx` placeholder): the topics of the `@probono/shared` config. Set: these topics instead, as the tools read them, so a local stack can run on scratch topics ([`deploy/local`](../../deploy/local/README.md)). A value that is not a topic ID refuses to start. The startup line names both topics |
 
-The network, Mirror Node, USDC token, request feed, receipt log and facilitator fee payer come from `@probono/shared`. Error messages never contain a key or the token.
+The network, Mirror Node, USDC token and facilitator fee payer come from `@probono/shared`, and so do the request feed and the receipt log unless the two variables above name others. Error messages never contain a key or the token.
 
 ## API
 
@@ -275,7 +278,34 @@ The receipt log is the durable record of promises. At startup, after the registr
 
 ### Resolving the provider's name
 
-The decision needs, for an ENS name, its account, its status and the Sepolia block the answer was read at (`ResolveProvider` in `src/provider-resolver.ts`). `@probono/shared` has no such resolver yet, so the service uses a stand-in, `providerDirectoryStandIn`, which reads a JSON file named by `PROVIDER_DIRECTORY_PATH` on every lookup:
+The decision needs, for the provider's name, its account, its status and the Sepolia block the answer was read at (`ResolveProvider` in `src/provider-resolver.ts`). `PROBONO_NAME_SOURCE` chooses where that comes from (`src/name-source.ts`), and the startup line says which one is in use:
+
+| `PROBONO_NAME_SOURCE` | Reads | Allowed |
+| --- | --- | --- |
+| `ens` (default, also when unset) | ENS on Sepolia, through `providerResolver` in `@probono/shared/ens`, via `SEPOLIA_RPC_URL` or the public RPC | always |
+| `file` | the stand-in JSON named by `PROVIDER_DIRECTORY_PATH` | only when neither the request feed nor the receipt log is one of the two shared topics in `@probono/shared` (`0.0.11726411`, `0.0.11726414`). Otherwise the service refuses to start |
+
+So the service cannot run on the stand-in by accident: the stand-in has to be named, and only on topics nobody else reads. The local stack and the network tests use it, because they create throwaway accounts that no ENS name points at.
+
+**From ENS.** The name must be `<label>.providers.probono.eth`. Its `hedera.account` must equal the `payTo` the lab asked for, and its `status` must be exactly `active`. Each refusal keeps the reason the checks already use:
+
+| The name | Decision |
+| --- | --- |
+| does not exist (every record is unset) | `provider_not_found` |
+| has no valid `hedera.account` record | `provider_not_found` |
+| is in another namespace (`open-models.labs.probono.eth`) or is not a Probono agent name (`node-1.probono.eth`) | `provider_not_found`, without reading ENS |
+| resolves to another account than `payTo` | `payee_mismatch` |
+| has `status=delisted` | `provider_delisted` |
+| has any other status, or none | `provider_status_unknown` |
+| cannot be read (RPC down, timeout, bad answer) | `resolver_failed`, never an approval |
+
+Reads are strict: the signer gives the shared reader a client that asks viem for `strict` reads, so only the Universal Resolver's `ResolverNotFound` and `ResolverNotContract` count as unset records. Any other revert, such as a CCIP gateway's `HttpError` or a `ResolverError`, is a failed read. A failed read is an `EnsReadError` from the shared reader; the signer wraps it in `ProviderResolverError`, so the decision refuses with `resolver_failed` and logs `resolver failed for grant …, provider …: ENS read failed: …` with the reader's message. Only the configured RPC is asked; the signer does not fall back to another one, so the operator always knows which RPC answered the allowlist.
+
+Every `policy.decision` that got as far as resolving the name carries `resolvedAccount` and `ensBlock`: the account the name resolved to and the Sepolia block the records were read at, both from the reader. If the RPC had pruned that block, the reader reads at the chain head and `ensBlock` is the block it first saw.
+
+Nothing is cached. Each decision reads ENS again, so a delisting (`npm run ens -- delist <name>` in `packages/shared`) or a changed account counts from the next payment request, without a restart.
+
+**The stand-in file** (`providerDirectoryStandIn`) is read on every lookup:
 
 ```json
 {
@@ -287,9 +317,9 @@ The decision needs, for an ENS name, its account, its status and the Sepolia blo
 }
 ```
 
-A name not in `providers` does not resolve (`provider_not_found`). A missing or malformed file, or no `PROVIDER_DIRECTORY_PATH`, is a resolver failure (`resolver_failed`), never an approval. Statuses are read as written: only exactly `active` can be approved, `delisted` is refused as `provider_delisted`, and anything else (`Delisted`, `paused`) as `provider_status_unknown`. This is checked in the decision, so it holds for any resolver.
+The stand-in follows the ENS rules: a name that is not `<label>.providers.probono.eth` is `provider_not_found` without reading the file, and a name not in `providers` does not resolve (`provider_not_found`). A missing or malformed file is `resolver_failed`. Statuses are read as written, as above. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia.
 
-A resolver reports a failure by throwing `ProviderResolverError`. The decision refuses with `resolver_failed` and logs the cause with the grant and the provider. Any other error is treated as a bug: it is not turned into a refusal, nothing is published or reserved, and the answer is 500. The real resolver must wrap its own failures (an RPC timeout, a bad answer) in `ProviderResolverError`. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia. The real resolver replaces the stand-in in `providerResolver` in `src/app.ts` without touching the checks.
+A resolver reports a failure by throwing `ProviderResolverError`. Any other error is treated as a bug: it is not turned into a refusal, nothing is published or reserved, and the answer is 500.
 
 ## Returning money and closing a grant
 
@@ -374,10 +404,13 @@ Any error in a run is logged: one grant's failure as `closing <grantId> failed: 
 | `npm run check` | Type-check, Biome, unit tests; offline |
 | `npm run test:coverage` | Unit tests with coverage |
 | `npm run test:network` | Runs against testnet with the root `.env` |
+| `npm run test:network:ens` | Only `test/network/ens.test.ts`: provider names read live from ENS, see below |
 
-`npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topics, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config. It runs three files; `npm run test:network -- test/network/closing.test.ts` runs one.
+`npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topics, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config. It runs four files; `npm run test:network -- test/network/closing.test.ts` runs one.
 
 `test/network/closing.test.ts` spends, from the operator: one lab account with 3 HBAR; one payee, two donor and five limit-probe accounts with no HBAR; two scratch topics; two grant accounts (about 1.5 HBAR in fees each); two `grant.request` and one `grant.result` from the lab account, one `policy.decision` and two `grant.closed` from the operator; the fees of the USDC transfers. It moves 0.028 USDC to the two donors (0.010001 and 0.017999), of which 0.01 USDC is paid to the payee through Blocky402; the grants return the rest, and the donors send it back to the operator at the end. The two limit probes send 0.000009 USDC to nine throwaway accounts (10 adjustments) and try 11 adjustments, which fails at consensus for its fee only. The closing job runs every 3 seconds with no startup delay, which is safe only because the policy key is new to the run. The test opens a grant funded by two donors (0.007001 and 0.015999 USDC against a 0.02 budget, so 0.003 is excess), sees the excess returned while the grant is active, pays one 0.01 call, posts the lab's result, and waits until the grant closes on its own: refunds 0.003501 and 0.006499 by the formula, balance zero, state `closed`, one `grant.closed` on the scratch topic. A second grant gets 0.003 and 0.002 USDC with a 45-second deadline and must return both in full in one transfer, end at zero and stay `expired`. Then it waits three more runs and checks that nothing more was sent or posted. The IDs are in `evidence.json` in the run's temporary directory.
+
+`test/network/ens.test.ts` reads ENS on Sepolia (through `SEPOLIA_RPC_URL` from the root `.env`, or the public RPC) and writes nothing to it. It resolves `open-models`, `retired-node` and `test` under `providers.probono.eth` with their accounts, statuses and block; decides five payment requests against a made-up funded grant with the real ENS resolver (the active provider and its account approved; the delisted provider, a name that does not exist, `open-models.labs.probono.eth` and the active provider with another payee refused, each with its own reason); publishes the five `policy.decision` messages to a scratch topic and reads them back, checking `resolvedAccount` and `ensBlock` on each one that resolved a name; and points the resolver at `http://127.0.0.1:1` to see `resolver_failed` with the cause logged. It spends one scratch topic and five topic messages from the operator. The approval names a transaction that is never submitted.
 
 `test/network/signer.test.ts` spends, from the operator: one lab account with 3 HBAR, one scratch topic, four grant accounts at about 1.5 HBAR in fees each, two `grant.request` messages on the scratch topic, and 0.025 USDC moved into one grant account, where it stays.
 

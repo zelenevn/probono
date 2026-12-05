@@ -18,5 +18,13 @@
   "facilitator": {
     "url": "https://api.testnet.blocky402.com",
     "feePayer": "0.0.7162784"
+  },
+  "ens": {
+    "chainId": 11155111,
+    "parent": "probono.eth",
+    "operator": "0xA166AB3eA874981B6758D110F7640aDa73974824",
+    "namespaces": ["labs", "donors", "providers"],
+    "indexKey": "agent-index",
+    "endpointProtocols": ["openai", "http"]
   }
 }

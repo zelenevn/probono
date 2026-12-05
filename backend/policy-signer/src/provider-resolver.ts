@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { entityIdPattern } from '@probono/shared'
+import { EnsNameError, parseAgentName } from '@probono/shared/ens'
 import { errorMessage } from './errors.ts'
 import { isRecord } from './records.ts'
 
@@ -49,18 +50,26 @@ function readEntry(path: string, name: string, entry: unknown, block: number): R
   return { account, status: knownStatus(status), block }
 }
 
+function providerNameOf(name: string): string | null {
+  try {
+    const parsed = parseAgentName(name)
+    return parsed.namespace === 'providers' && parsed.label !== null ? parsed.name : null
+  } catch (error) {
+    if (error instanceof EnsNameError) return null
+    throw error
+  }
+}
+
 export function providerDirectoryStandIn(path: string): ResolveProvider {
   return async (name) => {
+    const provider = providerNameOf(name)
+    if (provider === null) return null
     const { block, providers } = await readDirectory(path)
     if (typeof block !== 'number' || !Number.isSafeInteger(block) || block < 0) {
       broken(path, 'block must be a whole block number')
     }
     if (!isRecord(providers)) broken(path, 'providers must be an object')
-    if (!Object.hasOwn(providers, name)) return null
-    return readEntry(path, name, providers[name], block)
+    if (!Object.hasOwn(providers, provider)) return null
+    return readEntry(path, provider, providers[provider], block)
   }
-}
-
-export const unconfiguredProviderResolver: ResolveProvider = async () => {
-  throw new ProviderResolverError('no provider directory is configured')
 }

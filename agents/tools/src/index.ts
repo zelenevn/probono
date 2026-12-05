@@ -59,9 +59,13 @@ export {
 export { loadMandate, type Mandate, mandateRoom, parseMandate } from './mandate.ts'
 export { lookupPayment, type PaymentStatus } from './mirror.ts'
 export {
+  describeNames,
   type NameResolver,
+  type NameSource,
+  type Namespace,
   nameDirectoryStandIn,
   nameResolverFrom,
+  nameSourceFrom,
   type ResolvedName,
 } from './names.ts'
 export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts'

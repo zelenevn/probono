@@ -38,7 +38,7 @@ export function grantRequest(overrides: Partial<GrantRequest> = {}): GrantReques
     title: 'Closing test',
     specUri: 'https://example.org/spec.md',
     specHash: 'a'.repeat(64),
-    plan: [{ provider: 'node-1.probono.eth', model: 'm', calls: 2, unitPrice: '10000' }],
+    plan: [{ provider: 'node-1.providers.probono.eth', model: 'm', calls: 2, unitPrice: '10000' }],
     budget: BUDGET.toString(),
     fundBy: FUND_BY,
     spendBy: SPEND_BY,

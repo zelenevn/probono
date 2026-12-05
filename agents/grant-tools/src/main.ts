@@ -19,6 +19,7 @@ process.stderr.write(
   `${JSON.stringify({
     msg: 'serving over stdio',
     role: runtime.config.role,
+    names: runtime.config.names,
     tools: runtime.tools.map((tool) => tool.name),
     dataDir: runtime.config.dataDir,
     decisionLog: runtime.config.decisionLog,

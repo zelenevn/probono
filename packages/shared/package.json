@@ -18,6 +18,10 @@
     "./hedera": {
       "types": "./dist/hedera.d.ts",
       "default": "./dist/hedera.js"
+    },
+    "./ens": {
+      "types": "./dist/ens.d.ts",
+      "default": "./dist/ens.js"
     }
   },
   "files": [
@@ -36,14 +40,17 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --coverage.include='src/**' --coverage.exclude=src/generated.ts",
     "test:network": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts",
+    "test:network:ens": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts test/network/ens.test.ts",
     "go:check": "gofmt -l . && go vet ./... && go test ./...",
     "go:test:network": "go test -tags network -run TestGoReader ./...",
     "topics:create": "node --env-file-if-exists=../../.env scripts/create-topics.ts",
+    "ens": "node --env-file-if-exists=../../.env scripts/ens-registrar.ts",
     "check": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",
-    "ajv": "8.20.0"
+    "ajv": "8.20.0",
+    "viem": "2.58.8"
   },
   "peerDependencies": {
     "@hiero-ledger/sdk": "2.90.1"

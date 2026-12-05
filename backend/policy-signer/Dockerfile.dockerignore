@@ -1,0 +1,16 @@
+*
+!packages/shared/
+!backend/policy-signer/package.json
+!backend/policy-signer/package-lock.json
+!backend/policy-signer/src/
+!backend/policy-signer/scripts/
+**/node_modules
+**/dist
+**/coverage
+**/.data
+**/.network
+**/.env*
+**/*.pem
+**/*.key
+**/keys
+**/*.test.ts

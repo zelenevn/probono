@@ -124,7 +124,10 @@ describe('verifyRequest', () => {
       delete names[LAB]
       const { checks, passed } = await verify()
       expect(passed).toBe(false)
-      expect(checks.labName).toEqual({ ok: false, reason: `${LAB} does not resolve` })
+      expect(checks.labName).toEqual({
+        ok: false,
+        reason: `${LAB} does not resolve under labs.probono.eth`,
+      })
     })
 
     it('fails when another account paid for the message', async () => {
@@ -172,7 +175,10 @@ describe('verifyRequest', () => {
     it('fails when a provider does not resolve', async () => {
       delete names[NODE_2]
       const { checks } = await verify()
-      expect(checks.providers).toEqual({ ok: false, reason: `${NODE_2} does not resolve` })
+      expect(checks.providers).toEqual({
+        ok: false,
+        reason: `${NODE_2} does not resolve under providers.probono.eth`,
+      })
     })
 
     it('fails when a provider is not active', async () => {

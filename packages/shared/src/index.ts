@@ -1,5 +1,5 @@
 export { CanonicalError, canonicalBytes, canonicalize } from './canonical.ts'
-export { type Config, config, type TopicConfig } from './config.ts'
+export { type Config, config, type EnsConfig, type TopicConfig } from './config.ts'
 export * from './generated.ts'
 export {
   checkGrantKey,

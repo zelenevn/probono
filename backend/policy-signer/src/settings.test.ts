@@ -45,7 +45,7 @@ describe('loadSettings', () => {
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
     expect(settings.requestTopicId).toBe(config.topics.requests.id)
     expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
-    expect(settings.providerDirectoryPath).toBeNull()
+    expect(settings.names).toEqual({ source: 'ens', rpcUrl: null })
   })
 
   it('runs the closing job every 30 seconds, starting 136 seconds after startup', async () => {
@@ -93,9 +93,92 @@ describe('loadSettings', () => {
     expect((await loadSettings({ ...env, PER_CALL_CAP_USDC: text })).perCallCap).toBe(units)
   })
 
-  it('reads the stand-in provider directory path', async () => {
-    const settings = await loadSettings({ ...env, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' })
-    expect(settings.providerDirectoryPath).toBe('/tmp/providers.json')
+  describe('the name source', () => {
+    const scratch = { REQUEST_FEED_TOPIC_ID: '0.0.9001', RECEIPT_LOG_TOPIC_ID: '0.0.9002' }
+    const standIn = {
+      ...scratch,
+      PROBONO_NAME_SOURCE: 'file',
+      PROVIDER_DIRECTORY_PATH: '/tmp/providers.json',
+    }
+
+    it('reads names from ENS through the configured Sepolia RPC', async () => {
+      const settings = await loadSettings({
+        ...env,
+        SEPOLIA_RPC_URL: 'https://eth-sepolia.g.alchemy.com/v2/key',
+      })
+      expect(settings.names).toEqual({
+        source: 'ens',
+        rpcUrl: 'https://eth-sepolia.g.alchemy.com/v2/key',
+      })
+    })
+
+    it('accepts ens named explicitly', async () => {
+      const settings = await loadSettings({ ...env, PROBONO_NAME_SOURCE: 'ens' })
+      expect(settings.names).toEqual({ source: 'ens', rpcUrl: null })
+    })
+
+    it('reads the stand-in directory when it is chosen and both topics are scratch topics', async () => {
+      const settings = await loadSettings({ ...env, ...standIn })
+      expect(settings.names).toEqual({ source: 'file', path: '/tmp/providers.json' })
+    })
+
+    it('refuses an RPC address that is not an http(s) URL, without echoing it', async () => {
+      const error = await loadSettings({ ...env, SEPOLIA_RPC_URL: 'ftp://rpc/secret-key' }).catch(
+        (caught: unknown) => caught,
+      )
+      expect(error).toBeInstanceOf(SettingsError)
+      expect((error as Error).message).not.toContain('secret-key')
+    })
+
+    const sharedOnly = /scratch topics only, but \S+ is a shared topic/
+    const bothShared = /scratch topics only, but \S+ and \S+ are shared topics/
+
+    it.each([
+      ['an unknown source', { PROBONO_NAME_SOURCE: 'dns' }, /must be ens or file, got dns/],
+      [
+        'the file source without a directory',
+        { ...scratch, PROBONO_NAME_SOURCE: 'file' },
+        /PROBONO_NAME_SOURCE=file needs PROVIDER_DIRECTORY_PATH/,
+      ],
+      [
+        'a directory without choosing the file source',
+        { ...scratch, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' },
+        /PROVIDER_DIRECTORY_PATH is set but names are read from ENS/,
+      ],
+      [
+        'the file source on the shared topics',
+        { PROBONO_NAME_SOURCE: 'file', PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' },
+        bothShared,
+      ],
+      [
+        'the file source with the shared receipt log',
+        { ...standIn, RECEIPT_LOG_TOPIC_ID: config.topics.receipts.id },
+        sharedOnly,
+      ],
+      [
+        'the file source with the shared request feed',
+        { ...standIn, REQUEST_FEED_TOPIC_ID: config.topics.requests.id },
+        sharedOnly,
+      ],
+      [
+        'the file source with a blank request feed, which means the shared one',
+        { ...standIn, REQUEST_FEED_TOPIC_ID: '  ' },
+        sharedOnly,
+      ],
+      [
+        'the file source with the shared topics swapped',
+        {
+          ...standIn,
+          REQUEST_FEED_TOPIC_ID: config.topics.receipts.id,
+          RECEIPT_LOG_TOPIC_ID: config.topics.requests.id,
+        },
+        bothShared,
+      ],
+    ])('refuses to start with %s', async (_case, extra, reason) => {
+      const error = await loadSettings({ ...env, ...extra }).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(SettingsError)
+      expect((error as Error).message).toMatch(reason)
+    })
   })
 
   it('reads the port, the registry path and the limit from the environment', async () => {
@@ -122,6 +205,27 @@ describe('loadSettings', () => {
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
   })
 
+  it('reads scratch topics from the environment in place of the shared ones', async () => {
+    const settings = await loadSettings({
+      ...env,
+      REQUEST_FEED_TOPIC_ID: '0.0.9001',
+      RECEIPT_LOG_TOPIC_ID: '0.0.9002',
+    })
+    expect(settings.requestTopicId).toBe('0.0.9001')
+    expect(settings.receiptTopicId).toBe('0.0.9002')
+  })
+
+  it('takes each topic on its own: a request feed alone leaves the shared receipt log', async () => {
+    const settings = await loadSettings({ ...env, REQUEST_FEED_TOPIC_ID: '0.0.9001' })
+    expect(settings.requestTopicId).toBe('0.0.9001')
+    expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
+  })
+
+  it('treats a blank topic as unset', async () => {
+    const settings = await loadSettings({ ...env, RECEIPT_LOG_TOPIC_ID: '   ' })
+    expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
+  })
+
   it('reads a raw hex operator key with the key type the Mirror Node reports', async () => {
     const raw = PrivateKey.generateED25519()
     const settings = await loadSettings(
@@ -139,8 +243,16 @@ describe('loadSettings', () => {
       /HEDERA_MIRROR_URL/,
     ],
     ['another USDC token', { HEDERA_USDC_TOKEN_ID: '0.0.456858' }, /HEDERA_USDC_TOKEN_ID/],
-    ['another request feed', { REQUEST_FEED_TOPIC_ID: '0.0.1' }, /REQUEST_FEED_TOPIC_ID/],
-    ['another receipt log', { RECEIPT_LOG_TOPIC_ID: '0.0.2' }, /RECEIPT_LOG_TOPIC_ID/],
+    [
+      'a request feed that is not a topic ID',
+      { REQUEST_FEED_TOPIC_ID: 'feed' },
+      /REQUEST_FEED_TOPIC_ID/,
+    ],
+    [
+      'a receipt log with leading zeros',
+      { RECEIPT_LOG_TOPIC_ID: '0.0.01' },
+      /RECEIPT_LOG_TOPIC_ID/,
+    ],
     ['a missing operator', { HEDERA_OPERATOR_ID: '0.0.xxxxx' }, /HEDERA_OPERATOR_ID/],
     ['a missing policy key', { POLICY_KEY: '' }, /POLICY_KEY/],
     ['a missing refund key', { REFUND_KEY: undefined }, /REFUND_KEY/],

@@ -338,6 +338,7 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     sessionMaxTinybar: 5n * HBAR,
     sessionMaxCalls: 3,
     waitMaxSeconds: 60,
+    names: 'ENS on Sepolia through the public default RPC at ethereum-sepolia-rpc.publicnode.com',
     secrets: [SECRET],
     ...overrides,
   }

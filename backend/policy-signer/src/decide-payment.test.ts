@@ -39,8 +39,8 @@ const terms: GrantRequest = {
   specUri: 'https://example.org/spec.md',
   specHash: 'a'.repeat(64),
   plan: [
-    { provider: 'node-1.probono.eth', model: 'small', calls: 2, unitPrice: '10000' },
-    { provider: 'node-1.probono.eth', model: 'large', calls: 1, unitPrice: '30000' },
+    { provider: 'node-1.providers.probono.eth', model: 'small', calls: 2, unitPrice: '10000' },
+    { provider: 'node-1.providers.probono.eth', model: 'large', calls: 1, unitPrice: '30000' },
   ],
   budget: '50000',
   fundBy: 1_000,
@@ -180,7 +180,7 @@ describe('decidePayment', () => {
     {
       reason: 'not_in_plan',
       name: 'a provider the plan does not name',
-      request: { provider: 'node-2.probono.eth' },
+      request: { provider: 'node-2.providers.probono.eth' },
       resolved: null,
     },
     {
@@ -303,7 +303,7 @@ describe('decidePayment', () => {
     )
     expect(logged).toHaveLength(1)
     expect(logged[0]).toContain(GRANT_ID)
-    expect(logged[0]).toContain('node-1.probono.eth')
+    expect(logged[0]).toContain('node-1.providers.probono.eth')
     expect(logged[0]).toContain('provider directory /x: not JSON')
   })
 
@@ -321,7 +321,7 @@ describe('decidePayment', () => {
 
   it('stops at the first check that fails', async () => {
     const decision = await decidePayment(
-      { ...request, asset: '0.0.1', feePayer: '0.0.2', provider: 'node-9.probono.eth' },
+      { ...request, asset: '0.0.1', feePayer: '0.0.2', provider: 'node-9.providers.probono.eth' },
       context({ ledger: ledger({ now: SPEND_BY + 1 }) }),
     )
     expect(decision).toMatchObject({ reason: 'grant_past_spend_by' })

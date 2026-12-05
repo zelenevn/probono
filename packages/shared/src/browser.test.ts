@@ -25,6 +25,12 @@ describe('browser entry', () => {
     expect(code).toContain('0.0.11726411')
   })
 
+  it.each(['browser.ts', 'index.ts'])('keeps viem out of %s', async (entry) => {
+    const { modules } = await bundle(entry)
+    expect(modules.filter((id) => id.includes('/node_modules/viem/'))).toEqual([])
+    expect(modules.filter((id) => id.endsWith('/src/ens.ts'))).toEqual([])
+  })
+
   it('exports the config and nothing that needs Ajv', async () => {
     const entry = await import('./browser.ts')
     expect(Object.keys(entry).sort()).toEqual(['config'])

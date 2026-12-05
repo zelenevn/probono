@@ -34,7 +34,7 @@ function request(overrides: Partial<GrantRequest> = {}): GrantRequest {
     title: 'Test grant',
     specUri: 'https://example.org/spec.md',
     specHash: 'a'.repeat(64),
-    plan: [{ provider: 'node-1.probono.eth', model: 'm', calls: 2, unitPrice: '10000' }],
+    plan: [{ provider: 'node-1.providers.probono.eth', model: 'm', calls: 2, unitPrice: '10000' }],
     budget: '20000',
     fundBy: FUND_BY,
     spendBy: SPEND_BY,
