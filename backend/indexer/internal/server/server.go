@@ -37,7 +37,7 @@ var (
 
 // Store is the store as the API reads it.
 type Store interface {
-	Payments(ctx context.Context, v store.View, page store.Page) ([]store.PaymentRow, error)
+	Payments(ctx context.Context, v store.View, page store.Page, grantID string) ([]store.PaymentRow, error)
 	Receipts(ctx context.Context, v store.View, page store.Page) ([]store.ReceiptRow, error)
 	Grants(ctx context.Context, v store.GrantView, page store.Page) ([]store.GrantRow, error)
 	Grant(ctx context.Context, v store.GrantView, grantID string) (store.GrantRow, bool, error)
@@ -57,8 +57,12 @@ type Config struct {
 	MirrorLag     time.Duration
 	// RequestFeed is the topic grants are read from; Operator is the policy
 	// signer's operator account, the only one whose grant.closed counts.
+	// Payments are those out of these grants' accounts.
 	RequestFeed string
 	Operator    string
+	// Facilitator is the account that pays the fee of an x402 payment: a
+	// debit of a grant's account is a payment only when it paid the fee.
+	Facilitator string
 	// CORSOrigins are the origins a browser may read the API from; a single
 	// "*" allows any.
 	CORSOrigins []string
@@ -86,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /receipts", s.listReceipts)
 	mux.HandleFunc("GET /grants", s.listGrants)
 	mux.HandleFunc("GET /grants/{grantId}", s.getGrant)
+	mux.HandleFunc("GET /grants/{grantId}/payments", s.listGrantPayments)
 	mux.HandleFunc("GET /openapi.json", serveStatic(contentTypeJSON, openAPISpec))
 	mux.HandleFunc("GET /docs", serveStatic("text/html; charset=utf-8", docsPage))
 	// The bare address is where a person looks first.
@@ -93,7 +98,8 @@ func (s *Server) Handler() http.Handler {
 		http.Redirect(w, r, "/docs", http.StatusFound)
 	})
 	// Without these the catch-all would answer a wrong method with 404.
-	for _, path := range []string{"/healthz", "/payments", "/receipts", "/grants", "/grants/{grantId}", "/openapi.json", "/docs"} {
+	for _, path := range []string{"/healthz", "/payments", "/receipts", "/grants", "/grants/{grantId}",
+		"/grants/{grantId}/payments", "/openapi.json", "/docs"} {
 		mux.HandleFunc(path, methodNotAllowed)
 	}
 	mux.HandleFunc("/", notFound)
@@ -141,12 +147,18 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	io.WriteString(w, "ok\n")
 }
 
+// view is what a read of payments or receipts is about. Receipts need the
+// grants and the facilitator too: whether a receipt is valid depends on
+// which transfers are payments.
 func (s *Server) view() store.View {
 	return store.View{
-		Asset:  s.cfg.Asset,
-		Topic:  s.cfg.ReceiptTopic,
-		Window: s.cfg.ReceiptWindow,
-		Lag:    s.cfg.MirrorLag,
+		Asset:       s.cfg.Asset,
+		Topic:       s.cfg.ReceiptTopic,
+		Window:      s.cfg.ReceiptWindow,
+		Lag:         s.cfg.MirrorLag,
+		Feed:        s.cfg.RequestFeed,
+		Operator:    s.cfg.Operator,
+		Facilitator: s.cfg.Facilitator,
 	}
 }
 
@@ -194,8 +206,12 @@ type paymentList struct {
 }
 
 type paymentBody struct {
-	// ID counts up in the order payments were stored; pages follow it.
+	// ID is the transfer's: it counts up in the order transfers were
+	// stored, so it skips the transfers that are not payments. Pages follow
+	// it.
 	ID int64 `json:"id"`
+	// GrantID is the grant whose account paid; Payer is that account.
+	GrantID string `json:"grantId"`
 	// TxID is in the Mirror Node form, 0.0.x-seconds-nanos.
 	TxID string `json:"txId"`
 	// ConsensusTimestamp is the Mirror Node's "seconds.nanos".
@@ -225,12 +241,51 @@ type receiptRef struct {
 	PostedBy           string `json:"postedBy"`
 }
 
+// listPayments answers /payments: every grant's payments, or with grantId
+// one grant's. An ID no grant has gives an empty list, as a filter that
+// matches nothing does, so the store is not asked about the grant. A grantId
+// without a value is no grant ID and answers 400: read as no filter, it
+// would list every grant's payments to a client that asked for one grant's.
 func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 	page, ok := readPage(w, r)
 	if !ok {
 		return
 	}
-	payments, err := s.store.Payments(r.Context(), s.view(), ask(page))
+	query := r.URL.Query()
+	grantID := query.Get("grantId")
+	var filter url.Values
+	if query.Has("grantId") {
+		if !checkGrantID(w, grantID) {
+			return
+		}
+		filter = url.Values{"grantId": {grantID}}
+	}
+	s.writePayments(w, r, page, grantID, filter)
+}
+
+// listGrantPayments answers /grants/{grantId}/payments: one grant's
+// payments, and 404 for a grant the feed does not have, as /grants/{grantId}
+// answers.
+func (s *Server) listGrantPayments(w http.ResponseWriter, r *http.Request) {
+	grantID := r.PathValue("grantId")
+	if !checkGrantID(w, grantID) {
+		return
+	}
+	page, ok := readPage(w, r)
+	if !ok {
+		return
+	}
+	if _, found := s.findGrant(w, r, grantID); !found {
+		return
+	}
+	s.writePayments(w, r, page, grantID, nil)
+}
+
+// writePayments answers with a page of the payments of the grant grantID,
+// or of every grant for "". filter is the query that picked them, which the
+// next page keeps.
+func (s *Server) writePayments(w http.ResponseWriter, r *http.Request, page store.Page, grantID string, filter url.Values) {
+	payments, err := s.store.Payments(r.Context(), s.view(), ask(page), grantID)
 	if err != nil {
 		s.storeFailed(w, r, "listing payments failed", err)
 		return
@@ -238,7 +293,7 @@ func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 	var next *string
 	if len(payments) > page.Limit {
 		payments = payments[:page.Limit]
-		next = nextPage(r, page, payments[len(payments)-1].ID)
+		next = nextPage(r, page, payments[len(payments)-1].ID, filter)
 	}
 
 	// An empty list is [], not null.
@@ -246,6 +301,7 @@ func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 	for _, p := range payments {
 		body := paymentBody{
 			ID:                 p.ID,
+			GrantID:            p.GrantID,
 			TxID:               p.TxID,
 			ConsensusTimestamp: mirror.FormatTimestamp(p.Consensus),
 			SettledAt:          formatTime(p.Consensus),
@@ -310,7 +366,7 @@ func (s *Server) listReceipts(w http.ResponseWriter, r *http.Request) {
 	var next *string
 	if len(receipts) > page.Limit {
 		receipts = receipts[:page.Limit]
-		next = nextPage(r, page, receipts[len(receipts)-1].ID)
+		next = nextPage(r, page, receipts[len(receipts)-1].ID, nil)
 	}
 
 	list := receiptList{Receipts: make([]receiptBody, 0, len(receipts)), listHeader: s.header(next)}
@@ -438,7 +494,7 @@ func (s *Server) listGrants(w http.ResponseWriter, r *http.Request) {
 	var next *string
 	if len(grants) > page.Limit {
 		grants = grants[:page.Limit]
-		next = nextPage(r, page, grants[len(grants)-1].ID)
+		next = nextPage(r, page, grants[len(grants)-1].ID, nil)
 	}
 
 	list := grantList{Grants: make([]grantBody, 0, len(grants)), Next: next, feedHeader: s.feedHeader()}
@@ -450,22 +506,39 @@ func (s *Server) listGrants(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getGrant(w http.ResponseWriter, r *http.Request) {
 	grantID := r.PathValue("grantId")
-	// An ID that is not one by the schema cannot name a grant, so the store
-	// is not asked.
-	if !grant.ValidID(grantID) {
-		writeError(w, http.StatusBadRequest, "invalid_grant_id", "a grant ID is 4 to 40 of a-z, 0-9 and -")
+	if !checkGrantID(w, grantID) {
 		return
 	}
-	g, found, err := s.store.Grant(r.Context(), s.grantView(), grantID)
-	if err != nil {
-		s.storeFailed(w, r, "reading a grant failed", err)
-		return
-	}
+	g, found := s.findGrant(w, r, grantID)
 	if !found {
-		writeError(w, http.StatusNotFound, "unknown_grant", "no grant with this ID on the request feed")
 		return
 	}
 	writeJSON(w, http.StatusOK, grantAnswer{Grant: s.grantBody(g), feedHeader: s.feedHeader()})
+}
+
+// checkGrantID answers 400 when grantID is not a grant ID by the schema. Such
+// an ID cannot name a grant, so the store is not asked about it.
+func checkGrantID(w http.ResponseWriter, grantID string) bool {
+	if !grant.ValidID(grantID) {
+		writeError(w, http.StatusBadRequest, "invalid_grant_id", "a grant ID is 4 to 40 of a-z, 0-9 and -")
+		return false
+	}
+	return true
+}
+
+// findGrant reads the grant with the ID grantID. It answers 404 when the
+// feed has no such grant and 503 when the store fails, and returns false
+// then.
+func (s *Server) findGrant(w http.ResponseWriter, r *http.Request, grantID string) (store.GrantRow, bool) {
+	g, found, err := s.store.Grant(r.Context(), s.grantView(), grantID)
+	if err != nil {
+		s.storeFailed(w, r, "reading a grant failed", err)
+		return store.GrantRow{}, false
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "unknown_grant", "no grant with this ID on the request feed")
+	}
+	return g, found
 }
 
 func (s *Server) grantBody(g store.GrantRow) grantBody {
@@ -552,9 +625,13 @@ func ask(page store.Page) store.Page {
 }
 
 // nextPage is the path of the page after one that ended at the entry last,
-// with the same size.
-func nextPage(r *http.Request, page store.Page, last int64) *string {
+// with the same size and the same filter, the query parameters besides limit
+// and before that picked the list.
+func nextPage(r *http.Request, page store.Page, last int64, filter url.Values) *string {
 	query := url.Values{"limit": {strconv.Itoa(page.Limit)}, "before": {strconv.FormatInt(last, 10)}}
+	for name, values := range filter {
+		query[name] = values
+	}
 	next := r.URL.Path + "?" + query.Encode()
 	return &next
 }

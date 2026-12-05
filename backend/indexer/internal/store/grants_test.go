@@ -543,7 +543,7 @@ func TestStoredRequestMustRead(t *testing.T) {
 // from its start rather than past what was dropped.
 func TestGrantMigrationOnAnEmptyDatabase(t *testing.T) {
 	s, ctx := open(t)
-	if applied := s.Applied(); len(applied) == 0 || applied[len(applied)-1] != "00003_grants.sql" {
+	if applied := s.Applied(); !slices.Contains(applied, "00003_grants.sql") {
 		t.Fatalf("applied = %v", applied)
 	}
 	if rows := listGrants(t, s, grantView, Page{Limit: 10}); len(rows) != 0 {
@@ -601,30 +601,31 @@ func TestGrantMigrationKeepsTheRowsFromBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer pool.Close()
 	goose, err := migrator(pool)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer goose.Close()
 	if _, err := goose.UpTo(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	goose.Close()
 	const tx = "0.0.7-100-000000001"
-	before := &Store{pool: pool}
-	save(t, ctx, before, pay(tx, t0, 1000))
-	saveReceipts(t, ctx, before, rcpt(1, t0+1, provider, tx, "1000"))
-	pool.Close()
-
-	s, err := Open(ctx, databaseURL)
-	if err != nil {
+	storeOldPayment(t, ctx, pool, tx, t0)
+	if _, err := pool.Exec(ctx, `INSERT INTO cursors (source, position) VALUES ($1, $2)`, TransfersSource(oldPayer, usdc), t0); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	if applied := s.Applied(); !slices.Equal(applied, []string{"00003_grants.sql"}) {
-		t.Errorf("applied = %v", applied)
+	s := &Store{pool: pool}
+	saveReceipts(t, ctx, s, rcpt(1, t0+1, provider, tx, "100"))
+
+	results, err := goose.UpTo(ctx, 3)
+	if err != nil || len(results) != 1 || results[0].Source.Version != 3 {
+		t.Fatalf("up to 3 = %v, %v", results, err)
 	}
-	equalMaps(t, "payment", states(t, ctx, s, view), map[string]string{tx: "matched #1"})
-	if cursor, err := s.Cursor(ctx, source); err != nil || cursor != t0 {
+	if n := count(t, s, "payments"); n != 1 {
+		t.Errorf("%d payments", n)
+	}
+	if cursor, err := s.Cursor(ctx, TransfersSource(oldPayer, usdc)); err != nil || cursor != t0 {
 		t.Errorf("cursor = %d, %v", cursor, err)
 	}
 	// The receipt log and the feed keep apart cursors, also on one topic.
@@ -633,4 +634,75 @@ func TestGrantMigrationKeepsTheRowsFromBefore(t *testing.T) {
 		t.Errorf("topic cursor = %d, %v", cursor, err)
 	}
 	equalMaps(t, "grant", summaries(t, s, grantView), map[string]string{"grant-bf5599b2d4d33f01": "live"})
+}
+
+// The poller reads the accounts of the operator's grants on the feed, oldest
+// grant first, each live or not by the rule Grants applies. Grants another
+// operator opened the account of, or on another topic, are not read.
+func TestGrantAccounts(t *testing.T) {
+	s, ctx := open(t)
+	theirs := accepted(t, 4, "grant-theirs", "0.0.11728993", spendBy)
+	theirs.CreationTxID = stranger + "-1796390511-532265363"
+	if err := s.SaveFeed(ctx, FeedSource(feed, stranger), 4, []grant.Grant{theirs}, nil); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := accepted(t, 1, "grant-elsewhere", "0.0.11728994", spendBy)
+	elsewhere.Topic = "0.0.11730527"
+	if err := s.SaveFeed(ctx, FeedSource(elsewhere.Topic, operator), 1, []grant.Grant{elsewhere}, nil); err != nil {
+		t.Fatal(err)
+	}
+	saveFeed(t, s, 2, []grant.Grant{
+		accepted(t, 2, "grant-running", "0.0.11728990", spendBy),
+		accepted(t, 1, "grant-closed", "0.0.11728991", spendBy),
+	})
+	saveFeed(t, s, 6, []grant.Grant{accepted(t, 5, "grant-far", "0.0.11728992", 1<<53-1)},
+		notice(t, 6, operator, grant.Closed, "grant-closed"))
+
+	read := func(v GrantView) []GrantAccount {
+		t.Helper()
+		got, err := s.GrantAccounts(ctx, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The same liveness as Grants gives.
+		for _, g := range listGrants(t, s, v, Page{Limit: 1000}) {
+			for _, a := range got {
+				if a.GrantID == g.GrantID && a.Live != g.Live {
+					t.Errorf("%s: live %v, Grants says %v", a.GrantID, a.Live, g.Live)
+				}
+			}
+		}
+		return got
+	}
+	// Stored in sequence order within a page. A closed grant finished when
+	// the operator's grant.closed reached consensus.
+	closedAt := t0 + 6
+	want := []GrantAccount{
+		{GrantID: "grant-closed", Account: "0.0.11728991", Created: t0 - 1000 + 1, Live: false, Finished: closedAt},
+		{GrantID: "grant-running", Account: "0.0.11728990", Created: t0 - 1000 + 2, Live: true},
+		{GrantID: "grant-far", Account: "0.0.11728992", Created: t0 - 1000 + 5, Live: true},
+	}
+	if got := read(grantView); !slices.Equal(got, want) {
+		t.Errorf("accounts = %+v\nwant %+v", got, want)
+	}
+
+	later := grantView
+	later.Now = time.Unix(spendBy+int64(LiveAfterSpendBy/time.Second)+1, 0)
+	// A grant past its spendBy finished at the end of LiveAfterSpendBy; one
+	// the operator closed before that keeps the earlier time.
+	want[1].Live, want[1].Finished = false, (spendBy+int64(LiveAfterSpendBy/time.Second))*1e9
+	if got := read(later); !slices.Equal(got, want) {
+		t.Errorf("accounts an hour and a second after spendBy = %+v\nwant %+v", got, want)
+	}
+
+	v := grantView
+	v.Operator = stranger
+	if got, want := read(v), []GrantAccount{{GrantID: "grant-theirs", Account: "0.0.11728993", Created: t0 - 1000 + 4, Live: true}}; !slices.Equal(got, want) {
+		t.Errorf("accounts of the stranger = %+v\nwant %+v", got, want)
+	}
+	v = grantView
+	v.Feed = "0.0.11730529"
+	if got := read(v); len(got) != 0 {
+		t.Errorf("accounts on a topic without grants = %+v", got)
+	}
 }

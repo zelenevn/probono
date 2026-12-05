@@ -21,7 +21,7 @@ import {
   UNIT_PRICE_UNITS,
 } from './plan.ts'
 import { repoRoot, stackPaths } from './state.ts'
-import { Blocked, type Evidence, runSteps, type Step, type StepReport } from './steps.ts'
+import { type Evidence, runSteps, type Step, type StepReport } from './steps.ts'
 import { formatHbar, formatUsdc, parseUsdcText } from './usdc.ts'
 
 const paths = stackPaths()
@@ -436,38 +436,44 @@ function steps(env: Env, shared: Evidence): Step[] {
     },
     {
       number: 8,
-      title: "The indexer's API shows both payments with their receipts matched",
+      title: "The indexer lists the grant's payment, matched, and not the plain one",
       run: async (evidence) => {
-        type Payment = { txId: string; status: string; consensusTimestamp: string }
+        type Payment = { txId: string; grantId: string; status: string }
         type Page = { payments: Payment[]; indexedAt: string | null; receiptTopic: string }
         const find = (page: Page, id: string) =>
           page.payments.find((entry) => sameTransaction(entry.txId, id))
         const plain = String(shared.plainCall)
         const grant = String(shared.grantCall)
-        const grantMirror = await successfulTransaction(grant)
+        const grantId = String(shared.grantId)
+        // The grant's refunds are debits of its account too; only the paid
+        // call is a payment.
         const page = await waitFor(
-          'the indexer to match the plain payment and read past the grant payment',
+          'the indexer to match the grant payment',
           async () => {
-            const current = await getJson<Page>(`${indexerUrl}/payments?limit=100`)
-            const indexedAt = current.indexedAt ? Date.parse(current.indexedAt) / 1000 : 0
-            const readPastGrant = indexedAt > Number(grantMirror.consensus_timestamp)
-            return find(current, plain)?.status === 'matched' &&
-              (find(current, grant)?.status === 'matched' || readPastGrant)
-              ? current
-              : undefined
+            const current = await getJson<Page>(
+              `${indexerUrl}/grants/${grantId}/payments?limit=100`,
+            )
+            return find(current, grant)?.status === 'matched' ? current : undefined
           },
           { timeoutMs: 8 * 60_000, pollMs: 15_000 },
         )
         evidence.receiptTopic = page.receiptTopic
         evidence.indexedAt = page.indexedAt
-        evidence.plainPayment = find(page, plain)
-        const grantPayment = find(page, grant)
-        evidence.grantPayment = grantPayment ?? null
-        if (grantPayment?.status === 'matched') return evidence
-        throw new Blocked(
-          `the indexer lists the plain payment as matched but not the grant payment ${grant}: it reads only INDEXER_ESCROW_ACCOUNT (${need(env, 'LAB_ACCOUNT_ID')}, the lab's own account), and the grant paid from its own account ${String(shared.grantAccount)}`,
-          evidence,
-        )
+        evidence.grantPayments = page.payments
+        if (page.payments.length !== 1 || find(page, grant)?.grantId !== grantId) {
+          throw new Error(
+            `the grant ${grantId} should list its one paid call ${grant} and nothing else`,
+          )
+        }
+        // The plain call was paid from the lab's own account, not a grant's.
+        const all = await getJson<Page>(`${indexerUrl}/payments?limit=1000`)
+        evidence.plainPayment = find(all, plain) ?? null
+        if (evidence.plainPayment) {
+          throw new Error(
+            `the plain payment ${plain} is not from a grant's account and should not be listed`,
+          )
+        }
+        return evidence
       },
     },
   ]

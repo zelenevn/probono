@@ -40,14 +40,14 @@ services:
     environment:
       - 'INDEXER_ADDR=0.0.0.0:8084'
       - 'INDEXER_DATABASE_URL=postgres://indexer:${SERVICE_PASSWORD_INDEXERDB}@indexer-db:5432/indexer'
-      # Payments are read from it until they are read from the grants' own accounts; the lab's own account stands in.
-      - 'INDEXER_ESCROW_ACCOUNT=${INDEXER_ESCROW_ACCOUNT:-0.0.11669075}'
       # The policy signer's operator: only accounts it created are grant accounts, only its grant.closed closes one.
       - 'INDEXER_OPERATOR_ACCOUNT=${INDEXER_OPERATOR_ACCOUNT:-0.0.11700642}'
       # The provider gateway posts to the scratch topic for now; the shared log is 0.0.11726414.
       - 'INDEXER_RECEIPT_TOPIC=${INDEXER_RECEIPT_TOPIC:-0.0.11730527}'
       # The shared request feed, where labs post grant.request.
       - 'INDEXER_REQUEST_FEED=${INDEXER_REQUEST_FEED:-0.0.11726411}'
+      # The facilitator's fee payer: a debit of a grant's account is a payment only when it paid the fee.
+      - 'INDEXER_FACILITATOR=${INDEXER_FACILITATOR:-0.0.7162784}'
       - 'INDEXER_CORS_ORIGINS=${INDEXER_CORS_ORIGINS:-*}'
     read_only: true
     cap_drop:

@@ -218,15 +218,23 @@ func TestSpecEnums(t *testing.T) {
 	}
 }
 
-// The spec states a grant ID as the server checks it.
+// The spec states a grant ID as the server checks it, in the path, in the
+// filter of /payments and in an answer.
 func TestSpecGrantID(t *testing.T) {
 	spec := loadSpec(t)
 	for name, got := range map[string]any{
-		"parameters.grantId": walk(t, spec, "components", "parameters", "grantId", "schema", "pattern"),
-		"Grant.grantId":      walk(t, spec, "components", "schemas", "Grant", "properties", "grantId", "pattern"),
+		"parameters.grantId":       walk(t, spec, "components", "parameters", "grantId", "schema", "pattern"),
+		"parameters.grantIdFilter": walk(t, spec, "components", "parameters", "grantIdFilter", "schema", "pattern"),
+		"Grant.grantId":            walk(t, spec, "components", "schemas", "Grant", "properties", "grantId", "pattern"),
+		"Payment.grantId":          walk(t, spec, "components", "schemas", "Payment", "properties", "grantId", "pattern"),
 	} {
 		if got != grant.IDPattern {
 			t.Errorf("%s pattern = %v, want %s", name, got, grant.IDPattern)
 		}
+	}
+	// The filter is the query parameter the server reads.
+	filter := walk(t, spec, "components", "parameters", "grantIdFilter").(map[string]any)
+	if filter["name"] != "grantId" || filter["in"] != "query" {
+		t.Errorf("grantIdFilter is %v in %v, want grantId in query", filter["name"], filter["in"])
 	}
 }

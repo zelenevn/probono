@@ -3,7 +3,7 @@
   "info": {
     "title": "Probono indexer",
     "version": "0.1.0",
-    "description": "Links what the Hedera ledger keeps apart: payments out of the escrow account and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nIt also lists the grants on the request feed. A `grant.request` is a grant when the account it names was opened for it by the policy signer's operator, it was posted by the lab the account was opened for, and it is the first such request for its grant ID and its account. With each grant come the `grant.result` that counts, the first from the grant's lab, and the `grant.closed` that counts, the first from the operator. A grant is live until it is finished: the operator closed it, or more than an hour has passed since its `spendBy`.\n\nThe indexer reads the Mirror Node once a minute, so a new payment, receipt or grant can take up to a minute to appear.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
+    "description": "Links what the Hedera ledger keeps apart: payments out of the grants' accounts and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is a transfer out of a grant's own account, a top-level `CRYPTOTRANSFER` whose fee the x402 facilitator paid (its transaction ID names the facilitator's account) and that went whole to one other account, the payee. What donors pay into a grant's account, and what the operator returns to them, are not payments. Only the accounts of the grants `/grants` lists are read, so a transfer out of any other account is not a payment here.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nIt also lists the grants on the request feed. A `grant.request` is a grant when the account it names was opened for it by the policy signer's operator, it was posted by the lab the account was opened for, and it is the first such request for its grant ID and its account. With each grant come the `grant.result` that counts, the first from the grant's lab, and the `grant.closed` that counts, the first from the operator. A grant is live until it is finished: the operator closed it, or more than an hour has passed since its `spendBy`.\n\nThe indexer reads the Mirror Node once a minute, so a new payment, receipt or grant can take up to a minute to appear. A finished grant's account is read in every pass until a pass that began at least 30 seconds after the grant finished has read it; from then on it is read every tenth pass only, so what moves in it later can take up to ten minutes.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
   },
   "servers": [
     {
@@ -15,13 +15,17 @@
     "/payments": {
       "get": {
         "operationId": "listPayments",
-        "summary": "Payments out of the escrow, newest first, each with its state",
+        "summary": "Payments out of the grants' accounts, newest first, each with its state",
+        "description": "The payments of the grants `/grants` lists, or with `grantId` of one of them. An ID no grant has gives an empty list here; `/grants/{grantId}/payments` answers `404` for it.",
         "parameters": [
           {
             "$ref": "#/components/parameters/limit"
           },
           {
             "$ref": "#/components/parameters/before"
+          },
+          {
+            "$ref": "#/components/parameters/grantIdFilter"
           }
         ],
         "responses": {
@@ -36,7 +40,7 @@
             }
           },
           "400": {
-            "$ref": "#/components/responses/InvalidLimit"
+            "$ref": "#/components/responses/InvalidPaymentsRequest"
           },
           "503": {
             "$ref": "#/components/responses/StoreUnavailable"
@@ -140,6 +144,45 @@
         }
       }
     },
+    "/grants/{grantId}/payments": {
+      "get": {
+        "operationId": "listGrantPayments",
+        "summary": "One grant's payments, newest first, each with its state",
+        "description": "The payments out of the grant's account: the answer of `/payments?grantId=…`, with `next` pointing at this path. A grant with no payments gives an empty list.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/grantId"
+          },
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/before"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The grant's newest payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidPaymentsRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/UnknownGrant"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "healthz",
@@ -199,6 +242,19 @@
             "grant-bf5599b2d4d33f01"
           ]
         }
+      },
+      "grantIdFilter": {
+        "name": "grantId",
+        "in": "query",
+        "description": "Lists the payments of the grant with this grant ID only; `next` keeps it. An ID no grant has gives an empty list. A `grantId` without a value is `400`, as any other that is not a grant ID.",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{4,40}$",
+          "examples": [
+            "grant-bf5599b2d4d33f01"
+          ]
+        }
       }
     },
     "responses": {
@@ -224,6 +280,16 @@
       },
       "InvalidGrantId": {
         "description": "The grant ID is not 4 to 40 of `a-z`, `0-9` and `-` (code `invalid_grant_id`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidPaymentsRequest": {
+        "description": "`grantId` is given and is not 4 to 40 of `a-z`, `0-9` and `-`, as when it is empty (code `invalid_grant_id`), `limit` is not an integer from 1 to 1000 (code `invalid_limit`), or `before` is not a positive integer (code `invalid_before`).",
         "content": {
           "application/json": {
             "schema": {
@@ -279,6 +345,7 @@
         "type": "object",
         "required": [
           "id",
+          "grantId",
           "txId",
           "consensusTimestamp",
           "settledAt",
@@ -291,11 +358,20 @@
         ],
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/Id"
+            "$ref": "#/components/schemas/Id",
+            "description": "The `id` of the payment's transfer. It counts up in the order the indexer stored the movements on the grants' accounts, so the payments' IDs skip the movements that are not payments."
+          },
+          "grantId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{4,40}$",
+            "description": "The grant whose account paid; `payer` is its `account`.",
+            "examples": [
+              "grant-bf5599b2d4d33f01"
+            ]
           },
           "txId": {
             "type": "string",
-            "description": "Hedera transaction ID in the Mirror Node form; HashScan takes it as it is.",
+            "description": "Hedera transaction ID in the Mirror Node form; HashScan takes it as it is. Its account is the facilitator's, which paid the fee.",
             "examples": [
               "0.0.7162784-1796375115-679673756"
             ]
@@ -313,9 +389,9 @@
           },
           "payer": {
             "type": "string",
-            "description": "The escrow account the payment went out of.",
+            "description": "The grant's account the payment went out of.",
             "examples": [
-              "0.0.11719024"
+              "0.0.11728969"
             ]
           },
           "payee": {
@@ -327,7 +403,7 @@
           },
           "asset": {
             "type": "string",
-            "description": "The token paid in; 0.0.0 is HBAR.",
+            "description": "The token paid in, the one the indexer reads the grants' accounts in: testnet USDC unless it is set to another.",
             "examples": [
               "0.0.429274"
             ]
@@ -504,7 +580,7 @@
             ]
           },
           "reason": {
-            "description": "Why the receipt is not valid, the first that applies; `null` when it is valid. `no_transfer`: no payment out of the escrow has its transaction ID (also while its payment is not read yet). `not_from_payee`: posted by an account other than the payee. `amount_mismatch`: states another amount than was paid. `duplicate`: an earlier receipt from the payee names the same payment and amount. `late`: reached consensus after the receipt window.",
+            "description": "Why the receipt is not valid, the first that applies; `null` when it is valid. `no_transfer`: no payment out of a grant's account has its transaction ID, because no transfer has it, the transfer is not a payment, or its account is not one of the grants' (also while the payment is not read yet). `not_from_payee`: posted by an account other than the payee. `amount_mismatch`: states another amount than was paid. `duplicate`: an earlier receipt from the payee names the same payment and amount. `late`: reached consensus after the receipt window.",
             "oneOf": [
               {
                 "type": "string",
@@ -609,7 +685,7 @@
           },
           "account": {
             "type": "string",
-            "description": "The grant's own account, opened for it by the policy signer. Donors pay into it and providers are paid out of it.",
+            "description": "The grant's own account, opened for it by the policy signer. Donors pay into it and providers are paid out of it; its payments are at `/grants/{grantId}/payments`.",
             "examples": [
               "0.0.11728969"
             ]
@@ -878,7 +954,7 @@
           "null"
         ],
         "format": "date-time",
-        "description": "Everything the Mirror Node showed at this time is in the answer; `null` until a pass after a start has read every source as far as it could. It never goes back. While the request feed waits at a `grant.request` the indexer cannot decide on yet (too young for every Mirror Node cluster to show its account, or past the accounts one pass asks about), it stays just before that request, for every list.",
+        "description": "Everything the Mirror Node showed at this time is in the answer, except what moved in a finished grant's account since the indexer last read it. Once a pass that began at least 30 seconds after the grant finished has read the account, it is read every tenth pass only, so such a movement can show up to ten passes (about ten minutes) later. It is `null` until a pass after a start has read every source as far as it could. It never goes back. While the request feed waits at a `grant.request` the indexer cannot decide on yet (too young for every Mirror Node cluster to show its account, or past the accounts one pass asks about), it stays just before that request, for every list.",
         "examples": [
           "2026-12-04T20:24:26.409506486Z"
         ]
