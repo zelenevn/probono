@@ -11,22 +11,30 @@ test('a lab applies, follows the status and sees both ways to work', async ({ pa
   await page.goto(`${platform}/lab`)
   await page.getByRole('button', { name: 'Connect wallet' }).click()
   await expect(page.getByText('Connected as')).toBeVisible()
-  const agent = page.getByLabel('Agent account ID')
-  await expect(agent).toHaveValue('0.0.4823001')
 
-  // The issued sample name shows the two paths side by side.
-  await expect(page.getByRole('heading', { name: 'Work in the browser' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Run an agent' })).toBeVisible()
+  // The issued sample name leads the page, with the two ways to work as tabs.
   await expect(
-    page.getByRole('link', { name: /ENS transaction on Sepolia Etherscan/ }),
+    page.getByRole('heading', { level: 1, name: 'genomics-lab.labs.probono.eth' }),
+  ).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'In the browser' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await expect(page.getByRole('link', { name: 'Open the lab workspace' })).toBeVisible()
+  await page.getByRole('tab', { name: 'With an agent' }).click()
+  await expect(
+    page.getByRole('link', { name: /ENS transaction on Sepolia Etherscan/ }).first(),
   ).toHaveAttribute('href', /^https:\/\/sepolia\.etherscan\.io\/tx\/0x/)
   const settings = page.locator('pre', { hasText: 'name_source=ens' })
-  await expect(settings).toContainText('/plugin install probono@probono')
+  await expect(page.locator('pre', { hasText: '/plugin install probono@probono' })).toBeVisible()
   await expect(settings).toContainText('role=lab')
   await expect(settings).toContainText('ens_name=genomics-lab.labs.probono.eth')
   await expect(settings).not.toContainText('private_key')
   await expect(page.getByText('claude --agent probono:lab')).toBeVisible()
 
+  // Another name: the form opens on request, with the wallet's account filled in.
+  await page.getByRole('button', { name: 'Open the form' }).click()
+  await expect(page.getByLabel('Agent account ID')).toHaveValue('0.0.4823001')
   await page.getByLabel('Lab name').fill('Halvorsen Kidney Lab')
   await page.getByLabel('Website').fill('https://halvorsen-lab.example.org')
   await page.getByLabel('Contact email').fill('compute@halvorsen-lab.example.org')
@@ -42,14 +50,15 @@ test('a lab applies, follows the status and sees both ways to work', async ({ pa
   await expect(page.getByText('Requested name: kidney-lab.labs.probono.eth')).toBeVisible()
   // The status card follows the new application; the issued one stays in the list.
   await expect(page.getByRole('heading', { name: 'kidney-lab.labs.probono.eth' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Run an agent' })).toBeHidden()
+  await expect(page.getByRole('tab', { name: 'With an agent' })).toBeHidden()
   await page.getByRole('button', { name: 'Show genomics-lab.labs.probono.eth' }).click()
-  await expect(page.getByRole('heading', { name: 'Run an agent' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'With an agent' })).toBeVisible()
 })
 
 test('a donor sees field errors, applies, and gets the two agent files', async ({ page }) => {
   await page.goto(`${platform}/donor/apply`)
   await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('button', { name: 'Open the form' }).click()
   await page.getByRole('button', { name: 'Sign and submit' }).click()
   await expect(page.getByLabel('Donor or organisation name')).toBeFocused()
 
@@ -63,6 +72,7 @@ test('a donor sees field errors, applies, and gets the two agent files', async (
   await expect(page.getByText('Role: donor')).toBeVisible()
 
   await page.getByRole('button', { name: 'Show northwind.donors.probono.eth' }).click()
+  await page.getByRole('tab', { name: 'With an agent' }).click()
   // Issued without an ENS transaction hash: the name, but no Etherscan link.
   await expect(page.getByText('Name issued').first()).toBeVisible()
   await expect(
@@ -88,6 +98,7 @@ test('a provider sees a taken name in plain words, then applies', async ({ page 
   await page.goto(`${platform}/providers/apply`)
   await page.getByRole('button', { name: 'Connect wallet' }).click()
   await expect(page.getByText('backend/provider-gateway')).toBeVisible()
+  await page.getByRole('button', { name: 'Open the form' }).click()
   await page.getByLabel('Provider name').fill('Node B Compute')
   await page.getByLabel('Website').fill('https://node-b.example.org')
   await page.getByLabel('Contact email').fill('ops@node-b.example.org')
