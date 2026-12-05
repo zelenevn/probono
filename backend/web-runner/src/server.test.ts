@@ -1,0 +1,191 @@
+import type { AddressInfo } from 'node:net'
+import { SignerAnswerError, ToolsError } from '@probono/tools'
+import { afterEach, describe, expect, it } from 'vitest'
+import { HttpError } from './errors.ts'
+import { createRunnerServer, type RunnerDeps } from './server.ts'
+
+const ORIGIN = 'https://platform.example'
+const TOKEN = 'session-token'
+const ACCOUNT = '0.0.5005'
+
+let close: (() => Promise<void>) | undefined
+
+afterEach(async () => {
+  await close?.()
+  close = undefined
+})
+
+type Sent = { status: number; headers: Headers; body: unknown; text: string }
+
+async function start(overrides: Partial<RunnerDeps> = {}) {
+  const logged: string[] = []
+  const server = createRunnerServer({
+    allowedOrigins: [ORIGIN],
+    sessions: {
+      signIn: async () => ({
+        token: TOKEN,
+        accountId: ACCOUNT,
+        expiresAt: '2026-12-05T20:00:00.000Z',
+      }),
+      accountOf: (token) => (token === TOKEN ? ACCOUNT : null),
+    },
+    quote: async () => ({
+      providerName: 'gw.providers.probono.eth',
+      model: 'm',
+      unitPrice: '100',
+      payTo: '0.0.800',
+      maxOutputTokens: 256,
+    }),
+    log: (line) => logged.push(line),
+    ...overrides,
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  close = () => new Promise((done) => server.close(() => done()))
+  const { port } = server.address() as AddressInfo
+  const send = async (
+    method: string,
+    path: string,
+    options: { body?: unknown; headers?: Record<string, string> } = {},
+  ): Promise<Sent> => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: {
+        ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...options.headers,
+      },
+      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+    })
+    const text = await response.text()
+    let body: unknown = null
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = null
+    }
+    return { status: response.status, headers: response.headers, body, text }
+  }
+  return { send, logged }
+}
+
+const signedIn = { authorization: `Bearer ${TOKEN}`, origin: ORIGIN }
+
+describe('web runner server', () => {
+  it('answers /healthz to any origin', async () => {
+    const { send } = await start()
+    const answer = await send('GET', '/healthz', { headers: { origin: 'https://anyone.example' } })
+    expect(answer.status).toBe(200)
+    expect(answer.body).toEqual({ status: 'ok' })
+    expect(answer.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it('signs in and allows only the configured origins', async () => {
+    const { send } = await start()
+    const answer = await send('POST', '/session', { body: {}, headers: { origin: ORIGIN } })
+    expect(answer.status).toBe(201)
+    expect(answer.body).toEqual({
+      token: TOKEN,
+      accountId: ACCOUNT,
+      expiresAt: '2026-12-05T20:00:00.000Z',
+    })
+    expect(answer.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+    const stranger = await send('POST', '/session', {
+      body: {},
+      headers: { origin: 'https://evil.example' },
+    })
+    expect(stranger.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('answers a preflight from an allowed origin and not from another', async () => {
+    const { send } = await start()
+    const allowed = await send('OPTIONS', '/quotes', {
+      headers: { origin: ORIGIN, 'access-control-request-method': 'POST' },
+    })
+    expect(allowed.status).toBe(204)
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+    expect(allowed.headers.get('access-control-allow-headers')).toContain('authorization')
+    const other = await send('OPTIONS', '/quotes', {
+      headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' },
+    })
+    expect(other.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('passes a sign-in refusal through with its code', async () => {
+    const { send } = await start({
+      sessions: {
+        signIn: async () => {
+          throw new HttpError(401, 'signature_invalid', 'no key of 0.0.5005 signed this text')
+        },
+        accountOf: () => null,
+      },
+    })
+    const answer = await send('POST', '/session', { body: {} })
+    expect(answer.status).toBe(401)
+    expect(answer.body).toEqual({
+      error: 'signature_invalid',
+      detail: 'no key of 0.0.5005 signed this text',
+    })
+  })
+
+  it('needs a session for /quotes', async () => {
+    const { send } = await start()
+    const answer = await send('POST', '/quotes', { body: { providerName: 'x', model: 'm' } })
+    expect(answer.status).toBe(401)
+    expect((answer.body as { error: string }).error).toBe('unauthorized')
+    const ok = await send('POST', '/quotes', { body: {}, headers: signedIn })
+    expect(ok.status).toBe(200)
+    expect((ok.body as { unitPrice: string }).unitPrice).toBe('100')
+  })
+
+  it('maps tools refusals to their reason code', async () => {
+    const cases: [ToolsError, number, string][] = [
+      [new ToolsError('name_unresolved', 'x does not resolve'), 404, 'name_unresolved'],
+      [new ToolsError('provider_not_active', 'delisted'), 409, 'provider_not_active'],
+      [new ToolsError('provider_unreachable', 'down'), 502, 'provider_unreachable'],
+      [new ToolsError('resolver_failed', 'rpc down'), 502, 'resolver_failed'],
+      [new ToolsError('signer_refused', 'not_in_plan'), 403, 'not_in_plan'],
+      [
+        new SignerAnswerError(409, 'POST /grants answered 409 too_many_open_grants: 3 open'),
+        409,
+        'too_many_open_grants',
+      ],
+      [
+        new SignerAnswerError(500, 'POST /grants answered 500 internal_error: x'),
+        502,
+        'signer_error',
+      ],
+    ]
+    for (const [error, status, code] of cases) {
+      const { send } = await start({
+        quote: async () => {
+          throw error
+        },
+      })
+      const answer = await send('POST', '/quotes', { body: {}, headers: signedIn })
+      expect([answer.status, (answer.body as { error: string }).error]).toEqual([status, code])
+      await close?.()
+      close = undefined
+    }
+  })
+
+  it('refuses a body that is not JSON, a wrong media type, and an unknown path', async () => {
+    const { send } = await start()
+    const media = await send('POST', '/session', { headers: { 'content-type': 'text/plain' } })
+    expect(media.status).toBe(415)
+    const notFound = await send('GET', '/nowhere')
+    expect(notFound.status).toBe(404)
+    const wrongMethod = await send('GET', '/session')
+    expect(wrongMethod.status).toBe(405)
+  })
+
+  it('hides an unexpected failure behind a 500 and logs it', async () => {
+    const { send, logged } = await start({
+      quote: async () => {
+        throw new Error('boom')
+      },
+    })
+    const answer = await send('POST', '/quotes', { body: {}, headers: signedIn })
+    expect(answer.status).toBe(500)
+    expect((answer.body as { error: string }).error).toBe('internal_error')
+    expect(logged.join('\n')).toContain('boom')
+  })
+})
