@@ -1,4 +1,8 @@
-export type UpstreamCode = 'mirror_unavailable' | 'ens_unavailable' | 'signer_unavailable'
+export type UpstreamCode =
+  | 'mirror_unavailable'
+  | 'ens_unavailable'
+  | 'signer_unavailable'
+  | 'provider_unavailable'
 
 export class UpstreamError extends Error {
   override name = 'UpstreamError'

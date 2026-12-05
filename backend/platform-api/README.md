@@ -79,7 +79,7 @@ Either way the key must be one of the account's keys on the Mirror Node that can
 
 ## Routes
 
-Every answer is JSON unless stated; errors are `{ "error": "<code>", "detail": "<text>" }`. A failed read of the Mirror Node, of ENS or of the signer is a `502` (`mirror_unavailable`, `ens_unavailable`, `signer_unavailable`). Public routes allow any origin; signed routes allow the origins in `PLATFORM_ALLOWED_ORIGINS`; admin routes send no CORS header.
+Every answer is JSON unless stated; errors are `{ "error": "<code>", "detail": "<text>" }`. A failed read of the Mirror Node, of ENS, of the signer or of a provider is a `502` (`mirror_unavailable`, `ens_unavailable`, `signer_unavailable`, `provider_unavailable`), never a failed check. Public routes allow any origin; signed routes allow the origins in `PLATFORM_ALLOWED_ORIGINS`; admin routes send no CORS header.
 
 ### `GET /healthz`
 
@@ -152,7 +152,7 @@ curl https://probono-platform-api.zlnck.dev/admin/applications -H "authorization
 
 ### `GET /requests/{grantId}/verification`
 
-The tools' own request verification (`verifyRequest` in `@probono/tools`), without a mandate, so the web and the donor agent cannot disagree. The checks `lab`, `grantKey`, `providers` and `budget` are the tools' `labName`, `accountKey`, `providers` and `budget`. An answer is kept for 30 seconds. `404 unknown_grant` when the feed has no such request.
+The tools' own request verification (`verifyRequest` in `@probono/tools`), without a mandate, so the web and the donor agent cannot disagree. The checks `lab`, `grantKey`, `providers` and `budget` are the tools' `labName`, `accountKey`, `providers` and `budget`. An answer is kept for 30 seconds; a `502` is never kept. A provider that cannot be reached or answers with an error (the tools' `provider_unreachable`, `provider_error`) is `502 provider_unavailable`, not a failed `budget` check; a provider whose quote is malformed or pays another account is still a failed check. `404 unknown_grant` when the feed has no such request.
 
 ```sh
 curl https://probono-platform-api.zlnck.dev/requests/grant-618cd77275eef0b0/verification

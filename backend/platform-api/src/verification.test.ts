@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net'
 import type { GrantRequest, TopicMessage, TopicRead } from '@probono/shared'
 import { MirrorNodeError } from '@probono/shared'
-import type { NameResolver, Quote } from '@probono/tools'
+import { type NameResolver, type Quote, ToolsError } from '@probono/tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ed25519Key, mirrorKeyOf } from '../test/support/keys.ts'
 import { topicFeed } from './feed.ts'
@@ -256,6 +256,59 @@ describe('GET /requests/{grantId}/verification', () => {
     const answer = await feedDown(GRANT)
     expect(answer.status).toBe(502)
     expect(answer.body.error).toBe('mirror_unavailable')
+  })
+})
+
+describe('failed reads during verification', () => {
+  it('answers 502 provider_unavailable when a provider cannot be reached, and never keeps it', async () => {
+    const { feed } = feedOf([[entry(1, request)]])
+    let quotes = 0
+    const call = await start(
+      verificationRoutes({
+        feed,
+        verify: toolsVerifier({
+          resolve,
+          quote: async () => {
+            quotes += 1
+            throw new ToolsError('provider_unreachable', 'connect ECONNREFUSED')
+          },
+          policyKey: async () => POLICY,
+          fetch: mirrorFetch(200, {
+            account: '0.0.9001',
+            key: mirrorKeyOf(ed25519Key().publicKey),
+          }),
+        }),
+        now: () => NOW,
+      }),
+    )
+    const first = await call(GRANT)
+    expect(first.status).toBe(502)
+    expect(first.body.error).toBe('provider_unavailable')
+    const second = await call(GRANT)
+    expect(second.status).toBe(502)
+    expect(quotes).toBe(2)
+  })
+
+  it('answers 502 when a provider answers with an error', async () => {
+    const { feed } = feedOf([[entry(1, request)]])
+    const call = await start(
+      verificationRoutes({
+        feed,
+        verify: toolsVerifier({
+          resolve,
+          quote: async () => {
+            throw new ToolsError('provider_error', 'HTTP 500')
+          },
+          policyKey: async () => POLICY,
+          fetch: mirrorFetch(200, {
+            account: '0.0.9001',
+            key: mirrorKeyOf(ed25519Key().publicKey),
+          }),
+        }),
+        now: () => NOW,
+      }),
+    )
+    expect((await call(GRANT)).body.error).toBe('provider_unavailable')
   })
 })
 

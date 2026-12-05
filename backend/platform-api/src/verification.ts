@@ -1,9 +1,10 @@
-import { defsSchema, type GrantRequest } from '@probono/shared'
+import { defsSchema, type GrantRequest, type InferenceRequest } from '@probono/shared'
 import {
   type CheckName,
   type Mandate,
   type NameResolver,
   type Quote,
+  quoteProvider,
   ToolsError,
   type Verification,
   verifyRequest,
@@ -25,7 +26,7 @@ export type VerificationDeps = {
   keepMs?: number
 }
 
-type QuoteFn = (endpoint: string | URL, request: never) => Promise<Pick<Quote, 'amount' | 'payTo'>>
+type QuoteFn = (endpoint: string | URL, request: InferenceRequest) => Promise<Quote>
 
 export type ToolsVerifierDeps = {
   resolve: NameResolver
@@ -36,6 +37,7 @@ export type ToolsVerifierDeps = {
 }
 
 const KEEP_MS = 30_000
+const providerReads: ReadonlySet<string> = new Set(['provider_unreachable', 'provider_error'])
 const grantIdPattern = new RegExp(defsSchema.$defs.id.pattern)
 const noMandate: Mandate = { maxPerGrant: 1n, maxSharePercent: 100, totalBudget: 1n }
 const checkIds: Array<[string, CheckName]> = [
@@ -45,7 +47,23 @@ const checkIds: Array<[string, CheckName]> = [
   ['budget', 'budget'],
 ]
 
+function providerQuote(inner: QuoteFn): QuoteFn {
+  return async (endpoint, request) => {
+    try {
+      return await inner(endpoint, request)
+    } catch (error) {
+      if (error instanceof ToolsError && providerReads.has(error.reason)) {
+        throw new UpstreamError('provider_unavailable', error.message, { cause: error })
+      }
+      throw error
+    }
+  }
+}
+
 export function toolsVerifier(deps: ToolsVerifierDeps): Verify {
+  const quote = providerQuote(
+    deps.quote ?? ((endpoint, request) => quoteProvider(endpoint, request)),
+  )
   return async (subject) => {
     const policyKeyHex = await deps.policyKey()
     if (policyKeyHex === null) {
@@ -54,7 +72,7 @@ export function toolsVerifier(deps: ToolsVerifierDeps): Verify {
     try {
       return await verifyRequest(subject, {
         resolve: deps.resolve,
-        ...(deps.quote ? { quote: deps.quote as never } : {}),
+        quote,
         ...(deps.fetch ? { fetch: deps.fetch } : {}),
         ...(deps.mirrorNodeUrl ? { mirrorNodeUrl: deps.mirrorNodeUrl } : {}),
         policyKeyHex,
