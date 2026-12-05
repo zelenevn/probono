@@ -181,7 +181,7 @@ describe('parseLabGrantKey failures', () => {
   it('keeps the SDK error as the cause of a key it cannot read', () => {
     const error = (() => {
       try {
-        parseLabGrantKey('3000')
+        parseLabGrantKey(`3022${'00'.repeat(34)}`)
       } catch (caught) {
         return caught
       }
