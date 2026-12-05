@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react'
-import { networkFrom, usePlatformConfig } from '../../integrations/platform'
+import { networkFrom, platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
 import { QueryState } from '../../shared/QueryState'
 import { Chip } from '../../shared/ui/Chip'
 import { Page } from '../../shared/ui/Page'
@@ -133,7 +133,9 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
         </div>
 
         <aside className={a.side} aria-label="Your applications">
-          {connected && <MyApplications query={mine} activeId={activeId} onPick={setPicked} />}
+          {connected && platformApiConfigured() && (
+            <MyApplications query={mine} activeId={activeId} onPick={setPicked} />
+          )}
           {activeId ? (
             <QueryState query={active}>{(app) => <StatusCard application={app} />}</QueryState>
           ) : (

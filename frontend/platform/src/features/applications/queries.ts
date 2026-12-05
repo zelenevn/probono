@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ServiceError } from '../../integrations/platform'
+import { platformApiConfigured, ServiceError } from '../../integrations/platform'
 import { fetchApplication, fetchApplications, isFinalStatus } from './api'
 
 export const STATUS_POLL_MS = 15_000
@@ -20,11 +20,14 @@ export const useApplication = (id: string | null) =>
     retry: (count, error) => !notFound(error) && count < 2,
   })
 
-/** Applications signed by the connected wallet, newest first. */
+/**
+ * Applications signed by the connected wallet, newest first. Only the platform API lists them:
+ * the Worker fallback (/api/applications) stores nothing and accepts POST only.
+ */
 export const useMyApplications = (account: string | null) =>
   useQuery({
     queryKey: ['applications', account],
     queryFn: ({ signal }) => fetchApplications(account ?? '', signal),
-    enabled: account !== null,
+    enabled: account !== null && platformApiConfigured(),
     retry: 1,
   })
