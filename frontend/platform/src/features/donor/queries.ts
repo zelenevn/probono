@@ -1,15 +1,26 @@
-import { useQuery } from '@tanstack/react-query'
-import { isNotFound } from '../decisions/queries'
-import { fetchDonor } from './api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AccountNotFoundError, readAgentAccount } from '../owner/account'
+import { fetchDonorActivity } from './source'
 
 const POLL_MS = 30_000
 
-export const useDonor = (ensName: string) =>
-  useQuery({
-    queryKey: ['donor', ensName],
-    queryFn: ({ signal }) => fetchDonor(ensName, signal),
+/** The donor's funding and decisions from the request feed, polled while the page is open. */
+export const useDonorActivity = (ensName: string) => {
+  const client = useQueryClient()
+  return useQuery({
+    queryKey: ['donor-activity', ensName],
+    queryFn: ({ signal }) => fetchDonorActivity(client, ensName, signal),
     enabled: ensName !== '',
-    // An unknown donor stays unknown: no retries and no polling after a 404.
-    retry: (count, error) => !isNotFound(error) && count < 2,
-    refetchInterval: (query) => (isNotFound(query.state.error) ? false : POLL_MS),
+    refetchInterval: POLL_MS,
+  })
+}
+
+/** An agent account's key and its HBAR and USDC from the Mirror Node. */
+export const useAgentAccount = (accountId: string | null) =>
+  useQuery({
+    queryKey: ['agent-account', accountId],
+    queryFn: ({ signal }) => readAgentAccount(accountId as string, signal),
+    enabled: accountId !== null,
+    refetchInterval: POLL_MS,
+    retry: (count, error) => !(error instanceof AccountNotFoundError) && count < 2,
   })

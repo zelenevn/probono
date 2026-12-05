@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useId } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { env } from '../../integrations/env'
+import { probono } from '../../integrations/probono'
 import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
-import { hashscanAccount, hashscanTransaction } from '../../shared/explorer'
+import { hashscanAccount, hashscanTopic, hashscanTransaction } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
 import { formatDayTime, formatTime } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
@@ -12,34 +13,38 @@ import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import { CheckList } from '../decisions/CheckList'
 import { DecisionListCard } from '../decisions/DecisionList'
-import { SAMPLE_DONOR } from '../decisions/fixtures'
-import { percentOf } from '../decisions/format'
 import l from '../decisions/layout.module.css'
-import type { CheckedRequest, CheckId, Donor } from './api'
+import { type DonorActivity, FUNDING_CHECK_TITLES, totalGiven } from './activity'
+import { mandate as mandateSchema } from './api'
 import s from './DonorPage.module.css'
+import { SAMPLE_DONOR, sampleDonor } from './fixtures'
 import { MandateForm } from './MandateForm'
-import { useDonor } from './queries'
-
-const CHECK_TITLES: Record<CheckId, string> = {
-  lab: 'Lab identity',
-  grantKey: 'Grant account key',
-  providers: 'Provider eligibility',
-  budget: 'Budget',
-  mandate: 'Mandate',
-}
+import { useAgentAccount, useDonorActivity } from './queries'
 
 const MERIT_NOTE =
   'The agent checks identity, accounts, providers, budget and mandate. It cannot judge scientific merit.'
 
+const PROBLEMS = {
+  'not-under-donors': 'This name is not under donors.probono.eth, so no message can count as its.',
+  unresolved:
+    'This name has no hedera.account record in ENS, so no message on the feed can be checked as its.',
+  'account-mismatch': '',
+} as const
+
+/** Starting values for the mandate form: the mandate itself is never published. */
+const STARTING_MANDATE = mandateSchema.parse(sampleDonor.mandate)
+
+const usdc = (value: bigint): Amount => ({
+  value,
+  decimals: probono.usdc.decimals,
+  symbol: 'USDC',
+})
+const hbar = (value: bigint): Amount => ({ value, decimals: 8, symbol: 'HBAR' })
+
 export function DonorPage() {
   const [params, setParams] = useSearchParams()
   const ensName = params.get('donor')?.trim() || (env.mocks ? SAMPLE_DONOR : '')
-  const query = useDonor(ensName)
-  // The donor record is a draft indexer endpoint that is not live yet. An initial miss of any
-  // kind (404, network error, unexpected shape) shows the lookup again with a calm note; the
-  // donor's swap decisions below are read live from HCS either way. A failed refresh keeps the
-  // page and the mandate form (with any edits) and lets QueryState show the stale-data notice.
-  const missing = ensName !== '' && query.isError && query.data === undefined
+  const query = useDonorActivity(ensName)
 
   return (
     <Page>
@@ -52,47 +57,38 @@ export function DonorPage() {
         <p className={s.muted}>
           New donor? <Link to="/donor/apply">Apply for a donor name</Link> with your Hedera wallet.
         </p>
-        {query.data && (
+        {ensName !== '' && (
           <div className={s.meta}>
             <span className={s.metaItem}>
-              Donor <EnsName name={query.data.ensName} />
+              Donor <EnsName name={ensName} />
             </span>
-            <span className={s.metaItem}>
-              Agent account <HashId value={query.data.agentAccount} label="agent account ID" />
-            </span>
+            {query.data?.account && (
+              <span className={s.metaItem}>
+                Agent account <HashId value={query.data.account} label="agent account ID" />
+              </span>
+            )}
           </div>
         )}
       </header>
 
-      {ensName === '' || missing ? (
-        <DonorLookup
-          initial={ensName}
-          missing={missing}
-          onSubmit={(name) => setParams({ donor: name })}
-        />
-      ) : (
-        <QueryState query={query}>{(donor) => <DonorView donor={donor} />}</QueryState>
-      )}
-      {/* Decisions are read live from HCS, so they show even when the donor record (indexer)
-          is missing or unavailable: every donor's without a name, else this donor's. */}
-      {query.data === undefined && (ensName === '' || query.isError) && (
+      <DonorLookup
+        key={ensName}
+        initial={ensName}
+        onSubmit={(name) => setParams({ donor: name })}
+      />
+
+      {ensName === '' ? (
         <div className={s.standalone}>
-          <DecisionListCard donor={ensName || null} />
+          <DecisionListCard donor={null} />
         </div>
+      ) : (
+        <QueryState query={query}>{(activity) => <DonorView activity={activity} />}</QueryState>
       )}
     </Page>
   )
 }
 
-function DonorLookup({
-  initial,
-  missing,
-  onSubmit,
-}: {
-  initial: string
-  missing: boolean
-  onSubmit: (name: string) => void
-}) {
+function DonorLookup({ initial, onSubmit }: { initial: string; onSubmit: (name: string) => void }) {
   const id = useId()
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -115,10 +111,9 @@ function DonorLookup({
           spellCheck={false}
           aria-describedby={`${id}-hint`}
         />
-        <p className="pb-hint" id={`${id}-hint`} role={missing ? 'status' : undefined}>
-          {missing
-            ? `Funding history for ${initial} appears here once the indexer serves it. Meanwhile, this donor's swap decisions are listed below.`
-            : 'The platform has no donor sign-in. Enter the name your agent was registered under.'}
+        <p className="pb-hint" id={`${id}-hint`}>
+          The platform has no donor sign-in. Enter the name your agent was registered under; its
+          activity is read from the request feed on Hedera.
         </p>
       </div>
       <div>
@@ -130,29 +125,14 @@ function DonorLookup({
   )
 }
 
-function amountParts(a: Amount) {
-  return (
-    <>
-      {formatMoney(a)} <small>{a.symbol}</small>
-    </>
-  )
-}
-
-function OutcomeChip({ outcome }: { outcome: CheckedRequest['outcome'] }) {
-  if (outcome === 'funded') return <Chip tone="success">Funded</Chip>
-  if (outcome === 'declined') return <Chip tone="danger">Declined</Chip>
-  return <Chip tone="info">Waiting for swap</Chip>
-}
-
-function DonorView({ donor }: { donor: Donor }) {
+function DonorView({ activity }: { activity: DonorActivity }) {
   const { hash } = useLocation()
-  const funded = donor.requests.filter((r) => r.outcome === 'funded')
-  const largest = funded.reduce<Amount | null>(
-    (max, r) => (max === null || r.amount.value > max.value ? r.amount : max),
+  const { fundings } = activity
+  const largest = fundings.reduce<bigint | null>(
+    (max, f) => (max === null || f.amount > max ? f.amount : max),
     null,
   )
-  const budget = donor.mandate.totalBudget
-  const givenPct = Math.min(100, percentOf(donor.given.value, budget.value))
+  const topicId = fundings[0]?.topicId ?? probono.topics.requests.id
 
   // Decision pages link to #grant-<id>: scroll to it once the data is in.
   useEffect(() => {
@@ -162,41 +142,69 @@ function DonorView({ donor }: { donor: Donor }) {
   return (
     <div className={l.cols}>
       <div className={l.main}>
-        <MandateForm key={donor.ensName} donor={donor.ensName} mandate={donor.mandate} />
+        {activity.problem && (
+          <p className="pb-notice" role="status">
+            {PROBLEMS[activity.problem]}
+          </p>
+        )}
+
+        <MandateForm key={activity.donor} donor={activity.donor} mandate={STARTING_MANDATE} />
 
         <section className={s.requests} aria-labelledby="requests">
           <div className={s.sectionHead}>
             <h2 id="requests" className="pb-card__title">
-              Requests your agent checked
+              Grants your agent funded
             </h2>
             <span className={s.muted}>
-              {donor.requests.length} checked · {funded.length} funded · updated{' '}
-              {formatDayTime(donor.updatedAt)}
+              {fundings.length} funded · read from HCS topic{' '}
+              <ExtLink href={hashscanTopic(topicId)}>{topicId}</ExtLink>
             </span>
           </div>
           <p className={s.merit}>
-            For each request the agent records five checks. It cannot judge scientific merit:
-            whether the research is worth doing is your call when you choose your fields.
+            Each <span className="pb-hash">grant.funding</span> message records the five checks the
+            agent ran before it paid. It cannot judge scientific merit: whether the research is
+            worth doing is your call when you choose your fields.
           </p>
-          {donor.requests.length === 0 ? (
-            <p className={s.muted}>Your agent has not checked any requests yet.</p>
+          {activity.foreign > 0 && (
+            <p className={s.muted} role="status">
+              {activity.foreign} {activity.foreign === 1 ? 'message names' : 'messages name'} this
+              donor but {activity.foreign === 1 ? 'was' : 'were'} posted from another account, so{' '}
+              {activity.foreign === 1 ? 'it is' : 'they are'} not shown.
+            </p>
+          )}
+          {fundings.length === 0 ? (
+            <p className={s.muted}>
+              Your agent has not funded a grant yet. A funding appears here when it posts{' '}
+              <span className="pb-hash">grant.funding</span> from the account in your donor name.
+            </p>
           ) : (
             <ul className="pb-payments">
-              {donor.requests.map((r, i) => (
-                <li key={r.grantId} id={`grant-${r.grantId}`}>
+              {fundings.map((f, i) => (
+                <li key={f.txId} id={`grant-${f.grantId}`}>
                   <details
                     className="pb-payment"
-                    open={i === 0 || r.outcome === 'declined' || hash === `#grant-${r.grantId}`}
+                    open={
+                      i === 0 ||
+                      f.checks.some((c) => c.result === 'fail') ||
+                      hash === `#grant-${f.grantId}`
+                    }
                   >
                     <summary>
-                      <span className="pb-payment__who">{r.title}</span>
+                      <span className="pb-payment__who">{f.title ?? `Grant ${f.grantId}`}</span>
                       <span className="pb-payment__meta">
-                        Grant {r.grantId} · {r.lab.ensName.split('.')[0]} ·{' '}
-                        {formatDayTime(r.checkedAt)}
+                        Grant {f.grantId}
+                        {f.lab && ` · ${f.lab.split('.')[0]}`} ·{' '}
+                        {formatDayTime(new Date(f.at).toISOString())}
                       </span>
-                      <span className="pb-payment__amount">{amountParts(r.amount)}</span>
+                      <span className="pb-payment__amount">
+                        {formatMoney(usdc(f.amount))} <small>USDC</small>
+                      </span>
                       <span className="pb-payment__status">
-                        <OutcomeChip outcome={r.outcome} />
+                        {f.checks.every((c) => c.result === 'pass') ? (
+                          <Chip tone="success">Funded</Chip>
+                        ) : (
+                          <Chip tone="warning">Funded, check failed</Chip>
+                        )}
                       </span>
                       <svg className="pb-payment__chevron" viewBox="0 0 16 16" aria-hidden="true">
                         <path
@@ -211,26 +219,25 @@ function DonorView({ donor }: { donor: Donor }) {
                     </summary>
                     <div className="pb-payment__body">
                       <CheckList
-                        label={`Checks for grant ${r.grantId}`}
-                        checks={r.checks}
+                        label={`Checks for grant ${f.grantId}`}
+                        checks={f.checks}
                         keyOf={(c) => c.id}
-                        title={(c) => CHECK_TITLES[c.id]}
+                        title={(c) => FUNDING_CHECK_TITLES[c.id]}
                       />
                       <p className="pb-checks__note">{MERIT_NOTE}</p>
+                      {!f.paidByDonor && (
+                        <p className="pb-notice" role="status">
+                          The transfer {f.txId} was paid by another account than the donor's.
+                        </p>
+                      )}
                       <p className={s.links}>
-                        <Link to={`/grants/${encodeURIComponent(r.grantId)}`}>
-                          Grant {r.grantId}
+                        <Link to={`/grants/${encodeURIComponent(f.grantId)}`}>
+                          Grant {f.grantId}
                         </Link>
-                        {r.decisionId && (
-                          <Link to={`/decisions/${encodeURIComponent(r.decisionId)}`}>
-                            Swap decision {r.decisionId}
-                          </Link>
-                        )}
-                        {r.fundingTxId && (
-                          <ExtLink href={hashscanTransaction(r.fundingTxId)}>
-                            Funding payment on HashScan
-                          </ExtLink>
-                        )}
+                        <ExtLink href={hashscanTransaction(f.txId)}>
+                          Funding payment on HashScan
+                        </ExtLink>
+                        <span className={s.muted}>HCS #{f.sequence}</span>
                       </p>
                     </div>
                   </details>
@@ -241,75 +248,125 @@ function DonorView({ donor }: { donor: Donor }) {
         </section>
       </div>
 
-      <aside className={l.side} aria-label="Agent account and budget">
-        <section className="pb-card" aria-labelledby="agent">
-          <h2 id="agent" className="pb-card__title">
-            Fund your agent
-          </h2>
-          <p className={s.body}>
-            Send HBAR from your wallet to your agent's account. It swaps HBAR to USDC only when a
-            request passes all five checks.
-          </p>
-          <div>
-            <HashId value={donor.agentAccount} label="agent account ID" />
-          </div>
-          <dl className={l.rows}>
-            <div>
-              <dt>HBAR balance</dt>
-              <dd>{formatAmount(donor.balances.hbar)}</dd>
-            </div>
-            <div>
-              <dt>USDC balance</dt>
-              <dd>{formatAmount(donor.balances.usdc)}</dd>
-            </div>
-            <div>
-              <dt>Checked</dt>
-              <dd>{formatTime(donor.balances.checkedAt, true)}</dd>
-            </div>
-          </dl>
-          <ExtLink href={hashscanAccount(donor.agentAccount)} className={s.sideLink}>
-            Agent account on HashScan
-          </ExtLink>
-        </section>
+      <aside className={l.side} aria-label="Agent account and mandate">
+        <AgentCard account={activity.account} />
 
-        <section className="pb-card" aria-labelledby="budget">
-          <h2 id="budget" className="pb-card__title">
-            Budget
+        <section className="pb-card" aria-labelledby="given">
+          <h2 id="given" className="pb-card__title">
+            Given
           </h2>
-          <div className="pb-progress">
-            <div
-              className="pb-progress__track"
-              role="progressbar"
-              aria-label="Budget given"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={givenPct}
-            >
-              <div className="pb-progress__fill" style={{ width: `${givenPct}%` }} />
-            </div>
-            <div className="pb-progress__labels">
-              <strong>{formatAmount(donor.given)} given</strong>
-              <span>of {formatAmount(budget)}</span>
-            </div>
-          </div>
           <dl className={l.rows}>
+            <div>
+              <dt>Total funded</dt>
+              <dd>{formatAmount(usdc(totalGiven(activity)))}</dd>
+            </div>
             <div>
               <dt>Grants funded</dt>
-              <dd>{funded.length}</dd>
+              <dd>{fundings.length}</dd>
             </div>
             <div>
               <dt>Largest gift</dt>
-              <dd>{largest ? formatAmount(largest) : '—'}</dd>
-            </div>
-            <div>
-              <dt>Refunds received</dt>
-              <dd>{formatAmount(donor.refunded)}</dd>
+              <dd>{largest !== null ? formatAmount(usdc(largest)) : '—'}</dd>
             </div>
           </dl>
+          <p className={s.muted}>
+            Refunds to the agent appear on each grant's page; this list holds what the agent
+            reported funding.
+          </p>
         </section>
 
-        <DecisionListCard donor={donor.ensName} />
+        <section className="pb-card" aria-labelledby="mandate-hash">
+          <h2 id="mandate-hash" className="pb-card__title">
+            Mandate in force
+          </h2>
+          <p className={s.body}>
+            The mandate stays with your agent and is never published. Each swap decision records its
+            hash, so you can check the agent used the one you gave it.
+          </p>
+          {activity.policyHash ? (
+            <dl className={l.rows}>
+              <div>
+                <dt>Policy hash</dt>
+                <dd>
+                  <HashId value={activity.policyHash} label="policy hash" wrap />
+                </dd>
+              </div>
+              <div>
+                <dt>From decision</dt>
+                <dd>
+                  <Link
+                    to={`/decisions/${encodeURIComponent(activity.decisions[0]?.decisionId ?? '')}`}
+                  >
+                    {activity.decisions[0]?.decisionId}
+                  </Link>
+                </dd>
+              </div>
+              {activity.policyHashes > 1 && (
+                <div>
+                  <dt>Hashes used</dt>
+                  <dd>{activity.policyHashes}</dd>
+                </div>
+              )}
+            </dl>
+          ) : (
+            <p className={s.muted}>No swap decision yet, so no policy hash is recorded.</p>
+          )}
+        </section>
+
+        <DecisionListCard donor={activity.donor} />
       </aside>
     </div>
+  )
+}
+
+function AgentCard({ account }: { account: string | null }) {
+  const query = useAgentAccount(account)
+  return (
+    <section className="pb-card" aria-labelledby="agent">
+      <h2 id="agent" className="pb-card__title">
+        Fund your agent
+      </h2>
+      <p className={s.body}>
+        Top up your agent's account with HBAR from your wallet. It swaps HBAR to USDC only when a
+        request passes all five checks.
+      </p>
+      {account === null ? (
+        <p className={s.muted}>
+          The donor name has no hedera.account record, so there is no agent account to show.
+        </p>
+      ) : (
+        <>
+          <div>
+            <HashId value={account} label="agent account ID" />
+          </div>
+          <QueryState query={query}>
+            {(a) => (
+              <dl className={l.rows}>
+                <div>
+                  <dt>HBAR balance</dt>
+                  <dd>{formatAmount(hbar(a.hbar))}</dd>
+                </div>
+                <div>
+                  <dt>USDC balance</dt>
+                  <dd>{a.usdc === null ? 'Not associated' : formatAmount(usdc(a.usdc))}</dd>
+                </div>
+                <div>
+                  <dt>Checked</dt>
+                  <dd>{formatTime(a.checkedAt, true)}</dd>
+                </div>
+              </dl>
+            )}
+          </QueryState>
+          <p className={s.links}>
+            <ExtLink href={hashscanAccount(account)} className={s.sideLink}>
+              Agent account on HashScan
+            </ExtLink>
+            <Link to={`/owner?account=${encodeURIComponent(account)}`} className={s.sideLink}>
+              Withdraw or revoke as owner
+            </Link>
+          </p>
+        </>
+      )}
+    </section>
   )
 }

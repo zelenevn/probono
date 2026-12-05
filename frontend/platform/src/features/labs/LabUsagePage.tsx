@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router'
-import type { Amount } from '../../shared/amount'
-import { formatMoney } from '../../shared/amount'
+import { probono } from '../../integrations/probono'
+import { type Amount, formatMoney } from '../../shared/amount'
 import { hashscanAccount } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
 import { formatDay } from '../../shared/time'
@@ -9,141 +9,136 @@ import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
-import type { LabUsage, LabUsageCalls, LabUsageGrant } from './api'
 import s from './LabUsage.module.css'
 import { useLabUsage } from './queries'
+import type { CallsRow, UsageRow } from './usage'
+import type { LabUsagePage as Usage } from './usageSource'
 
-const STATUS_ORDER = ['open', 'active', 'closed', 'refunded'] as const
+const STATE_ORDER = ['awaiting_request', 'open', 'active', 'closed', 'expired'] as const
+
+const usdc = (value: bigint): Amount => ({
+  value,
+  decimals: probono.usdc.decimals,
+  symbol: 'USDC',
+})
+const money = (v: bigint) => formatMoney(usdc(v))
 
 export function LabUsagePage() {
   const { ensName = '' } = useParams()
   const query = useLabUsage(ensName)
-
-  // The usage endpoint is a draft the indexer does not serve yet. Until it does, a missing
-  // endpoint (404), a network error or an unexpected shape reads as "not available yet", with a
-  // way to this lab's grants, which the grant list reads live from HCS.
-  if (query.isError && query.data === undefined) return <UsagePending ensName={ensName} />
-
   return (
     <Page>
-      <QueryState query={query}>{(usage) => <Usage usage={usage} />}</QueryState>
+      <QueryState query={query}>{(usage) => <UsageView usage={usage} />}</QueryState>
     </Page>
   )
 }
 
-function UsagePending({ ensName }: { ensName: string }) {
-  return (
-    <Page>
-      <header className={s.intro}>
-        <span className={s.ens}>
-          <EnsName name={ensName} unresolved />
-        </span>
-        <h1 className="pb-title">Lab usage</h1>
-        <p className={s.lede}>
-          Lab usage appears here once the indexer serves it. Meanwhile, see this lab's grants.
-        </p>
-        <div className={s.meta}>
-          <Link to={`/?q=${encodeURIComponent(ensName)}`}>This lab's grants</Link>
-          <Link to="/payments">All payments</Link>
-        </div>
-      </header>
-    </Page>
-  )
-}
-
-function host(url: string) {
-  try {
-    return new URL(url).host
-  } catch {
-    return url
-  }
-}
-
-function Usage({ usage }: { usage: LabUsage }) {
-  const { lab, totals, grants, calls } = usage
-  const counts = STATUS_ORDER.map(
-    (status) => [status, grants.filter((g) => g.status === status).length] as const,
+function UsageView({ usage }: { usage: Usage }) {
+  const { lab, account, totals, rows, calls } = usage
+  const counts = STATE_ORDER.map(
+    (state) => [state, rows.filter((g) => g.state === state).length] as const,
   ).filter(([, n]) => n > 0)
 
   return (
     <>
       <header className={s.intro}>
         <span className={s.ens}>
-          <EnsName name={lab.ensName} />
+          <EnsName name={lab} unresolved={rows.length === 0} />
         </span>
-        <h1 className="pb-title">{lab.name}</h1>
-        {lab.description && <p className={s.lede}>{lab.description}</p>}
+        <h1 className="pb-title">Lab usage</h1>
+        <p className={s.lede}>
+          This lab's grants from the request feed, with budget, funding, spending and returns as the
+          policy signer reads them from the ledger.
+        </p>
         <div className={s.meta}>
-          <span className={s.metaItem}>
-            Agent account <HashId value={lab.account} label="agent account ID" />
-            <ExtLink href={hashscanAccount(lab.account)}>
-              <span className="pb-visually-hidden">Agent account on </span>HashScan
-            </ExtLink>
-          </span>
-          {lab.website && <ExtLink href={lab.website}>{host(lab.website)}</ExtLink>}
-          {lab.nameIssuedAt && <span>Name issued {formatDay(lab.nameIssuedAt)}</span>}
+          {account && (
+            <span className={s.metaItem}>
+              Agent account <HashId value={account} label="agent account ID" />
+              <ExtLink href={hashscanAccount(account)}>
+                <span className="pb-visually-hidden">Agent account on </span>HashScan
+              </ExtLink>
+            </span>
+          )}
+          <Link to={`/?q=${encodeURIComponent(lab)}`}>This lab in the grant list</Link>
         </div>
       </header>
+
+      {usage.liveError && (
+        <p className="pb-notice" role="status">
+          Live grants couldn't be read: {usage.liveError} Showing sample grants only.
+        </p>
+      )}
+      {usage.signerProblem && (
+        <p className="pb-notice" role="status">
+          {usage.signerProblem} Figures below come from the request feed and the grant accounts;
+          calls per provider and model, and each grant's balance, need the signer.
+        </p>
+      )}
 
       <dl className={s.stats}>
         <div className={s.stat}>
           <dt className="pb-eyebrow">Grants</dt>
           <dd>
-            {grants.length}{' '}
+            {rows.length}{' '}
             {counts.length > 0 && (
-              <small>{counts.map(([st, n]) => `${n} ${st}`).join(' · ')}</small>
+              <small>{counts.map(([st, n]) => `${n} ${st.replace('_', ' ')}`).join(' · ')}</small>
             )}
           </dd>
         </div>
-        <Stat label="Reserved" amount={totals.reserved} />
-        <Stat label="Spent" amount={totals.spent} />
-        <Stat label="Refunded" amount={totals.refunded} />
+        <Stat label="Budget" value={totals.budget} />
+        <Stat label="Raised" value={totals.raised} />
+        <Stat label="Spent" value={totals.spent} />
+        <Stat label="Returned" value={totals.returned} />
       </dl>
 
-      <GrantsTable grants={grants} />
-      <CallsCard calls={calls} grants={grants} reserved={totals.reserved} />
+      <GrantsTable rows={rows} />
+      <CallsCard usage={usage} calls={calls} />
     </>
   )
 }
 
-function Stat({ label, amount }: { label: string; amount: Amount }) {
+function Stat({ label, value }: { label: string; value: bigint }) {
   return (
     <div className={s.stat}>
       <dt className="pb-eyebrow">{label}</dt>
       <dd>
-        {formatMoney(amount)} <small>{amount.symbol}</small>
+        {money(value)} <small>USDC</small>
       </dd>
     </div>
   )
 }
 
-function grantNote(g: LabUsageGrant) {
-  switch (g.status) {
+function grantNote(g: UsageRow) {
+  switch (g.state) {
+    case 'awaiting_request':
+      return 'The grant account exists; the request is not on the feed yet.'
     case 'open':
-      return `${formatMoney(g.raised)} of ${formatMoney(g.budget)} ${g.budget.symbol} raised, funding closes ${formatDay(g.fundingDeadline)}`
+      return `${money(g.raised)} of ${money(g.budget)} USDC raised, funding closes ${formatDay(g.fundingDeadline)}`
     case 'active':
       return `Spending closes ${formatDay(g.spendingDeadline)}`
     case 'closed':
-      return g.reportPublishedAt ? `Report published ${formatDay(g.reportPublishedAt)}` : 'Closed'
-    case 'refunded':
-      return 'Funding fell short. Donors were refunded.'
+      return 'Closed'
+    case 'expired':
+      return 'Expired: funding fell short by the deadline. Contributions are returned.'
   }
 }
 
-function GrantsTable({ grants }: { grants: LabUsageGrant[] }) {
-  const symbol = grants[0]?.budget.symbol ?? 'USDC'
+function GrantsTable({ rows }: { rows: UsageRow[] }) {
   return (
     <section className="pb-card" aria-labelledby="lab-grants">
       <h2 id="lab-grants" className="pb-card__title">
         Grants
       </h2>
-      {grants.length === 0 ? (
-        <p className={s.muted}>This lab hasn't published a grant yet.</p>
+      {rows.length === 0 ? (
+        <p className={s.muted}>
+          No grant from this lab yet. A grant appears here once the lab's agent posts its request
+          from the account in this name.
+        </p>
       ) : (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the table scrolls sideways on phones; keyboard users need to reach it
         <section className={s.tableBox} tabIndex={0} aria-labelledby="lab-grants">
           <table className={s.table}>
-            <caption className="pb-visually-hidden">Grants, amounts in {symbol}</caption>
+            <caption className="pb-visually-hidden">Grants, amounts in USDC</caption>
             <thead>
               <tr>
                 <th scope="col">Grant</th>
@@ -152,33 +147,41 @@ function GrantsTable({ grants }: { grants: LabUsageGrant[] }) {
                   Budget
                 </th>
                 <th scope="col" className={s.r}>
-                  Reserved
+                  Raised
                 </th>
                 <th scope="col" className={s.r}>
                   Spent
                 </th>
                 <th scope="col" className={s.r}>
-                  Refunded
+                  Returned
+                </th>
+                <th scope="col" className={s.r}>
+                  Balance
                 </th>
               </tr>
             </thead>
             <tbody>
-              {grants.map((g) => (
+              {rows.map((g) => (
                 <tr key={g.id}>
                   <td>
                     <Link to={`/grants/${encodeURIComponent(g.id)}`}>
                       {g.id} · {g.title}
                     </Link>
+                    {g.sample && <span className="pb-sample">Sample</span>}
                     <br />
-                    <span className={s.muted}>{grantNote(g)}</span>
+                    <span className={s.muted}>
+                      {grantNote(g)}
+                      {g.source === 'feed' && ' · from the feed; the signer has no figures'}
+                    </span>
                   </td>
                   <td>
-                    <Chip status={g.status} />
+                    <Chip status={g.state} />
                   </td>
-                  <td className={s.r}>{formatMoney(g.budget)}</td>
-                  <td className={s.r}>{formatMoney(g.reserved)}</td>
-                  <td className={s.r}>{formatMoney(g.spent)}</td>
-                  <td className={s.r}>{formatMoney(g.refunded)}</td>
+                  <td className={s.r}>{money(g.budget)}</td>
+                  <td className={s.r}>{money(g.raised)}</td>
+                  <td className={s.r}>{money(g.spent)}</td>
+                  <td className={s.r}>{money(g.returned)}</td>
+                  <td className={s.r}>{g.balance === null ? '—' : money(g.balance)}</td>
                 </tr>
               ))}
             </tbody>
@@ -189,19 +192,11 @@ function GrantsTable({ grants }: { grants: LabUsageGrant[] }) {
   )
 }
 
-function CallsCard({
-  calls,
-  grants,
-  reserved,
-}: {
-  calls: LabUsageCalls[]
-  grants: LabUsageGrant[]
-  reserved: Amount
-}) {
+function CallsCard({ usage, calls }: { usage: Usage; calls: CallsRow[] }) {
   let max = 0n
-  for (const c of calls) if (c.spent.value > max) max = c.spent.value
+  for (const c of calls) if (c.spent > max) max = c.spent
   const width = (v: bigint) => (max === 0n ? 0 : Number((v * 1000n) / max) / 10)
-  const reservedIn = grants.filter((g) => g.reserved.value > 0n).map((g) => g.id)
+  const { unattributed, callsMissing } = usage
 
   return (
     <section className="pb-card" aria-labelledby="lab-calls">
@@ -212,30 +207,40 @@ function CallsCard({
         {calls.length > 0 && <span className={s.muted}>All grants · bar length is spend</span>}
       </div>
       {calls.length === 0 ? (
-        <p className={s.muted}>No paid calls yet.</p>
+        <p className={s.muted}>
+          {usage.signerProblem
+            ? 'Calls cannot be counted without the policy signer.'
+            : 'No paid calls yet.'}
+        </p>
       ) : (
         <ul className={s.bars}>
           {calls.map((c) => (
-            <li key={`${c.provider.ensName}/${c.model}`} className={s.barRow}>
+            <li key={`${c.provider}/${c.model}`} className={s.barRow}>
               <div className={s.barHead}>
                 <span className={s.barWho}>
-                  <strong>{c.provider.ensName}</strong> · {c.model}
+                  <strong>{c.provider}</strong> · {c.model}
                 </span>
                 <span>
-                  {c.calls.toLocaleString('en-US')} calls · {formatMoney(c.spent)} {c.spent.symbol}
+                  {c.calls === null
+                    ? `${c.payments} ${c.payments === 1 ? 'payment' : 'payments'}`
+                    : `${c.calls.toLocaleString('en-US')} ${c.calls === 1 ? 'call' : 'calls'}`}{' '}
+                  · {money(c.spent)} USDC
                 </span>
               </div>
               <div className={s.bar} aria-hidden="true">
-                <i style={{ width: `${width(c.spent.value)}%` }} />
+                <i style={{ width: `${width(c.spent)}%` }} />
               </div>
             </li>
           ))}
         </ul>
       )}
       <p className={s.muted}>
-        Totals come from settled payments.
-        {reserved.value > 0n &&
-          ` ${formatMoney(reserved)} ${reserved.symbol} reserved for grant ${reservedIn.join(', ')} is not counted until it settles.`}
+        Counted from the provider payments the policy signer reads from each grant account, at the
+        plan's unit prices.
+        {unattributed.payments > 0 &&
+          ` ${unattributed.payments} ${unattributed.payments === 1 ? 'payment' : 'payments'} (${money(unattributed.spent)} USDC) could not be matched to one provider and model.`}
+        {callsMissing.length > 0 &&
+          ` Not counted: spending on grant ${callsMissing.join(', ')}, which the signer has no figures for.`}
       </p>
     </section>
   )

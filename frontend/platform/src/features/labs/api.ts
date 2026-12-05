@@ -1,6 +1,5 @@
 import { z } from 'zod'
-import { amount, ensName, get, hederaAccountId, isoDate } from '../../integrations/indexer'
-import { grantStatus } from '../grants/api'
+import { ensName, hederaAccountId, isoDate } from '../../integrations/indexer'
 
 // ---------------------------------------------------------------------------
 // Lab application (Worker /api/applications). STRETCH: the Worker answers 501
@@ -39,52 +38,3 @@ export const pluginNetwork = z.object({
 })
 
 export type PluginNetwork = z.infer<typeof pluginNetwork>
-
-// ---------------------------------------------------------------------------
-// Lab usage: GET {indexerUrl}/labs/:ensName/usage
-// DRAFT. The indexer owner must confirm the path and field names (the README
-// lists it as `/labs/:ensName/usage` or a filter on `/grants`). Totals come
-// from the indexer; the platform does not add up payments itself.
-// ---------------------------------------------------------------------------
-
-const labUsageGrant = z.object({
-  id: z.string(),
-  title: z.string(),
-  status: grantStatus,
-  budget: amount,
-  raised: amount,
-  reserved: amount,
-  spent: amount,
-  refunded: amount,
-  fundingDeadline: isoDate,
-  spendingDeadline: isoDate,
-  reportPublishedAt: isoDate.nullable(),
-})
-
-const labUsageCalls = z.object({
-  provider: z.object({ ensName, account: hederaAccountId }),
-  model: z.string(),
-  calls: z.number().int().min(0),
-  spent: amount,
-})
-
-export const labUsage = z.object({
-  lab: z.object({
-    ensName,
-    name: z.string(),
-    account: hederaAccountId,
-    website: z.url().nullable(),
-    description: z.string().nullable(),
-    nameIssuedAt: isoDate.nullable(),
-  }),
-  totals: z.object({ reserved: amount, spent: amount, refunded: amount }),
-  grants: z.array(labUsageGrant),
-  calls: z.array(labUsageCalls),
-})
-
-export type LabUsage = z.infer<typeof labUsage>
-export type LabUsageGrant = z.infer<typeof labUsageGrant>
-export type LabUsageCalls = z.infer<typeof labUsageCalls>
-
-export const fetchLabUsage = (ensName: string, signal?: AbortSignal) =>
-  get(`/labs/${encodeURIComponent(ensName)}/usage`, labUsage, signal)

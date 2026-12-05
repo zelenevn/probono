@@ -30,6 +30,9 @@ const DonorPage = lazy(() =>
 const DonorApplyPage = lazy(() =>
   import('../features/donor/DonorApplyPage').then((m) => ({ default: m.DonorApplyPage })),
 )
+const OwnerPage = lazy(() =>
+  import('../features/owner/OwnerPage').then((m) => ({ default: m.OwnerPage })),
+)
 const DecisionPage = lazy(() =>
   import('../features/decisions/DecisionPage').then((m) => ({ default: m.DecisionPage })),
 )
@@ -51,6 +54,7 @@ export function App() {
               <Route path="donor" element={<DonorPage />} />
               <Route path="donor/apply" element={<DonorApplyPage />} />
               <Route path="decisions/:decisionId" element={<DecisionPage />} />
+              <Route path="owner" element={<OwnerPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>
