@@ -15,15 +15,19 @@ export const MIN_OPERATOR_HBAR_TINYBARS = 30_00000000n
 export const MIN_OPERATOR_USDC_UNITS = LAB_USDC_UNITS + DONOR_USDC_UNITS
 
 export const NAMES = {
-  lab: 'lab.local.probono.eth',
-  donor: 'donor.local.probono.eth',
-  provider: 'provider.local.probono.eth',
+  lab: 'lab.labs.probono.eth',
+  donor: 'donor.donors.probono.eth',
+  provider: 'provider.providers.probono.eth',
 } as const
 
 export const PORTS = { signer: 8081, gateway: 8083, indexer: 8084 } as const
 
+export function gatewayBaseUrl(port: number = PORTS.gateway): string {
+  return `http://127.0.0.1:${port}/v1`
+}
+
 export function gatewayEndpoint(port: number = PORTS.gateway): string {
-  return `http://127.0.0.1:${port}/v1/chat/completions`
+  return `${gatewayBaseUrl(port)}/chat/completions`
 }
 
 export const TOPIC_MEMOS = {

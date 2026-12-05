@@ -299,7 +299,7 @@ describe('fetchTopicMessagesSince', () => {
     v: 1,
     type: 'policy.decision',
     grantId: 'grant-0011223344556677',
-    provider: 'node-1.probono.eth',
+    provider: 'node-1.providers.probono.eth',
     amount: '1',
     approved: false,
     reason: 'over_budget',

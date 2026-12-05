@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --coverage.include='src/**'",
     "test:network": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts",
+    "test:network:ens": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts test/network/ens.test.ts",
     "check": "npm run typecheck && npm run lint && npm run test",
     "provider:test": "node --env-file-if-exists=../../.env test/support/serve.ts"
   },
@@ -27,7 +28,8 @@
     "@hiero-ledger/proto": "2.32.0",
     "@hiero-ledger/sdk": "2.90.1",
     "@probono/shared": "file:../../packages/shared",
-    "@x402/core": "2.33.0"
+    "@x402/core": "2.33.0",
+    "viem": "2.58.8"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

@@ -13,9 +13,14 @@ export function pricesDocument(args: { model: string; units: bigint; maxOutputTo
   }
 }
 
-function checkName(party: Party): Party {
+function checkName(party: Party, namespace: string): Party {
   if (!ensName.test(party.name) || party.name.length > 80) {
     throw new Error(`${party.name} is not a name the shared schema accepts`)
+  }
+  const parent = `${namespace}.probono.eth`
+  const label = party.name.slice(0, -`.${parent}`.length)
+  if (!party.name.endsWith(`.${parent}`) || label.includes('.')) {
+    throw new Error(`${party.name} is not under ${parent}`)
   }
   return party
 }
@@ -24,19 +29,21 @@ export function namesDocument(args: {
   lab: Party
   donor: Party
   provider: Party
-  endpoint: string
+  openaiBase: string
 }) {
-  const [lab, donor, provider] = [args.lab, args.donor, args.provider].map(checkName) as [
-    Party,
-    Party,
-    Party,
-  ]
+  const lab = checkName(args.lab, 'labs')
+  const donor = checkName(args.donor, 'donors')
+  const provider = checkName(args.provider, 'providers')
   return {
     block: 0,
     providers: {
       [lab.name]: { account: lab.account, status: 'active' },
       [donor.name]: { account: donor.account, status: 'active' },
-      [provider.name]: { account: provider.account, status: 'active', endpoint: args.endpoint },
+      [provider.name]: {
+        account: provider.account,
+        status: 'active',
+        endpoints: { openai: args.openaiBase },
+      },
     },
   }
 }

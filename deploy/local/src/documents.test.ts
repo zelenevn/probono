@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mandateDocument, namesDocument, pricesDocument } from './documents.ts'
+import { gatewayBaseUrl, gatewayEndpoint, NAMES } from './plan.ts'
 
 describe('pricesDocument', () => {
   it('gives the model one USDC price, as one tier, as the gateway reads its price file', () => {
@@ -15,22 +16,35 @@ describe('pricesDocument', () => {
 
 describe('namesDocument', () => {
   const parties = {
-    lab: { name: 'lab.local.probono.eth', account: '0.0.11' },
-    donor: { name: 'donor.local.probono.eth', account: '0.0.12' },
-    provider: { name: 'provider.local.probono.eth', account: '0.0.13' },
-    endpoint: 'http://127.0.0.1:8083/v1/chat/completions',
+    lab: { name: NAMES.lab, account: '0.0.11' },
+    donor: { name: NAMES.donor, account: '0.0.12' },
+    provider: { name: NAMES.provider, account: '0.0.13' },
+    openaiBase: gatewayBaseUrl(),
   }
 
-  it('lists the lab, the donor and the provider, the provider with the gateway address', () => {
+  it('names every party inside its real namespace', () => {
+    expect(NAMES).toEqual({
+      lab: 'lab.labs.probono.eth',
+      donor: 'donor.donors.probono.eth',
+      provider: 'provider.providers.probono.eth',
+    })
+  })
+
+  it('gives the gateway as an openai base URL, which the tools call at /chat/completions', () => {
+    expect(gatewayBaseUrl()).toBe('http://127.0.0.1:8083/v1')
+    expect(gatewayEndpoint()).toBe('http://127.0.0.1:8083/v1/chat/completions')
+  })
+
+  it('lists the lab, the donor and the provider, the provider with the gateway as its openai endpoint', () => {
     expect(namesDocument(parties)).toEqual({
       block: 0,
       providers: {
-        'lab.local.probono.eth': { account: '0.0.11', status: 'active' },
-        'donor.local.probono.eth': { account: '0.0.12', status: 'active' },
-        'provider.local.probono.eth': {
+        'lab.labs.probono.eth': { account: '0.0.11', status: 'active' },
+        'donor.donors.probono.eth': { account: '0.0.12', status: 'active' },
+        'provider.providers.probono.eth': {
           account: '0.0.13',
           status: 'active',
-          endpoint: 'http://127.0.0.1:8083/v1/chat/completions',
+          endpoints: { openai: 'http://127.0.0.1:8083/v1' },
         },
       },
     })
@@ -40,6 +54,26 @@ describe('namesDocument', () => {
     expect(() =>
       namesDocument({ ...parties, lab: { name: 'Lab.local', account: '0.0.11' } }),
     ).toThrow(/Lab\.local/)
+  })
+
+  it.each([
+    [
+      'lab',
+      { lab: { name: 'lab.local.probono.eth', account: '0.0.11' } },
+      /lab\.local\.probono\.eth is not under labs\.probono\.eth/,
+    ],
+    [
+      'donor',
+      { donor: { name: 'donor.labs.probono.eth', account: '0.0.12' } },
+      /donor\.labs\.probono\.eth is not under donors\.probono\.eth/,
+    ],
+    [
+      'provider',
+      { provider: { name: 'provider.probono.eth', account: '0.0.13' } },
+      /provider\.probono\.eth is not under providers\.probono\.eth/,
+    ],
+  ])('refuses a %s name outside its namespace', (_party, override, reason) => {
+    expect(() => namesDocument({ ...parties, ...override })).toThrow(reason)
   })
 })
 

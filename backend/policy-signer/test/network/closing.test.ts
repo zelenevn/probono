@@ -215,9 +215,12 @@ beforeAll(async () => {
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
     receiptTopicId,
-    providerDirectoryPath: writeProviderDirectory(join(runDir, 'providers.json'), {
-      [NODE_1]: { account: payeeAccountId, status: 'active' },
-    }),
+    names: {
+      source: 'file',
+      path: writeProviderDirectory(join(runDir, 'providers.json'), {
+        [NODE_1]: { account: payeeAccountId, status: 'active' },
+      }),
+    },
     perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
   }

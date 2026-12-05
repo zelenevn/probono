@@ -79,6 +79,7 @@ services:
       POLICY_SIGNER_TOKEN: ${POLICY_SIGNER_TOKEN:?run ./setup.sh first}
       POLICY_SIGNER_URL: http://0.0.0.0:8081
       GRANT_REGISTRY_PATH: /var/lib/policy-signer/grants.json
+      PROBONO_NAME_SOURCE: file
       PROVIDER_DIRECTORY_PATH: /etc/probono/names.json
       PER_CALL_CAP_USDC: ${PER_CALL_CAP_USDC:-0.01}
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:?run ./setup.sh first}
