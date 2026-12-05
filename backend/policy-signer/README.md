@@ -10,7 +10,7 @@ TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet on
 
 ```sh
 cd packages/shared && npm install && npm run build
-cd ../../services/signer && npm install
+cd ../../backend/policy-signer && npm install
 npm start
 ```
 
@@ -25,7 +25,7 @@ npm start
 | `REFUND_KEY` | yes | Refund private key, DER hex, different from the policy key |
 | `POLICY_SIGNER_TOKEN` | yes, new | Bearer token for `POST /grants`, at least 32 characters |
 | `POLICY_SIGNER_URL` | no | Listen address, default `http://localhost:8081` |
-| `GRANT_REGISTRY_PATH` | no, new | Registry file, default `services/signer/.data/grants.json` (git-ignored) |
+| `GRANT_REGISTRY_PATH` | no, new | Registry file, default `backend/policy-signer/.data/grants.json` (git-ignored) |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
 | `PROVIDER_DIRECTORY_PATH` | no, new | The stand-in provider directory, see "Resolving the provider's name". Unset: every payment is refused with `resolver_failed` |
 | `PER_CALL_CAP_USDC` | no, new | Most one payment may move, in whole USDC with at most 6 decimals (`1.00` is 1,000,000 units). Unset: no cap beyond the plan's unit price. Zero, negative or more than 6 decimals: the service refuses to start |
@@ -414,3 +414,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/mirror.ts` | Mirror Node reads |
 | `src/settings.ts` | Environment |
 | `src/app.ts`, `src/main.ts` | Wiring; start with the registry rebuilt from the ledger and the reservations rebuilt from the receipt log; `wireSigner` builds the payment desk and the closing job around one per-grant turn and feeds the job's `return_failing` into `GET /grants/:id`; the closing job on its timer |
+
+## Not built yet
+
+- **Audit draw:** publish the seed hash at epoch start and reveal it at the end (`audit.epoch`), so the auditor ([`../auditor`](../auditor/README.md)) samples calls nobody could pick in advance.

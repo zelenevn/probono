@@ -8,7 +8,7 @@ Testnet only. The asset is USDC `0.0.429274` and the facilitator is Blocky402; b
 
 ```sh
 cd packages/shared && npm install && npm run build
-cd ../tools && npm install
+cd ../../agents/tools && npm install
 ```
 
 The payer account is read from the repo-root `.env`, using the names already in `.env.example`:
@@ -17,7 +17,7 @@ The payer account is read from the repo-root `.env`, using the names already in 
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID` | `probono call` | The paying account. It must be associated with USDC and hold some. |
 | `AGENT_ACCOUNT_KEY` | `probono call` | DER hex (starts with `30` and is longer than 64 hex characters) is used as is. For raw hex, the key type is read from the Mirror Node and must be `ED25519` or `ECDSA_SECP256K1`. Never printed. |
-| `PROBONO_RECORDS_DIR` | `probono call` | Where call records go. Default `packages/tools/.records/`, which is git-ignored. |
+| `PROBONO_RECORDS_DIR` | `probono call` | Where call records go. Default `agents/tools/.records/`, which is git-ignored. |
 | `HEDERA_NETWORK` | both | If set, it must be `testnet`. |
 | `PROVIDER_ACCOUNT_ID` | test provider, network tests | The payee of the test provider. |
 
@@ -71,7 +71,7 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 | `POLICY_SIGNER_URL` | `open-grant`, `grant-call` | Default `http://localhost:8081` |
 | `POLICY_SIGNER_TOKEN` | `open-grant` | Bearer token for `POST /grants`. Never printed. |
 | `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex: 64 characters is ED25519, 66 starting `02` or `03` is compressed ECDSA (secp256k1). Anything else is `config_invalid`. The lab's own configuration, never taken from the signer's answer. |
-| `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `packages/tools/.grant-keys/`, git-ignored |
+| `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `agents/tools/.grant-keys/`, git-ignored |
 | `PROBONO_NAME_DIRECTORY` | `post-request`, `grant-call` | The stand-in name directory, see "Names" |
 | `REQUEST_FEED_TOPIC_ID` | `post-request`, `post-result` and the donor commands | Overrides the shared config's request feed (the network tests use scratch topics). `0.0.xxxxx` counts as unset. |
 | `RECEIPT_LOG_TOPIC_ID` | `check-receipt` | Overrides the shared config's receipt log, the same way |
@@ -160,7 +160,7 @@ A donor finds requests on the request feed, checks them and funds them from its 
 | `AGENT_ENS_NAME` | `fund-grant` | The donor's name, written as `donor` in `grant.funding` |
 | `PROBONO_POLICY_KEY` | `verify-request`, `fund-grant` | The policy public key the donor expects in every grant account, from the donor's own configuration |
 | `PROBONO_DONOR_MANDATE` | `verify-request`, `fund-grant` | Path of the mandate file, below. Required. |
-| `PROBONO_DONATIONS_PATH` | `verify-request`, `fund-grant` | The local record of what was given. Default `packages/tools/.donations/donations.json`, git-ignored |
+| `PROBONO_DONATIONS_PATH` | `verify-request`, `fund-grant` | The local record of what was given. Default `agents/tools/.donations/donations.json`, git-ignored |
 | `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three | As for the lab |
 | `PROBONO_NAME_DIRECTORY` | `verify-request`, `fund-grant` | As for the lab |
 
@@ -229,7 +229,7 @@ A donor holds HBAR; grants are funded in USDC. When a verified grant needs USDC 
 | Variable | Used by | Notes |
 | --- | --- | --- |
 | `PROBONO_TREASURY_POLICY` | all three commands | Path of the policy file, below. Required. |
-| `PROBONO_SWAPS_PATH` | all three commands | The local swap record. Default `packages/tools/.swaps/swaps.json`, git-ignored |
+| `PROBONO_SWAPS_PATH` | all three commands | The local swap record. Default `agents/tools/.swaps/swaps.json`, git-ignored |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME` | all three commands | The donor: it swaps, and publishes `treasury.decision` and `treasury.swap` to the request feed |
 | `PROBONO_DONOR_MANDATE`, `PROBONO_DONATIONS_PATH`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three commands | As for `fund-grant`: the requests are listed and verified the same way |
 
@@ -420,7 +420,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `npm run check` | Type-check, Biome lint, unit tests. Offline. |
 | `npm run test:coverage` | Unit tests with coverage |
 | `npm run test:network` | Runs every file in `test/network`, so it also runs the grant path below and spends what that row lists. `paid-call.test.ts` alone starts the test provider and makes three real 0.01 USDC payments: a `probono call`; a call whose first answer is lost after settlement (same transaction ID on the retry, one debit); and a call whose provider fails after settlement (`paid_but_no_answer`, one payment). Needs `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` and `PROVIDER_ACCOUNT_ID`. |
-| `npm run test:network -- test/network/grant-path.test.ts` | Stage 1: the lab's side from the command line, against a policy signer started in the test (from `services/signer`) with a throwaway policy key, refund key and token, scratch request and receipt topics, a throwaway lab account and payee, and the test provider. Opens a grant, opens a second one with another `PROBONO_POLICY_KEY` (refused, `policy_key_mismatch`), publishes the request, funds it with a plain 0.02 USDC transfer and pays 0.01 USDC for one call from the grant; checks `SUCCESS` on the Mirror Node and the payment as spent in the signer. Stage 2, against the same signer: with a throwaway donor account (5 HBAR and 0.02 USDC from the operator), the lab opens and publishes a second grant, the donor lists, verifies (five passes) and funds it with 0.02 USDC, the grant becomes `active`, `grant.funding` from the donor is on the scratch feed, and a second `fund-grant` is refused because the recorded gift used up the per-grant limit. Stage 3: `grant.result` for the first grant, and `check-receipt` for its paid call, first `missing`, then `matched` after the operator posts a matching `usage.receipt` on the scratch receipt log. In all, from `HEDERA_OPERATOR_ID`: three throwaway accounts (lab 5 HBAR, donor 5 HBAR, payee 0 HBAR), two scratch topics, three grant accounts (about 1.5 HBAR in fees each), 0.04 USDC (0.02 into the first grant, 0.02 to the donor, who gives it to the second grant), and six topic messages; 0.01 USDC is paid to the payee through Blocky402. Writes the IDs to `evidence.json` in a temporary directory and prints its path. |
+| `npm run test:network -- test/network/grant-path.test.ts` | Stage 1: the lab's side from the command line, against a policy signer started in the test (from `backend/policy-signer`) with a throwaway policy key, refund key and token, scratch request and receipt topics, a throwaway lab account and payee, and the test provider. Opens a grant, opens a second one with another `PROBONO_POLICY_KEY` (refused, `policy_key_mismatch`), publishes the request, funds it with a plain 0.02 USDC transfer and pays 0.01 USDC for one call from the grant; checks `SUCCESS` on the Mirror Node and the payment as spent in the signer. Stage 2, against the same signer: with a throwaway donor account (5 HBAR and 0.02 USDC from the operator), the lab opens and publishes a second grant, the donor lists, verifies (five passes) and funds it with 0.02 USDC, the grant becomes `active`, `grant.funding` from the donor is on the scratch feed, and a second `fund-grant` is refused because the recorded gift used up the per-grant limit. Stage 3: `grant.result` for the first grant, and `check-receipt` for its paid call, first `missing`, then `matched` after the operator posts a matching `usage.receipt` on the scratch receipt log. In all, from `HEDERA_OPERATOR_ID`: three throwaway accounts (lab 5 HBAR, donor 5 HBAR, payee 0 HBAR), two scratch topics, three grant accounts (about 1.5 HBAR in fees each), 0.04 USDC (0.02 into the first grant, 0.02 to the donor, who gives it to the second grant), and six topic messages; 0.01 USDC is paid to the payee through Blocky402. Writes the IDs to `evidence.json` in a temporary directory and prints its path. |
 | `npm run test:network -- test/network/treasury.test.ts` | The donor's swap on testnet with a scratch topic and a throwaway donor (4 HBAR from the operator, associated with USDC; the verified need is given to the test as 0.03 USDC instead of coming from a grant): a quote, an approved proposal to swap 0.5 HBAR, its execution, the swap on the Mirror Node with the USDC the published `treasury.swap` states, a proposal the policy rejects (`verified_grants`) and one to wait, all valid `treasury.decision` messages from the donor on the scratch topic. Returns the USDC and the HBAR left to the operator at the end. Refuses to start if the operator holds less than 320 HBAR. |
 
 The test provider (`test/support/test-provider.ts`) follows the provider contract. It answers an unpaid request with a 402, settles through Blocky402, waits until the Mirror Node shows the payment as `SUCCESS`, and only then returns an OpenAI-style chat completion. It serves a retry that carries an already settled transaction ID without settling again. It can drop the connection or return 500 after settlement, to simulate failures.

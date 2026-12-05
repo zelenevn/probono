@@ -9,13 +9,12 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 | Folder | What lives here | Stack | Owner |
 | --- | --- | --- | --- |
 | [`frontend/`](./frontend) | Landing page and platform: grant page, provider directory, lab sign-in and applications, donor view | Vite, React, TypeScript, Cloudflare Workers | Frontend engineer |
-| [`backend/`](./backend) | Policy signer, auditor, provider gateway, simple adapter, indexer | Go | Go engineer |
-| [`contracts/`](./contracts) | Hedera on-ledger setup: grant accounts, HCS topics, USDC association | Hedera | Nikolay |
+| [`backend/`](./backend) | Server-side services: policy signer, auditor, provider gateway, simple adapter, indexer | Go; the policy signer is TypeScript | Go engineer, Nikolay (policy signer) |
+| [`agents/`](./agents) | What runs on an agent's machine: the tools library and `probono` CLI, the grant tools MCP server, the Claude Code / Codex plugins | TypeScript | Nikolay |
+| [`packages/`](./packages) | Code shared by every component: message schemas, config, validation, for TypeScript and Go | TypeScript, Go | Everyone |
 | [`ens/`](./ens) | ENSv2 namespace on Sepolia: labs, donors, providers | ENS | Frontend engineer |
-| [`agents/`](./agents) | Grant tools MCP server and the Claude Code / Codex plugins | TypeScript | Nikolay |
-| [`scripts/`](./scripts) | One-off setup and demo scripts | — | Everyone |
 | [`spikes/`](./spikes) | Throwaway experiments for the technical risks | — | Everyone |
-| [`docs/`](./docs) | Decisions, notes, demo script | Markdown | Everyone |
+| [`docs/`](./docs) | Decisions, Hedera ledger setup, notes | Markdown | Everyone |
 | [`deploy/`](./deploy) | Deploy to netcup: GitHub Actions to Coolify, compose, deploy script | Shell, Coolify | Everyone |
 
 ## Build order

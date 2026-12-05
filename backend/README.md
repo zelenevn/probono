@@ -1,11 +1,11 @@
-# Backend: Go services
+# Backend: server-side services
 
-**Owner:** Go engineer
-**Stack:** Go
+**Owner:** Go engineer; the policy signer: Nikolay
+**Stack:** Go; the policy signer is TypeScript on Node 22.18 or later
 
 | Service | Purpose |
 | --- | --- |
-| [`policy-signer/`](./policy-signer) | Holds the policy and refund keys; co-signs grant spending; draws audits; refunds at expiry |
+| [`policy-signer/`](./policy-signer) | Holds the policy and refund keys; opens grant accounts; decides and signs each payment from a grant; returns unspent USDC when a grant ends. TypeScript |
 | [`auditor/`](./auditor) | Re-runs sampled calls on reference weights, keeps provider ratings, delists |
 | [`provider-gateway/`](./provider-gateway) | What a provider installs in front of its model: OpenAI-compatible endpoint behind x402, forwards paid requests to the provider's upstream |
 | [`simple-adapter/`](./simple-adapter) | Optional upstream for a provider gateway that serves Anthropic/OpenAI models; no payments (demo only) |
