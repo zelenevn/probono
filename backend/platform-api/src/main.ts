@@ -11,6 +11,8 @@ import { NonceBook } from './nonces.ts'
 import { policyKeySource } from './policy-key.ts'
 import { createPlatformServer } from './server.ts'
 import { loadSettings } from './settings.ts'
+import { signerGrants } from './signer-grants.ts'
+import { UploadStore, uploadRoutes } from './uploads.ts'
 import { toolsVerifier, verificationRoutes } from './verification.ts'
 
 async function start(): Promise<void> {
@@ -21,18 +23,29 @@ async function start(): Promise<void> {
     readTopic({ topicId: settings.requestTopicId, fromSequence }),
   )
   const nonces = new NonceBook(join(settings.stateDir, 'nonces.json'))
+  const accounts = mirrorAccounts()
+  const allowedDomains = settings.allowedOrigins.map((origin) => new URL(origin).host)
   const server = createPlatformServer({
     routes: [
       ...configRoutes(settings, policyKey),
       ...applicationRoutes({
-        accounts: mirrorAccounts(),
+        accounts,
         resolveName,
         store: new ApplicationStore(join(settings.stateDir, 'applications.json')),
         nonces,
-        allowedDomains: settings.allowedOrigins.map((origin) => new URL(origin).host),
+        allowedDomains,
         adminToken: settings.adminToken,
       }),
       ...verificationRoutes({ feed, verify: toolsVerifier({ resolve: resolveName, policyKey }) }),
+      ...uploadRoutes({
+        store: new UploadStore(settings.stateDir),
+        nonces,
+        accounts,
+        grants: signerGrants({ signerUrl: settings.signerUrl }),
+        feed,
+        allowedDomains,
+        publicUrl: settings.publicUrl,
+      }),
     ],
     allowedOrigins: settings.allowedOrigins,
   })
