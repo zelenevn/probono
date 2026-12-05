@@ -1,30 +1,38 @@
 import { join } from 'node:path'
+import { readTopic } from '@probono/shared'
 import { nameResolverFrom } from '@probono/tools'
 import { ApplicationStore } from './application-store.ts'
 import { applicationRoutes } from './applications.ts'
 import { configRoutes } from './config-route.ts'
+import { topicFeed } from './feed.ts'
 import { errorMessage } from './http.ts'
 import { mirrorAccounts } from './mirror.ts'
 import { NonceBook } from './nonces.ts'
 import { policyKeySource } from './policy-key.ts'
 import { createPlatformServer } from './server.ts'
 import { loadSettings } from './settings.ts'
+import { toolsVerifier, verificationRoutes } from './verification.ts'
 
 async function start(): Promise<void> {
   const settings = loadSettings(process.env)
   const policyKey = policyKeySource({ signerUrl: settings.signerUrl })
+  const resolveName = nameResolverFrom(settings.env)
+  const feed = topicFeed((fromSequence) =>
+    readTopic({ topicId: settings.requestTopicId, fromSequence }),
+  )
   const nonces = new NonceBook(join(settings.stateDir, 'nonces.json'))
   const server = createPlatformServer({
     routes: [
       ...configRoutes(settings, policyKey),
       ...applicationRoutes({
         accounts: mirrorAccounts(),
-        resolveName: nameResolverFrom(settings.env),
+        resolveName,
         store: new ApplicationStore(join(settings.stateDir, 'applications.json')),
         nonces,
         allowedDomains: settings.allowedOrigins.map((origin) => new URL(origin).host),
         adminToken: settings.adminToken,
       }),
+      ...verificationRoutes({ feed, verify: toolsVerifier({ resolve: resolveName, policyKey }) }),
     ],
     allowedOrigins: settings.allowedOrigins,
   })
