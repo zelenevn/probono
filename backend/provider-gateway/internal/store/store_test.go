@@ -206,6 +206,17 @@ func TestOpenKeepsThePasswordOutOfErrors(t *testing.T) {
 	}
 }
 
+func TestPoolIsCapped(t *testing.T) {
+	s, err := Open("postgres://gateway:pw@127.0.0.1:1/gateway?pool_max_conns=50", "", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.pool.Config().MaxConns; got != 5 {
+		t.Errorf("MaxConns = %d, want 5", got)
+	}
+}
+
 func TestPrepareWithoutTheDatabaseFails(t *testing.T) {
 	s, _ := open(t, "postgres://gateway:db-secret-pw@127.0.0.1:1/gateway?connect_timeout=2", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

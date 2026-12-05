@@ -24,7 +24,10 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const migrationLockID int64 = 0x70726f67617465
+const (
+	migrationLockID int64 = 0x70726f67617465
+	maxConns        int32 = 5
+)
 
 type Store struct {
 	pool *pgxpool.Pool
@@ -39,6 +42,7 @@ func Open(databaseURL, importDir string, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, errors.New("store: the database URL cannot be read")
 	}
+	cfg.MaxConns = maxConns
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)

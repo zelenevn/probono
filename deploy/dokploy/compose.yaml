@@ -79,13 +79,10 @@ services:
       - ./config/prices.json:/etc/provider-gateway/prices.json:ro
       # Receipt files of the gateway before PostgreSQL, imported once at start.
       - receipts:/var/lib/provider-gateway/receipts
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
     depends_on:
       simple-adapter:
         condition: service_started
-      db-setup:
-        condition: service_completed_successfully
-        required: false
 
   policy-signer:
     <<: *hardened
@@ -310,5 +307,5 @@ volumes:
   web-runner-state:
 
 networks:
-  dokploy-network:
+  probono-db:
     external: true
