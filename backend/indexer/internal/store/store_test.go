@@ -998,7 +998,6 @@ func tables(t *testing.T, ctx context.Context, pool *pgxpool.Pool) []string {
 	return names
 }
 
-// Every migration can be undone and done again.
 // Other services migrate in the same database, and an advisory lock is
 // per database: with goose's default key their migrations would wait for each
 // other.
@@ -1008,6 +1007,7 @@ func TestMigrationLockIsOurOwn(t *testing.T) {
 	}
 }
 
+// Every migration can be undone and done again.
 func TestMigrationsGoDownAndUp(t *testing.T) {
 	s, ctx := open(t)
 	provider, err := migrator(s.pool)
