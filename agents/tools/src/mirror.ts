@@ -1,4 +1,11 @@
-import { config, MIRROR_NODE_TIMEOUT_MS } from '@probono/shared'
+import {
+  config,
+  MIRROR_NODE_TIMEOUT_MS,
+  MirrorNodeError,
+  readTopic,
+  type TopicRead,
+} from '@probono/shared'
+import { clockOf, type Sleep } from './clock.ts'
 import { ToolsError } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions, RequestFailedError } from './http.ts'
 import { isRecord } from './patterns.ts'
@@ -7,7 +14,14 @@ export type ExpectedCredit = { payTo: string; asset: string; amount: bigint }
 
 export type PaymentStatus = { found: false } | { found: true; result: string }
 
-export type MirrorOptions = HttpOptions & { mirrorNodeUrl?: string }
+export type MirrorOptions = HttpOptions & {
+  mirrorNodeUrl?: string
+  mirrorTries?: number
+  sleep?: Sleep
+}
+
+export const MIRROR_TRIES = 3
+export const MIRROR_RETRY_MS = 1_000
 
 type MirrorTransaction = {
   transaction_id?: unknown
@@ -27,31 +41,127 @@ export function mirrorUrl(path: string, options: MirrorOptions): URL {
   return new URL(path, options.mirrorNodeUrl ?? config.mirrorNodeUrl)
 }
 
+function triedText(message: string, tries: number): string {
+  return tries > 1 ? `${message}, ${tries} tries` : message
+}
+
+async function withMirrorTries<T>(
+  read: () => Promise<T>,
+  failedTransport: (error: unknown) => string | undefined,
+  options: MirrorOptions,
+  transactionId?: string,
+): Promise<T> {
+  const tries = options.mirrorTries ?? 1
+  const { sleep } = clockOf(options)
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await read()
+    } catch (error) {
+      const failure = failedTransport(error)
+      if (failure === undefined) throw error
+      if (attempt >= tries) throw mirrorError(triedText(failure, attempt), transactionId, error)
+      await sleep(MIRROR_RETRY_MS)
+    }
+  }
+}
+
+export function mirrorFetch(
+  url: URL | string,
+  init: RequestInit,
+  options: MirrorOptions,
+  transactionId?: string,
+): Promise<Response> {
+  return withMirrorTries(
+    () => fetchWithTimeout(url, init, options, MIRROR_NODE_TIMEOUT_MS),
+    (error) => (error instanceof RequestFailedError ? error.message : undefined),
+    options,
+    transactionId,
+  )
+}
+
 export async function mirrorGet(
   url: URL,
   options: MirrorOptions,
   transactionId?: string,
 ): Promise<MirrorAnswer> {
-  let response: Response
-  try {
-    response = await fetchWithTimeout(
-      url,
-      { headers: { accept: 'application/json' } },
-      options,
-      MIRROR_NODE_TIMEOUT_MS,
-    )
-  } catch (error) {
-    if (error instanceof RequestFailedError) throw mirrorError(error.message, transactionId, error)
-    throw error
-  }
+  const response = await mirrorFetch(
+    url,
+    { headers: { accept: 'application/json' } },
+    options,
+    transactionId,
+  )
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel()
-    throw mirrorError(`Mirror Node redirected with HTTP ${response.status}`, transactionId)
+    throw mirrorError(
+      `Mirror Node redirected with HTTP ${response.status} for ${url}`,
+      transactionId,
+    )
   }
   try {
     return { status: response.status, ok: response.ok, body: await response.json() }
   } catch (error) {
-    throw mirrorError('Mirror Node returned a body that is not JSON', transactionId, error)
+    throw mirrorError(
+      `Mirror Node returned a body that is not JSON for ${url}`,
+      transactionId,
+      error,
+    )
+  }
+}
+
+class TransportFailure extends Error {
+  override name = 'TransportFailure'
+}
+
+function failingAsTransport(fetchImpl: typeof fetch): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    try {
+      return await fetchImpl(input, init)
+    } catch (error) {
+      throw new TransportFailure(String(error), { cause: error })
+    }
+  }) as typeof fetch
+}
+
+export type TopicReader = (fromSequence: number) => Promise<TopicRead>
+
+export function mirrorTopicReader(topicId: string, options: MirrorOptions = {}): TopicReader {
+  const fetch = failingAsTransport(options.fetch ?? globalThis.fetch)
+  return async (fromSequence) => {
+    const what = `topic ${topicId} from sequence ${fromSequence}`
+    try {
+      return await withMirrorTries(
+        () =>
+          readTopic({
+            topicId,
+            fromSequence,
+            fetch,
+            ...(options.mirrorNodeUrl ? { mirrorNodeUrl: options.mirrorNodeUrl } : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
+            ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+          }),
+        (error) =>
+          error instanceof MirrorNodeError &&
+          error.cause instanceof TransportFailure &&
+          !options.signal?.aborted
+            ? `reading ${what}: ${error.message}`
+            : undefined,
+        options,
+      )
+    } catch (error) {
+      if (error instanceof MirrorNodeError) throw mirrorError(`reading ${what}: ${error.message}`)
+      throw error
+    }
+  }
+}
+
+export function sharingReads(read: TopicReader): TopicReader {
+  const inFlight = new Map<number, Promise<TopicRead>>()
+  return (fromSequence) => {
+    const pending = inFlight.get(fromSequence)
+    if (pending) return pending
+    const started = read(fromSequence).finally(() => inFlight.delete(fromSequence))
+    inFlight.set(fromSequence, started)
+    return started
   }
 }
 

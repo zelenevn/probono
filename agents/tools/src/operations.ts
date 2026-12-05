@@ -24,9 +24,10 @@ import { type GrantCallInput, grantCall, payableProvider } from './grant-call.ts
 import { defaultGrantKeysDir } from './grant-keys.ts'
 import { readGrantLedger } from './grant-ledger.ts'
 import { waitForFunding } from './grant-status.ts'
-import { hederaSubmitter } from './hedera-post.ts'
+import { hederaPoster, hederaSubmitter } from './hedera-post.ts'
 import { describeRequest, findRequest, listRequests } from './list-requests.ts'
 import { loadMandate, MANDATE_ENV } from './mandate.ts'
+import { MIRROR_TRIES, type MirrorOptions, sharingReads, type TopicReader } from './mirror.ts'
 import { nameResolverFrom } from './names.ts'
 import { openGrant } from './open-grant.ts'
 import { paidCall } from './paid-call.ts'
@@ -224,11 +225,10 @@ export const namedCallFor = testnetOnly(
 async function fundableRequests(
   context: ToolsContext,
   nowSeconds: number,
+  readFeed: TopicReader,
+  reads: MirrorOptions,
 ): Promise<FundableRequest[]> {
-  const listing = await listRequests(0, {
-    readFeed: topicReaderFrom(context, requestTopic(context.env)),
-    ...grantReaderFrom(context),
-  })
+  const listing = await listRequests(0, { readFeed, ...grantReaderFrom(context) })
   const mandate = await mandateFrom(context)
   const donations = await donationsFrom(context)
   const open = listing.requests.filter((item) => item.gap > 0n && item.request.fundBy > nowSeconds)
@@ -236,7 +236,7 @@ async function fundableRequests(
   for (const item of open) {
     const verification = await verifyRequest(
       { sequenceNumber: item.sequenceNumber, payer: item.payer, request: item.request },
-      { ...verifyDepsFrom(context), mandate, donations },
+      { ...verifyDepsFrom(context), ...reads, mandate, donations },
     )
     fundable.push({
       grantId: item.request.grantId,
@@ -250,15 +250,18 @@ async function fundableRequests(
 }
 
 async function treasuryDepsFrom(context: ToolsContext): Promise<TreasuryDeps> {
-  const donor = await loadPayerAccount(context.env, { fetch: context.fetch })
+  const reads: MirrorOptions = { fetch: context.fetch, mirrorTries: MIRROR_TRIES }
+  const donor = await loadPayerAccount(context.env, reads)
+  const topicId = requestTopic(context.env)
+  const readFeed = sharingReads(topicReaderFrom(context, topicId, reads))
   return {
     donor,
     donorName: setting(context.env, AGENT_NAME_ENV),
     policy: await loadTreasuryPolicy(configured(context.env, TREASURY_POLICY_ENV)),
-    fundable: (nowSeconds) => fundableRequests(context, nowSeconds),
-    ledger: context.ledger ?? mirrorLedger({ fetch: context.fetch }),
-    readFeed: topicReaderFrom(context, requestTopic(context.env)),
-    post: await requestFeedPoster(context),
+    fundable: (nowSeconds) => fundableRequests(context, nowSeconds, readFeed, reads),
+    ledger: context.ledger ?? mirrorLedger(reads),
+    readFeed,
+    post: context.post ?? hederaPoster(donor, topicId),
     submit: context.submit ?? hederaSubmitter(donor),
     swapsPath: defaultSwapsPath(context.env),
   }

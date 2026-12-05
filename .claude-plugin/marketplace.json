@@ -11,7 +11,7 @@
       "name": "probono",
       "source": "./agents/plugins/claude-code",
       "description": "Hand tasks to stronger AI models from Probono providers, paid per question from the lab's Hedera account. Payments are signed on this machine.",
-      "version": "0.4.0"
+      "version": "0.4.1"
     }
   ]
 }

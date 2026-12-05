@@ -1,7 +1,7 @@
 import { PrivateKey } from '@hiero-ledger/sdk'
-import { config, entityIdPattern, MIRROR_NODE_TIMEOUT_MS } from '@probono/shared'
+import { config, entityIdPattern } from '@probono/shared'
 import { ToolsError, type ToolsReasonCode } from './errors.ts'
-import { fetchWithTimeout, type HttpOptions } from './http.ts'
+import { type MirrorOptions, mirrorFetch } from './mirror.ts'
 
 export const PAYER_ID_ENV = 'AGENT_ACCOUNT_ID'
 export const PAYER_KEY_ENV = 'AGENT_ACCOUNT_KEY'
@@ -26,14 +26,9 @@ function required(env: Env, name: string, reason: ToolsReasonCode): string {
   return value
 }
 
-async function accountKeyType(accountId: string, options: HttpOptions): Promise<unknown> {
+async function accountKeyType(accountId: string, options: MirrorOptions): Promise<unknown> {
   const url = `${config.mirrorNodeUrl}/api/v1/accounts/${accountId}`
-  const response = await fetchWithTimeout(
-    url,
-    { headers: { accept: 'application/json' } },
-    options,
-    MIRROR_NODE_TIMEOUT_MS,
-  )
+  const response = await mirrorFetch(url, { headers: { accept: 'application/json' } }, options)
   if (!response.ok) {
     throw new ToolsError(
       'mirror_error',
@@ -55,7 +50,7 @@ function parseKey(build: () => PrivateKey, settings: AccountSettings): PrivateKe
 export async function loadAccountFrom(
   env: Env,
   settings: AccountSettings,
-  options: HttpOptions = {},
+  options: MirrorOptions = {},
 ): Promise<PayerAccount> {
   const { idName, keyName, reason } = settings
   const accountId = required(env, idName, reason)
@@ -82,6 +77,6 @@ export async function loadAccountFrom(
   )
 }
 
-export function loadPayerAccount(env: Env, options: HttpOptions = {}): Promise<PayerAccount> {
+export function loadPayerAccount(env: Env, options: MirrorOptions = {}): Promise<PayerAccount> {
   return loadAccountFrom(env, payerSettings, options)
 }

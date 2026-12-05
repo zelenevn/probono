@@ -1,9 +1,10 @@
-import { config, readTopic as readMirrorTopic, type TopicRead } from '@probono/shared'
+import { config } from '@probono/shared'
 import { loadPayerAccount } from './account.ts'
 import { type CliContext, configured, type ToolsContext } from './cli-support.ts'
 import { ToolsError } from './errors.ts'
 import { POLICY_KEY_ENV, parsePolicyKeyHex } from './grant-account.ts'
 import { hederaPoster } from './hedera-post.ts'
+import { type MirrorOptions, mirrorTopicReader, type TopicReader } from './mirror.ts'
 import type { QuoteFn } from './price-probe.ts'
 import type { PostMessage } from './publish.ts'
 import { quoteProvider } from './quote.ts'
@@ -59,11 +60,14 @@ export async function requestFeedPoster(context: ToolsContext): Promise<PostMess
   return hederaPoster(account, requestTopic(context.env))
 }
 
-export function topicReaderFrom(context: ToolsContext, topicId: string) {
-  return (fromSequence: number): Promise<TopicRead> =>
-    context.readTopic
-      ? context.readTopic(topicId, fromSequence)
-      : readMirrorTopic({ topicId, fromSequence, fetch: context.fetch })
+export function topicReaderFrom(
+  context: ToolsContext,
+  topicId: string,
+  options: MirrorOptions = {},
+): TopicReader {
+  const { readTopic } = context
+  if (readTopic) return (fromSequence) => readTopic(topicId, fromSequence)
+  return mirrorTopicReader(topicId, { ...options, fetch: context.fetch })
 }
 
 export function quoterFrom(context: ToolsContext): QuoteFn {
