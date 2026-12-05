@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +29,7 @@ export const POST_TX = '0.0.5005-1796375001-000000002'
 export const CREATE_TX = '0.0.6006-1796375002-000000003'
 export const SWAP_TX = '0.0.8008-1796375003-000000004'
 export const DECISION_ID = 'swap-0123456789abcdef'
+export const APPLICATION_ID = 'app-0123456789abcdef'
 export const HBAR = 100_000_000n
 export const SECRET =
   '302e020100300506032b657004220420aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -259,6 +261,30 @@ export function successes(): Backend {
       }
     },
     grantLedger: async () => ledger,
+    apply: async (input) => ({
+      id: APPLICATION_ID,
+      status: 'submitted',
+      ensName: `${input.label}.${input.role}s.probono.eth`,
+      applicantAccount: '0.0.4004',
+      agentAccount: input.agentAccount ?? '0.0.4004',
+    }),
+    upload: async (kind, grantId, bytes) => ({
+      url: `https://platform.example/${kind}s/${grantId}`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+    }),
+    applications: async (id) => ({
+      account: '0.0.4004',
+      applications: [
+        {
+          id: APPLICATION_ID,
+          role: 'lab',
+          status: 'name_issued',
+          ensName: 'amr-lab.labs.probono.eth',
+          submittedAt: '2026-12-04T11:00:00.000Z',
+        },
+      ].filter((entry) => id === undefined || entry.id === id),
+    }),
   }
 }
 
@@ -341,6 +367,9 @@ export function untouchable(): Backend {
     proposeSwap: touched,
     executeSwap: touched,
     grantLedger: touched,
+    apply: touched,
+    upload: touched,
+    applications: touched,
   }
 }
 
@@ -361,6 +390,7 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     reportsDir: join(dataDir, 'reports'),
     jobDir: null,
     resultBaseUrl: null,
+    platformUrl: null,
     ...overrides,
   }
 }

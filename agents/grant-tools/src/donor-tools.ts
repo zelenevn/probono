@@ -7,6 +7,7 @@ import {
   type TreasuryQuote,
 } from '@probono/tools'
 import { z } from 'zod'
+import { applicationTools } from './application-tools.ts'
 import { afterSequence, grantId, isoOfSeconds, noInput, REFUSALS_ARE_RESULTS } from './fields.ts'
 import { grantStatusTool } from './lab-tools.ts'
 import { transaction } from './results.ts'
@@ -268,4 +269,5 @@ export const donorTools: readonly ToolSpec[] = [
   fundGrant,
   grantStatusTool,
   donorStanding,
+  ...applicationTools,
 ]

@@ -1,5 +1,9 @@
 import type { GrantRequest, GrantResult, InferenceRequest } from '@probono/shared'
 import {
+  type ApplicationInput,
+  type ApplicationSummary,
+  applicationsFor,
+  applyFor,
   checkReceiptFor,
   type DonorStanding,
   donorStandingFor,
@@ -41,6 +45,9 @@ import {
   ToolsError,
   type TreasuryQuote,
   treasuryQuoteFor,
+  type Uploaded,
+  type UploadKind,
+  uploadFor,
   type Verification,
   verifyRequestFor,
   waitForFundingFor,
@@ -66,6 +73,17 @@ export type Backend = {
   proposeSwap(proposal: Proposal): Promise<Proposed>
   executeSwap(decisionId: string, reserve: (tinybar: bigint) => void): Promise<Executed>
   grantLedger(grantId: string): Promise<GrantLedger>
+  apply(input: ApplicationInput): Promise<AppliedName>
+  upload(kind: UploadKind, grantId: string, bytes: Uint8Array): Promise<Uploaded>
+  applications(id?: string): Promise<{ account: string; applications: ApplicationSummary[] }>
+}
+
+export type AppliedName = {
+  id: string
+  status: string
+  ensName: string
+  applicantAccount: string
+  agentAccount: string
 }
 
 export function liveBackend(context: ToolsContext): Backend {
@@ -92,6 +110,9 @@ export function liveBackend(context: ToolsContext): Backend {
     proposeSwap: bound(proposeSwapFor),
     executeSwap: bound(executeSwapFor),
     grantLedger: bound(grantLedgerFor),
+    apply: bound(applyFor),
+    upload: bound(uploadFor),
+    applications: bound(applicationsFor),
     usdcBalance: async () => {
       const account = context.env.AGENT_ACCOUNT_ID?.trim()
       if (!account) throw new ToolsError('payer_invalid', 'AGENT_ACCOUNT_ID is not set')

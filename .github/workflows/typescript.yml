@@ -11,6 +11,7 @@ name: typescript
 #   backend/policy-signer  imports shared
 #   agents/grant-tools     imports shared and agents/tools (its sources); the proof run
 #                          imports the signer's and agents/tools' sources
+#   backend/platform-api   imports shared and agents/tools (its sources)
 #   backend/web-runner     imports shared and agents/tools (its sources)
 # Every package is therefore tested on a change to any of them.
 #
@@ -27,6 +28,7 @@ on:
       - backend/policy-signer/**
       - .github/workflows/typescript.yml
       - .github/scripts/install-node.sh
+      - backend/platform-api/**
       - backend/web-runner/**
   pull_request:
     paths:
@@ -36,6 +38,7 @@ on:
       - backend/policy-signer/**
       - .github/workflows/typescript.yml
       - .github/scripts/install-node.sh
+      - backend/platform-api/**
       - backend/web-runner/**
   workflow_dispatch:
 
@@ -70,6 +73,8 @@ jobs:
             also: ''
           - package: agents/grant-tools
             also: agents/tools backend/policy-signer
+          - package: backend/platform-api
+            also: agents/tools
           - package: backend/web-runner
             also: agents/tools
     steps:

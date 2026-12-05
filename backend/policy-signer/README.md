@@ -27,6 +27,8 @@ npm start
 | `POLICY_SIGNER_URL` | no | Listen address, default `http://localhost:8081` |
 | `GRANT_REGISTRY_PATH` | no, new | Registry file, default `backend/policy-signer/.data/grants.json` (git-ignored) |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
+| `MAX_OPEN_GRANTS_PER_LAB` | no | Most grants one lab account may have open at once, on both paths of `POST /grants`, default 3 |
+| `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open in any 24 hours, on both paths of `POST /grants`, default 10 |
 | `PROBONO_NAME_SOURCE` | no, new | Where provider names are read: `ens` (default) or `file`, see "Resolving the provider's name". Any other value refuses to start |
 | `SEPOLIA_RPC_URL` | no, new | The Sepolia RPC that ENS names are read through, `http` or `https`. Unset: `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used. The startup line says "the configured RPC" and shows no part of the URL, which can carry an API key |
 | `PROVIDER_DIRECTORY_PATH` | with `file` | The stand-in provider directory. Needed with `PROBONO_NAME_SOURCE=file`; set while names come from ENS, it refuses to start |
@@ -44,7 +46,7 @@ The network, Mirror Node, USDC token and facilitator fee payer come from `@probo
 | --- | --- |
 | `GET /healthz` | `200 {"status":"ok"}` |
 | `GET /policy-key` | `200 {"type":"ED25519","key":"<raw public key hex>"}` |
-| `POST /grants` | Needs `Authorization: Bearer <POLICY_SIGNER_TOKEN>` and `Content-Type: application/json`. Body `{"labGrantKey":"<public key>","labAccountId":"0.0.x"}`. `201 {grantId, accountId, transactionId, key}` |
+| `POST /grants` | Needs `Content-Type: application/json` and either `Authorization: Bearer <POLICY_SIGNER_TOKEN>` with body `{"labGrantKey":"<public key>","labAccountId":"0.0.x"}`, or no `Authorization` header, the lab's signature in `X-Probono-Lab-Key` and `X-Probono-Lab-Signature`, and body `{"labGrantKey","labAccountId","labName","requestedAt","nonce"}` (see "Who may open a grant"). `201 {grantId, accountId, transactionId, key}` |
 | `GET /grants?limit=&after=` | `200 {grants, next}`: the registry as a list, see "Listing the grants" |
 | `GET /grants/:id` | `200` with the grant's state, see below; `404` for a grant this service did not open |
 | `POST /payments` | Needs `Content-Type: application/json` and the lab's signature in `X-Probono-Signature`. `200` with a decision, see "Payments" |
@@ -57,8 +59,18 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | --- | --- | --- |
 | 400 | `invalid_request`, `invalid_json` | Missing or unknown fields, a bad key or account ID, a body that is not JSON |
 | 400 | `invalid_query` | `GET /grants` with a `limit` that is not a whole number from 1 to 50, an `after` that is not a grant ID, or an `after` that names no grant in the registry |
-| 400 | `stale_request` | `POST /payments` whose `requestedAt` is more than 60 seconds from the signer's clock |
-| 401 | `unauthorized` | `POST /grants` without the bearer token, or with a wrong one; `POST /payments` without a valid signature by the grant's lab key, or for a grant this service did not open (the same answer, so it does not reveal whether the grant exists) |
+| 400 | `stale_request` | `POST /payments`, or a signed `POST /grants`, whose `requestedAt` is more than 60 seconds from the signer's clock |
+| 400 | `lab_name_invalid` | A signed `POST /grants` whose `labName` is not `<label>.labs.probono.eth` |
+| 401 | `signature_invalid` | A signed `POST /grants` whose signature does not verify over the body |
+| 403 | `names_not_from_ens` | A signed `POST /grants` to a signer that reads names from the stand-in file |
+| 403 | `lab_name_mismatch` | A signed `POST /grants` whose `labName` does not resolve in ENS to `labAccountId` |
+| 403 | `lab_delisted` | A signed `POST /grants` for a lab whose ENS `status` is `delisted` |
+| 403 | `lab_key_not_on_account` | A signed `POST /grants` whose key is not a key of `labAccountId` that may sign alone |
+| 409 | `nonce_reused` | A signed `POST /grants` whose `nonce` was seen in the last 5 minutes |
+| 429 | `too_many_grants_for_lab_today` | `labAccountId` already opened `MAX_GRANTS_PER_LAB_PER_DAY` grants whose accounts were created in the last 24 hours, on either path |
+| 409 | `too_many_open_grants_for_lab` | `labAccountId` already has `MAX_OPEN_GRANTS_PER_LAB` grants that count as open, on either path |
+| 502 | `ens_unavailable` | A signed `POST /grants` for which ENS could not be read |
+| 401 | `unauthorized` | `POST /grants` with neither a bearer token nor both lab signature headers, with a wrong token, or with a lab key header that is not a public key; `POST /payments` without a valid signature by the grant's lab key, or for a grant this service did not open (the same answer, so it does not reveal whether the grant exists) |
 | 404 | `unknown_grant` | `GET /grants/:id` for a grant this service did not open |
 | 404 | `not_found` | Any other path |
 | 405 | `method_not_allowed` | A method a path does not serve, such as `DELETE /grants` or `POST /policy-key` |
@@ -73,7 +85,21 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 
 ### Who may open a grant
 
-`POST /grants` makes the operator pay for an account, so it needs the bearer token from `POLICY_SIGNER_TOKEN`. The token is compared in constant time (both sides are hashed with SHA-256 and compared with `timingSafeEqual`); a missing, wrong or non-Bearer header gets 401, and nothing is created. Only `application/json` bodies are accepted (a `charset` parameter is fine); anything else gets 415, which also stops a browser form or a `text/plain` request from another site. The reads (`/healthz`, `/policy-key`, `GET /grants`, `GET /grants/:id`) need no token: everything they show is public on the ledger. The token proves the caller knows the secret, not which lab it is: `labAccountId` is taken as given.
+`POST /grants` makes the operator pay for an account, so it needs the bearer token from `POLICY_SIGNER_TOKEN`. The token is compared in constant time (both sides are hashed with SHA-256 and compared with `timingSafeEqual`); a missing, wrong or non-Bearer header gets 401, and nothing is created. Only `application/json` bodies are accepted (a `charset` parameter is fine); anything else gets 415, which also stops a browser form or a `text/plain` request from another site. The reads (`/healthz`, `/policy-key`, `GET /grants`, `GET /grants/:id`) need no token: everything they show is public on the ledger. They allow any origin, so the platform can read them from a browser: every answer to a `GET` on those paths, errors included, carries `Access-Control-Allow-Origin: *`, and an `OPTIONS` preflight on them that asks for `GET` is answered `204` with `Access-Control-Allow-Methods: GET`. A preflight that asks for any other method, or names none, gets no CORS headers (on `/grants` it is a `405`), so a page on another site cannot send `POST /grants` from a browser. The `POST` routes send no CORS headers, so a page on another site cannot read their answers. The token proves the caller knows the secret, not which lab it is: `labAccountId` is taken as given.
+
+A request with no `Authorization` header and the two lab headers takes the second path, which needs no secret from the team. The body is `{"labGrantKey","labAccountId","labName","requestedAt","nonce"}`: `requestedAt` in whole Unix seconds, `nonce` 16 to 128 letters, digits, `_` or `-`, and no other field. `X-Probono-Lab-Key` is a public key of the lab's own account (raw ED25519, compressed ECDSA or DER hex), and `X-Probono-Lab-Signature` is that key's signature, 128 hex characters, over the canonical JSON bytes of the body, as `POST /payments` is signed. It is accepted only when, in this order:
+
+1. the signer reads names from ENS (`names_not_from_ens` otherwise: the stand-in file cannot say who a lab is);
+2. `labName` is `<label>.labs.probono.eth` (`lab_name_invalid`);
+3. both headers are present and the key is a public key (`unauthorized`);
+4. `requestedAt` is within 60 seconds of the signer's clock (`stale_request`);
+5. `labName` resolves in ENS to `labAccountId` (`lab_name_mismatch`) and its `status` is not `delisted` (`lab_delisted`); a lab with no status record is accepted;
+6. the key is one of the account's keys, read from the Mirror Node, that may sign alone: the account's key itself, a member of a threshold key with threshold 1, or the only key of a key list, at any depth (`lab_key_not_on_account`);
+7. the signature verifies (`signature_invalid`);
+8. the nonce was not seen in the last 5 minutes (`nonce_reused`); nonces are kept in memory, so a restart forgets them, and the 60-second window still bounds a replay;
+9. the limits below hold.
+
+An ENS failure is a 502 `ens_unavailable` and a Mirror Node failure a 502 `mirror_unavailable`, never a refusal.
 
 ### Listing the grants
 
@@ -90,6 +116,10 @@ Before creating an account the service counts, from the ledger, the grants that 
 - `awaiting_request` and its account is at most 30 minutes old;
 - `open`;
 - `active` and `spendBy` has not passed.
+
+The same count, over the grants of one `labAccountId` only, must stay below `MAX_OPEN_GRANTS_PER_LAB` (default 3), on both paths, or the request is refused with 409 `too_many_open_grants_for_lab`. The operator pays about 1.5 HBAR for each account, so one registered lab must not be able to drain it.
+
+Grants that close quickly do not count as open, so a lab could still open and abandon accounts in a loop. A second limit therefore counts, over the grants of one `labAccountId`, those whose accounts were created in the last 24 hours, and refuses with 429 `too_many_grants_for_lab_today` at `MAX_GRANTS_PER_LAB_PER_DAY` (default 10), on both paths. The creation time is read from the Mirror Node (`created_timestamp` of the grant account), not from the registry: the registry holds no time and is rebuilt from the ledger, while the ledger's creation time cannot be changed. Each time read is kept in memory, since it never changes. An account whose time cannot be read counts as created in the last 24 hours, so a Mirror Node failure never lets more through. The check runs in the same one-at-a-time turn as the open-grant limit.
 
 It does not count when it is `awaiting_request` and older than 30 minutes, `expired`, `closed`, or `active` past `spendBy`. A grant whose state cannot be read (any Mirror Node failure) counts as open, and the count goes on with the next grant; if the request feed cannot be read, every grant counts as open. A read failure therefore never lets more grants through. Requests are handled one at a time, so concurrent requests cannot slip past the limit.
 
@@ -425,6 +455,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/grant-key.ts` | `buildGrantKey`, `describeGrantKey` |
 | `src/grant-id.ts` | `newGrantId` |
 | `src/open-grant.ts` | `POST /grants`: validation, the open-grant limit (one request at a time), account creation, registration |
+| `src/signed-open.ts` | The signed path of `POST /grants`: the body, the lab's name and status, the key on the lab's account, the signature, the clock window and the nonces |
 | `src/server.ts` | HTTP routes, the bearer token and content-type checks, error mapping |
 | `src/hedera.ts` | The SDK account creation |
 | `src/registry.ts` | The registry file |

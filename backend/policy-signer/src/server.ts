@@ -14,11 +14,13 @@ import type { GrantView } from './ledger.ts'
 import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
 import { PaymentRequestError, type PaymentRequestRefusal } from './payment-request.ts'
 import { DecisionNotPublishedError, type PaymentDesk } from './payments.ts'
+import { LabResolverError, type LabSignatureHeaders } from './signed-open.ts'
 
 export type ServerDeps = {
   policyKey: { type: SimpleKeyType; key: string }
   grantsToken: string
   openGrant: (body: unknown) => Promise<OpenedGrant>
+  openSignedGrant: (body: unknown, headers: LabSignatureHeaders) => Promise<OpenedGrant>
   grantView: (grantId: string) => Promise<GrantView | null>
   listGrants: (query: PageQuery) => Promise<GrantPage>
   requestPayment: PaymentDesk
@@ -27,10 +29,23 @@ export type ServerDeps = {
 
 const MAX_BODY_BYTES = 16 * 1024
 export const SIGNATURE_HEADER = 'x-probono-signature'
+export const LAB_KEY_HEADER = 'x-probono-lab-key'
+export const LAB_SIGNATURE_HEADER = 'x-probono-lab-signature'
 
 const openGrantStatus: Record<OpenGrantRefusal, number> = {
   invalid_request: 400,
   too_many_open_grants: 409,
+  too_many_open_grants_for_lab: 409,
+  too_many_grants_for_lab_today: 429,
+  unauthorized: 401,
+  names_not_from_ens: 403,
+  lab_name_invalid: 400,
+  lab_name_mismatch: 403,
+  lab_delisted: 403,
+  lab_key_not_on_account: 403,
+  signature_invalid: 401,
+  stale_request: 400,
+  nonce_reused: 409,
 }
 
 const paymentRequestStatus: Record<PaymentRequestRefusal, number> = {
@@ -98,13 +113,28 @@ function requireJson(request: IncomingMessage, pathname: string): void {
   }
 }
 
-function signatureHeader(request: IncomingMessage): string | undefined {
-  const value = request.headers[SIGNATURE_HEADER]
+function singleHeader(request: IncomingMessage, name: string): string | undefined {
+  const value = request.headers[name]
   return Array.isArray(value) ? undefined : value
+}
+
+function signatureHeader(request: IncomingMessage): string | undefined {
+  return singleHeader(request, SIGNATURE_HEADER)
+}
+
+function labSignatureHeaders(request: IncomingMessage): LabSignatureHeaders | null {
+  if (request.headers.authorization !== undefined) return null
+  const key = singleHeader(request, LAB_KEY_HEADER)
+  const signature = singleHeader(request, LAB_SIGNATURE_HEADER)
+  if (key === undefined && signature === undefined) return null
+  return { key, signature }
 }
 
 function asHttpError(error: unknown): HttpError {
   if (error instanceof HttpError) return error
+  if (error instanceof LabResolverError) {
+    return new HttpError(502, 'ens_unavailable', error.message)
+  }
   if (error instanceof OpenGrantError) {
     return new HttpError(openGrantStatus[error.reason], error.reason, error.message)
   }
@@ -129,8 +159,23 @@ function allow(request: IncomingMessage, method: string): void {
   }
 }
 
+const publicPaths = /^\/(?:healthz|policy-key|grants|grants\/[^/]+)$/
+
+function isPublicRead(request: IncomingMessage, pathname: string): boolean {
+  if (!publicPaths.test(pathname)) return false
+  if (request.method === 'GET') return true
+  return request.method === 'OPTIONS' && request.headers['access-control-request-method'] === 'GET'
+}
+
 async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps) {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://signer')
+  if (isPublicRead(request, pathname)) {
+    response.setHeader('access-control-allow-origin', '*')
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, { 'access-control-allow-methods': 'GET' })
+      return response.end()
+    }
+  }
   if (pathname === '/healthz') {
     allow(request, 'GET')
     return send(response, 200, { status: 'ok' })
@@ -144,6 +189,11 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
   }
   if (pathname === '/grants') {
     allow(request, 'POST')
+    const signed = labSignatureHeaders(request)
+    if (signed) {
+      requireJson(request, pathname)
+      return send(response, 201, await deps.openSignedGrant(await readJsonBody(request), signed))
+    }
     authorize(request, deps.grantsToken)
     requireJson(request, pathname)
     return send(response, 201, await deps.openGrant(await readJsonBody(request)))

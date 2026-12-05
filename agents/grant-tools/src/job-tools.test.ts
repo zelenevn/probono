@@ -221,6 +221,59 @@ describe('build_report and post_result', () => {
   })
 })
 
+describe('post_result with the platform API', () => {
+  const PLATFORM = 'https://platform.example'
+
+  it('uploads the report first and posts the address the upload returned', async () => {
+    const uploads: { kind: string; grantId: string; bytes: Uint8Array }[] = []
+    const { runtime, posted } = await fixture(fourLines, {
+      config: { platformUrl: PLATFORM, resultBaseUrl: null },
+      backend: {
+        upload: async (kind, grantId, bytes) => {
+          uploads.push({ kind, grantId, bytes })
+          return {
+            url: `${PLATFORM}/reports/${grantId}.html`,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            bytes: bytes.length,
+          }
+        },
+      },
+    })
+    const built = await callTool('build_report', { grant_id: GRANT_ID }, runtime)
+    if (!built.ok) throw new Error(built.detail)
+    const file = await readFile(String(built.data.path))
+    const result = await callTool('post_result', { grant_id: GRANT_ID, from_report: true }, runtime)
+    expect(result.ok).toBe(true)
+    expect(uploads).toHaveLength(1)
+    expect(uploads[0]).toMatchObject({ kind: 'report', grantId: GRANT_ID })
+    expect(Buffer.from(uploads[0]?.bytes ?? new Uint8Array())).toEqual(file)
+    expect(posted).toEqual([
+      {
+        v: 1,
+        type: 'grant.result',
+        grantId: GRANT_ID,
+        resultUri: `${PLATFORM}/reports/${GRANT_ID}.html`,
+        resultHash: createHash('sha256').update(file).digest('hex'),
+      },
+    ])
+  })
+
+  it('posts nothing when the upload fails', async () => {
+    const { runtime, posted } = await fixture(fourLines, {
+      config: { platformUrl: PLATFORM },
+      backend: {
+        upload: async () => {
+          throw new ToolsError('platform_unreachable', 'timed out')
+        },
+      },
+    })
+    await callTool('build_report', { grant_id: GRANT_ID }, runtime)
+    const result = await callTool('post_result', { grant_id: GRANT_ID, from_report: true }, runtime)
+    expect(result).toMatchObject({ ok: false, reason: 'platform_unreachable' })
+    expect(posted).toEqual([])
+  })
+})
+
 describe('receipt checks in build_report', () => {
   it('retries a check that errored and shows the receipt once it matches', async () => {
     let calls = 0

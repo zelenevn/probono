@@ -12,6 +12,7 @@
         "AGENT_ENS_NAME": "${user_config.ens_name}",
         "POLICY_SIGNER_URL": "${user_config.policy_signer_url}",
         "POLICY_SIGNER_TOKEN": "${user_config.policy_signer_token}",
+        "PROBONO_PLATFORM_API_URL": "${user_config.platform_api_url}",
         "PROBONO_POLICY_KEY": "${user_config.policy_key}",
         "PROBONO_NAME_SOURCE": "${user_config.name_source}",
         "PROBONO_NAME_DIRECTORY": "${user_config.name_directory}",

@@ -32,10 +32,20 @@ import { nameResolverFrom } from './names.ts'
 import { openGrant } from './open-grant.ts'
 import { paidCall } from './paid-call.ts'
 import { type PaymentSigner, singleKeyPaymentSigner } from './payer.ts'
+import {
+  type ApplicationInput,
+  applicationName,
+  buildAgentApplication,
+  PLATFORM_URL_ENV,
+  type PlatformClient,
+  platformClient,
+  type UploadKind,
+} from './platform.ts'
 import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
 import { quoteProvider } from './quote.ts'
 import { checkReceipt, postResult, type ResultInput } from './results.ts'
+import { type LabSigner, SIGNER_TOKEN_ENV } from './signer-client.ts'
 import { defaultSwapsPath } from './swap-record.ts'
 import {
   executeSwap,
@@ -85,6 +95,42 @@ function assertPaysTo(providerName: string, account: string, payTo: string): voi
   }
 }
 
+export function platformFrom(context: ToolsContext): PlatformClient {
+  if (context.platform) return context.platform
+  return platformClient({ url: setting(context.env, PLATFORM_URL_ENV), fetch: context.fetch })
+}
+
+export const applyFor = testnetOnly(async (context, input: ApplicationInput) => {
+  const platform = platformFrom(context)
+  const applicant = await loadPayerAccount(context.env, { fetch: context.fetch })
+  const body = buildAgentApplication(input, applicant)
+  const submitted = await platform.submitApplication(body)
+  return {
+    ...submitted,
+    ensName: applicationName(input.role, input.label),
+    applicantAccount: body.application.applicantAccount,
+    agentAccount: body.application.agentAccount,
+  }
+})
+
+export const uploadFor = testnetOnly(
+  async (context, kind: UploadKind, grantId: string, bytes: Uint8Array) => {
+    const platform = platformFrom(context)
+    const uploader = await loadPayerAccount(context.env, { fetch: context.fetch })
+    return platform.upload(kind, grantId, bytes, uploader)
+  },
+)
+
+export const applicationsFor = testnetOnly(async (context, id?: string) => {
+  const platform = platformFrom(context)
+  const account = setting(context.env, PAYER_ID_ENV)
+  const applications = await platform.listApplications(account)
+  return {
+    account,
+    applications: id === undefined ? applications : applications.filter((entry) => entry.id === id),
+  }
+})
+
 export const priceOf = testnetOnly(async (context, provider: string, model: string) =>
   livePrice(provider, model, {
     resolve: nameResolverFrom(context.env),
@@ -92,15 +138,29 @@ export const priceOf = testnetOnly(async (context, provider: string, model: stri
   }),
 )
 
-export const openGrantFor = testnetOnly(async (context) =>
-  openGrant({
+async function labSignerFrom(context: ToolsContext): Promise<LabSigner | undefined> {
+  if (configured(context.env, SIGNER_TOKEN_ENV)) return undefined
+  const labName = setting(context.env, AGENT_NAME_ENV)
+  const { privateKey } = await loadPayerAccount(context.env, { fetch: context.fetch })
+  return {
+    labName,
+    publicKey: privateKey.publicKey.toStringRaw(),
+    sign: (bytes) => privateKey.sign(bytes),
+  }
+}
+
+export const openGrantFor = testnetOnly(async (context) => {
+  const policyKeyHex = policyKeyHexFrom(context.env)
+  const lab = await labSignerFrom(context)
+  return openGrant({
     signer: signerFrom(context),
     keysDir: defaultGrantKeysDir(context.env),
     labAccountId: setting(context.env, PAYER_ID_ENV),
-    policyKeyHex: policyKeyHexFrom(context.env),
+    policyKeyHex,
+    ...(lab ? { lab } : {}),
     fetch: context.fetch,
-  }),
-)
+  })
+})
 
 export const postRequestFor = testnetOnly(async (context, input: PostRequestInput) =>
   postRequest(input, {
