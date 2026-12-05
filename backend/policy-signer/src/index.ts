@@ -27,7 +27,7 @@ export {
   usdcTransfers,
 } from './grant-state.ts'
 export { type GrantView, grantView, loadGrantLedger } from './ledger.ts'
-export { type GrantRecord, GrantRegistry } from './registry.ts'
+export { type GrantRecord, type GrantRegistry, MemoryGrantRegistry } from './registry.ts'
 export { creationMemo, grantAccountMemo, rebuildRegistry } from './registry-rebuild.ts'
 export { type Reservation, type Spendable, spendable } from './reservations.ts'
 export {

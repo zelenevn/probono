@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { oneAtATime, oneAtATimePerKey } from './serialized.ts'
+import { oneAtATime, oneAtATimePerKey, oneAtATimeWithin } from './serialized.ts'
 
 function deferred() {
   let resolve: () => void = () => undefined
@@ -77,5 +77,37 @@ describe('oneAtATimePerKey', () => {
     const next = lock('grant-a', async () => 'ok')
     await expect(failing).rejects.toThrow('boom')
     await expect(next).resolves.toBe('ok')
+  })
+})
+
+describe('oneAtATimeWithin', () => {
+  it('refuses a call that waits too long, never runs it, and still runs later calls', async () => {
+    const started: string[] = []
+    const gate = deferred()
+    const run = oneAtATimeWithin(
+      async (name: string) => {
+        started.push(name)
+        if (name === 'stuck') await gate.promise
+        return name
+      },
+      30,
+      () => new Error('waited too long'),
+    )
+    const stuck = run('stuck')
+    const waiting = run('waiting')
+    await expect(waiting).rejects.toThrow('waited too long')
+    gate.resolve()
+    await expect(stuck).resolves.toBe('stuck')
+    await expect(run('later')).resolves.toBe('later')
+    expect(started).toEqual(['stuck', 'later'])
+  })
+
+  it('runs calls in order when none waits too long', async () => {
+    const run = oneAtATimeWithin(
+      async (name: string) => name,
+      1_000,
+      () => new Error('late'),
+    )
+    await expect(Promise.all([run('a'), run('b')])).resolves.toEqual(['a', 'b'])
   })
 })

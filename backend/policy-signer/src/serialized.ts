@@ -23,3 +23,27 @@ export function oneAtATimePerKey(): PerKeyTurn {
     return current
   }
 }
+
+export function oneAtATimeWithin<A, T>(
+  task: (arg: A) => Promise<T>,
+  waitMs: number,
+  tooLate: () => Error,
+): (arg: A) => Promise<T> {
+  let previous: Promise<void> = Promise.resolve()
+  return (arg) => {
+    let expired = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        expired = true
+        reject(tooLate())
+      }, waitMs)
+    })
+    const current = previous.then(() => {
+      clearTimeout(timer)
+      return expired ? null : task(arg)
+    })
+    previous = current.then(whateverTheOutcome, whateverTheOutcome)
+    return Promise.race([current as Promise<T>, waited])
+  }
+}

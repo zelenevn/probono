@@ -106,9 +106,13 @@ services:
       MAX_GRANTS_PER_LAB_PER_DAY: ${MAX_GRANTS_PER_LAB_PER_DAY:-10}
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
+      # The grant registry and the nonces of signed openings, in schema policy_signer of the shared database;
+      # empty password: the signer cannot start.
+      POLICY_SIGNER_DB_URL: postgres://policy_signer:${PROBONO_DB_POLICY_SIGNER_PASSWORD:-}@probono-db-hr40lv:5432/probono
     volumes:
-      # The grant registry; it can be rebuilt from the ledger, but keep it.
-      - signer-registry:/var/lib/policy-signer
+      # The old registry file, read once into an empty database; remove after one release.
+      - signer-registry:/var/lib/policy-signer:ro
+    networks: [default, dokploy-network]
 
   indexer-db:
     <<: *hardened
@@ -302,3 +306,7 @@ volumes:
   ollama:
   platform-api-state:
   web-runner-state:
+
+networks:
+  dokploy-network:
+    external: true

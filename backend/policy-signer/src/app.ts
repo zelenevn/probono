@@ -28,6 +28,7 @@ import type { Settings } from './settings.ts'
 import {
   NONCE_WINDOW_SECONDS,
   NonceMemory,
+  type NonceStore,
   type ResolveLab,
   signedGrantOpener,
 } from './signed-open.ts'
@@ -91,13 +92,14 @@ export async function restoredReservations(args: {
 }): Promise<ReservationStore> {
   const { settings, registry } = args
   const options = mirrorOptions(settings, args.mirror)
+  const known = new Set((await registry.list()).map((record) => record.grantId))
   const restored = await restoreReservations({
     wait: args.wait ?? ((ms) => sleep(ms)),
     now: unixNow,
     readSince: (fromTimestamp) =>
       fetchTopicMessagesSince(settings.receiptTopicId, fromTimestamp, options),
     operatorAccountId: settings.operatorAccountId,
-    isOurGrant: (grantId) => registry.find(grantId) !== undefined,
+    isOurGrant: (grantId) => known.has(grantId),
   })
   return new ReservationStore(restored)
 }
@@ -108,6 +110,8 @@ type SignerCore = {
   reservations: ReservationStore
   mirror?: MirrorOptions
   resolveLab?: ResolveLab | null
+  nonces?: NonceStore
+  databaseAnswers?: () => Promise<boolean>
   log?: (line: string) => void
 }
 
@@ -161,11 +165,11 @@ export function signerDeps(args: SignerArgs): ServerDeps {
       resolveLab: args.resolveLab ?? labResolverForNames(settings.names),
       accountKey: async (accountId) => (await fetchAccount(accountId, sources.mirror)).key,
       now: sources.now,
-      nonces: new NonceMemory(NONCE_WINDOW_SECONDS),
+      nonces: args.nonces ?? new NonceMemory(NONCE_WINDOW_SECONDS),
       open: openGrant,
     }),
     grantView: async (grantId) => {
-      const record = registry.find(grantId)
+      const record = await registry.find(grantId)
       if (!record) return null
       const ledger = await loadGrantLedger(record, sources)
       const now = sources.now()
@@ -200,6 +204,7 @@ export function signerDeps(args: SignerArgs): ServerDeps {
       log: args.log ?? defaultLog,
       inTurn: args.inTurn,
     }),
+    ...(args.databaseAnswers ? { databaseAnswers: args.databaseAnswers } : {}),
   }
 }
 

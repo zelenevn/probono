@@ -22,6 +22,7 @@ import { topicPublisher } from '../../src/decision-log.ts'
 import { hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
 import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger } from '../../src/rebuild-command.ts'
+import { MemoryGrantRegistry } from '../../src/registry.ts'
 import { returnSubmitter } from '../../src/return-transfer.ts'
 import { createSignerServer, SIGNATURE_HEADER } from '../../src/server.ts'
 import { loadOperator, type Operator } from '../../src/settings.ts'
@@ -229,7 +230,7 @@ beforeAll(async () => {
   const { registry } = await openRegistryFromLedger({
     operatorAccountId: operator.operatorAccountId,
     policyPublicKeyHex: policyKey.publicKey.toStringRaw(),
-    registryPath: join(runDir, 'grants.json'),
+    registry: new MemoryGrantRegistry(),
   })
   const reservations = await restoredReservations({ settings, registry })
   const log = (line: string) => console.log(`closing job: ${line}`)

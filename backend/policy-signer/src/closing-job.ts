@@ -13,9 +13,10 @@ export const MAX_CONSECUTIVE_FAILURES = FAILURE_BACKOFF_SECONDS.length + 1
 export const LEDGER_DISAGREEMENT_REPORT_SECONDS = 60
 const DEFAULT_CONFIRM_ATTEMPTS = 15
 const DEFAULT_CONFIRM_INTERVAL_MS = 2_000
+export const REGISTRY_READ_TIMEOUT_MS = 30_000
 
 export type ClosingJobDeps = {
-  grants: () => GrantRecord[]
+  grants: () => GrantRecord[] | Promise<GrantRecord[]>
   loadLedger: (record: GrantRecord) => Promise<GrantLedger>
   reservations: (grantId: string) => Reservation[]
   inTurn: PerKeyTurn
@@ -27,6 +28,7 @@ export type ClosingJobDeps = {
   startupDelaySeconds: number
   confirmAttempts?: number
   confirmIntervalMs?: number
+  registryTimeoutMs?: number
 }
 
 export type ClosingJob = {
@@ -187,10 +189,26 @@ export function closingJob(deps: ClosingJobDeps): ClosingJob {
     }
   }
 
+  const readGrants = async (): Promise<GrantRecord[]> => {
+    const limitMs = deps.registryTimeoutMs ?? REGISTRY_READ_TIMEOUT_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`reading the registry took longer than ${limitMs} ms`)),
+        limitMs,
+      )
+    })
+    try {
+      return await Promise.race([Promise.resolve().then(() => deps.grants()), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   const tick = async (): Promise<void> => {
     if (deps.now() < startsAt) return
     try {
-      for (const record of deps.grants()) await runFor(record)
+      for (const record of await readGrants()) await runFor(record)
     } catch (error) {
       deps.log(`closing run failed: ${errorMessage(error)}`)
     }

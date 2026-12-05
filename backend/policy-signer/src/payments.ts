@@ -28,7 +28,7 @@ export type PaymentAnswer =
   | { approved: false; reason: PaymentRefusal }
 
 export type PaymentDeps = {
-  findGrant: (grantId: string) => GrantRecord | undefined
+  findGrant: (grantId: string) => GrantRecord | undefined | Promise<GrantRecord | undefined>
   loadLedger: (record: GrantRecord) => Promise<GrantLedger>
   reservations: ReservationStore
   resolve: ResolveProvider
@@ -53,8 +53,12 @@ export class DecisionNotPublishedError extends Error {
 
 type Outcome = { decision: Refusal } | { decision: Approval; prepared: PreparedTransfer }
 
-function authenticate(deps: PaymentDeps, request: PaymentRequest, signature: string | undefined) {
-  const record = deps.findGrant(request.grantId)
+async function authenticate(
+  deps: PaymentDeps,
+  request: PaymentRequest,
+  signature: string | undefined,
+): Promise<GrantRecord> {
+  const record = await deps.findGrant(request.grantId)
   if (!record || !verifyLabSignature(request, signature, record.labGrantKey)) {
     throw new PaymentRequestError(
       'unauthorized',
@@ -169,7 +173,7 @@ export function paymentDesk(deps: PaymentDeps): PaymentDesk {
 
   return async (body, signature) => {
     const request = parsePaymentRequest(body)
-    const record = authenticate(deps, request, signature)
+    const record = await authenticate(deps, request, signature)
     const now = deps.now()
     const key = memoryKey(request)
     const canonical = canonicalize(request)

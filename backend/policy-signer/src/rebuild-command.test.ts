@@ -1,10 +1,10 @@
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { MirrorNodeError } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mirrorForm, tableFetch, tempRegistryPath } from '../test/support/fakes.ts'
+import { mirrorForm, tableFetch } from '../test/support/fakes.ts'
 import { buildGrantKey } from './grant-key.ts'
 import { openRegistryFromLedger, runRebuild } from './rebuild-command.ts'
-import { type GrantRecord, loadRegistry, saveRegistry } from './registry.ts'
+import { type GrantRecord, MemoryGrantRegistry } from './registry.ts'
 import { creationMemo, grantAccountMemo } from './registry-rebuild.ts'
 
 const BASE = 'https://mirror.test'
@@ -93,23 +93,27 @@ function fakeMirror(failing = false, withDeleted = false) {
   return tableFetch(table, failing ? 'all' : [])
 }
 
-let registryPath: string
+let registry: MemoryGrantRegistry
 
 beforeEach(() => {
-  registryPath = tempRegistryPath('rebuild')
+  registry = new MemoryGrantRegistry()
 })
+
+async function store(...records: GrantRecord[]): Promise<void> {
+  for (const stored of records) await registry.inOpeningTurn((turn) => turn.add(stored))
+}
 
 function run(write = false, failing = false, withDeleted = false) {
   return runRebuild({
     operatorAccountId: OPERATOR,
     policyPublicKeyHex: policy.toStringRaw(),
-    registryPath,
+    registry,
     mirror: { baseUrl: BASE, fetch: fakeMirror(failing, withDeleted) },
     write,
   })
 }
 
-const fileOnly: GrantRecord = {
+const storedOnly: GrantRecord = {
   grantId: 'grant-file-only',
   accountId: '0.0.1009',
   labGrantKey: lab.toStringRaw(),
@@ -117,65 +121,65 @@ const fileOnly: GrantRecord = {
 }
 
 describe('runRebuild', () => {
-  it('reports the rebuilt registry equal to the file', async () => {
-    await saveRegistry(registryPath, [record])
+  it('reports the rebuilt registry equal to the stored one', async () => {
+    await store(record)
     await expect(run()).resolves.toEqual({
       rebuilt: [record],
       skipped: [],
       otherPolicy: [],
-      file: [record],
+      stored: [record],
       equal: true,
       written: false,
     })
   })
 
-  it('reports a difference and leaves the file alone', async () => {
+  it('reports a difference and leaves the registry alone', async () => {
     const other = { ...record, labAccountId: '0.0.601' }
-    await saveRegistry(registryPath, [other])
+    await store(other)
     await expect(run()).resolves.toEqual({
       rebuilt: [record],
       skipped: [],
       otherPolicy: [],
-      file: [other],
+      stored: [other],
       equal: false,
       written: false,
     })
-    expect(loadRegistry(registryPath)).toEqual([other])
+    await expect(registry.list()).resolves.toEqual([other])
   })
 
-  it('writes the rebuilt registry into a missing file when asked', async () => {
+  it('writes the rebuilt registry into an empty registry when asked', async () => {
     await expect(run(true)).resolves.toEqual({
       rebuilt: [record],
       skipped: [],
       otherPolicy: [],
-      file: [],
+      stored: [],
       equal: false,
       written: true,
     })
-    expect(loadRegistry(registryPath)).toEqual([record])
+    await expect(registry.list()).resolves.toEqual([record])
   })
 
-  it('merges with the file on write and never drops an entry', async () => {
-    await saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
+  it('merges with the registry on write and never drops an entry', async () => {
     const stale = { ...record, labAccountId: '0.0.601' }
+    await store(storedOnly, stale)
     await expect(run(true)).resolves.toEqual({
       rebuilt: [record],
       skipped: [],
       otherPolicy: [],
-      file: [fileOnly, stale],
+      stored: [storedOnly, stale],
       equal: false,
       written: true,
     })
-    expect(loadRegistry(registryPath)).toEqual([fileOnly, record])
+    await expect(registry.list()).resolves.toEqual([storedOnly, record])
   })
 
   it('lists what it skipped', async () => {
-    await saveRegistry(registryPath, [record])
+    await store(record)
     await expect(run(false, false, true)).resolves.toEqual({
       rebuilt: [record],
       skipped: [{ accountId: '0.0.1002', grantId: deletedGrant, reason: 'account_deleted' }],
       otherPolicy: [],
-      file: [record],
+      stored: [record],
       equal: true,
       written: false,
     })
@@ -183,7 +187,7 @@ describe('runRebuild', () => {
 
   it('fails, and writes nothing, when the Mirror Node fails', async () => {
     await expect(run(true, true)).rejects.toBeInstanceOf(MirrorNodeError)
-    expect(loadRegistry(registryPath)).toEqual([])
+    await expect(registry.list()).resolves.toEqual([])
   })
 })
 
@@ -192,30 +196,29 @@ describe('openRegistryFromLedger', () => {
     return openRegistryFromLedger({
       operatorAccountId: OPERATOR,
       policyPublicKeyHex: policy.toStringRaw(),
-      registryPath,
+      registry,
       mirror: { baseUrl: BASE, fetch: fakeMirror(failing, true) },
     })
   }
 
-  it('builds the registry from the ledger when no file exists and caches it', async () => {
-    const { registry, skipped } = await open()
-    expect(registry.list()).toEqual([record])
-    expect(skipped).toEqual([
+  it('builds the registry from the ledger when it is empty', async () => {
+    const opened = await open()
+    expect(opened.registry).toBe(registry)
+    await expect(registry.list()).resolves.toEqual([record])
+    expect(opened.skipped).toEqual([
       { accountId: '0.0.1002', grantId: deletedGrant, reason: 'account_deleted' },
     ])
-    expect(loadRegistry(registryPath)).toEqual([record])
   })
 
-  it('uses the ledger, not the file', async () => {
-    await saveRegistry(registryPath, [fileOnly, { ...record, labAccountId: '0.0.601' }])
-    const { registry } = await open()
-    expect(registry.list()).toEqual([record])
-    expect(loadRegistry(registryPath)).toEqual([record])
+  it('uses the ledger, not what was stored', async () => {
+    await store(storedOnly, { ...record, labAccountId: '0.0.601' })
+    await open()
+    await expect(registry.list()).resolves.toEqual([record])
   })
 
-  it('refuses when the ledger cannot be read, and leaves the file alone', async () => {
-    await saveRegistry(registryPath, [fileOnly])
+  it('refuses when the ledger cannot be read, and leaves the registry alone', async () => {
+    await store(storedOnly)
     await expect(open(true)).rejects.toBeInstanceOf(MirrorNodeError)
-    expect(loadRegistry(registryPath)).toEqual([fileOnly])
+    await expect(registry.list()).resolves.toEqual([storedOnly])
   })
 })

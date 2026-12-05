@@ -14,6 +14,7 @@ const env = {
   POLICY_KEY: policyKey.toStringDer(),
   REFUND_KEY: refundKey.toStringDer(),
   POLICY_SIGNER_TOKEN: 'signer-token-0123456789abcdef0123456789',
+  POLICY_SIGNER_DB_URL: 'postgres://signer:db-secret-password@db.internal:5432/signer',
 }
 
 function mirrorKeyType(type: string) {
@@ -48,6 +49,25 @@ describe('loadSettings', () => {
     expect(settings.requestTopicId).toBe(config.topics.requests.id)
     expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
     expect(settings.names).toEqual({ source: 'ens', rpcUrl: null })
+  })
+
+  it('reads the database URL', async () => {
+    const settings = await loadSettings(env)
+    expect(settings.databaseUrl).toBe(env.POLICY_SIGNER_DB_URL)
+  })
+
+  it('refuses to start without the database URL, naming the setting', async () => {
+    const { POLICY_SIGNER_DB_URL: _unset, ...withoutDatabase } = env
+    await expect(loadSettings(withoutDatabase)).rejects.toThrow(/POLICY_SIGNER_DB_URL/)
+  })
+
+  it.each([
+    ['not a URL', 'db-secret-password'],
+    ['another scheme', 'mysql://signer:db-secret-password@db.internal/signer'],
+  ])('refuses a database URL that is %s, without repeating it', async (_name, value) => {
+    const failure = loadSettings({ ...env, POLICY_SIGNER_DB_URL: value })
+    await expect(failure).rejects.toThrow(/POLICY_SIGNER_DB_URL/)
+    await expect(failure).rejects.not.toThrow(/db-secret-password/)
   })
 
   it('runs the closing job every 30 seconds, starting 136 seconds after startup', async () => {

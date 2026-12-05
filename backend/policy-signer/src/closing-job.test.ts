@@ -484,6 +484,21 @@ describe('closingJob', () => {
     expect(w.logs).toEqual(['closing run failed: registry unreadable'])
   })
 
+  it('logs and goes on when reading the registry hangs', async () => {
+    const w = world()
+    const job = closingJob({
+      ...w.deps(),
+      grants: () => new Promise(() => undefined),
+      registryTimeoutMs: 20,
+    })
+    const settled = await Promise.race([
+      job.tick().then(() => 'settled'),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ])
+    expect(settled).toBe('settled')
+    expect(w.logs).toEqual(['closing run failed: reading the registry took longer than 20 ms'])
+  })
+
   it('logs a grant that needs the operator once while the reason stays the same', async () => {
     const w = world({ messages: [requested] })
     const theft = { ...payment(1n, 310), transactionId: `${DONOR_C}-310-000000000` }

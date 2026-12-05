@@ -1,27 +1,29 @@
 import { type Key, PrivateKey } from '@hiero-ledger/sdk'
 import { checkGrantKey, MirrorNodeError } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mirrorForm, tempRegistryPath } from '../test/support/fakes.ts'
+import { mirrorForm } from '../test/support/fakes.ts'
+import { OpeningBusyError } from './errors.ts'
 import {
   type AccountCreation,
+  GrantNotRegisteredError,
   type GrantOpenerDeps,
   grantOpener,
   OpenGrantError,
   parseLabGrantKey,
 } from './open-grant.ts'
-import { GrantRegistry } from './registry.ts'
+import { type GrantRegistry, MemoryGrantRegistry } from './registry.ts'
 
 const policy = PrivateKey.generateED25519().publicKey
 const refund = PrivateKey.generateED25519().publicKey
 const lab = PrivateKey.generateED25519().publicKey
 const ecdsaLab = PrivateKey.generateECDSA().publicKey
 
-let registry: GrantRegistry
+let registry: MemoryGrantRegistry
 let creations: AccountCreation[]
 let nextAccount: number
 
 beforeEach(() => {
-  registry = GrantRegistry.open(tempRegistryPath('open'))
+  registry = new MemoryGrantRegistry()
   creations = []
   nextAccount = 9_000
 })
@@ -86,7 +88,7 @@ describe('grantOpener', () => {
       ok: true,
       keys: { lab: { hex: lab.toStringRaw() }, refund: { hex: refund.toStringRaw() } },
     })
-    expect(registry.list()).toEqual([
+    await expect(registry.list()).resolves.toEqual([
       {
         grantId: opened.grantId,
         accountId: '0.0.9001',
@@ -198,16 +200,18 @@ describe('grantOpener', () => {
       },
     })
     await expect(grantOpener(failing)(body)).rejects.toThrow(/INSUFFICIENT_PAYER_BALANCE/)
-    expect(registry.list()).toEqual([])
+    await expect(registry.list()).resolves.toEqual([])
   })
 
   it('logs the grant, account and transaction when registration fails after creation', async () => {
-    await registry.add({
-      grantId: 'grant-taken',
-      accountId: '0.0.9001',
-      labGrantKey: lab.toStringRaw(),
-      labAccountId: '0.0.600',
-    })
+    await registry.inOpeningTurn((turn) =>
+      turn.add({
+        grantId: 'grant-taken',
+        accountId: '0.0.9001',
+        labGrantKey: lab.toStringRaw(),
+        labAccountId: '0.0.600',
+      }),
+    )
     const logged: string[] = []
     const opener = grantOpener(deps({ log: (line) => logged.push(line) }))
     await expect(opener(body)).rejects.toThrow(/0\.0\.9001/)
@@ -234,6 +238,121 @@ describe('grantOpener', () => {
     )
     await expect(open(body)).rejects.toBeInstanceOf(MirrorNodeError)
     await expect(open(body)).resolves.toMatchObject({ accountId: '0.0.9001' })
+  })
+})
+
+function failingAdds(inner: MemoryGrantRegistry, failures: { left: number }): GrantRegistry {
+  return {
+    list: () => inner.list(),
+    find: (grantId) => inner.find(grantId),
+    replaceFromLedger: (read) => inner.replaceFromLedger(read),
+    mergeLedger: (records) => inner.mergeLedger(records),
+    inOpeningTurn: (task) =>
+      inner.inOpeningTurn((turn) =>
+        task({
+          ...turn,
+          add: async (record) => {
+            if (failures.left > 0) {
+              failures.left -= 1
+              throw new Error('database blip')
+            }
+            await turn.add(record)
+          },
+        }),
+      ),
+  }
+}
+
+describe('registering a created account', () => {
+  const noWait = async () => undefined
+
+  it('retries the same row and opens the grant when a retry succeeds', async () => {
+    const failures = { left: 2 }
+    const opened = await grantOpener(
+      deps({ registry: failingAdds(registry, failures), wait: noWait }),
+    )(body)
+    expect(failures.left).toBe(0)
+    await expect(registry.list()).resolves.toEqual([
+      {
+        grantId: opened.grantId,
+        accountId: opened.accountId,
+        labGrantKey: lab.toStringRaw(),
+        labAccountId: '0.0.600',
+      },
+    ])
+  })
+
+  it('names the grant and the account when every retry fails, and logs them', async () => {
+    const logged: string[] = []
+    const failures = { left: 100 }
+    const opener = grantOpener(
+      deps({
+        registry: failingAdds(registry, failures),
+        wait: noWait,
+        log: (line) => logged.push(line),
+      }),
+    )
+    const failure = await opener(body).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(GrantNotRegisteredError)
+    const { grantId, accountId, transactionId } = failure as GrantNotRegisteredError
+    expect(grantId).toMatch(/^grant-[0-9a-f]{16}$/)
+    expect(accountId).toBe('0.0.9001')
+    expect(transactionId).toBe('0.0.700-1796388464-000000001')
+    expect(failures.left).toBe(97)
+    expect(logged.join('\n')).toContain(grantId)
+    expect(logged.join('\n')).toContain('0.0.9001')
+    expect(logged.join('\n')).toContain('0.0.700-1796388464-000000001')
+  })
+
+  it('counts an unregistered account toward the limits until it is registered', async () => {
+    const failures = { left: 100 }
+    const counted: string[][] = []
+    const opener = grantOpener(
+      deps({
+        registry: failingAdds(registry, failures),
+        wait: noWait,
+        maxOpenGrantsPerLab: 1,
+        countOpenGrants: async (records) => {
+          counted.push(records.map((record) => record.accountId))
+          return records.length
+        },
+        log: () => undefined,
+      }),
+    )
+    await expect(opener(body)).rejects.toBeInstanceOf(GrantNotRegisteredError)
+    await expect(opener(body)).rejects.toMatchObject({ reason: 'too_many_open_grants_for_lab' })
+    expect(counted.at(-1)).toEqual(['0.0.9001'])
+    await expect(registry.list()).resolves.toEqual([])
+    failures.left = 0
+    await expect(opener(body)).rejects.toMatchObject({ reason: 'too_many_open_grants_for_lab' })
+    await expect(registry.list()).resolves.toMatchObject([{ accountId: '0.0.9001' }])
+    expect(counted.at(-1)).toEqual(['0.0.9001'])
+    expect(creations).toHaveLength(1)
+  })
+})
+
+describe('waiting for the opening turn', () => {
+  it('refuses with OpeningBusyError when the turn is not free in time, creating nothing', async () => {
+    let release: () => void = () => undefined
+    const stuck = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    const opener = grantOpener(
+      deps({
+        openingWaitMs: 30,
+        createAccount: async () => {
+          calls += 1
+          await stuck
+          return { accountId: '0.0.9001', transactionId: '0.0.700-1796388464-000000001' }
+        },
+      }),
+    )
+    const first = opener(body)
+    await expect(opener(body)).rejects.toBeInstanceOf(OpeningBusyError)
+    release()
+    await expect(first).resolves.toMatchObject({ accountId: '0.0.9001' })
+    expect(calls).toBe(1)
   })
 })
 

@@ -13,6 +13,7 @@ export type Settings = {
   policyKey: PrivateKey
   refundKey: PrivateKey
   registryPath: string
+  databaseUrl: string
   maxOpenGrants: number
   maxOpenGrantsPerLab: number
   maxGrantsPerLabPerDay: number
@@ -234,6 +235,22 @@ function wholeSeconds(env: Env, name: string, range: SecondsRange): number {
   return value
 }
 
+export const DATABASE_URL_ENV = 'POLICY_SIGNER_DB_URL'
+
+function databaseUrl(env: Env): string {
+  const text = required(env, DATABASE_URL_ENV)
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new SettingsError(`${DATABASE_URL_ENV} is not a URL`)
+  }
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    throw new SettingsError(`${DATABASE_URL_ENV} must be a postgres:// or postgresql:// URL`)
+  }
+  return text
+}
+
 function grantsToken(env: Env): string {
   const token = required(env, 'POLICY_SIGNER_TOKEN')
   if (token.length < MIN_TOKEN_LENGTH) {
@@ -267,6 +284,7 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     refundKey,
     grantsToken: grantsToken(env),
     registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
+    databaseUrl: databaseUrl(env),
     maxOpenGrants: positiveInteger(env, 'MAX_OPEN_GRANTS', DEFAULT_MAX_OPEN_GRANTS),
     maxOpenGrantsPerLab: positiveInteger(
       env,

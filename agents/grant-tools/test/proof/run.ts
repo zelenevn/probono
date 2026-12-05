@@ -40,6 +40,7 @@ import {
 } from '../../../../backend/policy-signer/src/hedera.ts'
 import { transferPreparer } from '../../../../backend/policy-signer/src/payment-transfer.ts'
 import { openRegistryFromLedger } from '../../../../backend/policy-signer/src/rebuild-command.ts'
+import { MemoryGrantRegistry } from '../../../../backend/policy-signer/src/registry.ts'
 import { oneAtATimePerKey } from '../../../../backend/policy-signer/src/serialized.ts'
 import { createSignerServer } from '../../../../backend/policy-signer/src/server.ts'
 import { loadOperator } from '../../../../backend/policy-signer/src/settings.ts'
@@ -272,7 +273,7 @@ const settings = {
 const { registry } = await openRegistryFromLedger({
   operatorAccountId: operator.operatorAccountId,
   policyPublicKeyHex: policyKey.publicKey.toStringRaw(),
-  registryPath: join(runDir, 'grants.json'),
+  registry: new MemoryGrantRegistry(),
 })
 const signer: Server = createSignerServer(
   signerDeps({

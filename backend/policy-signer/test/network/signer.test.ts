@@ -13,7 +13,7 @@ import { hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
 import { fetchAccount } from '../../src/mirror.ts'
 import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger, runRebuild } from '../../src/rebuild-command.ts'
-import type { GrantRegistry } from '../../src/registry.ts'
+import { type GrantRegistry, MemoryGrantRegistry } from '../../src/registry.ts'
 import { ReservationStore } from '../../src/reservations.ts'
 import { oneAtATimePerKey } from '../../src/serialized.ts'
 import { createSignerServer } from '../../src/server.ts'
@@ -139,10 +139,10 @@ beforeAll(async () => {
   const opened = await openRegistryFromLedger({
     operatorAccountId: operator.operatorAccountId,
     policyPublicKeyHex: policyHex(),
-    registryPath: settings.registryPath,
+    registry: new MemoryGrantRegistry(),
   })
   registry = opened.registry
-  expect(registry.list()).toEqual([])
+  await expect(registry.list()).resolves.toEqual([])
   server = createSignerServer(
     signerDeps({
       settings,
@@ -278,14 +278,17 @@ describe('policy signer on testnet', () => {
     const source = {
       operatorAccountId: operator.operatorAccountId,
       policyPublicKeyHex: policyHex(),
-      registryPath: settings.registryPath,
+      registry,
     }
     const report = await waitFor(
       () => runRebuild({ ...source, write: false }),
       (result) => result.equal,
       'the rebuilt registry to match the file',
     )
-    const atStartup = await openRegistryFromLedger(source)
+    const atStartup = await openRegistryFromLedger({
+      ...source,
+      registry: new MemoryGrantRegistry(),
+    })
     record('rebuild', {
       grants: report.rebuilt.length,
       skipped: report.skipped,
@@ -294,6 +297,6 @@ describe('policy signer on testnet', () => {
     expect(report.equal).toBe(true)
     expect(report.rebuilt).toHaveLength(4)
     expect(report.skipped).toEqual([])
-    expect(atStartup.registry.list()).toEqual(registry.list())
+    expect(await atStartup.registry.list()).toEqual(await registry.list())
   })
 })

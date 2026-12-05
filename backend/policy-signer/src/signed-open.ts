@@ -26,7 +26,7 @@ export type SignedOpenDeps = {
   resolveLab: ResolveLab | null
   accountKey: (accountId: string) => Promise<unknown>
   now: () => number
-  nonces: NonceMemory
+  nonces: NonceStore
   open: (body: OpenBody) => Promise<OpenedGrant>
 }
 
@@ -38,7 +38,11 @@ const signedFields = ['labGrantKey', 'labAccountId', 'labName', 'requestedAt', '
 const noncePattern = /^[A-Za-z0-9_-]{16,128}$/
 const signatureHex = /^[0-9a-fA-F]{128}$/
 
-export class NonceMemory {
+export type NonceStore = {
+  firstUse: (nonce: string, now: number) => boolean | Promise<boolean>
+}
+
+export class NonceMemory implements NonceStore {
   readonly #windowSeconds: number
   readonly #seen = new Map<string, number>()
 
@@ -193,7 +197,7 @@ async function verify(
   if (!signatureValid(request, key, headers.signature ?? '')) {
     refuse('signature_invalid', 'the signature does not verify over the canonical body')
   }
-  if (!deps.nonces.firstUse(request.nonce, now)) {
+  if (!(await deps.nonces.firstUse(request.nonce, now))) {
     refuse('nonce_reused', `the nonce was used in the last ${NONCE_WINDOW_SECONDS} s`)
   }
   return request

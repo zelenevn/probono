@@ -1,12 +1,5 @@
 import type { MirrorOptions } from './mirror.ts'
-import {
-  type GrantRecord,
-  GrantRegistry,
-  loadRegistry,
-  mergeRegistries,
-  sameRegistry,
-  saveRegistry,
-} from './registry.ts'
+import { type GrantRecord, type GrantRegistry, sameRegistry } from './registry.ts'
 import {
   fetchCreatedGrantAccounts,
   type RebuiltRegistry,
@@ -18,7 +11,7 @@ type RebuildReport = {
   rebuilt: GrantRecord[]
   skipped: SkippedAccount[]
   otherPolicy: SkippedAccount[]
-  file: GrantRecord[]
+  stored: GrantRecord[]
   equal: boolean
   written: boolean
 }
@@ -26,7 +19,7 @@ type RebuildReport = {
 type LedgerSource = {
   operatorAccountId: string
   policyPublicKeyHex: string
-  registryPath: string
+  registry: GrantRegistry
   mirror?: MirrorOptions
 }
 
@@ -37,19 +30,17 @@ async function rebuildFromLedger(source: LedgerSource): Promise<RebuiltRegistry>
 
 export async function runRebuild(args: LedgerSource & { write: boolean }): Promise<RebuildReport> {
   const { grants, skipped, otherPolicy } = await rebuildFromLedger(args)
-  const file = loadRegistry(args.registryPath)
-  const equal = sameRegistry(grants, file)
-  if (args.write) await saveRegistry(args.registryPath, mergeRegistries(file, grants))
-  return { rebuilt: grants, skipped, otherPolicy, file, equal, written: args.write }
+  const stored = await args.registry.list()
+  const equal = sameRegistry(grants, stored)
+  if (args.write) await args.registry.mergeLedger(grants)
+  return { rebuilt: grants, skipped, otherPolicy, stored, equal, written: args.write }
 }
 
 export async function openRegistryFromLedger(
   source: LedgerSource,
 ): Promise<{ registry: GrantRegistry; skipped: SkippedAccount[]; otherPolicy: SkippedAccount[] }> {
-  const { grants, skipped, otherPolicy } = await rebuildFromLedger(source)
-  return {
-    registry: await GrantRegistry.fromRecordsAndSave(source.registryPath, grants),
-    skipped,
-    otherPolicy,
-  }
+  const { skipped, otherPolicy } = await source.registry.replaceFromLedger(() =>
+    rebuildFromLedger(source),
+  )
+  return { registry: source.registry, skipped, otherPolicy }
 }

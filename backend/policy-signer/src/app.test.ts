@@ -30,7 +30,7 @@ import {
 } from './app.ts'
 import { labResolver } from './name-source.ts'
 import type { PreparedTransfer } from './payment-transfer.ts'
-import { GrantRegistry } from './registry.ts'
+import { MemoryGrantRegistry } from './registry.ts'
 import { lapseOf, ReservationStore } from './reservations.ts'
 import { oneAtATimePerKey } from './serialized.ts'
 import { createSignerServer } from './server.ts'
@@ -157,13 +157,15 @@ async function start(
   appSettings: AppSettings = settings,
   resolveLab: ReturnType<typeof labResolver> | null = null,
 ) {
-  const registry = GrantRegistry.open(tempRegistryPath('app'))
-  await registry.add({
-    grantId,
-    accountId: GRANT,
-    labGrantKey: labKey.publicKey.toStringRaw(),
-    labAccountId: LAB,
-  })
+  const registry = new MemoryGrantRegistry()
+  await registry.inOpeningTurn((turn) =>
+    turn.add({
+      grantId,
+      accountId: GRANT,
+      labGrantKey: labKey.publicKey.toStringRaw(),
+      labAccountId: LAB,
+    }),
+  )
   let created = 0
   let prepared = 0
   const published: PolicyDecision[] = []
@@ -294,6 +296,7 @@ describe('payments through the wired signer', () => {
       POLICY_KEY: PrivateKey.generateED25519().toStringDer(),
       REFUND_KEY: PrivateKey.generateED25519().toStringDer(),
       POLICY_SIGNER_TOKEN: TOKEN,
+      POLICY_SIGNER_DB_URL: 'postgres://signer:signer@127.0.0.1:1/signer',
       SEPOLIA_RPC_URL: 'http://127.0.0.1:1',
     })
     expect(defaults.names).toEqual({ source: 'ens', rpcUrl: 'http://127.0.0.1:1' })
@@ -479,7 +482,7 @@ describe('a grant opened with the lab signature, names from a faked ENS', () => 
     const response = await openSigned(signedBody(OTHER_LAB, 'lab-b.labs.probono.eth'), otherLabKey)
     expect(response).toMatchObject({ status: 201, body: { accountId: '0.0.9001' } })
     expect(created()).toBe(1)
-    expect(registry.list().map((record) => record.labAccountId)).toEqual([LAB, OTHER_LAB])
+    expect((await registry.list()).map((record) => record.labAccountId)).toEqual([LAB, OTHER_LAB])
   })
 
   it('refuses a lab that already holds the per-lab limit of open grants', async () => {
@@ -579,13 +582,15 @@ describe('a grant opened with the lab signature, names from a faked ENS', () => 
 
 describe('the wired closing job', () => {
   it('reads the grant from the Mirror Node and returns its excess to the donor', async () => {
-    const registry = GrantRegistry.open(tempRegistryPath('app-closing'))
-    await registry.add({
-      grantId,
-      accountId: GRANT,
-      labGrantKey: labKey.publicKey.toStringRaw(),
-      labAccountId: LAB,
-    })
+    const registry = new MemoryGrantRegistry()
+    await registry.inOpeningTurn((turn) =>
+      turn.add({
+        grantId,
+        accountId: GRANT,
+        labGrantKey: labKey.publicKey.toStringRaw(),
+        labAccountId: LAB,
+      }),
+    )
     const steps: unknown[] = []
     const job = closingJobFor({
       settings,
@@ -642,13 +647,15 @@ describe('the wired closing job', () => {
 
 describe('the real wiring of payments and the closing job', () => {
   async function registryWithGrant() {
-    const registry = GrantRegistry.open(tempRegistryPath('app-wiring'))
-    await registry.add({
-      grantId,
-      accountId: GRANT,
-      labGrantKey: labKey.publicKey.toStringRaw(),
-      labAccountId: LAB,
-    })
+    const registry = new MemoryGrantRegistry()
+    await registry.inOpeningTurn((turn) =>
+      turn.add({
+        grantId,
+        accountId: GRANT,
+        labGrantKey: labKey.publicKey.toStringRaw(),
+        labAccountId: LAB,
+      }),
+    )
     return registry
   }
 

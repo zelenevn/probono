@@ -16,7 +16,7 @@ export type GrantSummary =
 export type GrantPage = { grants: GrantSummary[]; next: string | null }
 
 export type GrantListDeps = {
-  records: () => GrantRecord[]
+  records: () => GrantRecord[] | Promise<GrantRecord[]>
   readFeed: () => Promise<TopicMessage[]>
   ledgerOf: (record: GrantRecord, feed: TopicMessage[]) => Promise<GrantLedger>
 }
@@ -90,7 +90,7 @@ async function inBatches<T, R>(
 }
 
 export async function listGrants(query: PageQuery, deps: GrantListDeps): Promise<GrantPage> {
-  const { page, next } = pageOf(deps.records(), query)
+  const { page, next } = pageOf(await deps.records(), query)
   let feed: TopicMessage[]
   try {
     feed = await deps.readFeed()

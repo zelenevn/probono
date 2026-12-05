@@ -2,7 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { SimpleKeyType } from '@probono/shared'
 import { MirrorNodeError } from '@probono/shared'
-import { errorMessage } from './errors.ts'
+import { DatabaseError } from './database.ts'
+import { errorMessage, OpeningBusyError } from './errors.ts'
 import { grantIdPattern } from './grant-id.ts'
 import {
   GrantListQueryError,
@@ -11,7 +12,12 @@ import {
   parsePageQuery,
 } from './grant-list.ts'
 import type { GrantView } from './ledger.ts'
-import { type OpenedGrant, OpenGrantError, type OpenGrantRefusal } from './open-grant.ts'
+import {
+  GrantNotRegisteredError,
+  type OpenedGrant,
+  OpenGrantError,
+  type OpenGrantRefusal,
+} from './open-grant.ts'
 import { PaymentRequestError, type PaymentRequestRefusal } from './payment-request.ts'
 import { DecisionNotPublishedError, type PaymentDesk } from './payments.ts'
 import { LabResolverError, type LabSignatureHeaders } from './signed-open.ts'
@@ -24,6 +30,7 @@ export type ServerDeps = {
   grantView: (grantId: string) => Promise<GrantView | null>
   listGrants: (query: PageQuery) => Promise<GrantPage>
   requestPayment: PaymentDesk
+  databaseAnswers?: () => Promise<boolean>
   log?: (line: string) => void
 }
 
@@ -60,11 +67,13 @@ class HttpError extends Error {
   override name = 'HttpError'
   readonly status: number
   readonly code: string
+  readonly extra: Record<string, string>
 
-  constructor(status: number, code: string, detail: string) {
+  constructor(status: number, code: string, detail: string, extra: Record<string, string> = {}) {
     super(detail)
     this.status = status
     this.code = code
+    this.extra = extra
   }
 }
 
@@ -150,6 +159,19 @@ function asHttpError(error: unknown): HttpError {
   if (error instanceof MirrorNodeError) {
     return new HttpError(502, 'mirror_unavailable', error.message)
   }
+  if (error instanceof GrantNotRegisteredError) {
+    return new HttpError(502, 'grant_not_registered', error.message, {
+      grantId: error.grantId,
+      accountId: error.accountId,
+      transactionId: error.transactionId,
+    })
+  }
+  if (error instanceof OpeningBusyError) {
+    return new HttpError(503, 'opening_busy', error.message)
+  }
+  if (error instanceof DatabaseError) {
+    return new HttpError(502, 'database_unavailable', 'the signer database failed; see its log')
+  }
   return new HttpError(500, 'internal_error', 'the signer failed; see its log')
 }
 
@@ -178,6 +200,9 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
   }
   if (pathname === '/healthz') {
     allow(request, 'GET')
+    if (deps.databaseAnswers && !(await deps.databaseAnswers())) {
+      throw new HttpError(503, 'database_unavailable', 'the signer database does not answer')
+    }
     return send(response, 200, { status: 'ok' })
   }
   if (pathname === '/policy-key') {
@@ -223,7 +248,11 @@ export function createSignerServer(deps: ServerDeps): Server {
       if (failure.status >= 500) {
         log(`${request.method} ${request.url} failed: ${errorMessage(error)}`)
       }
-      send(response, failure.status, { error: failure.code, detail: failure.message })
+      send(response, failure.status, {
+        error: failure.code,
+        detail: failure.message,
+        ...failure.extra,
+      })
     })
   })
 }

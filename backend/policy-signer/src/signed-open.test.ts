@@ -250,6 +250,35 @@ describe('signedGrantOpener', () => {
     await expect(open(later, signed(later))).resolves.toBe(opened)
     expect(opens).toHaveLength(2)
   })
+
+  it('waits for a nonce store that answers later, and refuses a nonce it has seen', async () => {
+    const asked: Array<[string, number]> = []
+    const store = {
+      firstUse: async (nonce: string, now: number) => {
+        asked.push([nonce, now])
+        return false
+      },
+    }
+    const body = request()
+    await expect(
+      signedGrantOpener(deps({ nonces: store }))(body, signed(body)),
+    ).rejects.toMatchObject({ reason: 'nonce_reused' })
+    expect(asked).toEqual([['nonce-0123456789abcdef', NOW]])
+    expect(opens).toEqual([])
+  })
+
+  it('opens nothing when the nonce store fails', async () => {
+    const store = {
+      firstUse: async () => {
+        throw new Error('database down')
+      },
+    }
+    const body = request()
+    await expect(signedGrantOpener(deps({ nonces: store }))(body, signed(body))).rejects.toThrow(
+      /database down/,
+    )
+    expect(opens).toEqual([])
+  })
 })
 
 describe('keySignsAlone', () => {

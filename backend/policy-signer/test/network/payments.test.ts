@@ -13,7 +13,7 @@ import { topicPublisher } from '../../src/decision-log.ts'
 import { hederaAccountCreator, testnetClient } from '../../src/hedera.ts'
 import { transferPreparer } from '../../src/payment-transfer.ts'
 import { openRegistryFromLedger } from '../../src/rebuild-command.ts'
-import type { GrantRegistry } from '../../src/registry.ts'
+import { type GrantRegistry, MemoryGrantRegistry } from '../../src/registry.ts'
 import type { ReservationStore } from '../../src/reservations.ts'
 import { oneAtATimePerKey } from '../../src/serialized.ts'
 import { createSignerServer, SIGNATURE_HEADER } from '../../src/server.ts'
@@ -172,7 +172,7 @@ beforeAll(async () => {
   const opened = await openRegistryFromLedger({
     operatorAccountId: operator.operatorAccountId,
     policyPublicKeyHex: policyKey.publicKey.toStringRaw(),
-    registryPath: join(runDir, 'grants.json'),
+    registry: new MemoryGrantRegistry(),
   })
   registry = opened.registry
   reservations = await restoredReservations({ settings, registry })

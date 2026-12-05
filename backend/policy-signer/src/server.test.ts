@@ -1,9 +1,11 @@
 import type { AddressInfo } from 'node:net'
 import { MirrorNodeError } from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
+import { DatabaseError } from './database.ts'
+import { OpeningBusyError } from './errors.ts'
 import { GrantListQueryError, type GrantPage, type PageQuery } from './grant-list.ts'
 import type { GrantView } from './ledger.ts'
-import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
+import { GrantNotRegisteredError, type OpenedGrant, OpenGrantError } from './open-grant.ts'
 import { PaymentRequestError } from './payment-request.ts'
 import { DecisionNotPublishedError, type PaymentAnswer } from './payments.ts'
 import { createSignerServer, type ServerDeps } from './server.ts'
@@ -99,6 +101,31 @@ describe('signer HTTP API', () => {
     await expect(call('GET', '/healthz')).resolves.toEqual({ status: 200, body: { status: 'ok' } })
   })
 
+  it('answers /healthz with 200 while the database answers', async () => {
+    const { call } = await start({ databaseAnswers: async () => true })
+    await expect(call('GET', '/healthz')).resolves.toEqual({ status: 200, body: { status: 'ok' } })
+  })
+
+  it('answers /healthz with 503 when the database does not answer', async () => {
+    const { call } = await start({ databaseAnswers: async () => false })
+    await expect(call('GET', '/healthz')).resolves.toMatchObject({
+      status: 503,
+      body: { error: 'database_unavailable' },
+    })
+  })
+
+  it('answers 502 and logs the cause when a database query fails during a request', async () => {
+    const { call, logged } = await start({
+      grantView: async () => {
+        throw new DatabaseError('database query failed: ECONNRESET')
+      },
+    })
+    const response = await call('GET', `/grants/${view.grantId}`)
+    expect(response).toMatchObject({ status: 502, body: { error: 'database_unavailable' } })
+    expect(JSON.stringify(response.body)).not.toContain('ECONNRESET')
+    expect(logged.join('\n')).toContain('ECONNRESET')
+  })
+
   it('returns the public half of the policy key', async () => {
     const { call } = await start()
     await expect(call('GET', '/policy-key')).resolves.toEqual({ status: 200, body: policyKey })
@@ -135,6 +162,8 @@ describe('signer HTTP API', () => {
       'too_many_open_grants',
     ],
     ['a Mirror Node failure', new MirrorNodeError('HTTP 503'), 502, 'mirror_unavailable'],
+    ['a database failure', new DatabaseError('down'), 502, 'database_unavailable'],
+    ['an opening that waited too long', new OpeningBusyError('busy'), 503, 'opening_busy'],
     ['anything else', new Error('INSUFFICIENT_PAYER_BALANCE'), 500, 'internal_error'],
   ])('maps %s on POST /grants', async (_name, error, status, code) => {
     const { call } = await start({
@@ -145,6 +174,26 @@ describe('signer HTTP API', () => {
     const response = await call('POST', '/grants', '{}')
     expect(response.status).toBe(status)
     expect(response.body.error).toBe(code)
+  })
+
+  it('names the grant and account in a 502 when an account was created but not registered', async () => {
+    const { call, logged } = await start({
+      openGrant: async () => {
+        throw new GrantNotRegisteredError(
+          { grantId: 'grant-0011223344556677', accountId: '0.0.9001', transactionId: 'tx-1' },
+          new Error('database down'),
+        )
+      },
+    })
+    const response = await call('POST', '/grants', '{}')
+    expect(response.status).toBe(502)
+    expect(response.body).toMatchObject({
+      error: 'grant_not_registered',
+      grantId: 'grant-0011223344556677',
+      accountId: '0.0.9001',
+      transactionId: 'tx-1',
+    })
+    expect(logged.join('\n')).toContain('grant-0011223344556677')
   })
 
   it('refuses a body that is not JSON', async () => {
@@ -492,6 +541,7 @@ describe('POST /payments', () => {
       'decision_not_published',
     ],
     ['a Mirror Node failure', new MirrorNodeError('HTTP 503'), 502, 'mirror_unavailable'],
+    ['a database failure', new DatabaseError('down'), 502, 'database_unavailable'],
     ['anything else', new Error('boom'), 500, 'internal_error'],
   ])('maps %s', async (_name, error, status, code) => {
     const { send } = await start({

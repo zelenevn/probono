@@ -2,7 +2,7 @@
 
 The service that holds the policy key and the refund key. It opens grant accounts, works out from the public ledger alone what state each grant is in, and decides whether one payment from a grant may happen; if so it builds the transfer and signs it with the policy key. When a grant ends it gives back, on its own, every unit of USDC that was not spent, and posts `grant.closed`. There is no smart contract: `POST /payments` is the spending limit.
 
-Nothing here treats the service's memory or disk as the truth about money. Every answer about a grant is computed from the Mirror Node and the request feed on each request. The one file the service keeps, the grant registry, is an index and can be rebuilt from the ledger. The one thing held in memory, the open reservations, is rebuilt from the receipt log at startup.
+Nothing here treats the service's memory or its own storage as the truth about money. Every answer about a grant is computed from the Mirror Node and the request feed on each request. What the service keeps in its Postgres database, the grant registry and the nonces of signed openings, is an index and a replay guard: the registry can be rebuilt from the ledger, and a nonce matters for five minutes. The one thing held in memory, the open reservations, is rebuilt from the receipt log at startup. See "Storage".
 
 TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet only.
 
@@ -11,10 +11,18 @@ TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet on
 ```sh
 cd packages/shared && npm install && npm run build
 cd ../../backend/policy-signer && npm install
+docker run -d --name probono-db -p 127.0.0.1:5434:5432 \
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=probono \
+  postgres:17-alpine
+docker exec probono-db psql -U postgres -d probono -c "
+  CREATE ROLE policy_signer LOGIN PASSWORD 'policy_signer';
+  ALTER ROLE policy_signer SET search_path = policy_signer;
+  REVOKE ALL ON SCHEMA public FROM PUBLIC;
+  CREATE SCHEMA policy_signer AUTHORIZATION policy_signer;"
 npm start
 ```
 
-`npm start` reads the repo-root `.env` and listens on the host and port of `POLICY_SIGNER_URL` (default `http://localhost:8081`). With the default it accepts connections from this machine only.
+The signer needs its own login and schema in a Postgres database (17 is what Dokploy runs), named by `POLICY_SIGNER_DB_URL`. The lines above prepare them the way Dokploy's `db-setup` does: a login `policy_signer`, not a superuser, owning the schema `policy_signer`, with `search_path = policy_signer` on the role and no rights on `public`; they match the root `.env.example`. `npm start` reads the repo-root `.env` and listens on the host and port of `POLICY_SIGNER_URL` (default `http://localhost:8081`). With the default it accepts connections from this machine only.
 
 ## Environment
 
@@ -25,7 +33,8 @@ npm start
 | `REFUND_KEY` | yes | Refund private key, DER hex, different from the policy key |
 | `POLICY_SIGNER_TOKEN` | yes, new | Bearer token for `POST /grants`, at least 32 characters |
 | `POLICY_SIGNER_URL` | no | Listen address, default `http://localhost:8081` |
-| `GRANT_REGISTRY_PATH` | no, new | Registry file, default `backend/policy-signer/.data/grants.json` (git-ignored) |
+| `POLICY_SIGNER_DB_URL` | yes, new | The Postgres database, `postgres://user:password@host:port/database` (or `postgresql://`). Unset, not a URL, or another scheme: the service refuses to start and names the setting, never the value. A database it cannot reach at startup refuses to start too, naming the setting, the host, port and database, but not the user or password. See "Storage" |
+| `GRANT_REGISTRY_PATH` | no | The old registry file, default `backend/policy-signer/.data/grants.json` (git-ignored). Read once, at startup, into an empty database, then never again; see "Importing the old registry file" |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
 | `MAX_OPEN_GRANTS_PER_LAB` | no | Most grants one lab account may have open at once, on both paths of `POST /grants`, default 3 |
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open in any 24 hours, on both paths of `POST /grants`, default 10 |
@@ -44,7 +53,7 @@ The network, Mirror Node, USDC token and facilitator fee payer come from `@probo
 
 | Method and path | Answer |
 | --- | --- |
-| `GET /healthz` | `200 {"status":"ok"}` |
+| `GET /healthz` | `200 {"status":"ok"}` while the database answers `SELECT 1` within 5 seconds; otherwise `503 {"error":"database_unavailable"}` |
 | `GET /policy-key` | `200 {"type":"ED25519","key":"<raw public key hex>"}` |
 | `POST /grants` | Needs `Content-Type: application/json` and either `Authorization: Bearer <POLICY_SIGNER_TOKEN>` with body `{"labGrantKey":"<public key>","labAccountId":"0.0.x"}`, or no `Authorization` header, the lab's signature in `X-Probono-Lab-Key` and `X-Probono-Lab-Signature`, and body `{"labGrantKey","labAccountId","labName","requestedAt","nonce"}` (see "Who may open a grant"). `201 {grantId, accountId, transactionId, key}` |
 | `GET /grants?limit=&after=` | `200 {grants, next}`: the registry as a list, see "Listing the grants" |
@@ -80,6 +89,9 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | 429 | `too_many_requests` | `POST /payments` for a grant that already had 120 decisions in the last 60 seconds, see "The rate limit" |
 | 415 | `unsupported_media_type` | `POST /grants` or `POST /payments` with a content type other than `application/json` |
 | 502 | `mirror_unavailable` | Any Mirror Node failure, timeout or malformed answer |
+| 502 | `grant_not_registered` | `POST /grants` created the grant account on the ledger but could not register it after 3 attempts. The body also carries `grantId`, `accountId` and `transactionId`, so the lab knows the grant exists; see "When registration fails" |
+| 503 | `opening_busy` | `POST /grants` waited 60 seconds for the opening turn (another opening held it, in this process or in another copy of the signer). Nothing was created; send it again |
+| 502 | `database_unavailable` | Any database failure during a request; the detail does not repeat the cause, which is logged. `GET /healthz` answers 503 with this code when the database does not answer |
 | 502 | `decision_not_published` | `POST /payments` whose decision could not be posted to the receipt log; nothing was signed and nothing stays reserved, so the same request can be sent again |
 | 500 | `internal_error` | Anything else, logged; the detail is not returned |
 
@@ -96,7 +108,7 @@ A request with no `Authorization` header and the two lab headers takes the secon
 5. `labName` resolves in ENS to `labAccountId` (`lab_name_mismatch`) and its `status` is not `delisted` (`lab_delisted`); a lab with no status record is accepted;
 6. the key is one of the account's keys, read from the Mirror Node, that may sign alone: the account's key itself, a member of a threshold key with threshold 1, or the only key of a key list, at any depth (`lab_key_not_on_account`);
 7. the signature verifies (`signature_invalid`);
-8. the nonce was not seen in the last 5 minutes (`nonce_reused`); nonces are kept in memory, so a restart forgets them, and the 60-second window still bounds a replay;
+8. the nonce was not seen in the last 5 minutes (`nonce_reused`); nonces are kept in the database, so a restart remembers them and a second copy of the signer sees them (see "Storage"). The nonce is used up once the signature verifies, even if a limit then refuses the opening, as before;
 9. the limits below hold.
 
 An ENS failure is a 502 `ens_unavailable` and a Mirror Node failure a 502 `mirror_unavailable`, never a refusal.
@@ -119,9 +131,9 @@ Before creating an account the service counts, from the ledger, the grants that 
 
 The same count, over the grants of one `labAccountId` only, must stay below `MAX_OPEN_GRANTS_PER_LAB` (default 3), on both paths, or the request is refused with 409 `too_many_open_grants_for_lab`. The operator pays about 1.5 HBAR for each account, so one registered lab must not be able to drain it.
 
-Grants that close quickly do not count as open, so a lab could still open and abandon accounts in a loop. A second limit therefore counts, over the grants of one `labAccountId`, those whose accounts were created in the last 24 hours, and refuses with 429 `too_many_grants_for_lab_today` at `MAX_GRANTS_PER_LAB_PER_DAY` (default 10), on both paths. The creation time is read from the Mirror Node (`created_timestamp` of the grant account), not from the registry: the registry holds no time and is rebuilt from the ledger, while the ledger's creation time cannot be changed. Each time read is kept in memory, since it never changes. An account whose time cannot be read counts as created in the last 24 hours, so a Mirror Node failure never lets more through. The check runs in the same one-at-a-time turn as the open-grant limit.
+Grants that close quickly do not count as open, so a lab could still open and abandon accounts in a loop. A second limit therefore counts, over the grants of one `labAccountId`, those whose accounts were created in the last 24 hours, and refuses with 429 `too_many_grants_for_lab_today` at `MAX_GRANTS_PER_LAB_PER_DAY` (default 10), on both paths. The creation time is read from the Mirror Node (`created_timestamp` of the grant account), not from the registry: the registry's `registered_at` is not used, since the registry is rebuilt from the ledger and imported rows have no time, while the ledger's creation time cannot be changed. Each time read is kept in memory, since it never changes. An account whose time cannot be read counts as created in the last 24 hours, so a Mirror Node failure never lets more through. The check runs in the same one-at-a-time turn as the open-grant limit.
 
-It does not count when it is `awaiting_request` and older than 30 minutes, `expired`, `closed`, or `active` past `spendBy`. A grant whose state cannot be read (any Mirror Node failure) counts as open, and the count goes on with the next grant; if the request feed cannot be read, every grant counts as open. A read failure therefore never lets more grants through. Requests are handled one at a time, so concurrent requests cannot slip past the limit.
+It does not count when it is `awaiting_request` and older than 30 minutes, `expired`, `closed`, or `active` past `spendBy`. A grant whose state cannot be read (any Mirror Node failure) counts as open, and the count goes on with the next grant; if the request feed cannot be read, every grant counts as open. A read failure therefore never lets more grants through. Requests are handled one at a time, so concurrent requests cannot slip past the limit: inside one process by `oneAtATime`, and across every copy of the signer on one database by a Postgres advisory lock held from the first count to the registration (see "Storage"). A request waits at most 60 seconds (`OPENING_WAIT_MS`) for its turn in the process and at most 60 seconds (`OPENING_LOCK_WAIT_MS`) for the database lock; past either it gets 503 `opening_busy` and nothing is created. An opening that holds the turn is never cut off by these waits.
 
 ## The grant account
 
@@ -150,7 +162,7 @@ A donor should also compare `keys.lab` with the lab key the lab announced, when 
 
 ## The registry
 
-At startup the service rebuilds the registry from the ledger and uses that; if the rebuild fails, it refuses to start. `.data/grants.json` (`{ "version": 1, "grants": [{ grantId, accountId, labGrantKey, labAccountId }] }`, written atomically) is only a cache of the result. A missing file is normal, and the file's contents are never read at startup. The rebuild reads:
+At startup the service rebuilds the registry from the ledger and uses that; if the rebuild fails, it refuses to start. The result is written to the `grants` table, which is only an index of it. The rebuild reads:
 
 - the operator's successful `CRYPTOCREATEACCOUNT` transactions whose transaction memo is `probono:grant:<grantId> lab:<labAccountId>`;
 - the created account's memo must be `probono:grant:<grantId>`, and the account must not be deleted;
@@ -158,14 +170,72 @@ At startup the service rebuilds the registry from the ledger and uses that; if t
 
 The lab account ID is not visible on the account itself, so it travels in the creation transaction's memo. Accounts that look like grants but fail a check are listed as skipped, with the reason. Grant accounts whose key names another policy key are listed separately as belonging to another policy key; they are not ours, and they are not counted as skipped (the network tests create such accounts on every run). Two accounts claiming one grant ID stop the rebuild.
 
-When registration fails after the account was created, the service logs the grant ID, the account ID and the transaction ID; the next startup picks the account up from the ledger.
+The rebuilt registry replaces the stored one, as the file was replaced before: every grant the ledger shows is written (an existing row takes the ledger's values), and a stored grant the ledger does not show is dropped. One exception: a grant registered by `POST /grants` within 5 minutes (`LEDGER_CATCH_UP_SECONDS`) before the ledger read started is kept, because the Mirror Node may not show its account yet; another copy of the signer may have just opened it. The next startup settles it. The read, the deletion and the writes use the database's clock, and the replacement is one transaction under the registry lock. It logs `the ledger rebuild dropped <n> grants from the registry`, and for each dropped grant that came from the old file, `dropped imported grant <grantId> (account <accountId>): the ledger does not show it`.
+
+### When registration fails
+
+When the account was created but the insert into the registry fails, the service tries the same row again, 3 times in all (after 200 and 400 ms); a retry that finds the row already there counts as success. If all fail, it logs the grant ID, the account ID, the transaction ID and the cause on stderr, and answers 502 `grant_not_registered` with `grantId`, `accountId` and `transactionId` in the body. The grant stays pending in that process: at the start of every later opening turn it is inserted again, and until it is registered it counts toward `MAX_OPEN_GRANTS`, `MAX_OPEN_GRANTS_PER_LAB` and `MAX_GRANTS_PER_LAB_PER_DAY` as if it were in the registry. The next startup picks the account up from the ledger in any case. Another copy of the signer does not see a pending grant until it is registered.
 
 ```sh
-npm run registry:rebuild            # compare; exit 1 if the ledger and the file differ
-npm run registry:rebuild -- --write # merge the ledger into the file
+npm run registry:rebuild            # compare; exit 1 if the ledger and the database differ
+npm run registry:rebuild -- --write # merge the ledger into the database
 ```
 
-`--write` merges: an entry the ledger also holds is replaced by the ledger's version, an entry only the file holds is kept, and the ledger's other entries are added. No entry is dropped. Either way the script lists what it skipped and exits 1 if it skipped anything.
+The script reads the root `.env`, including `POLICY_SIGNER_DB_URL`, and migrates the database first. `--write` merges: an entry the ledger also holds is replaced by the ledger's version, an entry only the database holds is kept, and the ledger's other entries are added. No entry is dropped. Either way the script lists what it skipped and exits 1 if it skipped anything.
+
+## Storage
+
+One schema in a Postgres database, named by `POLICY_SIGNER_DB_URL`, through `pg` 8.23.1 (node-postgres: the plain, widely used driver with a connection pool and no ORM; the other TypeScript services are expected to use it too). On Dokploy every backend service shares one Postgres instance managed by Dokploy (`probono-db-hr40lv:5432`, database `probono`, reached over the external network `dokploy-network`), one schema per service. The signer logs in as `policy_signer`, which owns the schema `policy_signer` and has `search_path = policy_signer` set on the role; the `db-setup` service creates both. The signer never names a schema: its tables, `schema_migrations` included, land in `policy_signer` through the role's `search_path`, and it needs no right outside that schema. Its advisory locks are session locks any login may take; the lock keys (`hashtext('policy-signer:…')`) are the signer's own, so other services on the same database do not collide with them.
+
+| Table | Holds |
+| --- | --- |
+| `grants` | The registry: `grant_id` (primary key), `account_id` (unique), `lab_grant_key`, `lab_account_id`, `position` (identity, the order of `GET /grants`) and `registered_at` (when a row was written by an opening or the ledger rebuild; empty for imported rows) |
+| `signed_open_nonces` | `nonce` (primary key) and `used_at`, Unix seconds of the signer's clock |
+| `registry_imports` | One row once the old file has been imported: its path, how many grants, when |
+| `schema_migrations` | The migrations applied |
+
+Nothing in it is the truth about money. The registry only says which accounts are ours; every answer about a grant still comes from the Mirror Node and the feed, and the open reservations are still rebuilt from the receipt log at startup and kept in memory.
+
+### Migrations
+
+Versioned SQL files in `migrations/` (`001_grant_registry.sql`, `002_signed_open_nonces.sql`), numbered from 001 with no gap; anything else in the folder stops the start. At startup, before anything else touches the database, the service takes the advisory lock `hashtext('policy-signer:migrations')`, creates `schema_migrations` if it is missing, and applies each file it has not recorded, each in its own transaction together with its row in `schema_migrations`. A migration that fails is rolled back and the service refuses to start. A rerun applies nothing; the files also use `IF NOT EXISTS`. Two copies starting together apply each file once.
+
+### Who guards what
+
+| Rule | Guarded by |
+| --- | --- |
+| The open-grant limits (`MAX_OPEN_GRANTS`, `MAX_OPEN_GRANTS_PER_LAB`) and the daily limit (`MAX_GRANTS_PER_LAB_PER_DAY`) | One opening at a time across every copy of the signer: the session advisory lock `hashtext('policy-signer:registry')`, held on one connection from reading the registry, through the counts and the account creation, to inserting the row. The counts themselves are still read from the Mirror Node, as above. Inside one process the requests still queue first, so one copy holds at most one connection for opening. The lock is taken with `pg_try_advisory_lock`, retried every 250 ms for up to 60 seconds, never with a blocking wait |
+| A grant registered once | The primary key on `grant_id` and the unique constraint on `account_id`; a duplicate is refused with the old message (`grant … is already registered`, `account … is already registered`). The same lock also covers the import and the ledger rebuild |
+| A nonce used once | The primary key on `nonce`: one `INSERT … ON CONFLICT (nonce) DO UPDATE … WHERE used_at <= now - 300` claims a nonce that is new or older than the window, atomically, and returns nothing to every other attempt. Older nonces are deleted after each claim |
+| The import runs once | A transaction under the registry lock that checks `registry_imports` and that `grants` is empty, inserts every grant and the `registry_imports` row, and commits; or writes nothing |
+
+If the lock's connection breaks (or its session is killed), Postgres releases the lock. A connection on which a query failed is closed, not reused. The import, the ledger rebuild and `registry:rebuild --write` take the same lock the same way but wait up to 10 minutes (`MAINTENANCE_LOCK_WAIT_MS`), then run in one transaction.
+
+**Two copies of the signer are not yet safe for payments.** The rules above hold across copies, but the open reservations and the request IDs of `POST /payments` are still in each process's memory, so two copies could each approve a payment against the same unreserved room. Run one copy.
+
+### Failures
+
+Every connection of the pool is opened with `keepAlive` and these limits, none of which can cut off a legitimate opening, since an opening runs only short statements and holds its lock between them, outside any transaction:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| `connectionTimeoutMillis` | 5 s | Getting a connection |
+| `statement_timeout` | 15 s | Every statement here takes milliseconds |
+| `lock_timeout` | 10 s | Row locks are held for milliseconds; the registry lock is never waited for inside a statement |
+| `idle_in_transaction_session_timeout` | 60 s | Transactions (import, ledger rebuild, merge, migrations) do no network calls inside |
+| `query_timeout` (client side) | 20 s | Also bounds a database that has stopped answering without closing the connection |
+
+The closing job bounds its read of the registry at 30 seconds (`REGISTRY_READ_TIMEOUT_MS`) and logs `closing run failed: reading the registry took longer than 30000 ms`, then runs again at its next interval, so a hung database never stops it silently.
+
+A database failure during a request is a 502 `database_unavailable`, logged with its cause; it is never a refusal and never a 4xx. `GET /healthz` asks the database `SELECT 1` and answers 503 when it gets no answer within 5 seconds, so the container health check and the deploy smoke check see it. At startup an unreachable database refuses to start with `cannot reach the database named by POLICY_SIGNER_DB_URL (<host>:<port>/<database>)` and the driver's reason, without the user or password.
+
+### Importing the old registry file
+
+Until this release the registry was the file at `GRANT_REGISTRY_PATH` (`/var/lib/policy-signer/grants.json` on Dokploy, in the `signer-registry` volume). At startup, after the migrations and before the ledger rebuild, the service imports it once: if the file exists, no import is recorded and `grants` is empty, it reads the file (`{ "version": 1, "grants": [...] }`, every record checked as before), inserts every grant with no `registered_at`, records the import, and logs `imported <n> grants from <path> into the database`. In any other case it logs why it did not (`no registry file`, `was imported on <time>`, `already holds grants`). It checks `registry_imports` and `grants` first and reads the file only when an import will actually run, so a leftover file, even a malformed one, never stops a start once the import is done or not needed. When an import does run, a malformed file, or one that names a grant twice, writes nothing and refuses to start. The import is one transaction under the registry lock, so two copies starting together import once.
+
+The ledger rebuild that follows replaces the registry as described above, so an imported grant the ledger also shows is kept with the ledger's values, and one it does not show is dropped by the same startup. That is what happened before, when the file's contents were never used at startup: what the signer serves after startup is still the ledger's registry. The import guarantees that no grant of the old file is skipped on the way into the database, and the row in `registry_imports` records that it ran.
+
+On Dokploy the old volume stays mounted read-only for one release so the import can run. Once a deploy of this release has logged `imported <n> grants` (or `was imported on`), remove the `signer-registry` mount from `policy-signer` and the volume from `compose.yaml` in the next release, and then the volume itself in Dokploy.
 
 ## A grant's state
 
@@ -435,6 +505,11 @@ Any error in a run is logged: one grant's failure as `closing <grantId> failed: 
 | `npm run test:coverage` | Unit tests with coverage |
 | `npm run test:network` | Runs against testnet with the root `.env` |
 | `npm run test:network:ens` | Only `test/network/ens.test.ts`: provider names read live from ENS, see below |
+| `npm run test:db` | The database tests in `test/db/`, against a throwaway `postgres:17-alpine` container, as the non-superuser `policy_signer` in its own schema; needs Docker, nothing else |
+
+`npm run test:db` starts one `postgres:17-alpine` container (labelled `probono.test=policy-signer-db`, published on a random port of 127.0.0.1, random password) and creates the login `policy_signer` with `search_path = policy_signer`, as on Dokploy. Each test gets a fresh database in which `public` grants nothing and the schema `policy_signer` belongs to that login, and the tests run as that login, not as a superuser. The container and its volume are removed the container and its volume at the end, also when a test fails. It covers the login itself (not a superuser, working in `policy_signer`, no rights on `public`), every table landing in `policy_signer` and nowhere else, the session advisory lock taken by that login, the migrations from empty, a rerun and two copies migrating together, and a failing migration rolled back; the import, a rerun that imports nothing, no second import after the ledger dropped the imported rows, no file, a registry that already holds grants, a malformed file and a file that repeats a grant, two copies importing together; the ledger rebuild after the import; with two copies of the signer on one database, six concurrent openings for one lab against a per-lab limit of 1 and eight against a daily limit of 3; two copies registering one grant at once, and one account under two grant IDs; ten concurrent uses of one nonce across two copies, the five-minute window, a nonce remembered across a restart, and old nonces deleted; a database that stops answering. `npm run check` stays offline and needs no Docker; its database tests only reach for `127.0.0.1:1`, where nothing listens.
+
+The tests that open grants through the network (`test/network`, and the outside users in `agents/tools` and `agents/grant-tools`) keep the registry in memory (`MemoryGrantRegistry`), as they kept it in a temporary file before; the unit tests do the same.
 
 `npm run test:network` reads only `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` from the root `.env`. Each run generates a throwaway policy key, refund key and bearer token, creates its own scratch topics, and keeps its registry in a temporary directory. It never uses `POLICY_KEY`, `REFUND_KEY`, `POLICY_SIGNER_TOKEN` or the two topics in the shared config. It runs four files; `npm run test:network -- test/network/closing.test.ts` runs one.
 
@@ -446,7 +521,7 @@ Any error in a run is logged: one grant's failure as `closing <grantId> failed: 
 
 `test/network/payments.test.ts` spends, from the operator: one lab account with 3 HBAR, one payee account with no HBAR, two scratch topics (request feed and receipt log), one grant account (about 1.5 HBAR in fees), one `grant.request` from the lab account, eleven `policy.decision` messages on the scratch receipt log, and 0.020002 USDC into the grant account. Of that, 0.01 USDC is paid to the payee through Blocky402, which pays that transaction's fee; the rest stays in the grant account. It also writes a throwaway provider directory. It opens and funds a grant, checks that malformed, unsigned, wrongly signed and stale requests get a 4xx and reserve nothing, gets eight refusals with their reasons, has one payment approved, countersigns it with the lab grant key and settles it through the facilitator's `/verify` and `/settle`, waits until the grant shows it as spent and no longer reserved, holds a second approval open and checks that the reservations rebuilt from the receipt log equal the open ones, gets `over_budget`, and finally reads the scratch receipt log: eleven valid `policy.decision` messages from the operator.
 
-The grant test starts from a registry rebuilt from the ledger (empty, since the policy key is new), checks that `POST /grants` without the token gets 401, and opens four grants through the HTTP API. It checks the first account's key with `checkGrantKey` and shows an `awaiting_request`, an `active` (0.02 budget funded with 0.01 and 0.015) and an `expired` grant. Finally it rebuilds the registry from the ledger, which must equal the file and match what a startup rebuild gives. The IDs it used are written to `evidence.json` in the run's temporary directory, whose path it prints.
+The grant test starts from a registry rebuilt from the ledger (empty, since the policy key is new), checks that `POST /grants` without the token gets 401, and opens four grants through the HTTP API. It checks the first account's key with `checkGrantKey` and shows an `awaiting_request`, an `active` (0.02 budget funded with 0.01 and 0.015) and an `expired` grant. Finally it rebuilds the registry from the ledger, which must equal the registry it served and match what a startup rebuild gives. The IDs it used are written to `evidence.json` in the run's temporary directory, whose path it prints.
 
 ## Files
 
@@ -458,7 +533,11 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/signed-open.ts` | The signed path of `POST /grants`: the body, the lab's name and status, the key on the lab's account, the signature, the clock window and the nonces |
 | `src/server.ts` | HTTP routes, the bearer token and content-type checks, error mapping |
 | `src/hedera.ts` | The SDK account creation |
-| `src/registry.ts` | The registry file |
+| `src/registry.ts` | The registry type, `MemoryGrantRegistry` for tests, record checks, reading the old file |
+| `src/registry-postgres.ts` | `PostgresGrantRegistry`: the registry in Postgres, the opening lock, the ledger replacement, the import |
+| `src/nonces-postgres.ts` | `PostgresNonceStore`: nonces of signed openings in Postgres |
+| `src/database.ts` | The pool, `SELECT 1` for `/healthz`, the startup connection check, `DatabaseError` |
+| `src/migrations.ts`, `migrations/*.sql` | The migrations and running them |
 | `src/grant-list.ts` | `GET /grants`: the page query, the page and the per-grant error marker |
 | `src/registry-rebuild.ts`, `src/rebuild-command.ts`, `scripts/rebuild-registry.ts` | Rebuilding the registry from the ledger |
 | `src/grant-state.ts` | `deriveGrantState`, pure |
@@ -477,7 +556,7 @@ The grant test starts from a registry rebuilt from the ledger (empty, since the 
 | `src/provider-resolver.ts` | `ResolveProvider` and the stand-in provider directory |
 | `src/mirror.ts` | Mirror Node reads |
 | `src/settings.ts` | Environment |
-| `src/app.ts`, `src/main.ts` | Wiring; start with the registry rebuilt from the ledger and the reservations rebuilt from the receipt log; `wireSigner` builds the payment desk and the closing job around one per-grant turn and feeds the job's `return_failing` into `GET /grants/:id`; the closing job on its timer |
+| `src/app.ts`, `src/main.ts` | Wiring; start with the database connected and migrated, the old file imported once, the registry rebuilt from the ledger and the reservations rebuilt from the receipt log; `wireSigner` builds the payment desk and the closing job around one per-grant turn and feeds the job's `return_failing` into `GET /grants/:id`; the closing job on its timer |
 
 ## Not built yet
 

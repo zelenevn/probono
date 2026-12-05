@@ -1,6 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import { entityIdPattern } from '@probono/shared'
 import { grantIdPattern } from './grant-id.ts'
 import { isRecord } from './records.ts'
@@ -13,7 +11,6 @@ export type GrantRecord = {
 }
 
 const REGISTRY_VERSION = 1
-const JSON_INDENT = 2
 const recordFields = ['grantId', 'accountId', 'labGrantKey', 'labAccountId'] as const
 const publicKeyHex = /^[0-9a-f]{64}$|^[0-9a-f]{66}$/
 
@@ -28,7 +25,7 @@ const fieldPatterns: Record<keyof GrantRecord, RegExp> = {
   labAccountId: entityIdPattern,
 }
 
-function validateRecord(value: unknown): GrantRecord {
+export function validateRecord(value: unknown): GrantRecord {
   if (!isRecord(value)) throw new RegistryError('registry record is not an object')
   const unknown = Object.keys(value).filter(
     (field) => !(recordFields as readonly string[]).includes(field),
@@ -72,19 +69,6 @@ export function loadRegistry(path: string): GrantRecord[] {
   return parseRegistry(readFileSync(path, 'utf8'), path)
 }
 
-export async function saveRegistry(path: string, grants: readonly GrantRecord[]): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.${process.pid}.tmp`
-  const document = { version: REGISTRY_VERSION, grants }
-  try {
-    await writeFile(temporary, `${JSON.stringify(document, null, JSON_INDENT)}\n`)
-    await rename(temporary, path)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
-  }
-}
-
 function sortKey(record: GrantRecord): string {
   return recordFields.map((field) => record[field]).join('\u0000')
 }
@@ -97,55 +81,79 @@ export function sameRegistry(left: readonly GrantRecord[], right: readonly Grant
 }
 
 export function mergeRegistries(
-  file: readonly GrantRecord[],
+  stored: readonly GrantRecord[],
   ledger: readonly GrantRecord[],
 ): GrantRecord[] {
   const fromLedger = new Map(ledger.map((record) => [record.grantId, record]))
-  const merged = file.map((record) => fromLedger.get(record.grantId) ?? record)
-  const known = new Set(file.map((record) => record.grantId))
+  const merged = stored.map((record) => fromLedger.get(record.grantId) ?? record)
+  const known = new Set(stored.map((record) => record.grantId))
   return [...merged, ...ledger.filter((record) => !known.has(record.grantId))]
 }
 
-export class GrantRegistry {
-  readonly path: string
-  #grants: GrantRecord[]
+export type OpeningTurn = {
+  list: () => Promise<GrantRecord[]>
+  find: (grantId: string) => Promise<GrantRecord | undefined>
+  add: (record: GrantRecord) => Promise<void>
+}
 
-  private constructor(path: string, grants: GrantRecord[]) {
-    this.path = path
-    this.#grants = grants
+export type LedgerRead = { grants: readonly GrantRecord[] }
+
+export type GrantRegistry = {
+  list: () => Promise<GrantRecord[]>
+  find: (grantId: string) => Promise<GrantRecord | undefined>
+  inOpeningTurn: <T>(task: (turn: OpeningTurn) => Promise<T>) => Promise<T>
+  replaceFromLedger: <R extends LedgerRead>(read: () => Promise<R>) => Promise<R>
+  mergeLedger: (records: readonly GrantRecord[]) => Promise<void>
+}
+
+export function refuseDuplicate(
+  existing: readonly GrantRecord[],
+  record: GrantRecord,
+): GrantRecord {
+  const valid = validateRecord(record)
+  if (existing.some((grant) => grant.grantId === valid.grantId)) {
+    throw new RegistryError(`grant ${valid.grantId} is already registered`)
   }
-
-  static open(path: string): GrantRegistry {
-    return new GrantRegistry(path, loadRegistry(path))
+  if (existing.some((grant) => grant.accountId === valid.accountId)) {
+    throw new RegistryError(`account ${valid.accountId} is already registered`)
   }
+  return valid
+}
 
-  static async fromRecordsAndSave(
-    path: string,
-    records: readonly GrantRecord[],
-  ): Promise<GrantRegistry> {
-    const grants = records.map(validateRecord)
-    await saveRegistry(path, grants)
-    return new GrantRegistry(path, grants)
-  }
+const whateverTheOutcome = (): void => undefined
 
-  list(): GrantRecord[] {
+export class MemoryGrantRegistry implements GrantRegistry {
+  #grants: GrantRecord[] = []
+  #tail: Promise<void> = Promise.resolve()
+
+  async list(): Promise<GrantRecord[]> {
     return [...this.#grants]
   }
 
-  find(grantId: string): GrantRecord | undefined {
+  async find(grantId: string): Promise<GrantRecord | undefined> {
     return this.#grants.find((grant) => grant.grantId === grantId)
   }
 
-  async add(record: GrantRecord): Promise<void> {
-    const valid = validateRecord(record)
-    if (this.find(valid.grantId)) {
-      throw new RegistryError(`grant ${valid.grantId} is already registered`)
+  inOpeningTurn<T>(task: (turn: OpeningTurn) => Promise<T>): Promise<T> {
+    const turn: OpeningTurn = {
+      list: () => this.list(),
+      find: (grantId) => this.find(grantId),
+      add: async (record) => {
+        this.#grants = [...this.#grants, refuseDuplicate(this.#grants, record)]
+      },
     }
-    if (this.#grants.some((grant) => grant.accountId === valid.accountId)) {
-      throw new RegistryError(`account ${valid.accountId} is already registered`)
-    }
-    const next = [...this.#grants, valid]
-    await saveRegistry(this.path, next)
-    this.#grants = next
+    const current = this.#tail.then(() => task(turn))
+    this.#tail = current.then(whateverTheOutcome, whateverTheOutcome)
+    return current
+  }
+
+  async replaceFromLedger<R extends LedgerRead>(read: () => Promise<R>): Promise<R> {
+    const result = await read()
+    this.#grants = result.grants.map(validateRecord)
+    return result
+  }
+
+  async mergeLedger(records: readonly GrantRecord[]): Promise<void> {
+    this.#grants = mergeRegistries(this.#grants, records.map(validateRecord))
   }
 }

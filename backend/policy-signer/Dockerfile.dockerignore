@@ -4,6 +4,7 @@
 !backend/policy-signer/package-lock.json
 !backend/policy-signer/src/
 !backend/policy-signer/scripts/
+!backend/policy-signer/migrations/
 **/node_modules
 **/dist
 **/coverage
