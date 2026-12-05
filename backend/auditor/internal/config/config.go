@@ -52,7 +52,30 @@ type Config struct {
 	// NamesFile, when not empty, is the policy signer's stand-in name file,
 	// where a delisted provider's status is set.
 	NamesFile string
+
+	// ENSPrivateKey, when not empty, is the key the auditor writes a
+	// delisting to ENS with, on Ethereum Sepolia: 64 hex characters, with or
+	// without 0x. Never log it.
+	ENSPrivateKey string
+	// ENSRPCURL is the Sepolia JSON-RPC endpoint. It may hold an API key in
+	// its path: log its host only.
+	ENSRPCURL string
+	// ENSUniversalResolver is the Universal Resolver's address, through
+	// which every resolver is found.
+	ENSUniversalResolver string
 }
+
+// The defaults of the ENS settings: the public Sepolia RPC packages/shared
+// reads through, and the Universal Resolver of viem's sepolia chain.
+const (
+	DefaultENSRPCURL            = "https://ethereum-sepolia-rpc.publicnode.com"
+	DefaultENSUniversalResolver = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"
+)
+
+var (
+	ensKey     = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
+	ethAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+)
 
 func getter(getenv func(string) string) func(key, def string) string {
 	return func(key, def string) string {
@@ -80,6 +103,10 @@ func Load(getenv func(string) string) (Config, error) {
 		ReceiptTopic: get("AUDITOR_RECEIPT_TOPIC", ""),
 		MirrorURL:    strings.TrimRight(get("AUDITOR_MIRROR_URL", "https://testnet.mirrornode.hedera.com"), "/"),
 		NamesFile:    get("AUDITOR_NAMES_FILE", ""),
+
+		ENSPrivateKey:        get("AUDITOR_ENS_PRIVATE_KEY", ""),
+		ENSRPCURL:            strings.TrimRight(get("AUDITOR_ENS_RPC_URL", DefaultENSRPCURL), "/"),
+		ENSUniversalResolver: get("AUDITOR_ENS_UNIVERSAL_RESOLVER", DefaultENSUniversalResolver),
 	}
 
 	if _, _, err := net.SplitHostPort(cfg.Addr); err != nil {
@@ -107,6 +134,17 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if !entityID.MatchString(cfg.ReceiptTopic) {
 		errs = append(errs, errors.New("AUDITOR_RECEIPT_TOPIC must be a topic ID like 0.0.1234: the topic the indexer reads receipts from"))
+	}
+	// The ENS action is on when the key is set. The other two have
+	// defaults, and are checked either way: a typo should show at start.
+	if cfg.ENSPrivateKey != "" && !ensKey.MatchString(cfg.ENSPrivateKey) {
+		errs = append(errs, errors.New("AUDITOR_ENS_PRIVATE_KEY must be a private key of 64 hex characters, with or without 0x"))
+	}
+	if err := checkRPCURL(cfg.ENSRPCURL); err != nil {
+		errs = append(errs, fmt.Errorf("AUDITOR_ENS_RPC_URL: %w", err))
+	}
+	if !ethAddress.MatchString(cfg.ENSUniversalResolver) {
+		errs = append(errs, errors.New("AUDITOR_ENS_UNIVERSAL_RESOLVER must be an address: 0x and 40 hex characters"))
 	}
 	// Settings of the auditor that ran the models itself. Their work is the
 	// worker's now; saying so beats ignoring them.
@@ -225,6 +263,17 @@ func checkDatabaseURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return errors.New("must be a postgres:// URL")
+	}
+	return nil
+}
+
+// checkRPCURL accepts an http or https URL. Hosted RPCs carry an API key in
+// the path or the query, so both are allowed and the error never repeats the
+// value.
+func checkRPCURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("must be an http or https URL")
 	}
 	return nil
 }

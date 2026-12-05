@@ -21,6 +21,7 @@ import (
 
 	"github.com/zelenevn/probono/backend/auditor/internal/config"
 	"github.com/zelenevn/probono/backend/auditor/internal/delist"
+	"github.com/zelenevn/probono/backend/auditor/internal/ens"
 	"github.com/zelenevn/probono/backend/auditor/internal/hcs"
 	"github.com/zelenevn/probono/backend/auditor/internal/indexer"
 	"github.com/zelenevn/probono/backend/auditor/internal/outbox"
@@ -34,6 +35,7 @@ import (
 const (
 	indexerTimeout = 15 * time.Second
 	mirrorTimeout  = 10 * time.Second
+	ensTimeout     = 10 * time.Second
 	// Connecting, migrating and the key check against the Mirror Node.
 	startupTimeout = 60 * time.Second
 	// Reading the whole receipt log at start.
@@ -145,7 +147,7 @@ func run(log *slog.Logger) error {
 	go func() {
 		log.Info("listening", "addr", cfg.Addr, "indexer", cfg.IndexerURL,
 			"network", cfg.Network, "account", cfg.AccountID, "topic", cfg.ReceiptTopic,
-			"registry", cfg.RegistryFile, "names_file", cfg.NamesFile, "token_required", cfg.Token != "")
+			"registry", cfg.RegistryFile, "names_file", cfg.NamesFile, "ens", cfg.ENSPrivateKey != "", "token_required", cfg.Token != "")
 		errc <- srv.ListenAndServe()
 	}()
 
@@ -186,6 +188,8 @@ type app struct {
 	handler http.Handler
 	store   *store.Store
 	lock    *store.Lock
+	// ens is nil when the ENS action is not configured.
+	ens     *ens.Delister
 	workers sync.WaitGroup
 }
 
@@ -205,6 +209,9 @@ func (a *app) wait(limit time.Duration) {
 
 // close gives up the lock and the database. Call it after wait.
 func (a *app) close() {
+	if a.ens != nil {
+		a.ens.Close()
+	}
 	a.lock.Release()
 	a.store.Close()
 }
@@ -236,12 +243,23 @@ func start(ctx context.Context, stop context.CancelCauseFunc, cfg config.Config,
 	ok := false
 	defer func() {
 		if !ok {
+			if a.ens != nil {
+				a.ens.Close()
+			}
 			if a.lock != nil {
 				a.lock.Release()
 			}
 			db.Close()
 		}
 	}()
+
+	// Before the database is touched: an RPC of another chain stops the
+	// start whatever else is right.
+	if cfg.ENSPrivateKey != "" {
+		if a.ens, err = startENS(startCtx, cfg, db, log); err != nil {
+			return nil, err
+		}
+	}
 
 	// The lock comes before anything is written: a second auditor must not
 	// even reconcile.
@@ -278,6 +296,9 @@ func start(ctx context.Context, stop context.CancelCauseFunc, cfg config.Config,
 	if cfg.NamesFile != "" {
 		delisters = append(delisters, &delist.NamesFile{Path: cfg.NamesFile})
 	}
+	if a.ens != nil {
+		delisters = append(delisters, a.ens)
+	}
 	delisting := delist.NewRunner(delisters, db, log, tune.poll, tune.minBackoff, tune.maxBackoff)
 
 	svc := service.New(service.Options{
@@ -294,7 +315,11 @@ func start(ctx context.Context, stop context.CancelCauseFunc, cfg config.Config,
 		return nil, err
 	}
 
-	a.handler = server.New(svc, cfg.Token, log).Handler()
+	api := server.New(svc, cfg.Token, log)
+	if a.ens != nil {
+		api.ShowENSAddress(a.ens.Address().Hex())
+	}
+	a.handler = api.Handler()
 	publisher := outbox.New(db, ledger, log, tune.poll)
 	for _, work := range []func(context.Context){publisher.Run, svc.Run, delisting.Run} {
 		a.workers.Go(func() { work(ctx) })
@@ -302,6 +327,34 @@ func start(ctx context.Context, stop context.CancelCauseFunc, cfg config.Config,
 	a.workers.Go(func() { watchLock(ctx, a.lock, stop, log) })
 	ok = true
 	return a, nil
+}
+
+// startENS makes the ENS delister from the auditor's key and asks the RPC
+// for its chain. An RPC of another chain than Sepolia is an error: a wrong
+// URL must not send a transaction elsewhere. An RPC that does not answer is
+// not: delistings wait and retry, and every try asks for the chain again
+// until Sepolia has answered once.
+func startENS(ctx context.Context, cfg config.Config, txs ens.Transactions, log *slog.Logger) (*ens.Delister, error) {
+	d, err := ens.New(ens.Options{
+		RPCURL: cfg.ENSRPCURL, UniversalResolver: cfg.ENSUniversalResolver, Key: cfg.ENSPrivateKey,
+		Transactions: txs, Log: log,
+		HTTP: &http.Client{Timeout: ensTimeout, CheckRedirect: noRedirect},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("AUDITOR_ENS_PRIVATE_KEY: %w", err)
+	}
+	// The address, not the key: what the operator funds with Sepolia ETH and
+	// grants the write role on the resolver.
+	log.Info("ens delisting is on", "address", d.Address().Hex(), "rpc", d.RPCHost(),
+		"universal_resolver", d.UniversalResolver().Hex())
+	if err := d.CheckChain(ctx); err != nil {
+		if errors.Is(err, ens.ErrWrongChain) {
+			d.Close()
+			return nil, fmt.Errorf("AUDITOR_ENS_RPC_URL: %w", err)
+		}
+		log.Warn("the ens RPC does not answer; delistings will retry until it does", "err", err.Error())
+	}
+	return d, nil
 }
 
 // watchLock stops the auditor when the connection that holds its lock is

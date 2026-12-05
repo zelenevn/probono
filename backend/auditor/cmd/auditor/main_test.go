@@ -555,6 +555,105 @@ func TestTheDatabaseIsBoundToItsTopicAndAccount(t *testing.T) {
 	w.start()
 }
 
+// A key made for the tests; it holds nothing anywhere.
+const (
+	ensTestKey     = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318"
+	ensTestAddress = "0x2c7536E3605D9C16a7a3D7b1898e529396a65c23"
+)
+
+// ensRPC is a JSON-RPC server that knows its chain ID and nothing else.
+func ensRPC(t *testing.T, chainID string) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		json.NewDecoder(r.Body).Decode(&call)
+		w.Header().Set("Content-Type", "application/json")
+		if call.Method == "eth_chainId" {
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": chainID})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID,
+			"error": map[string]any{"code": -32000, "message": "not scripted"}})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestENSStartsOnSepoliaOnlyAndShowsItsAddress(t *testing.T) {
+	w := newWorld(t)
+	w.cfg.ENSPrivateKey = "0x" + ensTestKey
+	w.cfg.ENSUniversalResolver = config.DefaultENSUniversalResolver
+	var logs strings.Builder
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	said := func() string { return strings.ToLower(logs.String()) }
+
+	// Mainnet behind the URL: the auditor does not start.
+	w.cfg.ENSRPCURL = ensRPC(t, "0x1")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	_, err := start(ctx, cancel, w.cfg, testRegistry, w.ledger, http.DefaultClient, log, fast)
+	cancel(nil)
+	if err == nil || !strings.Contains(err.Error(), "AUDITOR_ENS_RPC_URL") || !strings.Contains(err.Error(), "not Ethereum Sepolia") ||
+		!strings.Contains(err.Error(), "11155111") {
+		t.Fatalf("start on chain 1 = %v", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), ensTestKey[:16]) {
+		t.Errorf("the error holds the key: %v", err)
+	}
+
+	// Sepolia: it starts, logs the address once and shows it in /healthz.
+	w.cfg.ENSRPCURL = ensRPC(t, "0xaa36a7")
+	ctx, cancel = context.WithCancelCause(context.Background())
+	a, err := start(ctx, cancel, w.cfg, testRegistry, w.ledger, http.DefaultClient, log, fast)
+	if err != nil {
+		cancel(nil)
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.handler)
+	var health map[string]any
+	resp, err := http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.NewDecoder(resp.Body).Decode(&health)
+	resp.Body.Close()
+	srv.Close()
+	cancel(nil)
+	a.wait(5 * time.Second)
+	a.close()
+	if health["ensAddress"] != ensTestAddress {
+		t.Errorf("GET /healthz = %v, want ensAddress %s", health, ensTestAddress)
+	}
+	if n := strings.Count(logs.String(), `"msg":"ens delisting is on"`); n != 2 {
+		t.Errorf("the address was logged %d times in two starts", n)
+	}
+	if !strings.Contains(logs.String(), ensTestAddress) {
+		t.Error("the address is not in the log")
+	}
+	if strings.Contains(said(), ensTestKey[:16]) || strings.Contains(said(), ensTestKey[48:]) {
+		t.Error("the log holds the key")
+	}
+
+	// A key that is not one stops the start, without being repeated.
+	w.cfg.ENSPrivateKey = strings.Repeat("0", 64)
+	ctx, cancel = context.WithCancelCause(context.Background())
+	_, err = start(ctx, cancel, w.cfg, testRegistry, w.ledger, http.DefaultClient, log, fast)
+	cancel(nil)
+	if err == nil || !strings.Contains(err.Error(), "AUDITOR_ENS_PRIVATE_KEY") {
+		t.Errorf("start with a zero key = %v", err)
+	}
+
+	// Without a key there is no ENS action and no address.
+	w.cfg.ENSPrivateKey = ""
+	r := w.start()
+	health = nil
+	r.get("/healthz", &health)
+	if _, shown := health["ensAddress"]; shown {
+		t.Errorf("GET /healthz without a key = %v", health)
+	}
+}
+
 func TestHealthcheck(t *testing.T) {
 	var status int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

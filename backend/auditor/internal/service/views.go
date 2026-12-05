@@ -94,7 +94,10 @@ type Action struct {
 	Action string `json:"action"`
 	// State is "pending", "done" or "failed"; a failed one is tried again.
 	State string `json:"state"`
+	// Error is why a failed action failed, or what a pending one waits for.
 	Error string `json:"error,omitempty"`
+	// TxHash is the Sepolia transaction of an ENS action, once it has one.
+	TxHash string `json:"txHash,omitempty"`
 }
 
 // Delisting is what became of a provider's delisting.
@@ -142,7 +145,7 @@ func (s *Service) Providers(ctx context.Context) ([]ProviderView, error) {
 				return nil, err
 			}
 			for _, a := range actions {
-				d.Actions = append(d.Actions, Action{Action: a.Action, State: a.State, Error: a.Error})
+				d.Actions = append(d.Actions, Action{Action: a.Action, State: a.State, Error: a.Error, TxHash: a.TxHash})
 			}
 			v.Delisting = d
 		}

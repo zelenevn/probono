@@ -33,7 +33,7 @@ var migrations embed.FS
 
 // SchemaVersion is the number of the newest migration: the schema this code
 // reads and writes. A worker waits for it; only the auditor migrates.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 type Store struct {
 	pool *pgxpool.Pool

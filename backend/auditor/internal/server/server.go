@@ -23,12 +23,20 @@ type Server struct {
 	svc   *service.Service
 	token string
 	log   *slog.Logger
+	// ensAddress, when not empty, is shown in GET /healthz.
+	ensAddress string
 }
 
 // New returns the API over svc. When token is not empty, POST /audits needs
 // it as a bearer token; the GETs are public either way.
 func New(svc *service.Service, token string, log *slog.Logger) *Server {
 	return &Server{svc: svc, token: token, log: log}
+}
+
+// ShowENSAddress makes GET /healthz show the address the auditor writes
+// delistings to ENS from, so the operator can fund it and grant it the role.
+func (s *Server) ShowENSAddress(address string) {
+	s.ensAddress = address
 }
 
 func (s *Server) Handler() http.Handler {
@@ -202,7 +210,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "database_unavailable", "the auditor's database does not answer")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"status": "ok", "unsettledAudits": stats.Unsettled, "unpostedMessages": stats.Unposted,
-	})
+	}
+	if s.ensAddress != "" {
+		body["ensAddress"] = s.ensAddress
+	}
+	writeJSON(w, http.StatusOK, body)
 }

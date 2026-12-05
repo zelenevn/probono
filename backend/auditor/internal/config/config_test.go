@@ -12,7 +12,11 @@ func env(vars map[string]string) func(string) string {
 	return func(key string) string { return vars[key] }
 }
 
-const databaseURL = "postgres://auditor:s3cret-pw@localhost:5432/auditor"
+const (
+	databaseURL = "postgres://auditor:s3cret-pw@localhost:5432/auditor"
+	// A key made for the tests; it holds nothing anywhere.
+	ensTestKey = "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318"
+)
 
 var required = map[string]string{
 	"AUDITOR_DATABASE_URL":  databaseURL,
@@ -37,6 +41,9 @@ func TestLoadDefaults(t *testing.T) {
 		AccountKey:   "302e-not-a-real-key",
 		ReceiptTopic: "0.0.11730527",
 		MirrorURL:    "https://testnet.mirrornode.hedera.com",
+
+		ENSRPCURL:            "https://ethereum-sepolia-rpc.publicnode.com",
+		ENSUniversalResolver: "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe",
 	}
 	if cfg != want {
 		t.Errorf("Load = %+v\nwant   %+v", cfg, want)
@@ -52,6 +59,10 @@ func TestLoadOverrides(t *testing.T) {
 		"AUDITOR_NETWORK":       "hedera:mainnet",
 		"AUDITOR_MIRROR_URL":    "https://mainnet.mirrornode.hedera.com/",
 		"AUDITOR_NAMES_FILE":    "/etc/auditor/names.json",
+
+		"AUDITOR_ENS_PRIVATE_KEY":        "0x" + ensTestKey,
+		"AUDITOR_ENS_RPC_URL":            "https://sepolia.example.org/v3/api-key?x=1",
+		"AUDITOR_ENS_UNIVERSAL_RESOLVER": "0x00000000000000000000000000000000000000Aa",
 	})
 	cfg, err := Load(env(vars))
 	if err != nil {
@@ -69,6 +80,10 @@ func TestLoadOverrides(t *testing.T) {
 		ReceiptTopic: "0.0.11730527",
 		MirrorURL:    "https://mainnet.mirrornode.hedera.com",
 		NamesFile:    "/etc/auditor/names.json",
+
+		ENSPrivateKey:        "0x" + ensTestKey,
+		ENSRPCURL:            "https://sepolia.example.org/v3/api-key?x=1",
+		ENSUniversalResolver: "0x00000000000000000000000000000000000000Aa",
 	}
 	if cfg != want {
 		t.Errorf("Load = %+v\nwant   %+v", cfg, want)
@@ -280,5 +295,41 @@ func TestLoadWorkerLease(t *testing.T) {
 		case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), "AUDITOR_WORKER_LEASE") || !strings.Contains(err.Error(), tt.wantErr)):
 			t.Errorf("timeout %s, lease %s: err = %v, want %q", tt.timeout, tt.lease, err, tt.wantErr)
 		}
+	}
+}
+
+func TestLoadENS(t *testing.T) {
+	// Without 0x is fine too.
+	vars := maps.Clone(required)
+	vars["AUDITOR_ENS_PRIVATE_KEY"] = ensTestKey
+	if cfg, err := Load(env(vars)); err != nil || cfg.ENSPrivateKey != ensTestKey {
+		t.Errorf("a key without 0x: %v", err)
+	}
+
+	maps.Copy(vars, map[string]string{
+		"AUDITOR_ENS_PRIVATE_KEY":        ensTestKey[:60],
+		"AUDITOR_ENS_RPC_URL":            "wss://sepolia.example.org/api-key-123",
+		"AUDITOR_ENS_UNIVERSAL_RESOLVER": "eeee.eth",
+	})
+	_, err := Load(env(vars))
+	for _, want := range []string{
+		"AUDITOR_ENS_PRIVATE_KEY must be a private key of 64 hex characters",
+		"AUDITOR_ENS_RPC_URL: must be an http or https URL",
+		"AUDITOR_ENS_UNIVERSAL_RESOLVER must be an address",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err lacks %q:\n%v", want, err)
+		}
+	}
+	// Neither the key nor the RPC's API key is repeated.
+	if strings.Contains(err.Error(), ensTestKey[:16]) || strings.Contains(err.Error(), "api-key-123") {
+		t.Errorf("the error holds a secret: %v", err)
+	}
+
+	// A broken RPC URL or resolver is reported even when the key is not set.
+	vars = maps.Clone(required)
+	vars["AUDITOR_ENS_UNIVERSAL_RESOLVER"] = "0x1234"
+	if _, err := Load(env(vars)); err == nil {
+		t.Error("a bad Universal Resolver without a key loaded")
 	}
 }

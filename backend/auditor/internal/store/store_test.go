@@ -909,6 +909,57 @@ func TestDelistingActions(t *testing.T) {
 	}
 }
 
+// An action that sends a transaction keeps its hash, and waits without a
+// failure counted.
+func TestDelistingActionTransaction(t *testing.T) {
+	s, ctx := open(t)
+	const hash = "0x1c0d5a1a8d0c8f0c2ee0c4e5f1f6b9a54be54b6b1d9a2e1a7a8a4d1f3b6c9d01"
+	// Without the action's row there is nothing to save a transaction on.
+	if err := s.SaveActionTx(ctx, cheat, "ens", hash); err == nil {
+		t.Error("a transaction was saved on an action that does not exist")
+	}
+	if got, _, err := s.ActionTx(ctx, cheat, "ens"); err != nil || got != "" {
+		t.Errorf("the transaction of no action = %q, %v", got, err)
+	}
+	for n := 1; n <= 2; n++ {
+		a := accept(t, s, ctx, n, cheat, fake.ModelHash)
+		report(t, s, ctx, "w1", a, failing())
+		settleAll(t, s, ctx, "ens")
+	}
+	if got, _, err := s.ActionTx(ctx, cheat, "ens"); err != nil || got != "" {
+		t.Errorf("the transaction of a new action = %q, %v", got, err)
+	}
+	if err := s.SaveActionTx(ctx, cheat, "ens", hash); err != nil {
+		t.Fatal(err)
+	}
+	got, sentAt, err := s.ActionTx(ctx, cheat, "ens")
+	if err != nil || got != hash || time.Since(sentAt) > time.Minute || time.Since(sentAt) < -time.Minute {
+		t.Errorf("ActionTx = %q, %s, %v", got, sentAt, err)
+	}
+
+	if err := s.ActionWaiting(ctx, cheat, "ens", "transaction sent, not mined yet", 300*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if due, _ := s.DueActions(ctx); len(due) != 0 {
+		t.Errorf("due during the wait = %+v", due)
+	}
+	want := []Action{{Provider: cheat, Action: "ens", State: ActionPending, Error: "transaction sent, not mined yet", TxHash: hash}}
+	if got, _ := s.Actions(ctx, cheat); !slices.Equal(got, want) {
+		t.Errorf("actions = %+v", got)
+	}
+	time.Sleep(350 * time.Millisecond)
+	if due, _ := s.DueActions(ctx); len(due) != 1 || due[0].TxHash != hash || due[0].Attempts != 0 {
+		t.Errorf("due after the wait = %+v", due)
+	}
+
+	if err := s.ClearActionTx(ctx, cheat, "ens"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := s.ActionTx(ctx, cheat, "ens"); err != nil || got != "" {
+		t.Errorf("the transaction after it was cleared = %q, %v", got, err)
+	}
+}
+
 func TestQueues(t *testing.T) {
 	s, ctx := open(t)
 	if queues, err := s.Queues(ctx); err != nil || len(queues) != 0 {

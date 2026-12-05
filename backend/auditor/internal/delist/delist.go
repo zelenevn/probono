@@ -4,6 +4,7 @@ package delist
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -21,12 +22,30 @@ type Delister interface {
 	Delist(ctx context.Context, provider string) error
 }
 
+// Slow is a Delister whose failures can last hours, such as a missing role
+// or an empty wallet: its retries back off further than the runner's own.
+type Slow interface {
+	// MaxBackoff is the longest wait between two tries.
+	MaxBackoff() time.Duration
+}
+
+// Waiting is the error of a Delist that is under way and not done yet: a
+// transaction is sent and not mined. The action stays pending, no failure
+// is counted, and it is looked at again soon.
+type Waiting struct {
+	// For says what is waited for.
+	For string
+}
+
+func (w *Waiting) Error() string { return w.For }
+
 // Actions is the table of delisting actions. The auditor creates an action's
 // row in the transaction that delists the provider.
 type Actions interface {
 	DueActions(ctx context.Context) ([]store.Action, error)
 	ActionSucceeded(ctx context.Context, provider, action string) error
 	ActionFailed(ctx context.Context, provider, action, reason string, backoff time.Duration) error
+	ActionWaiting(ctx context.Context, provider, action, note string, wait time.Duration) error
 }
 
 const (
@@ -123,11 +142,26 @@ func (r *Runner) try(ctx context.Context, delister Delister, action store.Action
 		r.log.Info("delisting action done", "provider", action.Provider, "action", action.Action)
 		return
 	}
-	failures := action.Attempts + 1
-	backoff := r.maxBackoff
-	if failures < 6 {
-		backoff = min(r.minBackoff<<(failures-1), r.maxBackoff)
+	var waiting *Waiting
+	if errors.As(err, &waiting) {
+		r.log.Info("delisting action under way", "provider", action.Provider, "action", action.Action, "waiting_for", clip(waiting.For))
+		if err := r.actions.ActionWaiting(tctx, action.Provider, action.Action, clip(waiting.For), r.minBackoff); err != nil {
+			r.log.Error("the waiting delisting action could not be recorded", "provider", action.Provider,
+				"action", action.Action, "err", clip(err.Error()))
+		}
+		return
 	}
+	failures := action.Attempts + 1
+	longest := r.maxBackoff
+	if slow, ok := delister.(Slow); ok {
+		longest = max(longest, slow.MaxBackoff())
+	}
+	// Twice as long after each failure, up to the longest.
+	backoff := r.minBackoff
+	for i := 1; i < failures && backoff < longest; i++ {
+		backoff *= 2
+	}
+	backoff = min(backoff, longest)
 	r.log.Error("delisting action failed", "provider", action.Provider, "action", action.Action,
 		"failures", failures, "retry_in", backoff.String(), "err", clip(err.Error()))
 	if err := r.actions.ActionFailed(tctx, action.Provider, action.Action, clip(err.Error()), backoff); err != nil {

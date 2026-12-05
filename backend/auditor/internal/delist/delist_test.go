@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,6 +165,15 @@ func (t *table) ActionFailed(_ context.Context, provider, action, reason string,
 	return nil
 }
 
+func (t *table) ActionWaiting(_ context.Context, provider, action, note string, wait time.Duration) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a := t.find(provider, action)
+	a.State, a.Error = store.ActionPending, note
+	t.due[a] = time.Now().Add(wait)
+	return nil
+}
+
 func (t *table) get(provider, action string) store.Action {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -214,5 +224,74 @@ func TestRunnerRetriesUntilDone(t *testing.T) {
 	}
 	if other := actions.get("a.eth", "ens"); other.State != store.ActionPending || other.Attempts != 0 {
 		t.Errorf("the action without a delister = %+v", other)
+	}
+}
+
+// slow is a delister that is under way for a while, then fails for good,
+// and backs off further than the runner.
+type slow struct {
+	mu      sync.Mutex
+	waiting int
+	calls   int
+}
+
+func (*slow) Name() string              { return "slow" }
+func (*slow) MaxBackoff() time.Duration { return 8 * time.Millisecond }
+
+func (s *slow) Delist(context.Context, string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	if s.waiting > 0 {
+		s.waiting--
+		return &Waiting{For: "transaction 0xabc is sent and not mined yet"}
+	}
+	return errors.New("missing role")
+}
+
+func TestRunnerWaitsWithoutCountingAFailureAndBacksOffFurtherForASlowAction(t *testing.T) {
+	s := &slow{waiting: 2}
+	actions := &table{due: map[*store.Action]time.Time{}, actions: []*store.Action{
+		{Provider: "a.eth", Action: "slow", State: store.ActionPending},
+	}}
+	r := NewRunner([]Delister{s}, actions, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Millisecond, 3*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	// While it waits: pending, the note says for what, no failure counted.
+	deadline := time.Now().Add(5 * time.Second)
+	for actions.get("a.eth", "slow").Error == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out before the first try")
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	if got := actions.get("a.eth", "slow"); got.Attempts == 0 && (got.State != store.ActionPending || !strings.Contains(got.Error, "not mined yet")) {
+		t.Errorf("the waiting action = %+v", got)
+	}
+	for actions.get("a.eth", "slow").Attempts < 5 {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %+v", actions.get("a.eth", "slow"))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	got := actions.get("a.eth", "slow")
+	if got.State != store.ActionFailed || got.Error != "missing role" {
+		t.Errorf("action = %+v", got)
+	}
+	// 1, 2, 4 ms, then the delister's own 8 ms, not the runner's 3.
+	actions.mu.Lock()
+	backoffs := slices.Clone(actions.backoffs[:5])
+	actions.mu.Unlock()
+	ms := time.Millisecond
+	if !reflect.DeepEqual(backoffs, []time.Duration{ms, 2 * ms, 4 * ms, 8 * ms, 8 * ms}) {
+		t.Errorf("backoffs = %v", backoffs)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.calls < 7 {
+		t.Errorf("%d calls, want the two that waited and five failures", s.calls)
 	}
 }
