@@ -225,9 +225,42 @@ export type DonorAgentFacts = {
   donorExit: number | null
 }
 
-function consensusKey(timestamp: string | undefined): bigint {
-  const [seconds = '0', nanos = '0'] = (timestamp ?? '0.0').split('.')
+function consensusKey(timestamp: string): bigint {
+  const [seconds = '0', nanos = '0'] = timestamp.split('.')
   return BigInt(seconds) * 1_000_000_000n + BigInt(nanos.padEnd(9, '0'))
+}
+
+export type GiftFacts = {
+  result: string | undefined
+  payer: string
+  donor: string
+  giftTime: string | undefined
+  swapTime: string | undefined
+  amount: bigint
+  budget: bigint
+  fromDonor: bigint[]
+  toGrant: bigint[]
+}
+
+export function giftOk(facts: GiftFacts): boolean {
+  const after =
+    facts.swapTime !== undefined &&
+    facts.giftTime !== undefined &&
+    consensusKey(facts.giftTime) > consensusKey(facts.swapTime)
+  return (
+    facts.result === 'SUCCESS' &&
+    facts.payer === facts.donor &&
+    after &&
+    facts.amount === facts.budget &&
+    facts.fromDonor.length === 1 &&
+    facts.fromDonor[0] === -facts.budget &&
+    facts.toGrant.length === 1 &&
+    facts.toGrant[0] === facts.budget
+  )
+}
+
+export function passedAll(checks: readonly Check[]): boolean {
+  return checks.every((entry) => entry.ok)
 }
 
 export async function verifyDonorAgent(env: Env, grantId: string, facts: DonorAgentFacts) {
@@ -317,7 +350,7 @@ export async function verifyDonorAgent(env: Env, grantId: string, facts: DonorAg
       : [],
   )
   const funding = fundings.length === 1 ? fundings[0] : undefined
-  let giftOk = false
+  let giftPassed = false
   let giftDetail = `${fundings.length} grant.funding messages`
   if (funding) {
     const records = await mirrorRecords(funding.message.txId)
@@ -327,20 +360,24 @@ export async function verifyDonorAgent(env: Env, grantId: string, facts: DonorAg
     )
     const fromDonor = usdc.filter((entry) => entry.account === donor)
     const toGrant = usdc.filter((entry) => entry.account === ledger.account)
-    const after =
-      swapTime !== undefined && consensusKey(parent?.consensus_timestamp) > consensusKey(swapTime)
-    giftOk =
-      parent?.result === 'SUCCESS' &&
-      funding.payer === donor &&
-      after &&
-      BigInt(funding.message.amount) === budget &&
-      fromDonor.length === 1 &&
-      BigInt(fromDonor[0]?.amount ?? 0) === -budget &&
-      toGrant.length === 1 &&
-      BigInt(toGrant[0]?.amount ?? 0) === budget
+    giftPassed = giftOk({
+      result: parent?.result,
+      payer: funding.payer,
+      donor,
+      giftTime: parent?.consensus_timestamp,
+      swapTime,
+      amount: BigInt(funding.message.amount),
+      budget,
+      fromDonor: fromDonor.map((entry) => BigInt(entry.amount)),
+      toGrant: toGrant.map((entry) => BigInt(entry.amount)),
+    })
     giftDetail = `${funding.message.txId} at ${parent?.consensus_timestamp ?? '?'} after the swap at ${swapTime ?? '?'}: ${formatUsdc(-BigInt(fromDonor[0]?.amount ?? 0))} USDC from ${donor} to ${ledger.account}, budget ${formatUsdc(budget)}`
   }
-  check('the gift came after the swap, from the donor, for exactly the budget', giftOk, giftDetail)
+  check(
+    'the gift came after the swap, from the donor, for exactly the budget',
+    giftPassed,
+    giftDetail,
+  )
   const held = await accountHoldings(donor)
   check(
     'the donor’s HBAR after the run is at least the reserve',
@@ -358,7 +395,7 @@ export async function verifyDonorAgent(env: Env, grantId: string, facts: DonorAg
     giftTransaction: funding?.message.txId ?? null,
     donorHbarAfter: formatHbar(held.tinybar),
     checks,
-    passed: checks.every((entry) => entry.ok),
+    passed: passedAll(checks),
   }
 }
 

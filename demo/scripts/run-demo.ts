@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -52,29 +52,33 @@ import {
   toolsBin,
   waitFor,
 } from './stack.ts'
-import { buildTimeline } from './timeline.ts'
+import { buildTimeline, timelineCheck } from './timeline.ts'
 import { verifyDonorAgent, verifyGrant } from './verify.ts'
 
 type Finished = { code: number | null; stdout: string; stderr: string }
 
-function run(
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function started(
   args: string[],
   env: Env,
   secrets: readonly string[],
   echo: string,
-): Promise<Finished> {
-  return new Promise((done, fail) => {
-    const child = spawn(process.execPath, args, {
-      cwd: repoRoot,
-      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+): { child: ChildProcess; finished: Promise<Finished> } {
+  const child = spawn(process.execPath, args, {
+    cwd: repoRoot,
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const finished = new Promise<Finished>((done, fail) => {
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       stdout += chunk.toString()
     })
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString()
       for (const line of redact(chunk.toString(), secrets).trimEnd().split('\n')) {
         process.stdout.write(`  [${echo}] ${line}\n`)
@@ -85,6 +89,16 @@ function run(
       done({ code, stdout: redact(stdout, secrets), stderr: redact(stderr, secrets) }),
     )
   })
+  return { child, finished }
+}
+
+function run(
+  args: string[],
+  env: Env,
+  secrets: readonly string[],
+  echo: string,
+): Promise<Finished> {
+  return started(args, env, secrets, echo).finished
 }
 
 async function balances(accounts: Record<string, string>) {
@@ -179,12 +193,21 @@ async function openEarlierRequests(env: Env, labAccount: string): Promise<string
     entry.message.type === 'grant.request' && entry.payer === labAccount ? [entry.message] : [],
   )
   const open: string[] = []
+  const unreadable: string[] = []
   for (const request of requests) {
-    const view = await readGrantLedger(signerUrl, request.grantId).catch(() => null)
+    const view = await readGrantLedger(signerUrl, request.grantId).catch((error: unknown) => {
+      unreadable.push(`${request.grantId} (${errorText(error)})`)
+      return null
+    })
     if (view && (view.state === 'open' || view.state === 'awaiting_request'))
       open.push(
         `${request.grantId} (open for funding until ${new Date(request.fundBy * 1000).toISOString()})`,
       )
+  }
+  if (unreadable.length > 0) {
+    throw new Error(
+      `refusing to start: the state of an earlier request from the lab cannot be read, so it may still be open for funding: ${unreadable.join(', ')}`,
+    )
   }
   return open
 }
@@ -313,7 +336,16 @@ if (agentDonor) {
     )
   }
   const budget = await demoBudget()
-  const forBudget = await quoteHbarIn(budget).catch(() => null)
+  let forBudget: bigint | null = null
+  try {
+    forBudget = await quoteHbarIn(budget)
+  } catch (error) {
+    if (values.pool === 'check') {
+      throw new Error(
+        `refusing to start: the router could not quote the HBAR for ${formatUsdc(budget)} USDC: ${errorText(error)}`,
+      )
+    }
+  }
   const maxHbar = sessionHbarCeiling(forBudget, policy.maxSwap)
   const held = await accountHoldings(accounts.donor)
   const needed = policy.minReserve + (forBudget ?? 0n) + 200_000_000n
@@ -335,7 +367,7 @@ const secrets = secretsOf({ ...env, ...lab, ...donor, ...(donorAgent ?? {}) })
 const before = await balances(accounts)
 const after = await lastSequence(env)
 const server = await reportServer()
-const started = Date.now()
+const startedAt = Date.now()
 process.stdout.write(
   `lab run (${values.label}): session ceiling ${maxCalls} calls, ${lab.AGENT_SESSION_MAX_USDC} USDC, ${lab.AGENT_MAX_TURNS} turns, ${fundMinutes} minutes to fund\n`,
 )
@@ -344,12 +376,21 @@ if (donorAgent) {
     `donor agent: session ceiling ${donorAgent.AGENT_SESSION_MAX_HBAR} HBAR, ${donorAgent.AGENT_SESSION_MAX_USDC} USDC, ${donorAgent.AGENT_SESSION_MAX_CALLS} money-moving calls, ${donorAgent.AGENT_MAX_TURNS} turns; policy ${treasuryPolicyFile}\n`,
   )
 }
-const labRun = run(
+const labRun = started(
   [runLabScript, '--task', labTask],
   { ...process.env, ...lab } as Env,
   secrets,
   'lab',
 )
+let failure: string | null = null
+function failed(error: unknown): void {
+  const text = redact(errorText(error), secrets)
+  failure ??= text
+  process.stdout.write(`the run failed after the lab started: ${text}; stopping the lab\n`)
+  if (labRun.child.exitCode !== null || labRun.child.signalCode !== null) return
+  labRun.child.kill('SIGTERM')
+  setTimeout(() => labRun.child.kill('SIGKILL'), 30_000).unref()
+}
 type Funded = {
   grantId: string
   budget: bigint
@@ -358,7 +399,7 @@ type Funded = {
   donorStarted: number
   donorSeconds: number
 }
-const funding: Promise<Funded> = (async () => {
+const funding: Promise<Funded | { error: string }> = (async (): Promise<Funded> => {
   const request = await waitFor(
     'the lab’s grant.request on the feed',
     () => newRequest(env, accounts.lab, job.settings.title, after),
@@ -415,10 +456,16 @@ const funding: Promise<Funded> = (async () => {
     donorStarted,
     donorSeconds: Math.round((Date.now() - donorStarted) / 1000),
   }
-})()
-const finished = await labRun
-const request = await funding.catch((error: unknown) => ({ error: String(error) }))
-const seconds = Math.round((Date.now() - started) / 1000)
+})().catch((error: unknown) => {
+  failed(error)
+  return { error: String(error) }
+})
+const finished = await labRun.finished.catch((error: unknown): Finished => {
+  failed(error)
+  return { code: null, stdout: '', stderr: String(error) }
+})
+const request = await funding
+const seconds = Math.round((Date.now() - startedAt) / 1000)
 const labSummary = parsedSummary(finished.stdout)
 process.stdout.write(`lab run exited ${finished.code} after ${seconds} s\n${finished.stdout}\n`)
 const grantId = 'grantId' in request ? request.grantId : null
@@ -456,6 +503,11 @@ const timeline =
         requestSequence: request.sequence,
       }).catch((error: unknown) => ({ error: String(error) }))
     : null
+if (verification && Array.isArray(timeline)) {
+  const check = timelineCheck(timeline)
+  verification.checks.push(check)
+  verification.passed = verification.passed && check.ok
+}
 const afterBalances = await balances(accounts).catch((error: unknown) => ({
   error: error instanceof Error ? error.message : String(error),
 }))
@@ -463,7 +515,7 @@ const donorSummary = 'funded' in request && agentDonor ? parsedSummary(request.f
 const evidence = {
   label: values.label,
   donorMode: agentDonor ? 'agent' : 'cli',
-  startedAt: new Date(started).toISOString(),
+  startedAt: new Date(startedAt).toISOString(),
   seconds,
   fundMinutes,
   labExitCode: finished.code,
@@ -486,7 +538,11 @@ const evidence = {
   ),
   donorUsdcBefore: donorUsdcBefore.toString(),
   donorReturn,
-  treasuryPolicy: agentDonor ? JSON.parse(await readFile(treasuryPolicyFile, 'utf8')) : null,
+  treasuryPolicy: agentDonor
+    ? await readFile(treasuryPolicyFile, 'utf8')
+        .then((text): unknown => JSON.parse(text))
+        .catch((error: unknown) => ({ error: errorText(error) }))
+    : null,
   donorSession: donorAgent
     ? {
         maxHbar: donorAgent.AGENT_SESSION_MAX_HBAR,
@@ -516,13 +572,14 @@ const evidence = {
   donorVerification,
   unfunded,
   verificationError,
+  failure,
   timeline,
   balances: { before, after: afterBalances },
 }
 await mkdir(runsDir, { recursive: true, mode: 0o700 })
 const path = join(
   runsDir,
-  `${values.label}-${new Date(started).toISOString().replace(/[:.]/g, '-')}.json`,
+  `${values.label}-${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}.json`,
 )
 await writeFile(path, `${redact(JSON.stringify(evidence, null, 2), secrets)}\n`, { mode: 0o600 })
 process.stdout.write(
@@ -530,6 +587,7 @@ process.stdout.write(
 )
 const donorOk = !agentDonor || ('funded' in request && request.funded.code === 0)
 process.exitCode =
+  failure === null &&
   finished.code === 0 &&
   donorOk &&
   verificationError === null &&

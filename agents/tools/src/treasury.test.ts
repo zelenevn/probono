@@ -13,12 +13,14 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fakeLedger, HBAR } from '../test/support/treasury-ledger.ts'
 import { ToolsError, type ToolsReasonCode } from './errors.ts'
+import { MIRROR_TRIES } from './mirror.ts'
 import type { SwapOutcome } from './saucerswap.ts'
 import { readSwaps } from './swap-record.ts'
 import {
   DECISION_POLL_MS,
   DECISION_WAIT_MS,
   executeSwap,
+  mirrorLedger,
   proposeSwap,
   SWAP_PENDING_GRACE_MS,
   type TreasuryDeps,
@@ -539,6 +541,35 @@ describe('executeSwap', () => {
     expect(lookups.every((lookup) => lookup.minOut === 89_100n)).toBe(true)
     expect((await readSwaps(swapsPath))[0]).toMatchObject({ status: 'pending', usdcOut: null })
     expect(swaps()).toHaveLength(0)
+  })
+
+  it('submits a signed swap exactly once when every read after signing times out', async () => {
+    const reads = {
+      fetch: ((_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_, fail) => {
+          init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
+        })) as typeof fetch,
+      timeoutMs: 5,
+      mirrorTries: MIRROR_TRIES,
+      sleep: async () => {},
+    }
+    const timingOut = fakeLedger({
+      ...ledger,
+      lookupSwap: (transactionId, accountId, minOut) =>
+        mirrorLedger(reads).lookupSwap(transactionId, accountId, minOut),
+    })
+    const current = deps({
+      ledger: timingOut,
+      submit: async (bytes) => {
+        submitted.push(toMirrorTxId(String(Transaction.fromBytes(bytes).transactionId)))
+      },
+    })
+    const decisionId = await approved(current)
+    const error = await refusal(executeSwap({ decisionId }, current))
+    expect(error.reason).toBe('mirror_error')
+    expect(submitted).toHaveLength(1)
+    expect(error.transactionId).toBe(submitted[0])
+    expect((await readSwaps(swapsPath))[0]).toMatchObject({ status: 'pending' })
   })
 
   it('publishes an earlier swap whose message failed before making the next swap', async () => {

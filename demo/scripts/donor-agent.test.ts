@@ -3,7 +3,7 @@ import { loadTreasuryPolicy, policyHash } from '@probono/tools'
 import { describe, expect, it } from 'vitest'
 import { donorAgentEnv, sessionHbarCeiling, treasuryPolicyFile } from './donor-agent.ts'
 import { parseEnvFile } from './stack.ts'
-import { isoOf, mirrorTxIdOf, sortTimeline } from './timeline.ts'
+import { entryFromRecords, isoOf, mirrorTxIdOf, sortTimeline, timelineCheck } from './timeline.ts'
 
 const env = parseEnvFile(
   [
@@ -84,5 +84,35 @@ describe('the timeline', () => {
         (item) => item.event,
       ),
     ).toEqual(['9.9', '10.000000001', '10.000000002'])
+  })
+
+  it('marks a transaction the Mirror Node does not show as missing, keeps it out of the order, and fails the check', () => {
+    const missing = entryFromRecords('gift of 21000 micro-USDC', '0.0.22-1796471090-000000001', [])
+    expect(missing).toEqual({
+      event: 'gift of 21000 micro-USDC',
+      consensusTimestamp: null,
+      at: null,
+      transactionId: '0.0.22-1796471090-000000001',
+      missing: true,
+    })
+    const shown = entryFromRecords('swap', '0.0.22-1796471080-000000001', [
+      {
+        transaction_id: '0.0.22-1796471080-000000001',
+        consensus_timestamp: '1796471083.077291636',
+        result: 'SUCCESS',
+        nonce: 0,
+        scheduled: false,
+        charged_tx_fee: 0,
+      },
+    ])
+    expect(shown).toMatchObject({ consensusTimestamp: '1796471083.077291636', missing: false })
+    expect(sortTimeline([missing, shown]).map((entry) => entry.event)).toEqual([
+      'swap',
+      'gift of 21000 micro-USDC',
+    ])
+    const check = timelineCheck([shown, missing])
+    expect(check.ok).toBe(false)
+    expect(check.detail).toContain('0.0.22-1796471090-000000001')
+    expect(timelineCheck([shown]).ok).toBe(true)
   })
 })

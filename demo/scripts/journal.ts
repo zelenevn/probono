@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { PrecheckStatusError } from '@hiero-ledger/sdk'
 import { getJson, mirrorUrl, stateDir } from './stack.ts'
 
 export type JournalEntry = {
@@ -38,12 +39,20 @@ export async function ledgerResult(transactionId: string): Promise<string | null
   return answer.transactions?.find((entry) => (entry.nonce ?? 0) === 0)?.result ?? null
 }
 
+export const PENDING_LAPSE_MS = 180_000
+
 export async function settlePending(path: string): Promise<JournalEntry[]> {
   const entries = await readJournal(path)
   let changed = false
   for (const entry of entries) {
     if (entry.status !== 'pending') continue
     const result = await ledgerResult(entry.transactionId)
+    if (result === null && Date.now() - Date.parse(entry.at) > PENDING_LAPSE_MS) {
+      entry.status = 'failed'
+      entry.result = `not on the Mirror Node ${PENDING_LAPSE_MS / 1000} s after it was sent`
+      changed = true
+      continue
+    }
     if (result === null) {
       throw new Error(
         `${entry.transactionId} in ${path} is still pending and the Mirror Node does not show it; run again in a minute`,
@@ -72,7 +81,18 @@ export async function recorded<T>(
   const pending: JournalEntry = { ...entry, status: 'pending', at: new Date().toISOString() }
   entries.push(pending)
   await writeJournal(path, entries)
-  const value = await send()
+  let value: T
+  try {
+    value = await send()
+  } catch (error) {
+    if (!(error instanceof PrecheckStatusError)) throw error
+    pending.status = 'failed'
+    pending.result = error.status.toString()
+    await writeJournal(path, entries)
+    throw new Error(`${entry.transactionId} was refused before consensus with ${pending.result}`, {
+      cause: error,
+    })
+  }
   const result = await waitForResult(entry.transactionId)
   pending.status = result === 'SUCCESS' ? 'done' : 'failed'
   pending.result = result

@@ -89,6 +89,25 @@ describe('mirrorGet', () => {
     expect(urls).toHaveLength(1)
   })
 
+  it('does not read again when the caller aborts, for a single read or the feed', async () => {
+    for (const read of [
+      (options: MirrorOptions) => mirrorGet(mirrorUrl(path, options), options),
+      (options: MirrorOptions) => mirrorTopicReader(TOPIC, options)(1),
+    ]) {
+      const { urls, slept, options } = mirror(['hang'])
+      const caller = new AbortController()
+      const running = read({ ...options, timeoutMs: 60_000, signal: caller.signal })
+      caller.abort(new Error('the caller gave up'))
+      const error = await running.then(
+        () => undefined,
+        (caught: unknown) => caught,
+      )
+      expect(urls).toHaveLength(1)
+      expect(slept).toEqual([])
+      expect(error).toBeInstanceOf(Error)
+    }
+  })
+
   it('does not read again after an answer, even a failed one', async () => {
     const { urls, options } = mirror([() => json({}, 500)])
     expect(await mirrorGet(mirrorUrl(path, options), options)).toMatchObject({ status: 500 })

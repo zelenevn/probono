@@ -54,7 +54,7 @@ npm run verify -- <grant id> [--partial] [--wait-close]
 npm run rebuild -- <grant id>         # renders the report again from its saved inputs and compares bytes
 ```
 
-`npm run fund-donor` records every transfer in `.state/operator-transfers.json`, first as `pending` with its transaction ID, before it is sent. It refuses to start while a pending entry is unresolved: it asks the Mirror Node and records the entry as done or failed, or stops if the Mirror Node does not show it yet. It refuses any transfer that would take the operator's total for this demo past 0.10 USDC or 20 HBAR (and 6 HBAR in one run).
+`npm run fund-donor` records every transfer in `.state/operator-transfers.json`, first as `pending` with its transaction ID, before it is sent. It refuses to start while a pending entry is unresolved: it asks the Mirror Node and records the entry as done or failed, or stops if the Mirror Node does not show it yet. It refuses any transfer that would take the operator's total for this demo past 0.10 USDC or 40 HBAR (and 6 HBAR in one run).
 
 `npm run run` reads `deploy/local/.env` and never prints a value from it. It:
 
@@ -114,7 +114,7 @@ npm run verify -- <grant id> --wait-close --donor agent --evidence .state/runs/<
 
 1. refuses to start while an earlier request from the lab is still open for funding: the donor agent would see both and might fund the old one, which happened in a proof run;
 1. **checks the pool** (`--pool check`, the default). If its price is more than 300 bps from Hedera's exchange rate, it rebalances it with one swap from the operator (below), within the pool limit; if that is not possible, or the price is still more than 300 bps off, it refuses to start and says why. `--pool as-is` skips the check and leaves the donor's policy as the only guard; it exists for the rejection run.
-2. **empties the donor of USDC**: whatever USDC the stack's donor holds goes back to the operator, recorded in `.state/donor-transfers.json` before it is sent. It refuses to start if the donor holds less HBAR than the swap, about 2 HBAR for the first-gift fee (the new grant account's token association, about 1.17 HBAR), gas and messages, and the policy's reserve (`npm run fund-donor -- --hbar <n>` tops it up).
+2. **empties the donor of USDC**: whatever USDC the stack's donor holds goes back to the operator, recorded in `.state/donor-transfers.json` before it is sent. With `--pool check`, the default, it refuses to start if the donor holds less HBAR than the swap, about 2 HBAR for the first-gift fee (the new grant account's token association, about 1.17 HBAR), gas and messages, and the policy's reserve (`npm run fund-donor -- --hbar <n>` tops it up).
 3. starts the lab run as above (`--fund-minutes <n>` gives donors fewer than 20 minutes, through a copy of `task.md` in `.state/`);
 4. when the lab's `grant.request` appears on the feed, starts the unattended donor round, `node agents/grant-tools/src/run-donor.ts`, with this configuration (`scripts/donor-agent.ts`):
 
@@ -123,7 +123,7 @@ npm run verify -- <grant id> --wait-close --donor agent --evidence .state/runs/<
    | `AGENT_ROLE` | `donor` |
    | `AGENT_DATA_DIR` | `demo/.state/donor-agent` (decision log, run reports, swap record) |
    | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME` | the stack's donor |
-   | `PROBONO_DONOR_MANDATE` | `demo/.state/mandate.json`: 0.021 USDC per grant, 100 % of a grant, 0.15 USDC in total |
+   | `PROBONO_DONOR_MANDATE` | `demo/.state/mandate.json`: 0.021 USDC per grant, 100 % of a grant, 1 USDC in total |
    | `PROBONO_DONATIONS_PATH` | `demo/.state/donor/donations.json`, shared with the command-line donor so the mandate counts every gift |
    | `PROBONO_TREASURY_POLICY` | `demo/treasury-policy.json` |
    | `PROBONO_SWAPS_PATH` | `demo/.state/donor-agent/swaps.json` |
@@ -138,7 +138,7 @@ npm run verify -- <grant id> --wait-close --donor agent --evidence .state/runs/<
 6. verifies: every check above, and for this mode (`verifyDonorAgent` in `scripts/verify.ts`): the donor's USDC before the run was below the budget; the donor published exactly one approved `treasury.decision` for a swap after the request, whose `policyHash` is the hash of `treasury-policy.json`; exactly one `treasury.swap` names that decision; the Mirror Node shows its transaction as `SUCCESS`, the USDC credited to the donor is at least the decision's minimum (and the minimum the message states), and the HBAR swapped (the donor's debit less the fee) is at most `maxSwapHbar` and equals the message's `hbarIn`; the gift reached consensus after the swap, from the donor, for exactly the budget, to the grant account; the donor's HBAR afterwards is at least `minReserveHbar`; both agents exited 0. When the lab posted nothing (exit 4), it instead waits for the signer to end the grant and records whether it ended empty;
 7. writes a **timeline** into the evidence: one entry per event from the request to `grant.closed`, each with its consensus time and transaction ID (`grant.request`, every `treasury.decision` the donor published after it, the swap, `treasury.swap`, the gift transfer, `grant.funding`, each paid call, `grant.result`, the refunds and `grant.closed`).
 
-`npm run fund-donor` writes the mandate with a total of 0.15 USDC, raised from 0.10 for this run: the donor had given 0.063 of the 0.10. The operator's own limit for USDC sent to the donor stays 0.10.
+`npm run fund-donor` writes the mandate with a total of 1 USDC, raised from 0.15 (and from 0.10 before that, when the donor had given 0.063 of the 0.10). The operator's own limit for USDC sent to the donor stays 0.10.
 
 ### The treasury policy
 
