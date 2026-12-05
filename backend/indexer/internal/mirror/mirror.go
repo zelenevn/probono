@@ -196,6 +196,22 @@ type txEntry struct {
 
 var txIDPattern = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-\d{1,19}-\d{9}$`)
 
+// TxID reads s as a transaction ID in the Mirror Node form,
+// "shard.realm.num-seconds-nanos", and returns it as the Mirror Node writes
+// it: the seconds without leading zeros. ok is false when s is not one.
+func TxID(s string) (id string, ok bool) {
+	if !txIDPattern.MatchString(s) {
+		return "", false
+	}
+	// The account has no dash, so the pattern leaves exactly three parts.
+	parts := strings.Split(s, "-")
+	seconds := strings.TrimLeft(parts[1], "0")
+	if seconds == "" {
+		seconds = "0"
+	}
+	return parts[0] + "-" + seconds + "-" + parts[2], true
+}
+
 // decodePage reads a page of records read after the given time. settled is
 // the latest time up to which the Mirror Node is taken to have the whole
 // ledger: now less its lag.

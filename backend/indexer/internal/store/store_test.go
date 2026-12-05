@@ -686,6 +686,133 @@ func TestReceiptsMatchPayments(t *testing.T) {
 	})
 }
 
+// A payment is looked up by its transaction ID as the list gives it, with the
+// message of the receipt that matched it, and no message while none did.
+func TestPaymentLookup(t *testing.T) {
+	s, ctx := openGranted(t)
+	const (
+		griefed  = "0.0.7162784-1000-000000001"
+		twice    = "0.0.7162784-2000-000000001"
+		wrongAmt = "0.0.7162784-3000-000000001"
+		late     = "0.0.7162784-4000-000000001"
+		foreign  = "0.0.7162784-5000-000000001"
+		none     = "0.0.7162784-6000-000000001"
+		fresh    = "0.0.7162784-7000-000000001"
+		unknown  = "0.0.7162784-9999-000000001"
+		refund   = "0.0.11700642-8000-000000001"
+	)
+	minute := time.Minute.Nanoseconds()
+	at := func(minutes int64) int64 { return t0 + minutes*minute }
+	// posted is a receipt whose message tells it from the others, with text
+	// that must come back as it went in.
+	posted := func(r receipt.Receipt) receipt.Receipt {
+		r.Message = fmt.Appendf(nil, `{"amount":%q,"model":"a\u0000b é #%d","txId":%q}`, r.Amount, r.Sequence, r.TxID)
+		return r
+	}
+
+	save(t, ctx, s,
+		pay(griefed, at(0), 100),
+		pay(twice, at(10), 100),
+		pay(wrongAmt, at(20), 100),
+		pay(late, at(40), 100),
+		pay(foreign, at(50), 100),
+		pay(none, at(60), 100),
+		pay(fresh, at(120), 100),
+	)
+	// A refund: a debit of the grant's account whose fee the operator paid.
+	back := pay(refund, at(121), 100)
+	back.FeePayer = operator
+	save(t, ctx, s, back)
+	saveReceipts(t, ctx, s,
+		posted(rcpt(1, at(0)+1, stranger, griefed, "100")),                    // junk posted before the provider
+		posted(rcpt(2, at(0)+2, provider, griefed, "100")),                    // the real one
+		posted(rcpt(3, at(10)+1, provider, twice, "100")),                     // first for its payment
+		posted(rcpt(4, at(10)+2, provider, twice, "100")),                     // second for the same payment
+		posted(rcpt(5, at(20)+1, provider, wrongAmt, "90")),                   // another amount
+		posted(rcpt(6, at(40)+window.Nanoseconds()+1, provider, late, "100")), // one nanosecond late
+		posted(rcpt(7, at(50)+1, stranger, foreign, "100")),                   // not from the payee
+		posted(rcpt(8, at(121)+1, provider, refund, "100")),                   // names no payment
+	)
+	// The receipt log was read to its end after every window but the last
+	// payment's.
+	if err := s.Checked(ctx, TopicSource(topic), at(120)); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := map[string]PaymentRow{}
+	rows, err := s.Payments(ctx, view, Page{Limit: 100}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range rows {
+		listed[p.TxID] = p
+	}
+	message := func(seq int64, txID, amount string) string {
+		return string(posted(rcpt(seq, 0, "", txID, amount)).Message)
+	}
+	for _, test := range []struct {
+		txID, status string
+		// sequence is the matched receipt's, 0 for none.
+		sequence int64
+	}{
+		{griefed, Matched, 2},
+		{twice, Matched, 3},
+		{wrongAmt, Unmatched, 0},
+		{late, Unmatched, 0},
+		{foreign, Unmatched, 0},
+		{none, Unmatched, 0},
+		{fresh, Settled, 0},
+	} {
+		got, found, err := s.Payment(ctx, view, test.txID)
+		if err != nil || !found {
+			t.Fatalf("payment %s: found %v, %v", test.txID, found, err)
+		}
+		if got.Status != test.status || got.GrantID != grantID || got.Payee != provider || got.Amount != 100 {
+			t.Errorf("payment %s = %+v, want %s", test.txID, got.PaymentRow, test.status)
+		}
+		if !reflect.DeepEqual(got.PaymentRow, listed[test.txID]) {
+			t.Errorf("payment %s = %+v, listed as %+v", test.txID, got.PaymentRow, listed[test.txID])
+		}
+		if test.sequence == 0 {
+			if got.Receipt != nil || got.Message != nil {
+				t.Errorf("payment %s: receipt %+v, message %q, want none", test.txID, got.Receipt, got.Message)
+			}
+			continue
+		}
+		if want := message(test.sequence, test.txID, "100"); got.Receipt == nil || got.Receipt.Sequence != test.sequence ||
+			string(got.Message) != want {
+			t.Errorf("payment %s: receipt %+v, message %s, want #%d, %s", test.txID, got.Receipt, got.Message, test.sequence, want)
+		}
+	}
+
+	// No transfer has the ID, or one that is not a payment.
+	for _, txID := range []string{unknown, refund, "", "0.0.7162784-1000-000000001 "} {
+		if got, found, err := s.Payment(ctx, view, txID); err != nil || found {
+			t.Errorf("payment %q: found %v, %v: %+v", txID, found, err, got)
+		}
+	}
+	// The view decides what a payment is, and which receipts count.
+	for name, v := range map[string]View{
+		"another facilitator": {Asset: usdc, Topic: topic, Window: window, Lag: lag, Feed: feed, Operator: operator, Facilitator: stranger},
+		"another operator":    {Asset: usdc, Topic: topic, Window: window, Lag: lag, Feed: feed, Operator: stranger, Facilitator: facilitator},
+		"another asset":       {Asset: "0.0.5555", Topic: topic, Window: window, Lag: lag, Feed: feed, Operator: operator, Facilitator: facilitator},
+	} {
+		if _, found, err := s.Payment(ctx, v, griefed); err != nil || found {
+			t.Errorf("%s: found %v, %v", name, found, err)
+		}
+	}
+	elsewhere := view
+	elsewhere.Topic = "0.0.11730527"
+	if got, found, err := s.Payment(ctx, elsewhere, griefed); err != nil || !found || got.Status != Settled || got.Message != nil {
+		t.Errorf("on another receipt topic: %+v, found %v, %v", got, found, err)
+	}
+	narrow := view
+	narrow.Window = 1
+	if got, found, err := s.Payment(ctx, narrow, griefed); err != nil || !found || got.Status != Unmatched || got.Message != nil {
+		t.Errorf("with a window of 1 ns: %+v, found %v, %v", got, found, err)
+	}
+}
+
 // A payment with no receipt stays settled until the receipt log has been read
 // to its end at least the window plus the lag after it.
 func TestUnmatchedWaitsForTheReceiptLog(t *testing.T) {

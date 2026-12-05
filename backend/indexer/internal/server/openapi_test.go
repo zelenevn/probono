@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zelenevn/probono/backend/indexer/internal/grant"
+	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
 	"github.com/zelenevn/probono/backend/indexer/internal/store"
 )
 
@@ -139,6 +141,7 @@ func TestSpecSchemasMatchTypes(t *testing.T) {
 		typ    any
 	}{
 		{"PaymentList", paymentList{}},
+		{"PaymentAnswer", paymentAnswer{}},
 		{"Payment", paymentBody{}},
 		{"Amount", amountBody{}},
 		{"ReceiptRef", receiptRef{}},
@@ -214,6 +217,19 @@ func TestSpecEnums(t *testing.T) {
 	for _, test := range tests {
 		if got := enum(test.got); !slices.Equal(got, test.want) {
 			t.Errorf("%s = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+// The spec states a transaction ID as the server checks it: its pattern takes
+// what the server looks up and refuses what the server refuses.
+func TestSpecTxID(t *testing.T) {
+	pattern := regexp.MustCompile(walk(t, loadSpec(t), "components", "parameters", "txId", "schema", "pattern").(string))
+	for _, id := range []string{"0.0.7162784-1796375119-497923059", "0.0.7162784-0001796375119-497923059",
+		"1.2.3-0-000000001", "0.0.7162784@1796375119.497923059", "0.0.7162784-1796375119-49792305",
+		"0.0.07162784-1796375119-497923059", "0.0.7162784-12345678901234567890-497923059", "7", ""} {
+		if _, ok := mirror.TxID(id); ok != pattern.MatchString(id) {
+			t.Errorf("%q: the server takes it: %v, the spec: %v", id, ok, pattern.MatchString(id))
 		}
 	}
 }

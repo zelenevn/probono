@@ -41,6 +41,10 @@ type fakeStore struct {
 	// paymentsGrantID is the grant it asked them of, "" for every grant's.
 	paymentsAsked   bool
 	paymentsGrantID string
+	// messages are the messages of the receipts that matched payments, by
+	// transaction ID; paymentTxID is the payment the server looked up.
+	messages    map[string]string
+	paymentTxID string
 	// grantView is what the server asked grants about; grantID the grant it
 	// asked for.
 	grantView store.GrantView
@@ -55,6 +59,23 @@ func (f *fakeStore) Payments(_ context.Context, v store.View, page store.Page, g
 	f.view, f.page, f.limit = v, page, page.Limit-1
 	f.paymentsAsked, f.paymentsGrantID = true, grantID
 	return f.payments[:min(len(f.payments), page.Limit)], cmp.Or(f.err, f.paymentsErr)
+}
+
+func (f *fakeStore) Payment(_ context.Context, v store.View, txID string) (store.PaymentReceipt, bool, error) {
+	f.view, f.paymentTxID = v, txID
+	if err := cmp.Or(f.err, f.paymentsErr); err != nil {
+		return store.PaymentReceipt{}, false, err
+	}
+	for _, p := range f.payments {
+		if p.TxID == txID {
+			found := store.PaymentReceipt{PaymentRow: p}
+			if message, ok := f.messages[txID]; ok {
+				found.Message = []byte(message)
+			}
+			return found, true, nil
+		}
+	}
+	return store.PaymentReceipt{}, false, nil
 }
 
 func (f *fakeStore) Receipts(_ context.Context, v store.View, page store.Page) ([]store.ReceiptRow, error) {
@@ -279,6 +300,121 @@ func TestPaymentsBeforeTheFirstPass(t *testing.T) {
 	}
 }
 
+// One payment goes out as its item of /payments does, with the message of
+// the receipt that matched it byte for byte as it was posted.
+func TestPayment(t *testing.T) {
+	const (
+		matched = "0.0.7162784-1796375119-497923059"
+		message = `{"amount":"10000","model":"<b>&</b>` + "\u2028" + `","txId":"0.0.7162784-1796375119-497923059"}`
+	)
+	s := &fakeStore{payments: testnetPayments(), messages: map[string]string{matched: message}}
+	h := newServer(s, indexedAt)
+	// The items of paymentsJSON, the matched one first.
+	items := strings.SplitAfter(strings.TrimPrefix(paymentsJSON[:strings.Index(paymentsJSON, `],"next"`)], `{"payments":[`), `}},`)
+	const header = `,"receiptTopic":"0.0.11730527","receiptWindowSeconds":300,"indexedAt":"2026-12-04T18:30:00.5Z"}`
+
+	rec := get(t, h, http.MethodGet, "/payments/"+matched)
+
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" ||
+		rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("status %d, headers %v", rec.Code, rec.Header())
+	}
+	if s.view != testView || s.paymentTxID != matched || s.paymentsAsked {
+		t.Errorf("store asked for %+v, payment %q, the list %v", s.view, s.paymentTxID, s.paymentsAsked)
+	}
+	want := `{"payment":` + strings.TrimSuffix(items[0], ",") + `,"receiptMessage":` + message + header
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("body:\n got %s\nwant %s", got, want)
+	}
+
+	// A payment that is not matched has no receipt and no message.
+	settled := testnetPayments()[1]
+	settled.TxID, settled.Status = "0.0.7162784-1796375001-000000001", store.Settled
+	s.payments = append(s.payments, settled)
+	for _, test := range []struct{ txID, item string }{
+		{"0.0.7162784-1796375000-000000001", items[1]},
+		{"0.0.7162784-1796375001-000000001", strings.NewReplacer("1796375000", "1796375001", "unmatched", "settled").Replace(items[1])},
+	} {
+		rec := get(t, h, http.MethodGet, "/payments/"+test.txID)
+		want := `{"payment":` + test.item + `,"receiptMessage":null` + header
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s: status %d, body:\n got %s\nwant %s", test.txID, rec.Code, got, want)
+		}
+	}
+}
+
+func TestPaymentBeforeTheFirstPass(t *testing.T) {
+	s := &fakeStore{payments: testnetPayments()[1:]}
+
+	rec := get(t, newServer(s, time.Time{}), http.MethodGet, "/payments/0.0.7162784-1796375000-000000001")
+
+	const tail = `,"receiptMessage":null,"receiptTopic":"0.0.11730527","receiptWindowSeconds":300,"indexedAt":null}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || !strings.HasSuffix(got, tail) {
+		t.Errorf("status %d, body %s", rec.Code, got)
+	}
+}
+
+// A transaction ID no payment has is payment_not_found, whether no transfer
+// has it or one that is not a payment: the store gives only payments.
+func TestUnknownPayment(t *testing.T) {
+	s := &fakeStore{payments: testnetPayments()}
+
+	rec := get(t, newServer(s, indexedAt), http.MethodGet, "/payments/0.0.7162784-1796375119-497923060")
+
+	if code := errorCode(t, rec); rec.Code != http.StatusNotFound || code != "payment_not_found" {
+		t.Errorf("status %d, code %q", rec.Code, code)
+	}
+	if s.paymentTxID != "0.0.7162784-1796375119-497923060" {
+		t.Errorf("store asked for %q", s.paymentTxID)
+	}
+}
+
+// A transaction ID is taken in the Mirror Node form and looked up as the
+// Mirror Node writes it, the seconds without leading zeros; anything else
+// cannot name a payment and is not looked up.
+func TestPaymentTxID(t *testing.T) {
+	tests := []struct {
+		name, segment string
+		// lookup is the ID the store is asked for, "" when the segment is no
+		// transaction ID.
+		lookup string
+	}{
+		{"as the Mirror Node writes it", "0.0.7162784-1796375119-497923059", "0.0.7162784-1796375119-497923059"},
+		{"leading zeros in the seconds", "0.0.7162784-0001796375119-497923059", "0.0.7162784-1796375119-497923059"},
+		{"seconds of zero", "0.0.7162784-000-000000001", "0.0.7162784-0-000000001"},
+		{"another shard and realm", "1.2.3-1796375119-497923059", "1.2.3-1796375119-497923059"},
+		{"the SDK form", "0.0.7162784@1796375119.497923059", ""},
+		{"escaped SDK form", "0.0.7162784%401796375119.497923059", ""},
+		{"short nanoseconds", "0.0.7162784-1796375119-49792305", ""},
+		{"long nanoseconds", "0.0.7162784-1796375119-4979230590", ""},
+		{"no seconds", "0.0.7162784--497923059", ""},
+		{"seconds of 20 digits", "0.0.7162784-12345678901234567890-497923059", ""},
+		{"no account", "-1796375119-497923059", ""},
+		{"a leading zero in the account", "0.0.07162784-1796375119-497923059", ""},
+		{"a payment's id", "7", ""},
+		{"a grant ID", liveGrantID, ""},
+		{"a space", "0.0.7162784-1796375119-497923059%20", ""},
+		{"an escaped slash", "0.0.7162784-1796375119-497923059%2F", ""},
+		{"a newline", "0.0.7162784-1796375119-497923059%0A", ""},
+		{"not ASCII digits", "0.0.7162784-1796375119-49792305%D9%A9", ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := &fakeStore{payments: testnetPayments()}
+			rec := get(t, newServer(s, indexedAt), http.MethodGet, "/payments/"+test.segment)
+			if test.lookup == "" {
+				if code := errorCode(t, rec); rec.Code != http.StatusBadRequest || code != "invalid_tx_id" || s.paymentTxID != "" {
+					t.Errorf("status %d, code %q, store asked for %q", rec.Code, code, s.paymentTxID)
+				}
+				return
+			}
+			if rec.Code == http.StatusBadRequest || s.paymentTxID != test.lookup {
+				t.Errorf("status %d, store asked for %q, want %q", rec.Code, s.paymentTxID, test.lookup)
+			}
+		})
+	}
+}
+
 func TestReceipts(t *testing.T) {
 	message := `{"amount":"10000","model":"<b>&</b>` + "\u2028" + `"}`
 	valid := receipt.Receipt{
@@ -374,6 +510,7 @@ func TestWhenTheStoreFails(t *testing.T) {
 	}{
 		{h, "/payments"},
 		{h, "/payments?grantId=" + liveGrantID},
+		{h, "/payments/0.0.7162784-1796375119-497923059"},
 		{h, "/receipts"},
 		{h, "/grants"},
 		{h, "/grants/" + liveGrantID},
@@ -397,8 +534,8 @@ func TestRouting(t *testing.T) {
 	if rec := get(t, h, http.MethodGet, "/healthz"); rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
 		t.Errorf("/healthz: status %d, body %q", rec.Code, rec.Body.String())
 	}
-	for _, path := range []string{"/payments", "/receipts", "/grants", "/grants/grant-bf5599b2d4d33f01",
-		"/grants/grant-bf5599b2d4d33f01/payments"} {
+	for _, path := range []string{"/payments", "/payments/0.0.7162784-1796375119-497923059", "/payments/7", "/receipts",
+		"/grants", "/grants/grant-bf5599b2d4d33f01", "/grants/grant-bf5599b2d4d33f01/payments"} {
 		for _, method := range []string{http.MethodPost, http.MethodDelete} {
 			rec := get(t, h, method, path)
 			if code := errorCode(t, rec); rec.Code != http.StatusMethodNotAllowed || code != "method_not_allowed" ||
@@ -407,9 +544,11 @@ func TestRouting(t *testing.T) {
 			}
 		}
 	}
-	// A grant ID is one whole segment; anything else is no endpoint.
+	// A grant ID is one whole segment, and so is a transaction ID; anything
+	// else is no endpoint.
 	for _, path := range []string{"/grants/", "/grants/grant-bf5599b2d4d33f01/result",
-		"/grants/grant-bf5599b2d4d33f01/payments/", "/grants/grant-bf5599b2d4d33f01/payments/7"} {
+		"/grants/grant-bf5599b2d4d33f01/payments/", "/grants/grant-bf5599b2d4d33f01/payments/7",
+		"/payments/", "/payments/0.0.7162784-1796375119-497923059/", "/payments/0.0.7162784-1796375119-497923059/receipt"} {
 		rec := get(t, h, http.MethodGet, path)
 		if code := errorCode(t, rec); rec.Code != http.StatusNotFound || code != "not_found" {
 			t.Errorf("GET %s: status %d, code %q", path, rec.Code, code)
