@@ -1,5 +1,6 @@
 import { formatUsdc } from '@probono/tools'
 import { z } from 'zod'
+import { applicationTools } from './application-tools.ts'
 import { maxUsdc, noInput, question, REFUSALS_ARE_RESULTS, warningText } from './fields.ts'
 import { transaction } from './results.ts'
 import { defineTool, promptRequest, type ToolSpec, usdcInput } from './tools.ts'
@@ -62,4 +63,4 @@ const budget = defineTool({
   }),
 })
 
-export const buyerTools: readonly ToolSpec[] = [quoteQuestion, ask, budget]
+export const buyerTools: readonly ToolSpec[] = [quoteQuestion, ask, budget, ...applicationTools]

@@ -22,13 +22,13 @@
     "check": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {
+    "@hiero-ledger/proto": "2.32.0",
     "@hiero-ledger/sdk": "2.90.1",
     "@probono/shared": "file:../../packages/shared",
     "viem": "2.58.8"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@hiero-ledger/proto": "2.32.0",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
     "typescript": "6.0.3",

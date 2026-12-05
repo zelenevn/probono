@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { formatUsdc, type GrantView, readReport, ToolsError } from '@probono/tools'
 import { z } from 'zod'
+import { applicationTools } from './application-tools.ts'
 import type { Backend } from './backend.ts'
 import type { ServerConfig } from './config.ts'
 import {
@@ -99,7 +100,7 @@ const planLine = z.object({
 const publishRequest = defineTool({
   name: 'publish_request',
   title: 'Publish the grant’s funding request',
-  description: `Publish what the grant is for and what it may buy, so donors can find, check and fund it. Give the title, the full specification as text, how many minutes donors have to fund it, how many minutes the lab then has to spend it, and the plan: up to four lines of provider, model and number of calls. Each line is priced live, and the budget is the exact sum, so there is nothing to compute yourself. The plan becomes the spending limit: later paid calls outside it are refused. Posts one message from the lab’s account (a small HBAR fee) and moves no USDC. ${REFUSALS_ARE_RESULTS}`,
+  description: `Publish what the grant is for and what it may buy, so donors can find, check and fund it. Give the title, the full specification as text, how many minutes donors have to fund it, how many minutes the lab then has to spend it, and the plan: up to four lines of provider, model and number of calls. Each line is priced live, and the budget is the exact sum, so there is nothing to compute yourself. When the owner has set the platform API, the specification is first uploaded there and its public address and hash are published; if that upload fails, nothing is posted. The plan becomes the spending limit: later paid calls outside it are refused. Posts one message from the lab’s account (a small HBAR fee) and moves no USDC. ${REFUSALS_ARE_RESULTS}`,
   kind: 'post',
   input: z.object({
     grant_id: grantId,
@@ -125,12 +126,16 @@ const publishRequest = defineTool({
   textFields: ['spec'],
   run: async (input, { backend, config, now }) => {
     const spec = await storedText(config.dataDir, input.spec)
+    const hosted =
+      config.platformUrl !== null && input.spec_uri === undefined
+        ? await backend.upload('spec', input.grant_id, new TextEncoder().encode(input.spec))
+        : null
     const fundBy = Math.floor(now().getTime() / 1000) + input.fund_within_minutes * 60
     const published = await backend.postRequest({
       grantId: input.grant_id,
       title: input.title,
-      specUri: input.spec_uri ?? spec.uri,
-      specHash: spec.hash,
+      specUri: hosted?.url ?? input.spec_uri ?? spec.uri,
+      specHash: hosted?.sha256 ?? spec.hash,
       fundBy,
       spendBy: fundBy + input.spend_within_minutes * 60,
       plan: input.plan,
@@ -216,11 +221,11 @@ const paidCall = defineTool({
   },
 })
 
-async function reportResult(config: ServerConfig, grant: string) {
-  if (!config.resultBaseUrl) {
+async function reportResult(config: ServerConfig, backend: Backend, grant: string) {
+  if (!config.platformUrl && !config.resultBaseUrl) {
     throw new ToolsError(
       'config_invalid',
-      'PROBONO_RESULT_BASE_URL is not set, so the report has no public address',
+      'neither PROBONO_PLATFORM_API_URL nor PROBONO_RESULT_BASE_URL is set, so the report has no public address',
     )
   }
   let report: Awaited<ReturnType<typeof readReport>>
@@ -230,13 +235,17 @@ async function reportResult(config: ServerConfig, grant: string) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     throw new InputError(`there is no report for ${grant} yet; call build_report first`)
   }
+  if (config.platformUrl) {
+    const hosted = await backend.upload('report', grant, report.content)
+    return { hash: hosted.sha256, uri: hosted.url, bytes: report.bytes }
+  }
   return { hash: report.sha256, uri: `${config.resultBaseUrl}/${grant}.html`, bytes: report.bytes }
 }
 
 const postResult = defineTool({
   name: 'post_result',
   title: 'Publish the grant’s result',
-  description: `Publish the finished result of the work for a grant this lab opened, so donors can see what their money bought. Either set from_report true to publish the report that build_report wrote for this grant (its address is built from the owner's base URL and the grant ID, and its hash is the hash of the report's bytes), or give the result as text, whose hash is computed here. After this the grant can no longer spend, so call it once, at the end. Posts one message from the lab’s account (a small HBAR fee) and moves no USDC. ${REFUSALS_ARE_RESULTS}`,
+  description: `Publish the finished result of the work for a grant this lab opened, so donors can see what their money bought. Either set from_report true to publish the report that build_report wrote for this grant (when the owner has set the platform API it is uploaded there first and the address the upload returns is published, and if the upload fails nothing is posted; otherwise its address is built from the owner's base URL and the grant ID; its hash is the hash of the report's bytes), or give the result as text, whose hash is computed here. After this the grant can no longer spend, so call it once, at the end. Posts one message from the lab’s account (a small HBAR fee) and moves no USDC. ${REFUSALS_ARE_RESULTS}`,
   kind: 'post',
   input: z.object({
     grant_id: grantId,
@@ -267,7 +276,7 @@ const postResult = defineTool({
     let published: Awaited<ReturnType<Backend['postResult']>>
     let bytes: number | null = null
     if (input.from_report === true) {
-      const report = await reportResult(config, input.grant_id)
+      const report = await reportResult(config, backend, input.grant_id)
       bytes = report.bytes
       published = await backend.postResult({
         grantId: input.grant_id,
@@ -334,4 +343,5 @@ export const labTools: readonly ToolSpec[] = [
   postResult,
   checkReceipt,
   ...jobTools,
+  ...applicationTools,
 ]

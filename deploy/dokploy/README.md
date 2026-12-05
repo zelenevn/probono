@@ -39,6 +39,8 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `AUDITOR_ACCOUNT_ID`, `AUDITOR_ACCOUNT_KEY` | for the auditor | Its own Hedera account; without them only the auditor fails to start |
 | `AUDITOR_TOKEN`, `AUDITOR_ENS_PRIVATE_KEY` | no | Bearer token for `POST /audits`; ENS delisting |
 | `RECEIPT_TOPIC`, `REQUEST_FEED_TOPIC_ID`, `SEPOLIA_RPC_URL`, `PER_CALL_CAP_USDC`, `SIMPLE_ADAPTER_MODELS`, `INDEXER_CORS_ORIGINS`, `REFERENCE_MODEL` | no | Defaults in `compose.yaml` |
+| `MAX_OPEN_GRANTS_PER_LAB` | no | Most open grants one lab account may hold at the policy signer, default 3 in `compose.yaml` |
+| `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 
 A change to a variable takes effect at the next deploy (Dokploy → Deploy, or run the workflow).
 

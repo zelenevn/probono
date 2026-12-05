@@ -32,9 +32,10 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 | --- | --- | --- |
 | `role` | all | `lab`, `donor` or `buyer`. The server exposes only that role's tools. |
 | `account_id`, `private_key` | all | Your own testnet account. The key is stored in the system keychain. |
-| `ens_name` | lab, donor | Your ENS name, like `lab-a.labs.probono.eth` or `donor-a.donors.probono.eth` |
+| `ens_name` | lab, donor | Your ENS name, like `lab-a.labs.probono.eth` or `donor-a.donors.probono.eth`. Leave empty until it is issued: applying for it does not need it |
 | `policy_signer_url` | lab, donor | Default `http://localhost:8081` |
-| `policy_signer_token` | lab | Bearer token for opening grants; stored in the keychain |
+| `policy_signer_token` | lab, optional | Bearer token for opening grants; stored in the keychain. Empty: `open_grant` signs with your account key and sends `ens_name`, which must be a lab name issued to `account_id` |
+| `platform_api_url` | all | The Probono platform API, like `https://probono-platform-api.zlnck.dev`. Needed by `apply_for_name` and `application_status`; when set, `publish_request` and `post_result` host the specification and the report there before posting |
 | `policy_key` | lab, donor | The policy signer's public key, raw hex, from your own configuration |
 | `name_source` | all | `ens` (default) reads every name from ENS on Sepolia. `file` reads `name_directory` instead and is refused unless `request_topic` and `receipt_topic` are both your own scratch topics |
 | `sepolia_rpc_url` | all | The Sepolia RPC names are read through. Empty: the keyless public RPC `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used; if it is down, name lookups fail rather than fall back. Stored in the keychain, because an Alchemy URL carries its API key |
@@ -106,6 +107,14 @@ touch <data folder>/PAUSED
 
 While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. If the file's folder cannot be read, the agent counts as paused. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
 
+## New in 0.5.0
+
+- `apply_for_name` and `application_status` (every role): apply for a lab, donor or provider name through the platform API, signed with your account key, and read where the application stands. They need `platform_api_url` and no `ens_name`, so an agent can register first. Applying moves no money; it is logged in the decision log and refused while the agent is paused.
+- `open_grant` (lab) no longer needs `policy_signer_token`. Without it the tools sign the request with your account key and send your lab name; the policy signer checks in ENS that the name is a lab name for your account and not delisted, and that the key is one of your account's keys. A registered lab may hold at most 3 open grants at once (the signer's `MAX_OPEN_GRANTS_PER_LAB`). With a token, opening works as before.
+- With `platform_api_url` set, `publish_request` uploads the specification and publishes the address and hash the upload returned, and `post_result` with `from_report: true` uploads the report first and posts only after the upload succeeded. A failed upload posts nothing.
+- Each role's instruction file says how to register: apply, wait for the name, then carry on.
+- New setting `platform_api_url`; `policy_signer_token` is optional.
+
 ## New in 0.4.0
 
 - `job_items` (lab): returns a fixed job's title, specification, plan and one ready-made prompt per item, so the agent passes each prompt to `paid_call` as given.
@@ -120,11 +129,13 @@ Follow-up: the job folder (`PROBONO_JOB_DIR`) and the report's base URL (`PROBON
 | Role | Tool | Moves money or posts |
 | --- | --- | --- |
 | lab | `quote_provider`, `grant_status`, `wait_for_funding`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report` | no (`build_report` writes a local file) |
-| lab | `open_grant`, `publish_request`, `post_result` | posts |
+| lab | `open_grant`, `publish_request`, `post_result` | posts (`publish_request` and `post_result` also upload to the platform API when it is set) |
 | lab | `paid_call` | pays from the grant |
 | donor | `list_requests`, `verify_request`, `grant_status`, `donor_standing` | no |
 | donor | `fund_grant` | gives USDC |
 | buyer | `quote_question`, `budget` | no |
 | buyer | `ask` | pays from the account |
+| all | `application_status` | no |
+| all | `apply_for_name` | submits a signed application to the platform API; posts nothing to the ledger |
 
 Every result is JSON with `ok`. A refusal is `ok: false` with a `reason` code, a `detail` and a `next` step, never a thrown error. Every result that moved money or posted a message lists its transactions with HashScan links.

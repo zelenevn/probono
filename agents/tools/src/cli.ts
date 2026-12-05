@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { loadPayerAccount } from './account.ts'
+import { applyCommands, applyUsage, parseApplyArgs, runApplyCommand } from './cli-apply.ts'
 import { donorCommands, donorUsage, parseDonorArgs, runDonorCommand } from './cli-donor.ts'
 import { grantUsage, labCommands, parseLabArgs, runLabCommand } from './cli-grants.ts'
 import {
@@ -39,6 +40,7 @@ ${grantUsage}
 ${donorUsage}
 ${treasuryUsage}
 ${ownerUsage}
+${applyUsage}
 
 options for --prompt: --seed <int> (default 0), --max-tokens <int> (default 256)`
 
@@ -124,6 +126,10 @@ function parse(args: string[]): Run {
   if (ownerCommands.has(command)) {
     const values = parseOwnerArgs(args)
     return (context) => runOwnerCommand(command, values, context)
+  }
+  if (applyCommands.has(command)) {
+    const values = parseApplyArgs(args)
+    return (context) => runApplyCommand(command, values, context)
   }
   if (treasuryCommands.has(command)) {
     const values = parseTreasuryArgs(args)

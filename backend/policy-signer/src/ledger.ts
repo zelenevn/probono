@@ -119,6 +119,30 @@ export async function countOpenGrants(
   return open
 }
 
+export async function countCreatedSince(
+  records: GrantRecord[],
+  since: number,
+  sources: LedgerSources,
+  known: Map<string, number> = new Map(),
+): Promise<number> {
+  let created = 0
+  for (const record of records) {
+    let at = known.get(record.accountId)
+    if (at === undefined) {
+      const account = await orIfMirrorFails(
+        () => fetchAccount(record.accountId, sources.mirror),
+        null,
+      )
+      if (account) {
+        at = secondsOf(account.createdTimestamp)
+        known.set(record.accountId, at)
+      }
+    }
+    if (at === undefined || at >= since) created += 1
+  }
+  return created
+}
+
 function contributionView(
   contribution: Contribution,
   entry: ContributionReturn | undefined,
