@@ -17,10 +17,11 @@ import (
 	"github.com/zelenevn/probono/backend/indexer/internal/transfer"
 )
 
-// finishedEvery is how many passes apart the accounts of finished grants are
-// read; the first pass after a start reads them. Little moves in them once a
-// grant is finished, and their number only grows, while each costs a request
-// to the Mirror Node.
+// finishedEvery is how many passes apart the settled accounts of finished
+// grants are read; the first pass after a start reads them all. Little moves
+// in an account once its grant is finished and all that was made before is
+// stored, and their number only grows, while each costs a request to the
+// Mirror Node.
 const finishedEvery = 10
 
 // Mirror is the Mirror Node as the poller reads it.
@@ -69,16 +70,19 @@ type Poller struct {
 	log    *slog.Logger
 	now    func() time.Time
 
-	// passes counts the passes since the start; only the goroutine that
-	// runs them uses it.
-	passes int
+	// passes counts the passes since the start, and settledAccounts holds
+	// the finished grants' accounts that are settled (see readGrantAccounts).
+	// Only the goroutine that runs the passes uses them. The set is not kept
+	// across a restart: the first pass after a start reads every account.
+	passes          int
+	settledAccounts map[string]bool
 	// indexedAt is the time what is stored is complete up to, in Unix
 	// nanoseconds; 0 before the first pass in which no source failed.
 	indexedAt atomic.Int64
 }
 
 func New(mirror Mirror, store Store, cfg Config, log *slog.Logger) *Poller {
-	return &Poller{mirror: mirror, store: store, cfg: cfg, log: log, now: time.Now}
+	return &Poller{mirror: mirror, store: store, cfg: cfg, log: log, now: time.Now, settledAccounts: map[string]bool{}}
 }
 
 // Run reads every source, waits for the interval and starts again, until ctx
@@ -106,8 +110,9 @@ func (p *Poller) Run(ctx context.Context) {
 // Mirror Node showed then is in the store. It is the zero time until a pass
 // has read every source as far as it could.
 //
-// The accounts of finished grants are the exception: a pass reads them only
-// every finishedEvery passes, so what moved in one since may be missing.
+// The settled accounts of finished grants are the exception: a pass reads
+// them only every finishedEvery passes, so what moved in one since may be
+// missing. All that was made in it before its grant finished is stored.
 func (p *Poller) IndexedAt() time.Time {
 	ns := p.indexedAt.Load()
 	if ns == 0 {
@@ -170,11 +175,19 @@ type accountsRead struct {
 }
 
 // readGrantAccounts reads the transfers of the grants' accounts: those of
-// live grants, and with finished those of finished grants too. A grant's
-// liveness is judged at now. An account that fails does not stop the
-// others.
-func (p *Poller) readGrantAccounts(ctx context.Context, now time.Time, finished bool) accountsRead {
-	accounts, err := p.store.GrantAccounts(ctx, store.GrantView{Feed: p.cfg.Feed, Operator: p.cfg.Operator, Now: now})
+// live grants, those of finished grants that are not settled, and with all
+// the settled ones too. A grant's liveness is judged at started, the start of
+// the pass. An account that fails does not stop the others.
+//
+// A finished grant's account is settled once a pass that began at least Lag
+// after the grant finished has read it in full: by then every cluster of the
+// Mirror Node shows all that was made in it before, so all of it is stored.
+// Until then it is read every pass, as a live one is, so that a payment or
+// refund made just before the grant closed is not left for the next tenth
+// pass; nor is an account that is not stored in full because its read failed
+// or it was never read, as when a grant is accepted already finished.
+func (p *Poller) readGrantAccounts(ctx context.Context, started time.Time, all bool) accountsRead {
+	accounts, err := p.store.GrantAccounts(ctx, store.GrantView{Feed: p.cfg.Feed, Operator: p.cfg.Operator, Now: started})
 	if err != nil {
 		if ctx.Err() == nil {
 			p.log.Error("listing the grants' accounts failed", "feed", p.cfg.Feed, "err", err)
@@ -183,22 +196,36 @@ func (p *Poller) readGrantAccounts(ctx context.Context, now time.Time, finished 
 	}
 	read := accountsRead{complete: true}
 	for _, account := range accounts {
+		settled := p.settledAccounts[account.Account]
 		switch {
 		case account.Live:
 			read.live++
-		case finished:
+		case all || !settled:
 			read.finished++
 		default:
 			continue
 		}
 		if err := p.readTransfers(ctx, account); err != nil {
+			// The account stays as it was: one that is not settled is read
+			// again in the next pass.
 			read.complete = false
 			if ctx.Err() == nil {
 				p.log.Error("reading transfers failed", "grant", account.GrantID, "account", account.Account, "err", err)
 			}
+			continue
+		}
+		if !settled && p.settles(account, started) {
+			p.settledAccounts[account.Account] = true
 		}
 	}
 	return read
+}
+
+// settles reports whether a read of the account that succeeded in a pass
+// that began at started settles it: whether its grant finished at least the
+// Mirror Node's lag before then.
+func (p *Poller) settles(account store.GrantAccount, started time.Time) bool {
+	return !account.Live && !time.Unix(0, account.Finished).Add(p.cfg.Lag).After(started)
 }
 
 // readTransfers copies the grant account's new transfers in the asset page

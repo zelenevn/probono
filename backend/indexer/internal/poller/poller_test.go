@@ -53,14 +53,17 @@ func paid(id string, consensus int64, account string, amount int64) mirror.Trans
 }
 
 // live and finished are grants' accounts as the store lists them, made at
-// consensus time 5.
+// consensus time 5; a finished grant finished at consensus time 6, so its
+// account is settled by a read in a pass that begins at settledAt or later.
 func live(grantID, account string) store.GrantAccount {
 	return store.GrantAccount{GrantID: grantID, Account: account, Created: 5, Live: true}
 }
 
 func finished(grantID, account string) store.GrantAccount {
-	return store.GrantAccount{GrantID: grantID, Account: account, Created: 5}
+	return store.GrantAccount{GrantID: grantID, Account: account, Created: 5, Finished: 6}
 }
+
+var settledAt = time.Unix(0, 6).Add(lag)
 
 // receiptPayload is a usage.receipt as the gateway posts it, for tx.
 func receiptPayload(tx string) []byte {
@@ -334,10 +337,16 @@ func (s *fakeStore) GrantTaken(_ context.Context, topic, operator, grantID, acco
 
 // clock returns 1, 2, 3, ... seconds after the epoch, one step per call.
 func clock() func() time.Time {
-	var n int64
+	return clockFrom(time.Unix(1, 0))
+}
+
+// clockFrom returns start, then a second more each call.
+func clockFrom(start time.Time) func() time.Time {
+	next := start
 	return func() time.Time {
-		n++
-		return time.Unix(n, 0)
+		now := next
+		next = next.Add(time.Second)
+		return now
 	}
 }
 
@@ -526,15 +535,17 @@ func TestPassStoresEveryTransferOfAGrantAccount(t *testing.T) {
 	}
 }
 
-// A live grant's account is read on every pass, a finished one's on the first
-// pass after a start and every tenth after it. Whether a grant is live is
-// judged at the start of the pass, for the feed and operator of the config.
-func TestPassReadsTheAccountsOfFinishedGrantsEveryTenthPass(t *testing.T) {
+// A live grant's account is read on every pass, a settled finished one's on
+// the first pass after a start and every tenth after it. Whether a grant is
+// live is judged at the start of the pass, for the feed and operator of the
+// config.
+func TestPassReadsTheSettledAccountsOfFinishedGrantsEveryTenthPass(t *testing.T) {
 	const ended = "0.0.1003"
 	m := &fakeMirror{}
 	s := newStore()
 	s.accounts = []store.GrantAccount{finished("grant-1003", ended), live(walletGrant, wallet)}
 	p := newPoller(m, s)
+	p.now = clockFrom(settledAt)
 
 	for pass := range 21 {
 		liveReads, endedReads := len(m.reads[wallet]), len(m.reads[ended])
@@ -555,6 +566,111 @@ func TestPassReadsTheAccountsOfFinishedGrantsEveryTenthPass(t *testing.T) {
 	}
 	if len(s.views) != 21 {
 		t.Errorf("accounts listed %d times in 21 passes", len(s.views))
+	}
+}
+
+// A grant closed between two passes has its account read on the next pass,
+// though it is no tenth pass, and on every pass after it until one that began
+// Lag after the close has read it: a refund made just before the close may
+// reach the Mirror Node's cluster only after the close is stored. From then
+// on it is read every tenth pass.
+func TestPassReadsAClosedGrantsAccountUntilItSettles(t *testing.T) {
+	const donor = "0.0.11700992"
+	closed := time.Unix(1000, 0)
+	refund := mirror.Transaction{ID: operator + "-999-000000001", Consensus: closed.UnixNano() - 1, TokenTransfers: []mirror.TokenTransfer{
+		{TokenID: usdc, Account: wallet, Amount: -10000},
+		{TokenID: usdc, Account: donor, Amount: 10000},
+	}}
+	m := &fakeMirror{ledger: map[string][]mirror.Transaction{}}
+	s := newStore()
+	p := newPoller(m, s)
+
+	for pass := range 21 {
+		// The passes begin ten seconds apart, the first before the close and
+		// the fifth Lag after it.
+		started := closed.Add(time.Duration(pass-1) * 10 * time.Second)
+		p.now = at(started)
+		account := live(walletGrant, wallet)
+		if !started.Before(closed) {
+			account.Live, account.Finished = false, closed.UnixNano()
+		}
+		s.accounts = []store.GrantAccount{account}
+		if pass == 3 {
+			m.ledger[wallet] = []mirror.Transaction{refund}
+		}
+		before := len(m.reads[wallet])
+		if _, ok := p.pass(context.Background()); !ok {
+			t.Fatalf("pass %d did not complete", pass)
+		}
+		if read, want := len(m.reads[wallet]) > before, pass <= 4 || pass%10 == 0; read != want {
+			t.Errorf("pass %d at %v read the account: %v, want %v", pass, started.Sub(closed), read, want)
+		}
+		if pass == 3 {
+			if got := txIDs(s.transfers); !slices.Equal(got, []string{refund.ID}) {
+				t.Errorf("transfers after pass 3 = %v, want [%s]", got, refund.ID)
+			}
+		}
+	}
+}
+
+// A finished grant's account whose read failed is read again on the next pass,
+// though it is no tenth pass, until a read of it succeeds; then it is settled.
+// The first pass after a start, which reads every account, may be the one that
+// failed.
+func TestPassReadsAFinishedGrantsAccountAgainAfterAFailure(t *testing.T) {
+	const ended = "0.0.1003"
+	m := &fakeMirror{
+		ledger:  map[string][]mirror.Transaction{ended: {paid("tx-1", 10, ended, 100)}},
+		failFor: ended,
+		fail:    errors.New("mirror: HTTP 503"),
+	}
+	s := newStore()
+	s.accounts = []store.GrantAccount{finished("grant-1003", ended)}
+	p := newPoller(m, s)
+	p.now = clockFrom(settledAt)
+
+	for pass := range 10 {
+		if pass == 2 {
+			m.fail = nil
+		}
+		before := len(m.reads[ended])
+		if _, ok := p.pass(context.Background()); ok != (pass >= 2) {
+			t.Errorf("pass %d complete: %v, want %v", pass, ok, pass >= 2)
+		}
+		if read, want := len(m.reads[ended]) > before, pass <= 2; read != want {
+			t.Errorf("pass %d read the account: %v, want %v", pass, read, want)
+		}
+	}
+	if got := txIDs(s.transfers); !slices.Equal(got, []string{"tx-1"}) {
+		t.Errorf("transfers = %v, want [tx-1]", got)
+	}
+}
+
+// A finished grant that the store lists only from some pass on, as one
+// accepted from the feed after it ended, has its account read on that pass,
+// though it is no tenth pass.
+func TestPassReadsAFinishedGrantsAccountWhenItAppears(t *testing.T) {
+	const ended = "0.0.1003"
+	m := &fakeMirror{ledger: map[string][]mirror.Transaction{ended: {paid("tx-1", 10, ended, 100)}}}
+	s := newStore()
+	s.accounts = []store.GrantAccount{live(walletGrant, wallet)}
+	p := newPoller(m, s)
+	p.now = clockFrom(settledAt)
+
+	for pass := range 11 {
+		if pass == 3 {
+			s.accounts = append(s.accounts, finished("grant-1003", ended))
+		}
+		before := len(m.reads[ended])
+		if _, ok := p.pass(context.Background()); !ok {
+			t.Fatalf("pass %d did not complete", pass)
+		}
+		if read, want := len(m.reads[ended]) > before, pass == 3 || pass == 10; read != want {
+			t.Errorf("pass %d read the account: %v, want %v", pass, read, want)
+		}
+	}
+	if got := txIDs(s.transfers); !slices.Equal(got, []string{"tx-1"}) {
+		t.Errorf("transfers = %v, want [tx-1]", got)
 	}
 }
 
@@ -670,6 +786,7 @@ func TestPassLogsWhatItDid(t *testing.T) {
 		live(walletGrant, wallet), finished("grant-1002", "0.0.1002"), finished("grant-1003", "0.0.1003"),
 	}
 	p := newPoller(m, s)
+	p.now = clockFrom(settledAt)
 	log := logTo(p)
 
 	for range 2 {
