@@ -30,7 +30,7 @@ const usage = `Usage:
   npm run admin -- list
   npm run admin -- show <id>
   npm run admin -- reject <id> --reason <text>
-  npm run admin -- approve <id> [--dry-run]`
+  npm run admin -- approve <id> [--dry-run] [--ens-transaction 0x…]`
 
 class CommandError extends Error {
   override name = 'CommandError'
@@ -76,14 +76,58 @@ async function waitForName(deps: AdminDeps, record: ApplicationRecord): Promise<
   return false
 }
 
-async function approve(deps: AdminDeps, id: string | undefined, dryRun: boolean): Promise<number> {
+async function alreadyIssued(
+  deps: AdminDeps,
+  record: ApplicationRecord,
+  dryRun: boolean,
+  transaction: string | null,
+): Promise<number> {
+  const found = `${record.ensName} already resolves to ${record.agentAccount}, the agent account`
+  if (dryRun) {
+    deps.stdout(`${found}; dry run: would mark ${record.id} name_issued`)
+    return 0
+  }
+  try {
+    await deps.api.decide(record.id, { decision: 'name_issued', ensTransaction: transaction })
+  } catch (error) {
+    report(deps, [], [`marking ${record.id} name_issued failed: ${errorMessage(error)}`])
+    return 1
+  }
+  deps.stdout(`${found}; ${record.id} marked name_issued`)
+  deps.stdout(
+    transaction
+      ? `recorded the ENS transaction ${transaction}`
+      : 'the ENS transaction is not known and was recorded as null; pass --ens-transaction 0x… to record it',
+  )
+  return 0
+}
+
+async function approve(
+  deps: AdminDeps,
+  id: string | undefined,
+  dryRun: boolean,
+  givenTransaction: string | null,
+): Promise<number> {
   const record = await find(deps, id)
   if (record.status !== 'submitted' && record.status !== 'approved') {
     fail(`application ${record.id} is ${record.status}; only submitted or approved can be approved`)
   }
   const resolved = await deps.resolveName(record.ensName, namespaces[record.role])
+  if (resolved?.account === record.agentAccount && record.status === 'approved') {
+    return alreadyIssued(deps, record, dryRun, givenTransaction)
+  }
   if (resolved) {
-    report(deps, [], [`${record.ensName} already resolves to ${resolved.account}; nothing changed`])
+    const agent =
+      resolved.account === record.agentAccount
+        ? 'the agent account'
+        : `not the agent account ${record.agentAccount}`
+    report(
+      deps,
+      [],
+      [
+        `${record.ensName} already resolves to ${resolved.account}, ${agent}, while the application is ${record.status}; nothing changed`,
+      ],
+    )
     return 1
   }
   deps.stdout(`${record.ensName} is free`)
@@ -128,6 +172,13 @@ async function approve(deps: AdminDeps, id: string | undefined, dryRun: boolean)
   return 0
 }
 
+function ensTransaction(values: { 'ens-transaction'?: string }): string | null {
+  const text = values['ens-transaction']
+  if (text === undefined) return null
+  if (!/^0x[0-9a-f]{64}$/.test(text)) fail('--ens-transaction must be a transaction hash like 0x…')
+  return text
+}
+
 function line(record: ApplicationRecord): string {
   return `${record.id}  ${record.status.padEnd(11)}  ${record.role.padEnd(8)}  ${record.ensName}  agent=${record.agentAccount}  owner=${record.ownerAccount}  ${record.submittedAt}`
 }
@@ -137,7 +188,11 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
     const { values, positionals } = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { reason: { type: 'string' }, 'dry-run': { type: 'boolean' } },
+      options: {
+        reason: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        'ens-transaction': { type: 'string' },
+      },
     })
     const [command, id] = positionals
     switch (command) {
@@ -162,7 +217,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         return 0
       }
       case 'approve':
-        return await approve(deps, id, values['dry-run'] === true)
+        return await approve(deps, id, values['dry-run'] === true, ensTransaction(values))
       default:
         fail(`unknown command ${command}\n${usage}`)
     }

@@ -364,13 +364,14 @@ function readDecision(body: unknown): Decision {
     return { decision: 'reject', reason: body.reason.trim() }
   }
   if (body.decision === 'name_issued') {
+    const transaction = body.ensTransaction ?? null
     if (
-      typeof body.ensTransaction !== 'string' ||
-      !ensTransactionPattern.test(body.ensTransaction)
+      transaction !== null &&
+      (typeof transaction !== 'string' || !ensTransactionPattern.test(transaction))
     ) {
-      payloadInvalid('name_issued needs ensTransaction, a transaction hash like 0x…')
+      payloadInvalid('ensTransaction must be a transaction hash like 0x…, or null when unknown')
     }
-    return { decision: 'name_issued', ensTransaction: body.ensTransaction }
+    return { decision: 'name_issued', ensTransaction: transaction }
   }
   return payloadInvalid('decision must be approve, reject or name_issued')
 }

@@ -180,6 +180,44 @@ describe('the admin command', () => {
     expect(decisions.map((entry) => entry.decision.decision)).toEqual(['name_issued'])
   })
 
+  it('marks an approved application whose name already resolves to its agent as name_issued', async () => {
+    const { deps, decisions, admitted, out } = setup({
+      records: [record({ status: 'approved' })],
+      resolves: ['0.0.1002'],
+    })
+    await expect(runAdmin(['approve', 'app-00000000000000aa'], deps)).resolves.toBe(0)
+    expect(admitted).toEqual([])
+    expect(decisions.map((entry) => entry.decision)).toEqual([
+      { decision: 'name_issued', ensTransaction: null },
+    ])
+    expect(out.join('\n')).toMatch(/already resolves to 0\.0\.1002.*name_issued/s)
+    expect(out.join('\n')).toMatch(/transaction is not known/)
+  })
+
+  it('records a given transaction when it marks an approved application name_issued', async () => {
+    const { deps, decisions } = setup({
+      records: [record({ status: 'approved' })],
+      resolves: ['0.0.1002'],
+    })
+    await expect(
+      runAdmin(['approve', 'app-00000000000000aa', '--ens-transaction', TX], deps),
+    ).resolves.toBe(0)
+    expect(decisions.map((entry) => entry.decision)).toEqual([
+      { decision: 'name_issued', ensTransaction: TX },
+    ])
+  })
+
+  it('stops when the name of an approved application resolves elsewhere, and says what it found', async () => {
+    const { deps, decisions, admitted, out } = setup({
+      records: [record({ status: 'approved' })],
+      resolves: ['0.0.9'],
+    })
+    await expect(runAdmin(['approve', 'app-00000000000000aa'], deps)).resolves.toBe(1)
+    expect(decisions).toEqual([])
+    expect(admitted).toEqual([])
+    expect(out.join('\n')).toMatch(/resolves to 0\.0\.9, not the agent account 0\.0\.1002/)
+  })
+
   it('refuses an application that is not submitted or approved, and unknown commands', async () => {
     const { deps } = setup({ records: [record({ status: 'rejected' })] })
     await expect(runAdmin(['approve', 'app-00000000000000aa'], deps)).resolves.toBe(1)

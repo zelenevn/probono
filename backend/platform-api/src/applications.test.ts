@@ -639,6 +639,14 @@ describe('the admin route', () => {
     )
   })
 
+  it('marks a name issued without a known transaction as null', async () => {
+    const id = await submitted()
+    await decide(id, { decision: 'approve' })
+    const issued = await decide(id, { decision: 'name_issued' })
+    expect(issued.status).toBe(200)
+    expect(issued.body).toMatchObject({ status: 'name_issued', ensTransaction: null })
+  })
+
   it('rejects with a reason only, and knows no unknown application', async () => {
     const id = await submitted()
     expect((await decide(id, { decision: 'reject' })).body.error).toBe('payload_invalid')

@@ -26,7 +26,7 @@ export type ApplicationRecord = {
 export type Decision =
   | { decision: 'approve' }
   | { decision: 'reject'; reason: string }
-  | { decision: 'name_issued'; ensTransaction: string }
+  | { decision: 'name_issued'; ensTransaction: string | null }
 
 type Document = { applications: ApplicationRecord[] }
 
