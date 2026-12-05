@@ -16,9 +16,8 @@ import { CheckList } from '../decisions/CheckList'
 import { DecisionListCard } from '../decisions/DecisionList'
 import l from '../decisions/layout.module.css'
 import { type DonorActivity, FUNDING_CHECK_TITLES, totalGiven } from './activity'
-import { mandate as mandateSchema } from './api'
 import s from './DonorPage.module.css'
-import { SAMPLE_DONOR, sampleDonor } from './fixtures'
+import { SAMPLE_DONOR } from './fixtures'
 import { useAgentAccount, useDonorActivity } from './queries'
 
 const MERIT_NOTE =
