@@ -8,7 +8,7 @@ import {
   TREASURY_POLICY_FIELDS,
   treasuryPolicyFile,
   validateFiles,
-} from './mandateFiles'
+} from './mandateFileSet'
 
 // The acceptance rules of the agent tools, restated from agents/tools/src/mandate.ts
 // (parseMandate) and agents/tools/src/treasury-policy.ts (parseTreasuryPolicy). The frontend may

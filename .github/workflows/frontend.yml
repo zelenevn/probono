@@ -74,6 +74,12 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='%H %s'
 
+      - name: No paths that differ only in case
+        # Linux builds them fine; on Windows and default macOS one file shadows the other.
+        run: |
+          dupes="$(git ls-files frontend | tr '[:upper:]' '[:lower:]' | sort | uniq -d)"
+          if [ -n "$dupes" ]; then echo "::error::Paths that differ only in case: $dupes"; exit 1; fi
+
       - name: Node
         run: .github/scripts/install-node.sh "$NODE_VERSION"
 
