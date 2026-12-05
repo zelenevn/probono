@@ -8,6 +8,7 @@
 #   policy-signer     https://probono-signer.zlnck.dev   :8081
 #   auditor           https://probono-auditor.zlnck.dev  :8082
 #   platform-api      https://probono-platform-api.zlnck.dev  :8087
+#   web-runner        https://probono-web-runner.zlnck.dev :8088
 # Private, on the stack's own network only: simple-adapter (holds the vendor
 # key, takes no payment), both Postgres databases, the auditor worker and
 # Ollama (the auditor's reference model server).
@@ -267,6 +268,32 @@ services:
     volumes:
       - platform-api-state:/var/lib/platform-api
 
+  web-runner:
+    <<: *hardened
+    build:
+      context: ../..
+      dockerfile: backend/web-runner/Dockerfile
+    image: probono/web-runner:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      HEDERA_NETWORK: testnet
+      WEB_RUNNER_URL: http://0.0.0.0:8088
+      WEB_RUNNER_STATE_DIR: /var/lib/web-runner
+      # Until these three are set the web runner refuses to start (and restarts); the rest runs.
+      WEB_RUNNER_ALLOWED_ORIGINS: ${WEB_RUNNER_ALLOWED_ORIGINS:-}
+      POLICY_SIGNER_TOKEN: ${POLICY_SIGNER_TOKEN:-}
+      PROBONO_POLICY_KEY: ${PROBONO_POLICY_KEY:-}
+      POLICY_SIGNER_URL: http://policy-signer:8081
+      PROBONO_NAME_SOURCE: ens
+      SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
+      RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
+    volumes:
+      # The lab keys of the grants opened here; losing them strands those grants' spending.
+      - web-runner-state:/var/lib/web-runner
+    depends_on:
+      - policy-signer
+
 volumes:
   receipts:
   signer-registry:
@@ -274,3 +301,4 @@ volumes:
   auditor-pgdata:
   ollama:
   platform-api-state:
+  web-runner-state:

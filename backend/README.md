@@ -11,6 +11,7 @@
 | [`simple-adapter/`](./simple-adapter) | Optional upstream for a provider gateway that serves Anthropic/OpenAI models; no payments (demo only) |
 | [`indexer/`](./indexer) | Derives grant state and ledgers from the Mirror Node, serves the API |
 | [`platform-api/`](./platform-api) | Registration for labs, donors and providers, settings for the plugin, the checks on a grant request, public hosting for specifications and reports; holds no key. TypeScript |
+| [`web-runner/`](./web-runner) | Lets a lab signed in with a wallet open grants and make paid model calls from a browser; keeps each such grant's lab key. TypeScript |
 
 ## Run a provider node locally
 
