@@ -58,7 +58,7 @@ Settings, all from `.env` (written by setup):
 
 - **Gateway:** upstream `http://ollama:11434/v1`; paid in testnet USDC to the provider account; one price for the model, 0.001 USDC, as a single tier of 256 output tokens (`.state/prices.json`); receipts on, signed by the provider's key, posted to the scratch receipt topic under the name `provider.providers.probono.eth`.
 - **Signer:** the root operator pays for grant accounts, refunds and its messages; throwaway policy and refund keys; `PER_CALL_CAP_USDC` 0.01; the scratch topics (`REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`); the name file as its provider directory, chosen with `PROBONO_NAME_SOURCE=file` (allowed because both topics are scratch topics; the startup line says `names resolved with the stand-in provider directory`); closing job at its defaults (first run 136 s after start, then every 30 s).
-- **Indexer:** watches the lab's own account as the escrow (as `deploy/netcup` does) and the scratch receipt topic, polling every 15 s. It reads grants from the scratch request feed and takes the root operator as the signer's operator, so `GET /grants` lists the grants this stack opens.
+- **Indexer:** reads grants from the scratch request feed and takes the root operator as the signer's operator, so `GET /grants` lists the grants this stack opens; it reads payments from those grants' own accounts and receipts from the scratch receipt topic, polling every 15 s.
 
 The model can be changed before setup with `LOCAL_MODEL=<ollama model> ./setup.sh`; the price file names it.
 
@@ -77,13 +77,11 @@ The simple adapter is not part of the default stack. `docker compose --profile v
 5. `grant-call` through the signer and the gateway; the ledger shows the grant account paying the provider; the signer shows the amount spent.
 6. The receipt for that call appears and matches.
 7. `post-result`; the closing job refunds the unspent half to the donor, posts `grant.closed`, and the signer shows the grant `closed` with a zero balance. This waits for the closing job, up to about 3 minutes.
-8. The indexer's `GET /payments` shows both payments with their receipts matched.
+8. The indexer's `GET /grants/{grantId}/payments` lists the grant's one paid call with its receipt matched (the refunds out of the grant are not payments), and `GET /payments` does not list the plain call, which the lab paid from its own account.
 
 It stops at the first step that fails and names it. A step that cannot pass because of a known mismatch between the parts is reported as blocked, with the reason, and the run goes on. Then it sends one request twice with the same seed and records whether the text is identical.
 
 Each run writes `.state/runs/run-<time>.json`: every step's status, transaction and account IDs, the answers, and the cost.
-
-Step 8 is reported as blocked today: the indexer reads one configured escrow account (here the lab's own account), so it lists the plain payment but not the payment from the grant's own account. See "Known mismatches" below.
 
 ## Costs
 
@@ -102,7 +100,6 @@ Time, after the first build and model download: setup 20 s, `docker compose up -
 
 Found by running the stack on 2026-12-05. Fixed in this folder's neighbours: the signer now reads `REQUEST_FEED_TOPIC_ID` and `RECEIPT_LOG_TOPIC_ID` (it could not run on scratch topics before), and the tools retry a 409 from the gateway and read its OpenAI-shaped errors. Open, for the owners of `backend/`:
 
-- **The indexer reads one escrow account** (`INDEXER_ESCROW_ACCOUNT`); every grant pays from its own account, so grant payments are not listed. Step 8 is blocked by it.
 - **The gateway does not read `maxTokens`.** The tools send the canonical request; the gateway reads only `max_tokens`/`max_completion_tokens`, so it prices every canonical request at its top tier and inserts `max_tokens` = the top tier. The model ignores `maxTokens` and `template` (measured: `maxTokens: 5` gave 52 tokens). Harmless here because the price file has one tier of 256, the same as the tools' default.
 - **Receipts carry no `grantId`, and `modelHash` is 64 zeros** (the gateway's provisional rules); the request and response hashes do match the tools' records.
 - **Timeouts:** the tools wait 60 s for a provider; the gateway may legitimately take its 75 s upstream timeout plus settlement and up to 30 s for the Mirror Node.
