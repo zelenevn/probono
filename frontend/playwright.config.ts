@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-// Smoke suite: landing → grant, a direct grant URL after reload, the report link.
+// Smoke suite: landing → platform, a direct grant URL after reload, the report download.
 // Runs against preview URLs when LANDING_URL and PLATFORM_URL are set,
 // otherwise against local dev servers with sample data.
 const landingURL = process.env.LANDING_URL ?? 'http://localhost:5173'

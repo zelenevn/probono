@@ -41,13 +41,13 @@ env:
   # PLATFORM_URL/LANDING_URL: the smoke suite reads those to pick its target.
   PROD_PLATFORM_URL: https://probono-platform.dadlidursl.workers.dev
   PROD_LANDING_URL: https://probono-landing.dadlidursl.workers.dev
-  # The public Probono indexer (T09). It serves /payments and /receipts; with sample data on, MSW
-  # answers the paths it has handlers for (grants, donors, decisions, labs) and lets these through.
+  # The public Probono indexer (T09). It serves /payments and /receipts; grants and decisions are
+  # read live from HCS. Screens whose indexer endpoint is not live yet show a calm empty state.
   INDEXER_URL: https://indexer.fluffyliberta.com
-  # Sample data stays on in previews and production until the indexer serves grants, donors and
-  # decisions too (frontend decision, "Sample data"). Set per build step, so unit tests and the
-  # smoke suite keep their own settings.
-  PUBLIC_MOCKS: '1'
+  # Previews and production run on live data only since December 5, 2026 (frontend decision,
+  # "Sample data"). Sample data stays for local dev and unit tests via VITE_MOCKS=1. Set per build
+  # step, so unit tests and the smoke suite keep their own settings.
+  PUBLIC_MOCKS: '0'
   VITE_SEPOLIA_RPC_URL: ''
   VITE_PROVIDER_NAMES: ''
 

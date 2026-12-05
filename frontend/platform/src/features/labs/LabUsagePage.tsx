@@ -11,7 +11,7 @@ import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import type { LabUsage, LabUsageCalls, LabUsageGrant } from './api'
 import s from './LabUsage.module.css'
-import { isNotFound, useLabUsage } from './queries'
+import { useLabUsage } from './queries'
 
 const STATUS_ORDER = ['open', 'active', 'closed', 'refunded'] as const
 
@@ -19,7 +19,10 @@ export function LabUsagePage() {
   const { ensName = '' } = useParams()
   const query = useLabUsage(ensName)
 
-  if (isNotFound(query.error)) return <LabNotFound ensName={ensName} />
+  // The usage endpoint is a draft the indexer does not serve yet. Until it does, a missing
+  // endpoint (404), a network error or an unexpected shape reads as "not available yet", with a
+  // way to this lab's grants, which the grant list reads live from HCS.
+  if (query.isError && query.data === undefined) return <UsagePending ensName={ensName} />
 
   return (
     <Page>
@@ -28,21 +31,20 @@ export function LabUsagePage() {
   )
 }
 
-function LabNotFound({ ensName }: { ensName: string }) {
+function UsagePending({ ensName }: { ensName: string }) {
   return (
     <Page>
       <header className={s.intro}>
         <span className={s.ens}>
           <EnsName name={ensName} unresolved />
         </span>
-        <h1 className="pb-title">No lab with this name yet</h1>
+        <h1 className="pb-title">Lab usage</h1>
         <p className={s.lede}>
-          We couldn't find usage for <span className="mono">{ensName}</span>. The name may not be
-          issued yet, or the indexer hasn't seen a grant from this lab.
+          Lab usage appears here once the indexer serves it. Meanwhile, see this lab's grants.
         </p>
         <div className={s.meta}>
-          <Link to="/lab">Apply for a lab name</Link>
-          <Link to="/">Browse grants</Link>
+          <Link to={`/?q=${encodeURIComponent(ensName)}`}>This lab's grants</Link>
+          <Link to="/payments">All payments</Link>
         </div>
       </header>
     </Page>

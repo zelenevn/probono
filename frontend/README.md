@@ -86,7 +86,7 @@ npm run e2e                              # Playwright smoke suite, desktop and m
 - **PRs from this repository:** both Workers get a preview version under the alias `pr-<number>`. A bot comment links `https://pr-<n>-probono-landing.dadlidursl.workers.dev` and the matching platform URL. Previews never replace production.
 - **Push to `main`:** deploy the platform, then the landing page, then smoke-check the public URLs.
 
-The public build settings (sample data on, indexer on the platform's own `/api/indexer`) live in the workflow's `env`. Deploys need `CLOUDFLARE_API_TOKEN` (Workers edit, one account) and `CLOUDFLARE_ACCOUNT_ID` as secrets of the `CLOUDFLARE` GitHub environment; without them the preview and deploy jobs skip with a notice.
+The public build settings (live data only, `VITE_MOCKS=0`, and the public indexer URL) live in the workflow's `env`. Deploys need `CLOUDFLARE_API_TOKEN` (Workers edit, one account) and `CLOUDFLARE_ACCOUNT_ID` as secrets of the `CLOUDFLARE` GitHub environment; without them the preview and deploy jobs skip with a notice.
 
 ## First integration
 
@@ -98,7 +98,7 @@ Agree on HTTP endpoints and response formats with each service owner, using one 
 | ENS (frontend) | Parent name, subregistry addresses and starting blocks are recorded in the decision. Still needed: the `approve-lab` script and a live provider name. | A newly published provider name appears without redeploying the platform. Check a live record and the UI during an RPC failure. |
 | Agent owners | Task and mandate formats, the handoff method, and the published grant or decision ID. Plan details and results for all five donor checks. An `init` command that prints the agent account ID. The `.env` format for the settings block. An agent key that includes the owner's key. | Apply with a real agent account, receive a name, paste the settings into the plugin, then find the published grant in the platform. Label the plan as a draft until publication. |
 
-Use MSW only when `VITE_MOCKS=1`, which is set locally and in previews. Previews label sample data with a visible banner. The public demo reads live sources and shows an error when they are unavailable. The landing page links directly to the platform URL for its environment.
+Use MSW only when `VITE_MOCKS=1`, which is set for local dev and tests; previews and production run on live data. Sample data is labelled with a visible banner. The public demo reads live sources and shows an error when they are unavailable. The landing page links directly to the platform URL for its environment.
 
 ## Delivery milestones
 
