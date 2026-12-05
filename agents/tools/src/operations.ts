@@ -36,6 +36,7 @@ import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
 import { quoteProvider } from './quote.ts'
 import { checkReceipt, postResult, type ResultInput } from './results.ts'
+import { type LabSigner, SIGNER_TOKEN_ENV } from './signer-client.ts'
 import { defaultSwapsPath } from './swap-record.ts'
 import {
   executeSwap,
@@ -92,15 +93,29 @@ export const priceOf = testnetOnly(async (context, provider: string, model: stri
   }),
 )
 
-export const openGrantFor = testnetOnly(async (context) =>
-  openGrant({
+async function labSignerFrom(context: ToolsContext): Promise<LabSigner | undefined> {
+  if (configured(context.env, SIGNER_TOKEN_ENV)) return undefined
+  const labName = setting(context.env, AGENT_NAME_ENV)
+  const { privateKey } = await loadPayerAccount(context.env, { fetch: context.fetch })
+  return {
+    labName,
+    publicKey: privateKey.publicKey.toStringRaw(),
+    sign: (bytes) => privateKey.sign(bytes),
+  }
+}
+
+export const openGrantFor = testnetOnly(async (context) => {
+  const policyKeyHex = policyKeyHexFrom(context.env)
+  const lab = await labSignerFrom(context)
+  return openGrant({
     signer: signerFrom(context),
     keysDir: defaultGrantKeysDir(context.env),
     labAccountId: setting(context.env, PAYER_ID_ENV),
-    policyKeyHex: policyKeyHexFrom(context.env),
+    policyKeyHex,
+    ...(lab ? { lab } : {}),
     fetch: context.fetch,
-  }),
-)
+  })
+})
 
 export const postRequestFor = testnetOnly(async (context, input: PostRequestInput) =>
   postRequest(input, {

@@ -1,7 +1,9 @@
+import { PrivateKey } from '@hiero-ledger/sdk'
+import { canonicalBytes } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
 import { failure, json } from '../test/support/world.ts'
 import { ToolsError } from './errors.ts'
-import { SignerAnswerError, signerClient } from './signer-client.ts'
+import { type LabSigner, SignerAnswerError, signerClient } from './signer-client.ts'
 
 const URL_BASE = 'http://signer.test'
 const TOKEN = 'a'.repeat(40)
@@ -60,11 +62,84 @@ describe('signerClient', () => {
     })
   })
 
-  it('refuses to open a grant without a token', async () => {
+  it('refuses to open a grant with neither a token nor the lab signer', async () => {
     const tokenless = signerClient({ url: URL_BASE, fetch: (async () => json({})) as typeof fetch })
     expect((await failure(tokenless.openGrant('ab'.repeat(32), '0.0.4004'))).reason).toBe(
       'config_invalid',
     )
+  })
+
+  const accountKey = PrivateKey.generateED25519()
+  const labSigner: LabSigner = {
+    labName: 'amr-lab.labs.probono.eth',
+    publicKey: accountKey.publicKey.toStringRaw(),
+    sign: (bytes) => accountKey.sign(bytes),
+  }
+  const openedAnswer = () =>
+    json(
+      {
+        grantId: 'grant-0011223344556677',
+        accountId: '0.0.5005',
+        transactionId: '0.0.2-1796375000-000000001',
+      },
+      201,
+    )
+
+  it('opens a grant signed with the lab account key when no token is set', async () => {
+    const seen: Seen[] = []
+    const tokenless = signerClient({
+      url: URL_BASE,
+      now: () => 1_800_000_000_000,
+      nonce: () => 'nonce-0123456789abcdef',
+      fetch: (async (input: string | URL, init?: RequestInit) => {
+        seen.push({ url: String(input), init })
+        return openedAnswer()
+      }) as typeof fetch,
+    })
+    const opened = await tokenless.openGrant('ab'.repeat(32), '0.0.4004', labSigner)
+    expect(opened.grantId).toBe('grant-0011223344556677')
+    const headers = new Headers(seen[0]?.init?.headers)
+    expect(headers.get('authorization')).toBeNull()
+    expect(headers.get('content-type')).toBe('application/json')
+    expect(headers.get('x-probono-lab-key')).toBe(accountKey.publicKey.toStringRaw())
+    const body = JSON.parse(String(seen[0]?.init?.body))
+    expect(body).toEqual({
+      labGrantKey: 'ab'.repeat(32),
+      labAccountId: '0.0.4004',
+      labName: 'amr-lab.labs.probono.eth',
+      requestedAt: 1_800_000_000,
+      nonce: 'nonce-0123456789abcdef',
+    })
+    const signature = Buffer.from(headers.get('x-probono-lab-signature') ?? '', 'hex')
+    expect(signature).toHaveLength(64)
+    expect(accountKey.publicKey.verify(canonicalBytes(body), signature)).toBe(true)
+  })
+
+  it('makes a fresh nonce for every signed request by default', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const tokenless = signerClient({
+      url: URL_BASE,
+      fetch: (async (_input: string | URL, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return openedAnswer()
+      }) as typeof fetch,
+    })
+    await tokenless.openGrant('ab'.repeat(32), '0.0.4004', labSigner)
+    await tokenless.openGrant('ab'.repeat(32), '0.0.4004', labSigner)
+    expect(bodies[0]?.nonce).toMatch(/^[0-9a-f]{32}$/)
+    expect(bodies[0]?.nonce).not.toBe(bodies[1]?.nonce)
+  })
+
+  it('keeps to the token path when a token is set, sending no lab name', async () => {
+    const seen: Seen[] = []
+    await client(openedAnswer, seen).openGrant('ab'.repeat(32), '0.0.4004', labSigner)
+    const headers = new Headers(seen[0]?.init?.headers)
+    expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`)
+    expect(headers.get('x-probono-lab-signature')).toBeNull()
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({
+      labGrantKey: 'ab'.repeat(32),
+      labAccountId: '0.0.4004',
+    })
   })
 
   it('turns an error answer into signer_error with its code, never quoting the token', async () => {

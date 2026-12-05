@@ -1,4 +1,5 @@
-import { entityIdPattern } from '@probono/shared'
+import { randomBytes } from 'node:crypto'
+import { canonicalBytes, entityIdPattern } from '@probono/shared'
 import { ToolsError } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions, RequestFailedError } from './http.ts'
 import { amountPattern, isOneOf, isRecord, transactionIdPattern } from './patterns.ts'
@@ -7,6 +8,14 @@ export const SIGNER_URL_ENV = 'POLICY_SIGNER_URL'
 export const SIGNER_TOKEN_ENV = 'POLICY_SIGNER_TOKEN'
 export const SIGNER_TIMEOUT_MS = 20_000
 export const SIGNATURE_HEADER = 'x-probono-signature'
+export const LAB_KEY_HEADER = 'x-probono-lab-key'
+export const LAB_SIGNATURE_HEADER = 'x-probono-lab-signature'
+
+export type LabSigner = {
+  labName: string
+  publicKey: string
+  sign: (bytes: Uint8Array) => Uint8Array | Promise<Uint8Array>
+}
 
 export type OpenedGrantAccount = { grantId: string; accountId: string; transactionId: string }
 
@@ -44,13 +53,18 @@ export type PaymentDecision =
   | { approved: false; reason: string }
 
 export type SignerClient = {
-  openGrant(labGrantKey: string, labAccountId: string): Promise<OpenedGrantAccount>
+  openGrant(labGrantKey: string, labAccountId: string, lab?: LabSigner): Promise<OpenedGrantAccount>
   grant(grantId: string): Promise<GrantView>
   policyKey(): Promise<PolicyKeyAnswer>
   requestPayment(body: PaymentRequestBody, signature: string): Promise<PaymentDecision>
 }
 
-export type SignerClientOptions = HttpOptions & { url: string; token?: string }
+export type SignerClientOptions = HttpOptions & {
+  url: string
+  token?: string
+  now?: () => number
+  nonce?: () => string
+}
 
 type Answer = Record<string, unknown>
 
@@ -206,18 +220,41 @@ export function signerClient(options: SignerClientOptions): SignerClient {
     return readAnswer(response, what)
   }
 
+  async function signedOpen(labGrantKey: string, labAccountId: string, lab: LabSigner) {
+    const now = options.now ?? Date.now
+    const body = {
+      labGrantKey,
+      labAccountId,
+      labName: lab.labName,
+      requestedAt: Math.floor(now() / 1000),
+      nonce: options.nonce?.() ?? randomBytes(16).toString('hex'),
+    }
+    const signature = Buffer.from(await lab.sign(canonicalBytes(body))).toString('hex')
+    return call(
+      'POST',
+      '/grants',
+      { [LAB_KEY_HEADER]: lab.publicKey, [LAB_SIGNATURE_HEADER]: signature },
+      body,
+    )
+  }
+
   return {
-    async openGrant(labGrantKey, labAccountId) {
-      if (!options.token) {
-        throw new ToolsError('config_invalid', `${SIGNER_TOKEN_ENV} is needed to open a grant`)
+    async openGrant(labGrantKey, labAccountId, lab) {
+      if (!options.token && !lab) {
+        throw new ToolsError(
+          'config_invalid',
+          `${SIGNER_TOKEN_ENV}, or the lab's account key and name, is needed to open a grant`,
+        )
       }
       const what = 'POST /grants'
-      const answer = await call(
-        'POST',
-        '/grants',
-        { authorization: `Bearer ${options.token}` },
-        { labGrantKey, labAccountId },
-      )
+      const answer = options.token
+        ? await call(
+            'POST',
+            '/grants',
+            { authorization: `Bearer ${options.token}` },
+            { labGrantKey, labAccountId },
+          )
+        : await signedOpen(labGrantKey, labAccountId, lab as LabSigner)
       return {
         grantId: text(answer, 'grantId', grantIdForm, what),
         accountId: text(answer, 'accountId', entityIdPattern, what),

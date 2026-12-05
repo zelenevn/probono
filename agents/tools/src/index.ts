@@ -190,6 +190,7 @@ export {
 export {
   type GrantState,
   type GrantView,
+  type LabSigner,
   type PaymentDecision,
   SignerAnswerError,
   type SignerClient,

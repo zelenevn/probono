@@ -67,9 +67,9 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 | Variable | Used by | Notes |
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | `open-grant`, `post-request`, `post-result` | The lab's own account. Its ID goes to the signer as `labAccountId`; it pays for and signs the `grant.request` and `grant.result` messages. Never a grant key. |
-| `AGENT_ENS_NAME` | `post-request` | The lab's name, written as `lab` in the request. With ENS it must be `<label>.labs.probono.eth` and resolve to `AGENT_ACCOUNT_ID`, or every donor's check fails |
+| `AGENT_ENS_NAME` | `post-request`, `open-grant` without a token | The lab's name, written as `lab` in the request and sent to the signer when `open-grant` signs. With ENS it must be `<label>.labs.probono.eth` and resolve to `AGENT_ACCOUNT_ID`, or every donor's check fails |
 | `POLICY_SIGNER_URL` | `open-grant`, `grant-call` | Default `http://localhost:8081` |
-| `POLICY_SIGNER_TOKEN` | `open-grant` | Bearer token for `POST /grants`. Never printed. |
+| `POLICY_SIGNER_TOKEN` | `open-grant` | Optional. Bearer token for `POST /grants`, never printed. Set, `open-grant` uses it as before and sends no name. Unset, `open-grant` signs `{labGrantKey, labAccountId, labName, requestedAt, nonce}` with `AGENT_ACCOUNT_KEY` (canonical JSON, as payments are signed) and sends it with the public key in `X-Probono-Lab-Key` and `X-Probono-Lab-Signature`; the signer then needs `AGENT_ENS_NAME` to resolve in ENS to `AGENT_ACCOUNT_ID` and the key to be one of that account's keys that may sign alone. |
 | `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex: 64 characters is ED25519, 66 starting `02` or `03` is compressed ECDSA (secp256k1). Anything else is `config_invalid`. The lab's own configuration, never taken from the signer's answer. |
 | `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `agents/tools/.grant-keys/`, git-ignored |
 | `PROBONO_NAME_SOURCE` | `post-request`, `grant-call` | `ens` (default) or `file`, see "Names" |
@@ -461,7 +461,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `record_failed` | After a paid call, a warning, not a failure: the answer arrived but its record could not be saved. Elsewhere a failure: the donation record could not be written or its lock created, a gift that is no longer pending was to change, or a call record is not a complete record or the receipt check could not be saved |
 | `aborted` | The caller cancelled after the payment was signed; carries the transaction ID |
 | `unexpected_error` | Something other than the cases above failed after the payment was signed; carries the transaction ID |
-| `config_invalid` | A setting the grant commands need is missing or malformed: `PROBONO_POLICY_KEY`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `AGENT_ENS_NAME` |
+| `config_invalid` | A setting the grant commands need is missing or malformed: `PROBONO_POLICY_KEY`, `POLICY_SIGNER_URL`, `AGENT_ENS_NAME` (for `post-request`, and for `open-grant` without `POLICY_SIGNER_TOKEN`) |
 | `key_store_failed` | A grant key file could not be written or read, already exists, or is readable by others |
 | `grant_unknown` | No grant key is stored for this grant ID, or the ID is not a grant ID |
 | `grant_key_invalid` | The grant account's key is not `policy AND (lab OR refund)` with the configured policy key and this grant's lab key |

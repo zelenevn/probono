@@ -15,7 +15,7 @@ import {
 import { FakeWorld } from '../test/support/world.ts'
 import { type CliContext, runCli } from './cli.ts'
 import { assignGrantKey, createGrantKey } from './grant-keys.ts'
-import type { PaymentRequestBody, SignerClient } from './signer-client.ts'
+import type { LabSigner, PaymentRequestBody, SignerClient } from './signer-client.ts'
 
 const policy = PrivateKey.generateED25519()
 const refund = PrivateKey.generateED25519().publicKey
@@ -28,6 +28,7 @@ let out: string[]
 let err: string[]
 let posted: Message[]
 let openedLabKey: string | undefined
+let openedWith: LabSigner | undefined
 let paymentRequests: PaymentRequestBody[]
 
 async function writeNames(entry: { account?: string; status?: string } = {}) {
@@ -49,6 +50,7 @@ beforeEach(async () => {
   err = []
   posted = []
   openedLabKey = undefined
+  openedWith = undefined
   paymentRequests = []
   await writeNames()
 })
@@ -75,8 +77,9 @@ function signerWith(policyKey: PrivateKey): SignerClient {
 }
 
 const signer: SignerClient = {
-  async openGrant(labGrantKey) {
+  async openGrant(labGrantKey, _labAccountId, lab) {
     openedLabKey = labGrantKey
+    openedWith = lab
     return {
       grantId: GRANT_ID,
       accountId: GRANT_ACCOUNT,
@@ -179,6 +182,27 @@ describe('probono open-grant', () => {
     expect(text).toContain(GRANT_ACCOUNT)
     expect(text).toContain('https://hashscan.io/testnet/transaction/0.0.2-1796375000-000000001')
     expect(text).not.toContain(labAccountKey.toStringDer())
+  })
+
+  it('signs with the account key and sends the lab name when no token is set', async () => {
+    expect(await runCli(['open-grant'], context())).toBe(0)
+    expect(openedWith?.labName).toBe('lab-a.labs.probono.eth')
+    expect(openedWith?.publicKey).toBe(labAccountKey.publicKey.toStringRaw())
+    const bytes = new TextEncoder().encode('probe')
+    const signature = await openedWith?.sign(bytes)
+    expect(labAccountKey.publicKey.verify(bytes, signature ?? new Uint8Array())).toBe(true)
+  })
+
+  it('opens with the token as before when one is set, without the account key', async () => {
+    const env = { POLICY_SIGNER_TOKEN: 't'.repeat(40), AGENT_ACCOUNT_KEY: '', AGENT_ENS_NAME: '' }
+    expect(await runCli(['open-grant'], context(env))).toBe(0)
+    expect(openedWith).toBeUndefined()
+  })
+
+  it('needs the lab name to sign without a token', async () => {
+    expect(await runCli(['open-grant'], context({ AGENT_ENS_NAME: '' }))).toBe(1)
+    expect(err.join('\n')).toContain('AGENT_ENS_NAME')
+    expect(openedLabKey).toBeUndefined()
   })
 
   it('needs the policy key in the configuration', async () => {
