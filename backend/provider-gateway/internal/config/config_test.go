@@ -125,19 +125,20 @@ func TestLoadReceipts(t *testing.T) {
 		"PROVIDER_GATEWAY_PROVIDER_NAME": "node-1.probono.eth",
 		"PROVIDER_GATEWAY_RECEIPT_TOPIC": "0.0.11726414",
 		"PROVIDER_GATEWAY_RECEIPTS_DIR":  "/var/lib/receipts",
+		"PROVIDER_GATEWAY_DB_URL":        " postgres://gateway:db-secret-pw@db:5432/gateway ",
 	})
 	cfg, err := Load(env(on))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.AccountKey != "0xabc123" || cfg.ProviderName != "node-1.probono.eth" ||
-		cfg.ReceiptTopic != "0.0.11726414" || cfg.ReceiptsDir != "/var/lib/receipts" {
+		cfg.ReceiptTopic != "0.0.11726414" || cfg.ReceiptsDir != "/var/lib/receipts" ||
+		cfg.DatabaseURL != "postgres://gateway:db-secret-pw@db:5432/gateway" {
 		t.Errorf("receipt settings = %q %q %q", cfg.ProviderName, cfg.ReceiptTopic, cfg.ReceiptsDir)
 	}
-
-	// Without the key the other settings are not checked: receipts are off.
 	off := maps.Clone(required)
 	off["PROVIDER_GATEWAY_PROVIDER_NAME"] = "Not A Name"
+	off["PROVIDER_GATEWAY_DB_URL"] = "not a url"
 	if _, err := Load(env(off)); err != nil {
 		t.Errorf("receipts off: %v", err)
 	}
@@ -152,6 +153,9 @@ func TestLoadReceipts(t *testing.T) {
 		{"no topic", "PROVIDER_GATEWAY_RECEIPT_TOPIC", "", "PROVIDER_GATEWAY_RECEIPT_TOPIC"},
 		{"topic not an ID", "PROVIDER_GATEWAY_RECEIPT_TOPIC", "receipts", "PROVIDER_GATEWAY_RECEIPT_TOPIC"},
 		{"network without nodes", "PROVIDER_GATEWAY_NETWORK", "hedera:local", "PROVIDER_GATEWAY_NETWORK"},
+		{"no database", "PROVIDER_GATEWAY_DB_URL", "", "PROVIDER_GATEWAY_DB_URL"},
+		{"database not postgres", "PROVIDER_GATEWAY_DB_URL", "mysql://gateway:db-secret-pw@db/gateway", "PROVIDER_GATEWAY_DB_URL"},
+		{"database without host", "PROVIDER_GATEWAY_DB_URL", "postgres://gateway:db-secret-pw@/gateway", "PROVIDER_GATEWAY_DB_URL"},
 	}
 	for _, tt := range tests {
 		vars := maps.Clone(on)
@@ -162,6 +166,9 @@ func TestLoadReceipts(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "abc123") {
 			t.Errorf("%s: the error holds the key: %v", tt.name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "db-secret-pw") {
+			t.Errorf("%s: the error holds the database password: %v", tt.name, err)
 		}
 	}
 }

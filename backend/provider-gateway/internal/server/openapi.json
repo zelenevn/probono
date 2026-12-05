@@ -188,10 +188,10 @@
         "summary": "Liveness check",
         "responses": {
           "200": {
-            "description": "The gateway is up.",
+            "description": "The gateway is up. The body is ok, or a line starting with degraded: when receipts are on and their database is not available; paid calls are still served then.",
             "content": {
               "text/plain": {
-                "schema": { "type": "string", "examples": ["ok\n"] }
+                "schema": { "type": "string", "examples": ["ok\n", "degraded: receipts: the database is not available; 1 receipts are held in memory\n"] }
               }
             }
           }

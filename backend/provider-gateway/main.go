@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/pricing"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/receipt"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/server"
+	"github.com/zelenevn/probono/backend/provider-gateway/internal/store"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/upstream"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/x402"
 )
@@ -36,6 +38,8 @@ const (
 	readTimeout    = 30 * time.Second
 	modelsTimeout  = 10 * time.Second
 	writeAllowance = 60 * time.Second
+
+	receiptsStopTimeout = 30 * time.Second
 )
 
 // noRedirect makes a client return a redirect instead of following it. The
@@ -95,10 +99,13 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handler, err := newHandler(ctx, cfg, log)
+	handler, stopReceipts, err := newHandler(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
+	var once sync.Once
+	stopOnce := func() { once.Do(stopReceipts) }
+	defer stopOnce()
 	// WriteTimeout runs from the end of the request headers. Before the first
 	// byte is written a paid request reads its body, may wait for the model
 	// list, and runs verify, the upstream call, settle and the Mirror Node
@@ -128,9 +135,7 @@ func run(log *slog.Logger) error {
 	}
 
 	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), paid)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := shutdown(srv, paid, stopOnce); err != nil {
 		return err
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
@@ -139,12 +144,41 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
+func shutdown(srv *http.Server, timeout time.Duration, stopReceipts func()) error {
+	defer stopReceipts()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return srv.Shutdown(ctx)
+}
+
+func startWorker(log *slog.Logger, run func(context.Context), bound time.Duration, closers ...func()) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	return func() {
+		cancel()
+		timer := time.NewTimer(bound)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			log.Error("the receipt worker did not stop in time; receipts it still held are lost", "bound", bound.String())
+		}
+		for _, c := range closers {
+			c()
+		}
+	}
+}
+
 // newHandler loads the prices, asks the facilitator for its fee payer unless
 // the config names one, and wires the real clients into the server.
-func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.Handler, error) {
+func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.Handler, func(), error) {
 	prices, err := pricing.Load(cfg.PricesFile)
 	if err != nil {
-		return nil, fmt.Errorf("prices: %w", err)
+		return nil, nil, fmt.Errorf("prices: %w", err)
 	}
 
 	facilitator := x402.NewFacilitator(cfg.FacilitatorURL, &http.Client{Timeout: facilitatorTimeout, CheckRedirect: noRedirect})
@@ -154,21 +188,21 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 		defer cancel()
 		feePayer, err = facilitator.FeePayer(startCtx, cfg.Network)
 		if err != nil {
-			return nil, fmt.Errorf("facilitator fee payer: %w", err)
+			return nil, nil, fmt.Errorf("facilitator fee payer: %w", err)
 		}
 		// The same checks the config makes on a fee payer it is given.
 		if !config.IsEntityID(feePayer) {
-			return nil, errors.New("facilitator fee payer: /supported names a fee payer that is not an account ID")
+			return nil, nil, errors.New("facilitator fee payer: /supported names a fee payer that is not an account ID")
 		}
 		if feePayer == cfg.PayTo {
-			return nil, errors.New("PROVIDER_GATEWAY_PAY_TO must not be the facilitator's fee payer: its credit would be the price less the fee and no payment would confirm")
+			return nil, nil, errors.New("PROVIDER_GATEWAY_PAY_TO must not be the facilitator's fee payer: its credit would be the price less the fee and no payment would confirm")
 		}
 		log.Info("fee payer read from the facilitator", "fee_payer", feePayer)
 	}
 
-	receipts, err := newReceipts(ctx, cfg, log)
+	receipts, stopReceipts, err := newReceipts(ctx, cfg, log)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	s := server.New(server.Config{
@@ -194,16 +228,22 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 	if receipts != nil {
 		s.PostReceipts(receipts)
 	}
-	return s.Handler(), nil
+	return s.Handler(), stopReceipts, nil
 }
 
 // newReceipts starts the receipt outbox when the config holds the provider's
-// key, and returns nil when it does not. The outbox posts until ctx ends;
-// what is not posted by then stays on disk for the next run.
-func newReceipts(ctx context.Context, cfg config.Config, log *slog.Logger) (server.Receipts, error) {
+// key, and returns nil when it does not. The returned function stops the
+// outbox after its final flush and closes the ledger and the database; call it
+// once the HTTP server has stopped. What is not posted by then stays in the
+// database for the next run.
+func newReceipts(ctx context.Context, cfg config.Config, log *slog.Logger) (server.Receipts, func(), error) {
 	if cfg.AccountKey == "" {
 		log.Info("receipts are off: PROVIDER_GATEWAY_ACCOUNT_KEY is not set")
-		return nil, nil
+		return nil, func() {}, nil
+	}
+	db, err := store.Open(cfg.DatabaseURL, cfg.ReceiptsDir, log)
+	if err != nil {
+		return nil, nil, fmt.Errorf("receipts: %w", err)
 	}
 	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
@@ -216,18 +256,12 @@ func newReceipts(ctx context.Context, cfg config.Config, log *slog.Logger) (serv
 		HTTP:      &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("receipts: %w", err)
+		db.Close()
+		return nil, nil, fmt.Errorf("receipts: %w", err)
 	}
-	outbox, err := receipt.Open(cfg.ReceiptsDir, ledger, log)
-	if err != nil {
-		ledger.Close()
-		return nil, err
-	}
+	outbox := receipt.New(db, ledger, log)
 	log.Info("receipts are on", "provider", cfg.ProviderName, "account", cfg.PayTo, "topic", cfg.ReceiptTopic,
-		"dir", cfg.ReceiptsDir, "pending", outbox.Pending())
-	go func() {
-		outbox.Run(ctx)
-		ledger.Close()
-	}()
-	return receipt.Recorder{Provider: cfg.ProviderName, Outbox: outbox}, nil
+		"import_dir", cfg.ReceiptsDir)
+	stop := startWorker(log, outbox.Run, receiptsStopTimeout, func() { ledger.Close() }, db.Close)
+	return receipt.Recorder{Provider: cfg.ProviderName, Outbox: outbox}, stop, nil
 }

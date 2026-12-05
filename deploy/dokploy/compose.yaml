@@ -74,12 +74,18 @@ services:
       PROVIDER_GATEWAY_PROVIDER_NAME: ${PROVIDER_GATEWAY_PROVIDER_NAME:-}
       PROVIDER_GATEWAY_RECEIPT_TOPIC: ${RECEIPT_TOPIC:-0.0.11730527}
       PROVIDER_GATEWAY_RECEIPTS_DIR: /var/lib/provider-gateway/receipts
+      PROVIDER_GATEWAY_DB_URL: postgres://provider_gateway:${PROBONO_DB_PROVIDER_GATEWAY_PASSWORD:-}@probono-db-hr40lv:5432/probono
     volumes:
       - ./config/prices.json:/etc/provider-gateway/prices.json:ro
-      # Receipts not yet on the topic; must survive a restart.
+      # Receipt files of the gateway before PostgreSQL, imported once at start.
       - receipts:/var/lib/provider-gateway/receipts
+    networks: [default, dokploy-network]
     depends_on:
-      - simple-adapter
+      simple-adapter:
+        condition: service_started
+      db-setup:
+        condition: service_completed_successfully
+        required: false
 
   policy-signer:
     <<: *hardened
@@ -302,3 +308,7 @@ volumes:
   ollama:
   platform-api-state:
   web-runner-state:
+
+networks:
+  dokploy-network:
+    external: true

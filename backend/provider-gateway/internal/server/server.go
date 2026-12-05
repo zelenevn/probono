@@ -204,8 +204,18 @@ func serveStatic(contentType string, body []byte) http.HandlerFunc {
 	}
 }
 
+type healthReporter interface {
+	Health() error
+}
+
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set(headerContentType, "text/plain; charset=utf-8")
+	if h, ok := s.receipts.(healthReporter); ok {
+		if err := h.Health(); err != nil {
+			io.WriteString(w, "degraded: "+err.Error()+"\n")
+			return
+		}
+	}
 	io.WriteString(w, "ok\n")
 }
 
@@ -767,7 +777,7 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 	}
 
 	// Queued before the answer is sent, so a served call always has its
-	// receipt on disk. A failure here does not withhold a paid answer.
+	// receipt in the database. A failure here does not withhold a paid answer.
 	level := slog.LevelInfo
 	if s.receipts != nil {
 		err := s.receipts.Record(receipt.Call{

@@ -68,7 +68,7 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | --- | --- | --- |
 | `POST /v1/chat/completions` | yes | The upstream's answer, after payment |
 | `GET /v1/models` | no | `{"object": "list", "data": [...]}`: the upstream's models that have a price |
-| `GET /healthz` | no | `ok` |
+| `GET /healthz` | no | `ok`; with receipts on and their database not available, 200 with `degraded: ...` (see "Receipts") |
 | `GET /openapi.json` | no | The OpenAPI 3.1 description, from [`internal/server/openapi.json`](./internal/server/openapi.json) |
 | `GET /docs` | no | Swagger UI for it |
 
@@ -102,7 +102,8 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | `PROVIDER_GATEWAY_ACCOUNT_KEY` | empty | Private key of `PROVIDER_GATEWAY_PAY_TO`: hex, raw or DER. Setting it turns receipts on (see "Receipts"). |
 | `PROVIDER_GATEWAY_PROVIDER_NAME` | required with the key | The provider's ENS name, as receipts carry it: lowercase, ending in `.eth`, at most 80 characters |
 | `PROVIDER_GATEWAY_RECEIPT_TOPIC` | required with the key | Topic ID of the receipt log, from [`packages/shared/config/probono.json`](../../packages/shared/config/probono.json) |
-| `PROVIDER_GATEWAY_RECEIPTS_DIR` | `receipts` | Where receipts wait until they are posted. The Docker image sets `/var/lib/provider-gateway/receipts`. |
+| `PROVIDER_GATEWAY_DB_URL` | required with the key | PostgreSQL URL of the receipt database, like `postgres://provider_gateway:<PROBONO_DB_PROVIDER_GATEWAY_PASSWORD>@probono-db-hr40lv:5432/probono`. The login should own a schema of its own and have it as its `search_path` (see "Receipt database"). Not read, and no database needed, without the key. It holds the password: it is never logged, and no error contains it. |
+| `PROVIDER_GATEWAY_RECEIPTS_DIR` | `receipts` | Where a gateway before PostgreSQL kept its receipt files. Read only at start, to import them (see "Receipts"); a missing folder is skipped. The Docker image sets `/var/lib/provider-gateway/receipts`. |
 
 - The gateway checks every setting at start and reports all errors at once.
 - Account and token IDs are written without leading zeros (`0.0.1234`, not `0.0.01234`); the gateway does not start otherwise.
@@ -156,13 +157,54 @@ With `PROVIDER_GATEWAY_ACCOUNT_KEY` set, the gateway posts one [`usage.receipt`]
 
 - **Who posts.** The payee account, `PROVIDER_GATEWAY_PAY_TO`, signs the message and pays its fee, so the Mirror Node shows the receipt was written by the account that was paid. The account needs HBAR for the fees, even when it is paid in a token.
 - **Key check.** At start the gateway derives the public key from the private key and compares it with the key the Mirror Node shows for the account. It does not start on a mismatch, or when the account has a key list or a threshold key. A wrong key would otherwise show only at the first paid call, as a receipt that can never be posted.
-- **When.** After the Mirror Node confirmed the payment and before the answer is sent, the receipt is written to a file in `PROVIDER_GATEWAY_RECEIPTS_DIR`. A background worker posts it, normally within a few seconds, and deletes the file. A call whose answer was withheld gets no receipt.
-- **A failed write does not withhold the answer.** The caller has paid; the log line is `ERROR` with `receipt_err`.
-- **Once per payment.** The file is named after the payment and holds the message bytes; they are never rebuilt. A second receipt for the same payment is ignored.
-- **Retries cannot post twice.** Each try is a Hedera transaction ID, saved to the file before it is submitted, and the network accepts one ID once. A retry submits the same ID again. The gateway takes a new ID only when the Mirror Node shows the old one failed, or does not show it 60 s after it expired (it is valid for 120 s). If the Mirror Node cannot be asked, it waits.
-- **Restarts.** Receipts left in the directory are posted by the next run, which first asks the Mirror Node what became of their last try. The directory must survive a restart: in Docker, mount a volume.
-- Retries back off from 2 s to 1 minute and never stop. A receipt that fails three times or more is logged at `ERROR`.
-- Receipts are posted one at a time, each taking a few seconds. Under sustained load they fall behind the calls; none is lost.
+- **When.** After the Mirror Node confirmed the payment and before the answer is sent, the receipt is inserted into the `receipts` table of the gateway's PostgreSQL database (`PROVIDER_GATEWAY_DB_URL`). Only then does it count as queued (`"receipt":"queued"` in the log line). A background worker posts it, normally within a few seconds, and marks the row posted. A call whose answer was withheld gets no receipt.
+- **A failed write does not withhold the answer.** The caller has paid and the payment is settled by then; refusing the answer would not undo it. The receipt is kept in memory instead and the worker writes it to the database as soon as the database answers; see "Receipt database" below. The log line is `ERROR` with `receipt_err`.
+- **Once per payment.** The row's key is the payment and it holds the message bytes; they are never rebuilt. A second receipt for the same payment is ignored, also after the first is posted.
+- **Retries cannot post twice.** Each try is a Hedera transaction ID, saved to the row before it is submitted, and the network accepts one ID once. A retry submits the same ID again. The gateway takes a new ID only when the Mirror Node shows the old one failed, or does not show it 60 s after it expired (it is valid for 120 s). If the Mirror Node cannot be asked, it waits.
+- **Restarts.** Rows not yet posted are posted by the next run, which first asks the Mirror Node what became of their last try.
+- Retries back off from 2 s to 1 minute and never stop. The count of failures and the time of the next try are kept in the row, so a restart or another gateway keeps the backoff. A receipt that fails three times or more is logged at `ERROR`.
+- Receipts are posted one at a time per gateway, each taking a few seconds. Under sustained load they fall behind the calls; none is lost.
+
+### Receipt database
+
+The queue is a transactional outbox in the gateway's own PostgreSQL database, one row per receipt. It holds:
+
+| Column | Meaning |
+| --- | --- |
+| `payment` | Primary key: the payment's transaction ID in Mirror Node form |
+| `message` | The canonical receipt bytes (`BYTEA`), never rebuilt |
+| `attempt`, `valid_start` | The Hedera transaction ID of the current try and when it became valid; both empty before the first try |
+| `failures`, `next_at` | Failed tries so far; when the row may be taken again |
+| `lease_token`, `lease_until` | Which worker has the row, and until when |
+| `imported` | The row came from a receipt file (see "Import") |
+| `queued_at`, `posted_at`, `topic_seq` | When it was queued; when it was posted and its sequence number on the topic, when known |
+
+Guarantees:
+
+- **Stored before queued.** The insert commits before `Record` returns; a receipt that is not in the table is never reported as queued.
+- **Posted at least once.** A row stays until it is marked posted. A failed try only counts the failure and sets `next_at`.
+- **Marked only after the post succeeded:** after `Submit` returned the topic's sequence number, or the Mirror Node showed the saved try as posted. Posted rows are kept, not deleted, so neither a second `Record` nor a second import can queue the receipt again. Marking is tried three times (1 s, then 2 s apart). If all three fail, the line `receipt posted but not recorded` is logged at `ERROR` with the payment, the transaction ID and the sequence number; the row stays leased, and when the lease ends the next worker finds the try posted on the Mirror Node and marks it then.
+- **Never posted by two gateways at once.** A worker takes a row with `UPDATE ... WHERE payment = (SELECT ... FOR UPDATE SKIP LOCKED)` and stamps it with a random lease token and `lease_until` = PostgreSQL's `now()` + 5 minutes. Other workers skip a leased row. Saving a new try and releasing the row require the same token; a worker whose lease was taken over does not submit. A row whose worker died is taken again when its lease ends, and the new worker first asks the Mirror Node about the saved try. The lease (5 min) is longer than one try (at most 15 s lookup and 45 s submit) and than the life of a transaction ID plus the Mirror Node allowance (3 min), so an old try a stalled worker might still submit has expired by then. Several gateways may share one database. Everything that decides who owns a row or when it is due (`lease_until`, `next_at` and the tests against them) uses the database's `now()`, so a gateway with a wrong clock cannot take over a live lease. Only the validity of a Hedera transaction ID is judged by the gateway's clock, as Hedera does.
+
+When the database is not available:
+
+- **With receipts off** (no `PROVIDER_GATEWAY_ACCOUNT_KEY`) the gateway does not open the database at all and starts and serves as before.
+- **With receipts on** the gateway still starts and serves. It connects lazily: at start it only checks that the URL can be read. The worker applies the migrations as soon as the database answers, retrying with the same backoff as a post, and starts posting once they have run.
+- **A paid call is never failed for its receipt.** If the insert fails (3 s timeout), the receipt is held in memory and logged at `ERROR` with its payment and full message (the message holds hashes and the amount, nothing secret, and is meant for the public topic anyway), so it can be put back by hand if the process dies.
+- **The hold is capped at 10,000 receipts.** A receipt beyond the cap is not held: it is logged in full at `ERROR` (`receipt not held`) and the call is still served.
+- **Held receipts are inserted again at the start of each round,** backing off from 2 s to 1 minute while that fails. A receipt that fails is logged at `ERROR` with its payment and the error, stays held, and does not stop the others or the posting of rows already in the table. After three failures in a row the round stops trying held receipts.
+- **Shutdown.** The HTTP server stops first, so paid requests in flight finish and their receipts are stored. Then the worker is stopped and waited for, for at most 30 s, and makes a final attempt to insert held receipts. Each one still held after that is logged at `ERROR` (`receipt not stored`) with its payment and message. Only then are the Hedera client and the database pool closed.
+- **`/healthz` shows it.** It answers 200 `ok` when healthy, and 200 `degraded: receipts: ...` otherwise, listing what applies: `the database is not available` (the last database call failed), `N receipts are held in memory`, `the import of old receipt files failed and is retried`. It stays 200 on purpose: the container's health check and Traefik read the status, and a 503 would take the paid API off the network while it still works. The text contains no host name or error detail, since `/healthz` is public.
+
+On Dokploy every backend service shares one PostgreSQL instance (`probono-db-hr40lv`, database `probono`), one schema per service. The gateway logs in as `provider_gateway`, which owns the schema `provider_gateway`, has `search_path = provider_gateway` set on the role and no rights on `public`; its password is `PROBONO_DB_PROVIDER_GATEWAY_PASSWORD`. The stack's `db-setup` service creates the schema and the login. The gateway writes no schema name: its tables, `receipts` and goose's `goose_db_version`, are created in the first schema of the `search_path`, which is how goose looks for its table too (it checks `current_schema()`).
+
+Migrations are goose SQL files in [`internal/store/migrations`](./internal/store/migrations), embedded in the binary and applied at start under a PostgreSQL advisory lock of the gateway's own (goose's session locker with lock ID `0x70726f67617465`, not goose's default, which every service in the shared database would otherwise wait on), as the indexer and the auditor do theirs. `goose_db_version` records what has been applied; running them again does nothing.
+
+#### Import of receipt files
+
+Gateways before PostgreSQL kept each waiting receipt as `<payment>.json` in `PROVIDER_GATEWAY_RECEIPTS_DIR`. Once the migrations have run, the worker starts posting, and at every start it also reads that folder and inserts each receipt file with `ON CONFLICT (payment) DO NOTHING`, marking the row `imported`, with its saved try so the Mirror Node is asked before anything is posted again. It is idempotent: a receipt already in the table, queued or posted, is left as it is, so the files can stay. The files are only read, never changed or deleted. The import goes file by file: a file whose name is a payment but that cannot be read, or whose content is not a receipt file, is logged at `ERROR` with its name and reason, skipped and left in place. Other files are ignored. If the import as a whole fails (the folder cannot be read, or an insert fails), it is logged at `ERROR`, `/healthz` reports an import problem rather than a database one, posting goes on, and the import is retried with the usual backoff until it succeeds once. The log lines `receipt database ready` (`migrations`, `pending`) and `receipt files imported` (`imported`, `already_there`, `refused`) give the counts.
+
+The `receipts` volume stays mounted in [`deploy/dokploy/compose.yaml`](../../deploy/dokploy/compose.yaml) for one release. Once a gateway with this code has started there and logged `receipt files imported` with `refused` 0, every file in it is in the table: in the next release remove the mount, the `receipts` volume and `PROVIDER_GATEWAY_RECEIPTS_DIR`, and the folder in the Dockerfile.
 
 What a receipt holds:
 
@@ -245,8 +287,8 @@ One `chat completion` line per chat request:
 | `transaction` | Settled transaction ID |
 | `upstream_ms`, `settle_ms`, `confirm_ms`, `duration_ms` | Durations |
 | `err` | Error text, capped at 512 bytes |
-| `receipt` | `queued` when the call's receipt was written to the outbox |
-| `receipt_err` | Why it was not; the line is then `ERROR` |
+| `receipt` | `queued` when the call's receipt was stored in the receipt database |
+| `receipt_err` | Why it was not; the receipt is then held in memory and the line is `ERROR` |
 
 Level is `INFO` for a served or refused request, `WARN` for an upstream error status, a timeout and a refused settle, `ERROR` when a payment may have been taken without an answer or a dependency failed. `GET /v1/models` and `/healthz` are not logged per request. The line never holds the request or response body, the payment header or a key.
 
@@ -263,9 +305,20 @@ go run .
 
 [`.env.example`](./.env.example) in this folder has only the gateway's settings; the root `.env.example` has them too, for running the whole stack.
 
-Tests use `httptest` fakes and never call a real facilitator, Mirror Node or model. [`main_test.go`](./main_test.go) runs the real handler and clients against fakes and checks that the upstream key, the payment header and the transaction bytes appear in no response and no log line.
+Tests use `httptest` fakes and never call a real facilitator, Mirror Node or model. [`main_test.go`](./main_test.go) runs the real handler and clients against fakes and checks that the upstream key, the payment header and the transaction bytes appear in no response and no log line. The outbox's unit tests in [`internal/receipt`](./internal/receipt) use an in-memory queue and need no database.
 
-CI ([`.github/workflows/provider-gateway.yml`](../../.github/workflows/provider-gateway.yml)) runs on pull requests and pushes to `main` that touch this folder. It checks `gofmt` and that `go mod tidy` changes nothing, then runs `go vet` and `go test -race`.
+The store tests in [`internal/store`](./internal/store) run against a real PostgreSQL and are skipped unless `PROVIDER_GATEWAY_TEST_DATABASE_URL` is set. That URL is an administrator's. The tests use it to set the database up as on Dokploy: a role `provider_gateway` (test password `provider_gateway_test`) owning the schema `provider_gateway`, with `search_path = provider_gateway` on the role and no rights on `public`. Then they run as that role. `TestSchemaOfItsOwn` checks that `goose_db_version` and `receipts` land in `provider_gateway` and that the role cannot create tables in `public`. Every other test runs as the role in a throwaway schema it owns, dropped afterwards. They cover the migrations, enqueue, claim, post and mark, the lease, two gateways on one database never posting a receipt twice, a failed post kept for retry under the same try, and the import of receipt files:
+
+```sh
+docker run -d --rm --name provider-gateway-test-db -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=gateway -e POSTGRES_PASSWORD=gateway -e POSTGRES_DB=gateway postgres:17-alpine
+PROVIDER_GATEWAY_TEST_DATABASE_URL=postgres://gateway:gateway@127.0.0.1:55432/gateway go test -race -count=1 ./...
+docker stop provider-gateway-test-db
+```
+
+For `go run` with receipts on, any PostgreSQL 17 database works; set `PROVIDER_GATEWAY_DB_URL` to it. The gateway creates its tables itself, in the first schema of the login's `search_path`.
+
+CI ([`.github/workflows/provider-gateway.yml`](../../.github/workflows/provider-gateway.yml)) runs on pull requests and pushes to `main` that touch this folder. It checks `gofmt` and that `go mod tidy` changes nothing, then runs `go vet` and `go test -race`, with a `postgres:17-alpine` service for the store tests.
 
 ### With the simple adapter as upstream
 
@@ -320,6 +373,7 @@ docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
 ```
 
 - The image sets `PROVIDER_GATEWAY_ADDR=0.0.0.0:8083` and `PROVIDER_GATEWAY_PRICES_FILE=/etc/provider-gateway/prices.json`. With the root `.env`, add `-e` for either if it is set there; `-e` wins.
+- With receipts on, `PROVIDER_GATEWAY_DB_URL` must name a database the container can reach: `127.0.0.1` inside the container is the container itself. On Dokploy the gateway joins `dokploy-network` to reach the shared instance `probono-db-hr40lv` (see [`deploy/dokploy/compose.yaml`](../../deploy/dokploy/compose.yaml)).
 - The image holds no prices and no `.env`. The price file must be readable by uid 65532.
 - Distroless static (Debian 13, nonroot) with CA certificates, running as uid 65532. Base images are pinned by digest.
 - `.dockerignore` sends only `go.mod` and the Go sources. `.env`, `*.pem`, `*.key`, `keys/`, JSON and Markdown files stay out, even inside `internal/`.
@@ -341,6 +395,7 @@ docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
 - No real testnet payment has been made against this code yet. Tests use fakes; the wire format comes from the spike in decision 0001.
 - Token assets such as USDC are implemented in the Mirror Node check (`token_transfers`) but never exercised, here or in the spike.
 - The replay guard is in memory: lost on restart, not shared between replicas.
+- A receipt whose insert failed is held only in memory until the database answers. If the process dies before that, it survives only as its `ERROR` log line (payment and message), to be put back by hand.
 - One upstream per gateway.
 - No rate limiting. `PROVIDER_GATEWAY_MAX_IN_FLIGHT` caps paid requests in progress, but a caller with a funded account can make the model run without paying: by presenting one transaction under several byte forms, by emptying the account before the settle, or with a request the upstream fails on. The answer is never sent in those cases, and the model's time is lost.
 - No refund for a payment taken without an answer; see "What the caller pays for".

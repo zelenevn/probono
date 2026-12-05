@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,10 +95,8 @@ func TestNetworkReceipts(t *testing.T) {
 	}
 
 	// 2. A receipt through the outbox, as the gateway posts it.
-	box, err := receipt.Open(t.TempDir(), c, slog.New(slog.NewTextHandler(os.Stderr, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	q := &oneQueue{}
+	box := receipt.New(q, c, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	go box.Run(runCtx)
@@ -106,7 +105,7 @@ func TestNetworkReceipts(t *testing.T) {
 	if err := box.Add(payment, queued); err != nil {
 		t.Fatal(err)
 	}
-	for box.Pending() != 0 {
+	for !q.done() {
 		if time.Since(started) > time.Minute {
 			t.Fatal("the outbox did not post the receipt within a minute")
 		}
@@ -165,4 +164,62 @@ func TestNetworkReceipts(t *testing.T) {
 		}
 	}
 	t.Logf("a receipt is %d bytes: %s", len(queued), queued)
+}
+
+type oneQueue struct {
+	mu     sync.Mutex
+	entry  *receipt.Entry
+	next   time.Time
+	posted bool
+}
+
+func (q *oneQueue) Prepare(context.Context) error { return nil }
+
+func (q *oneQueue) Import(context.Context) error { return nil }
+
+func (q *oneQueue) Add(_ context.Context, payment string, message []byte) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.entry == nil {
+		q.entry, q.next = &receipt.Entry{Payment: payment, Message: message}, time.Now()
+	}
+	return nil
+}
+
+func (q *oneQueue) Claim(_ context.Context, _ time.Duration) (*receipt.Entry, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.entry == nil || q.posted || time.Now().Before(q.next) || q.entry.Lease != "" {
+		return nil, nil
+	}
+	q.entry.Lease = "lease"
+	e := *q.entry
+	return &e, nil
+}
+
+func (q *oneQueue) SaveAttempt(_ context.Context, e *receipt.Entry) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.entry.Attempt, q.entry.ValidStart = e.Attempt, e.ValidStart
+	return nil
+}
+
+func (q *oneQueue) Release(_ context.Context, e *receipt.Entry, wait time.Duration) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.entry.Failures, q.entry.Lease, q.next = e.Failures, "", time.Now().Add(wait)
+	return nil
+}
+
+func (q *oneQueue) Posted(context.Context, *receipt.Entry, uint64) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.posted = true
+	return nil
+}
+
+func (q *oneQueue) done() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.posted
 }

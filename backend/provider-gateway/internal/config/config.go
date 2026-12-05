@@ -65,8 +65,10 @@ type Config struct {
 	ProviderName string
 	// ReceiptTopic is the HCS topic receipts are posted to.
 	ReceiptTopic string
-	// ReceiptsDir holds the receipts that are not on the topic yet.
+	// ReceiptsDir is where an earlier version kept the receipts that were
+	// not on the topic yet; they are imported into the database at start.
 	ReceiptsDir string
+	DatabaseURL string
 }
 
 // providerName is the shared schema's agent name: lowercase ENS labels
@@ -101,6 +103,7 @@ func Load(getenv func(string) string) (Config, error) {
 		ProviderName:   get("PROVIDER_GATEWAY_PROVIDER_NAME", ""),
 		ReceiptTopic:   get("PROVIDER_GATEWAY_RECEIPT_TOPIC", ""),
 		ReceiptsDir:    get("PROVIDER_GATEWAY_RECEIPTS_DIR", "receipts"),
+		DatabaseURL:    get("PROVIDER_GATEWAY_DB_URL", ""),
 	}
 	cfg.PublicURL = strings.TrimRight(get("PROVIDER_GATEWAY_PUBLIC_URL", "http://"+cfg.Addr), "/")
 
@@ -141,6 +144,9 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		if !receiptNetworks[cfg.Network] {
 			errs = append(errs, errors.New("PROVIDER_GATEWAY_NETWORK must be hedera:testnet, hedera:mainnet or hedera:previewnet when PROVIDER_GATEWAY_ACCOUNT_KEY is set"))
+		}
+		if !isDatabaseURL(cfg.DatabaseURL) {
+			errs = append(errs, errors.New("PROVIDER_GATEWAY_DB_URL must be a postgres:// URL with a host when PROVIDER_GATEWAY_ACCOUNT_KEY is set"))
 		}
 	}
 
@@ -195,6 +201,11 @@ func checkURL(s string) error {
 		return errors.New("must not have a query or a fragment")
 	}
 	return nil
+}
+
+func isDatabaseURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") && u.Host != ""
 }
 
 func parseInt(s string, lo, hi int64) (int64, error) {

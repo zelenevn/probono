@@ -53,153 +53,142 @@ const (
 	minBackoff    = 2 * time.Second
 	maxBackoff    = time.Minute
 	idlePoll      = time.Second
+
+	lease         = 5 * time.Minute
+	dbTimeout     = 10 * time.Second
+	addTimeout    = 3 * time.Second
+	importTimeout = time.Minute
+	holdLimit     = 10000
+	postedTries   = 3
+	flushInARow   = 3
 )
 
-// entry is one receipt waiting to be posted. The exported fields are its file.
-type entry struct {
-	Payment    string    `json:"payment"` // Mirror Node form; also the file name
-	Message    string    `json:"message"` // the canonical JSON, never rebuilt
-	Attempt    string    `json:"attempt,omitempty"`
-	ValidStart time.Time `json:"valid_start,omitzero"`
+var ErrLeaseLost = errors.New("receipt outbox: the lease on the receipt was lost")
 
-	next     time.Time // when to work on it again
-	failures int
+type Entry struct {
+	Payment    string
+	Message    []byte
+	Attempt    string
+	ValidStart time.Time
+	Failures   int
+	Lease      string
 }
 
-// Outbox keeps each receipt in a file until it is on the topic, so a restart
-// or an outage of the network loses none and posts none twice.
+type Queue interface {
+	Prepare(ctx context.Context) error
+	Import(ctx context.Context) error
+	Add(ctx context.Context, payment string, message []byte) error
+	Claim(ctx context.Context, lease time.Duration) (*Entry, error)
+	SaveAttempt(ctx context.Context, e *Entry) error
+	Release(ctx context.Context, e *Entry, wait time.Duration) error
+	Posted(ctx context.Context, e *Entry, sequence uint64) error
+}
+
 type Outbox struct {
-	dir    string
+	queue  Queue
 	ledger Ledger
 	log    *slog.Logger
 	now    func() time.Time
 
-	mu      sync.Mutex
-	entries map[string]*entry
-	wake    chan struct{}
+	postedWait time.Duration
+	holdLimit  int
+
+	imported       bool
+	importFailures int
+	nextImport     time.Time
+	flushFailures  int
+	nextFlush      time.Time
+
+	mu            sync.Mutex
+	held          map[string][]byte
+	failing       bool
+	importFailing bool
+	wake          chan struct{}
 }
 
-// Open creates dir if needed and loads the receipts left from an earlier run.
-func Open(dir string, ledger Ledger, log *slog.Logger) (*Outbox, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("receipt outbox: %w", err)
+func New(queue Queue, ledger Ledger, log *slog.Logger) *Outbox {
+	return &Outbox{
+		queue: queue, ledger: ledger, log: log, now: time.Now,
+		postedWait: time.Second, holdLimit: holdLimit,
+		held: make(map[string][]byte),
+		wake: make(chan struct{}, 1),
 	}
-	o := &Outbox{
-		dir: dir, ledger: ledger, log: log, now: time.Now,
-		entries: make(map[string]*entry),
-		wake:    make(chan struct{}, 1),
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("receipt outbox: %w", err)
-	}
-	for _, f := range files {
-		name, isEntry := strings.CutSuffix(f.Name(), ".json")
-		if !isEntry || !txIDPattern.MatchString(name) {
-			// A temporary file from a write that did not finish.
-			if strings.HasSuffix(f.Name(), ".tmp") {
-				os.Remove(filepath.Join(dir, f.Name()))
-			}
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, f.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("receipt outbox: %w", err)
-		}
-		var e entry
-		if err := json.Unmarshal(raw, &e); err != nil || e.Payment != name || e.Message == "" {
-			return nil, fmt.Errorf("receipt outbox: %s is not a receipt file", f.Name())
-		}
-		o.entries[name] = &e
-	}
-	// Probe now rather than at the first paid call: the image must be given a
-	// writable directory.
-	probe := filepath.Join(dir, "probe.tmp")
-	if err := os.WriteFile(probe, nil, 0o600); err != nil {
-		return nil, fmt.Errorf("receipt outbox: the directory is not writable: %w", err)
-	}
-	os.Remove(probe)
-	return o, nil
 }
 
-// Pending is the number of receipts not yet on the topic.
-func (o *Outbox) Pending() int {
+func (o *Outbox) Health() error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return len(o.entries)
+	var parts []string
+	if o.failing {
+		parts = append(parts, "the database is not available")
+	}
+	if len(o.held) > 0 {
+		parts = append(parts, fmt.Sprintf("%d receipts are held in memory", len(o.held)))
+	}
+	if o.importFailing {
+		parts = append(parts, "the import of old receipt files failed and is retried")
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return errors.New("receipts: " + strings.Join(parts, "; "))
 }
 
-// Add queues the receipt of one payment. payment is the transaction ID in the
-// Mirror Node form. A payment that is already queued keeps its first message:
-// two different receipts for one payment are never posted.
+func (o *Outbox) healthy() {
+	o.mu.Lock()
+	o.failing = false
+	o.mu.Unlock()
+}
+
+func (o *Outbox) unhealthy() {
+	o.mu.Lock()
+	o.failing = true
+	o.mu.Unlock()
+}
+
 func (o *Outbox) Add(payment string, message []byte) error {
 	if !txIDPattern.MatchString(payment) {
 		return errors.New("receipt outbox: malformed transaction ID")
 	}
-	e := &entry{Payment: payment, Message: string(message)}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if _, queued := o.entries[payment]; queued {
-		return nil
-	}
-	if err := o.save(e, true); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil
+	ctx, cancel := context.WithTimeout(context.Background(), addTimeout)
+	err := o.queue.Add(ctx, payment, message)
+	cancel()
+	if err != nil {
+		o.mu.Lock()
+		_, held := o.held[payment]
+		full := !held && len(o.held) >= o.holdLimit
+		if !held && !full {
+			o.held[payment] = append([]byte(nil), message...)
 		}
-		return err
+		o.failing = true
+		o.mu.Unlock()
+		if full {
+			o.log.Error("receipt not held: the database did not take it and the in-memory hold is full", "payment", payment,
+				"message", string(message), "limit", o.holdLimit, "err", clip(err.Error()))
+			return fmt.Errorf("receipt outbox: not stored, and not held because the hold is full: %w", err)
+		}
+		o.log.Error("receipt held in memory: the database did not take it", "payment", payment,
+			"message", string(message), "err", clip(err.Error()))
+		return fmt.Errorf("receipt outbox: held in memory until the database takes it: %w", err)
 	}
-	o.entries[payment] = e
+	o.healthy()
+	o.signal()
+	return nil
+}
+
+func (o *Outbox) signal() {
 	select {
 	case o.wake <- struct{}{}:
 	default:
 	}
-	return nil
 }
 
-func (o *Outbox) path(payment string) string {
-	return filepath.Join(o.dir, payment+".json")
-}
-
-// save writes the entry's file through a temporary file, so a crash leaves
-// either the old content or the new. With create it fails with fs.ErrExist
-// rather than replace a file.
-func (o *Outbox) save(e *entry, create bool) error {
-	raw, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(o.dir, e.Payment+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("receipt outbox: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(raw)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return fmt.Errorf("receipt outbox: %w", err)
-	}
-	if create {
-		// Link, unlike rename, refuses to replace an existing file.
-		err = os.Link(tmp.Name(), o.path(e.Payment))
-	} else {
-		err = os.Rename(tmp.Name(), o.path(e.Payment))
-	}
-	if err != nil {
-		return fmt.Errorf("receipt outbox: %w", err)
-	}
-	return nil
-}
-
-// Run posts queued receipts until ctx ends. Receipts are posted one at a
-// time, oldest payment first.
 func (o *Outbox) Run(ctx context.Context) {
+	defer o.drop()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	prepared := false
+	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -207,33 +196,159 @@ func (o *Outbox) Run(ctx context.Context) {
 		case <-o.wake:
 		case <-timer.C:
 		}
-		for _, e := range o.due() {
-			if ctx.Err() != nil {
-				return
+		if !prepared {
+			if err := o.prepare(ctx); err != nil {
+				failures++
+				timer.Reset(backoff(failures))
+				continue
 			}
-			o.process(ctx, e)
+			prepared = true
 		}
+		o.round(ctx)
 		timer.Reset(idlePoll)
 	}
 }
 
-func (o *Outbox) due() []*entry {
-	now := o.now()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	var due []*entry
-	for _, e := range o.entries {
-		if !now.Before(e.next) {
-			due = append(due, e)
+func (o *Outbox) prepare(ctx context.Context) error {
+	if err := o.queue.Prepare(ctx); err != nil {
+		if ctx.Err() != nil {
+			return err
 		}
+		o.unhealthy()
+		o.log.Error("the receipt database could not be prepared", "err", clip(err.Error()))
+		return err
 	}
-	sort.Slice(due, func(i, j int) bool { return due[i].Payment < due[j].Payment })
-	return due
+	o.healthy()
+	return nil
 }
 
-// process moves one receipt a step forward. Only Run calls it, so an entry is
-// never worked on twice at once.
-func (o *Outbox) process(ctx context.Context, e *entry) {
+func (o *Outbox) round(ctx context.Context) {
+	o.importFiles(ctx)
+	o.flush(ctx)
+	for ctx.Err() == nil {
+		cctx, cancel := context.WithTimeout(ctx, dbTimeout)
+		e, err := o.queue.Claim(cctx, lease)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			o.unhealthy()
+			o.log.Error("no receipt could be taken from the database", "err", clip(err.Error()))
+			return
+		}
+		o.healthy()
+		if e == nil {
+			return
+		}
+		o.process(ctx, e)
+	}
+}
+
+func (o *Outbox) importFiles(ctx context.Context) {
+	if o.imported || o.now().Before(o.nextImport) {
+		return
+	}
+	ictx, cancel := context.WithTimeout(ctx, importTimeout)
+	err := o.queue.Import(ictx)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		o.importFailures++
+		wait := backoff(o.importFailures)
+		o.nextImport = o.now().Add(wait)
+		o.mu.Lock()
+		o.importFailing = true
+		o.mu.Unlock()
+		o.log.Error("the old receipt files could not be imported; posting goes on and the import is retried",
+			"failures", o.importFailures, "retry_in", wait.String(), "err", clip(err.Error()))
+		return
+	}
+	o.imported = true
+	o.mu.Lock()
+	o.importFailing = false
+	o.mu.Unlock()
+}
+
+func (o *Outbox) flush(ctx context.Context) bool {
+	o.mu.Lock()
+	payments := make([]string, 0, len(o.held))
+	for p := range o.held {
+		payments = append(payments, p)
+	}
+	o.mu.Unlock()
+	if len(payments) == 0 {
+		return true
+	}
+	if o.now().Before(o.nextFlush) {
+		return false
+	}
+	sort.Strings(payments)
+	failed, inARow := 0, 0
+	for i, p := range payments {
+		if ctx.Err() != nil {
+			return false
+		}
+		o.mu.Lock()
+		message := o.held[p]
+		o.mu.Unlock()
+		actx, cancel := context.WithTimeout(ctx, addTimeout)
+		err := o.queue.Add(actx, p, message)
+		cancel()
+		if err != nil && ctx.Err() != nil {
+			return false
+		}
+		if err != nil {
+			failed++
+			inARow++
+			o.log.Error("held receipt could not be stored; it stays held", "payment", p, "err", clip(err.Error()))
+			if inARow >= flushInARow {
+				o.log.Error("storing held receipts stopped after failures in a row; retried later", "failures_in_a_row", inARow,
+					"not_tried", len(payments)-i-1)
+				break
+			}
+			continue
+		}
+		inARow = 0
+		o.mu.Lock()
+		delete(o.held, p)
+		o.mu.Unlock()
+		o.log.Info("held receipt stored", "payment", p)
+	}
+	if failed > 0 {
+		o.unhealthy()
+		o.flushFailures++
+		o.nextFlush = o.now().Add(backoff(o.flushFailures))
+		return false
+	}
+	o.flushFailures = 0
+	o.healthy()
+	return true
+}
+
+func (o *Outbox) drop() {
+	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+	defer cancel()
+	o.nextFlush = time.Time{}
+	if o.flush(ctx) {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for p, message := range o.held {
+		o.log.Error("receipt not stored: the gateway stops while the database does not take it", "payment", p, "message", string(message))
+	}
+}
+
+func (o *Outbox) write(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), dbTimeout)
+}
+
+// process moves one receipt a step forward. The lease the queue gave with it
+// keeps any other gateway from working on it at the same time.
+func (o *Outbox) process(ctx context.Context, e *Entry) {
 	now := o.now()
 	if e.Attempt != "" {
 		lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
@@ -241,10 +356,10 @@ func (o *Outbox) process(ctx context.Context, e *entry) {
 		cancel()
 		switch {
 		case err != nil:
-			o.retry(e, "the Mirror Node could not be asked about the receipt", err)
+			o.retry(ctx, e, "the Mirror Node could not be asked about the receipt", err)
 			return
 		case state == Posted:
-			o.finish(e, 0)
+			o.finish(ctx, e, 0)
 			return
 		case state == Failed:
 			o.log.Warn("receipt transaction failed at consensus, posting it again", "payment", e.Payment, "attempt", e.Attempt)
@@ -254,7 +369,7 @@ func (o *Outbox) process(ctx context.Context, e *entry) {
 			e.Attempt = ""
 		case now.After(e.ValidStart.Add(attemptValid)):
 			// Too late to submit it again, too early to be sure it is lost.
-			o.schedule(e, e.ValidStart.Add(attemptValid+mirrorLag).Add(time.Second))
+			o.schedule(ctx, e, e.ValidStart.Add(attemptValid+mirrorLag).Add(time.Second).Sub(now))
 			return
 		}
 	}
@@ -262,59 +377,89 @@ func (o *Outbox) process(ctx context.Context, e *entry) {
 		// Saved before it is submitted: after a crash the next run finds out
 		// what became of this attempt before it makes another.
 		e.Attempt, e.ValidStart = o.ledger.NewAttempt()
-		if err := o.save(e, false); err != nil {
+		wctx, cancel := o.write(ctx)
+		err := o.queue.SaveAttempt(wctx, e)
+		cancel()
+		if errors.Is(err, ErrLeaseLost) {
+			o.log.Warn("receipt left alone: another gateway holds it", "payment", e.Payment)
+			return
+		}
+		if err != nil {
 			e.Attempt = ""
-			o.retry(e, "the receipt file could not be written", err)
+			o.unhealthy()
+			o.retry(ctx, e, "the receipt attempt could not be saved", err)
 			return
 		}
 	}
 	sctx, cancel := context.WithTimeout(ctx, submitTimeout)
-	sequence, err := o.ledger.Submit(sctx, e.Attempt, []byte(e.Message))
+	sequence, err := o.ledger.Submit(sctx, e.Attempt, e.Message)
 	cancel()
 	if err != nil {
-		o.retry(e, "the receipt could not be posted", err)
+		o.retry(ctx, e, "the receipt could not be posted", err)
 		return
 	}
-	o.finish(e, sequence)
+	o.finish(ctx, e, sequence)
 }
 
-func (o *Outbox) schedule(e *entry, at time.Time) {
-	o.mu.Lock()
-	e.next = at
-	o.mu.Unlock()
+func backoff(failures int) time.Duration {
+	if failures < 6 {
+		return minBackoff << (failures - 1)
+	}
+	return maxBackoff
+}
+
+func (o *Outbox) schedule(ctx context.Context, e *Entry, wait time.Duration) {
+	wctx, cancel := o.write(ctx)
+	err := o.queue.Release(wctx, e, wait)
+	cancel()
+	switch {
+	case errors.Is(err, ErrLeaseLost):
+		o.log.Warn("receipt left alone: another gateway holds it", "payment", e.Payment)
+	case err != nil:
+		o.unhealthy()
+		o.log.Error("the receipt could not be scheduled; it is taken again when its lease ends", "payment", e.Payment,
+			"lease", lease.String(), "err", clip(err.Error()))
+	}
 }
 
 // retry leaves the receipt queued. The attempt is kept: whether it reached
 // the network is not known here, and a second transaction could post the
 // receipt twice.
-func (o *Outbox) retry(e *entry, msg string, err error) {
-	e.failures++
-	backoff := maxBackoff
-	if e.failures < 6 {
-		backoff = minBackoff << (e.failures - 1)
-	}
-	o.schedule(e, o.now().Add(backoff))
+func (o *Outbox) retry(ctx context.Context, e *Entry, msg string, err error) {
+	e.Failures++
+	wait := backoff(e.Failures)
+	o.schedule(ctx, e, wait)
 	level := slog.LevelWarn
-	if e.failures >= 3 {
+	if e.Failures >= 3 {
 		level = slog.LevelError
 	}
 	o.log.Log(context.Background(), level, msg, "payment", e.Payment, "attempt", e.Attempt,
-		"failures", e.failures, "retry_in", backoff.String(), "err", clip(err.Error()))
+		"failures", e.Failures, "retry_in", wait.String(), "err", clip(err.Error()))
 }
 
-func (o *Outbox) finish(e *entry, sequence uint64) {
+func (o *Outbox) finish(ctx context.Context, e *Entry, sequence uint64) {
+	var err error
+	for try := range postedTries {
+		if try > 0 {
+			time.Sleep(o.postedWait * time.Duration(try))
+		}
+		wctx, cancel := o.write(ctx)
+		err = o.queue.Posted(wctx, e, sequence)
+		cancel()
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		o.unhealthy()
+		o.log.Error("receipt posted but not recorded", "payment", e.Payment, "transaction", e.Attempt, "sequence", sequence,
+			"tries", postedTries, "err", clip(err.Error()))
+		return
+	}
 	attrs := []any{"payment", e.Payment, "attempt", e.Attempt}
 	if sequence != 0 {
 		attrs = append(attrs, "sequence", sequence)
 	}
-	if err := os.Remove(o.path(e.Payment)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// The receipt is posted; the file would only make the next run look
-		// its attempt up again and find it posted.
-		attrs = append(attrs, "err", clip(err.Error()))
-	}
-	o.mu.Lock()
-	delete(o.entries, e.Payment)
-	o.mu.Unlock()
 	o.log.Info("receipt posted", attrs...)
 }
 
@@ -324,6 +469,46 @@ func clip(s string) string {
 		return s[:limit]
 	}
 	return s
+}
+
+type fileEntry struct {
+	Payment    string    `json:"payment"`
+	Message    string    `json:"message"`
+	Attempt    string    `json:"attempt,omitempty"`
+	ValidStart time.Time `json:"valid_start,omitzero"`
+}
+
+type Refused struct {
+	Name   string
+	Reason string
+}
+
+func ReadDir(dir string) (entries []Entry, refused []Refused, err error) {
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("receipt files: %w", err)
+	}
+	for _, f := range files {
+		name, isEntry := strings.CutSuffix(f.Name(), ".json")
+		if !isEntry || !txIDPattern.MatchString(name) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			refused = append(refused, Refused{Name: f.Name(), Reason: clip(err.Error())})
+			continue
+		}
+		var e fileEntry
+		if err := json.Unmarshal(raw, &e); err != nil || e.Payment != name || e.Message == "" {
+			refused = append(refused, Refused{Name: f.Name(), Reason: "not a receipt file"})
+			continue
+		}
+		entries = append(entries, Entry{Payment: e.Payment, Message: []byte(e.Message), Attempt: e.Attempt, ValidStart: e.ValidStart})
+	}
+	return entries, refused, nil
 }
 
 // Recorder builds the receipt of each served call and queues it.
@@ -344,4 +529,8 @@ func (r Recorder) Record(call Call) error {
 		return err
 	}
 	return r.Outbox.Add(built.TxID, message)
+}
+
+func (r Recorder) Health() error {
+	return r.Outbox.Health()
 }

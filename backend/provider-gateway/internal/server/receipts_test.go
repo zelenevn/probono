@@ -13,8 +13,13 @@ import (
 )
 
 type fakeReceipts struct {
-	calls []receipt.Call
-	err   error
+	calls  []receipt.Call
+	err    error
+	health error
+}
+
+func (f *fakeReceipts) Health() error {
+	return f.health
 }
 
 func (f *fakeReceipts) Record(call receipt.Call) error {
@@ -91,5 +96,21 @@ func TestNoReceiptWithoutAServedCall(t *testing.T) {
 	wantError(t, r.post(smallBody, r.pay(smallAmount)), http.StatusBadGateway, codeUpstreamUnavailable)
 	if len(receipts.calls) != 0 {
 		t.Errorf("recorded %+v", receipts.calls)
+	}
+}
+
+func TestHealthzShowsTheReceiptDatabase(t *testing.T) {
+	r, receipts := newReceiptRig(t)
+	rec := r.get("/healthz")
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
+		t.Errorf("healthy: GET /healthz = %d %q", rec.Code, rec.Body)
+	}
+	receipts.health = errors.New("receipts: the database is not available; 2 receipts are held in memory")
+	rec = r.get("/healthz")
+	if rec.Code != http.StatusOK || rec.Body.String() != "degraded: receipts: the database is not available; 2 receipts are held in memory\n" {
+		t.Errorf("degraded: GET /healthz = %d %q", rec.Code, rec.Body)
+	}
+	if rec := r.post(smallBody, r.pay(smallAmount)); rec.Code != http.StatusOK || rec.Body.String() != answerBody {
+		t.Errorf("degraded: paid call = %d %s", rec.Code, rec.Body)
 	}
 }

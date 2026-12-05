@@ -265,7 +265,7 @@ func TestSecretsStayPrivate(t *testing.T) {
 
 			var logs bytes.Buffer
 			log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			h, err := newHandler(t.Context(), cfg, log)
+			h, _, err := newHandler(t.Context(), cfg, log)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +338,7 @@ func TestNewHandlerRefusesAPayeeThatPaysTheFee(t *testing.T) {
 	b := &backends{}
 	cfg := b.start(t, feePayer+"@1.1")
 	cfg.PayTo = feePayer
-	_, err := newHandler(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	_, _, err := newHandler(t.Context(), cfg, slog.New(slog.DiscardHandler))
 	if err == nil || !strings.Contains(err.Error(), "fee payer") {
 		t.Errorf("newHandler error = %v, want one about the fee payer", err)
 	}
@@ -350,7 +350,7 @@ func TestNewHandlerNeedsAFeePayer(t *testing.T) {
 	b := &backends{}
 	cfg := b.start(t, feePayer+"@1.1")
 	cfg.Network = "hedera:mainnet"
-	_, err := newHandler(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	_, _, err := newHandler(t.Context(), cfg, slog.New(slog.DiscardHandler))
 	if err == nil || !strings.Contains(err.Error(), "fee payer") {
 		t.Errorf("newHandler error = %v, want one about the fee payer", err)
 	}
