@@ -127,7 +127,8 @@ jobs:
             https://probono-api.zlnck.dev/healthz \
             https://probono-indexer.zlnck.dev/healthz \
             https://probono-signer.zlnck.dev/healthz \
-            https://probono-auditor.zlnck.dev/healthz; do
+            https://probono-auditor.zlnck.dev/healthz \
+            https://probono-web-runner.zlnck.dev/healthz; do
             ok=
             for _ in $(seq 1 20); do
               if curl -fsS -o /dev/null --max-time 10 "$url"; then ok=1; break; fi
