@@ -32,4 +32,10 @@ func TestLoadConfigMatchesTheFile(t *testing.T) {
 	if loaded.Topics.Requests.Memo != "probono:requests:v1" || loaded.Topics.Receipts.Memo != "probono:receipts:v1" {
 		t.Fatalf("unexpected memos: %+v", loaded.Topics)
 	}
+	if loaded.ENS.ChainID != 11155111 || loaded.ENS.Parent != "probono.eth" || loaded.ENS.IndexKey != "agent-index" {
+		t.Fatalf("unexpected ens config: %+v", loaded.ENS)
+	}
+	if !reflect.DeepEqual(loaded.ENS.Namespaces, []string{"labs", "donors", "providers"}) {
+		t.Fatalf("unexpected ens namespaces: %+v", loaded.ENS.Namespaces)
+	}
 }
