@@ -174,10 +174,11 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
           <div className={a.main}>
             <NextSteps application={app} walletAccount={wallet.accountId} />
           </div>
-          <aside className={a.side} aria-label="Your applications">
+          <aside className={a.side} aria-label="About your name">
             <KeyFacts application={app} />
-            {status}
-            {applications}
+            {/* Every step is done and the facts above link the ENS transaction, so the status
+                card would only repeat them; the list shows only when there is more than this. */}
+            {(mine.data?.length ?? 0) > 1 && applications}
           </aside>
         </div>
       ) : stage === 'review' ? (
@@ -208,9 +209,16 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
       {stage !== 'apply' && !deciding && (
         <section className={a.another} aria-labelledby={id('another')}>
           <div className={a.anotherHead}>
-            <h2 id={id('another')} className="pb-card__title">
-              Apply for another name
-            </h2>
+            <div>
+              <h2 id={id('another')} className="pb-card__title">
+                Apply for another name
+              </h2>
+              {!showForm && (
+                <p className={a.small}>
+                  One wallet can hold several names, for example one for each lab or project.
+                </p>
+              )}
+            </div>
             {!showForm && (
               <button
                 type="button"
@@ -221,13 +229,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
               </button>
             )}
           </div>
-          {showForm ? (
-            formSteps
-          ) : (
-            <p className={a.small}>
-              One wallet can hold several names, for example one for each lab or project.
-            </p>
-          )}
+          {showForm && formSteps}
         </section>
       )}
     </Page>
