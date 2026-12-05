@@ -127,6 +127,7 @@ jobs:
             https://probono-api.zlnck.dev/healthz \
             https://probono-indexer.zlnck.dev/healthz \
             https://probono-signer.zlnck.dev/healthz \
+            https://probono-platform-api.zlnck.dev/healthz \
             https://probono-auditor.zlnck.dev/healthz; do
             ok=
             for _ in $(seq 1 20); do

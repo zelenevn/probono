@@ -9,7 +9,7 @@ Full design: [Agentic research grant market system architecture.md](./Agentic%20
 | Folder | What lives here | Stack | Owner |
 | --- | --- | --- | --- |
 | [`frontend/`](./frontend) | Landing page and platform: grant page, provider directory, lab sign-in and applications, donor view | Vite, React, TypeScript, Cloudflare Workers | Frontend engineer |
-| [`backend/`](./backend) | Server-side services: policy signer, auditor, provider gateway, simple adapter, indexer | Go; the policy signer is TypeScript | Go engineer, Nikolay (policy signer) |
+| [`backend/`](./backend) | Server-side services: policy signer, auditor, provider gateway, simple adapter, indexer, platform API | Go; the policy signer is TypeScript | Go engineer, Nikolay (policy signer) |
 | [`agents/`](./agents) | What runs on an agent's machine: the tools library and `probono` CLI, the grant tools MCP server, the Claude Code / Codex plugins | TypeScript | Nikolay |
 | [`packages/`](./packages) | Code shared by every component: message schemas, config, validation, for TypeScript and Go | TypeScript, Go | Everyone |
 | [`ens/`](./ens) | ENSv2 namespace on Sepolia: labs, donors, providers | ENS | Frontend engineer |
