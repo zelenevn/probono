@@ -147,6 +147,7 @@ curl -X POST https://probono-web-runner.zlnck.dev/grants -H "authorization: Bear
 | 403 | `lab_delisted` | The name's status is `delisted` |
 | 409 | `too_many_open_grants` | The account has 3 open grants here, or the signer's own limit is reached (its code passes through) |
 | 502 | `resolver_failed`, `signer_unreachable`, `signer_error`, `mirror_error` | ENS, the signer or the Mirror Node could not be read |
+| 502 | `signer_token_rejected` | The signer refused the web runner's own token: `POLICY_SIGNER_TOKEN` in the runner's configuration is wrong |
 
 ### `GET /grants`
 

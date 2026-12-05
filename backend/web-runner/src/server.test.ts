@@ -209,6 +209,17 @@ describe('web runner server', () => {
         502,
         'signer_error',
       ],
+      [
+        new SignerAnswerError(401, 'POST /grants answered 401 unauthorized: needs the token'),
+        502,
+        'signer_token_rejected',
+      ],
+      [
+        new SignerAnswerError(403, 'POST /grants answered 403 forbidden: no'),
+        502,
+        'signer_token_rejected',
+      ],
+      [new ToolsError('endpoint_invalid', 'not a URL'), 502, 'endpoint_invalid'],
     ]
     for (const [error, status, code] of cases) {
       const { send } = await start({
@@ -328,5 +339,16 @@ describe('web runner server', () => {
       (await send('POST', '/grants/grant-0000000000000001/report', { body: {}, headers: signedIn }))
         .status,
     ).toBe(405)
+  })
+
+  it('names the runner’s own token when the signer refuses it', async () => {
+    const { send } = await start({
+      quote: async () => {
+        throw new SignerAnswerError(401, 'POST /grants answered 401 unauthorized: needs the token')
+      },
+    })
+    const answer = await send('POST', '/quotes', { body: {}, headers: signedIn })
+    expect(answer.status).toBe(502)
+    expect((answer.body as { detail: string }).detail).toContain('POLICY_SIGNER_TOKEN')
   })
 })

@@ -2,6 +2,7 @@ import { SignerAnswerError, ToolsError, type ToolsReasonCode } from '@probono/to
 import { HttpError } from './errors.ts'
 
 const unavailable: ReadonlySet<ToolsReasonCode> = new Set([
+  'endpoint_invalid',
   'provider_unreachable',
   'provider_error',
   'signer_unreachable',
@@ -44,6 +45,13 @@ const statusOf: Partial<Record<ToolsReasonCode, number>> = {
 const signerCode = /answered (\d{3}) ([a-z_]+)/
 
 function fromSigner(error: SignerAnswerError): HttpError {
+  if (error.status === 401 || error.status === 403) {
+    return new HttpError(
+      502,
+      'signer_token_rejected',
+      `the policy signer refused the web runner's own token; check POLICY_SIGNER_TOKEN in the web runner's configuration (${error.detail})`,
+    )
+  }
   const code = signerCode.exec(error.detail)?.[2]
   if (error.status >= 400 && error.status < 500 && code) {
     return new HttpError(error.status, code, error.detail)
