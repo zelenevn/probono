@@ -12,6 +12,7 @@ export type RunnerDeps = {
   quote: (body: unknown) => Promise<QuoteAnswer>
   grants: GrantDesk
   calls: CallDesk
+  healthy?: () => Promise<boolean>
   log?: (line: string) => void
 }
 
@@ -87,9 +88,33 @@ function allow(request: IncomingMessage, method: string): void {
   }
 }
 
-export function sessionAccount(request: IncomingMessage, sessions: Sessions): string {
+function signedInAccount(request: IncomingMessage, sessions: Sessions): string | null {
   const match = /^Bearer ([A-Za-z0-9_-]+)$/.exec(request.headers.authorization ?? '')
-  const account = sessions.accountOf(match?.[1])
+  return sessions.accountOf(match?.[1])
+}
+
+const MAX_LOGGED_PATH = 200
+
+function loggedPath(pathname: string): string {
+  return pathname.replace(/[^\x21-\x7e]/g, '?').slice(0, MAX_LOGGED_PATH)
+}
+
+function refusalLine(
+  request: IncomingMessage,
+  pathname: string,
+  failure: HttpError,
+  error: unknown,
+  sessions: Sessions,
+): string {
+  const account = signedInAccount(request, sessions) ?? 'none'
+  const head = `refused ${request.method} ${loggedPath(pathname)} ${failure.status} ${failure.code} account ${account}`
+  if (failure.code === 'internal_error') return `${head}: ${errorMessage(error)}`
+  if (failure.status >= 500 && !grantPath.test(pathname)) return `${head}: ${failure.message}`
+  return head
+}
+
+export function sessionAccount(request: IncomingMessage, sessions: Sessions): string {
+  const account = signedInAccount(request, sessions)
   if (!account) {
     throw new HttpError(401, 'unauthorized', 'sign in with POST /session and send its token')
   }
@@ -174,8 +199,15 @@ export function createRunnerServer(deps: RunnerDeps): Server {
       return
     }
     const handled = publicRoute
-      ? Promise.resolve().then(() => {
+      ? Promise.resolve().then(async () => {
           allow(request, 'GET')
+          if (deps.healthy && !(await deps.healthy())) {
+            throw new HttpError(
+              503,
+              'database_unavailable',
+              'the web runner database does not answer',
+            )
+          }
           return json(200, { status: 'ok' })
         })
       : route(request, pathname, deps)
@@ -183,9 +215,7 @@ export function createRunnerServer(deps: RunnerDeps): Server {
       (reply) => send(response, reply, cors),
       (error: unknown) => {
         const failure = asHttpError(error)
-        if (failure.status >= 500 && failure.code === 'internal_error') {
-          log(`${request.method} ${pathname} failed: ${errorMessage(error)}`)
-        }
+        log(refusalLine(request, pathname, failure, error, deps.sessions))
         send(response, json(failure.status, { error: failure.code, detail: failure.message }), cors)
       },
     )

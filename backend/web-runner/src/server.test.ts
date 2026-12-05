@@ -157,6 +157,45 @@ describe('web runner server', () => {
     expect(answer.headers.get('access-control-allow-origin')).toBe('*')
   })
 
+  it('answers /healthz with 200 while the database answers and 503 when it does not', async () => {
+    let answering = true
+    const { send } = await start({ healthy: async () => answering })
+    const up = await send('GET', '/healthz')
+    expect([up.status, up.text]).toEqual([200, '{"status":"ok"}'])
+    answering = false
+    const down = await send('GET', '/healthz', { headers: { origin: 'https://anyone.example' } })
+    expect(down.status).toBe(503)
+    expect(down.body).toEqual({
+      error: 'database_unavailable',
+      detail: 'the web runner database does not answer',
+    })
+    expect(down.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it('answers a failed database query during a request with a 500 the user is not blamed for', async () => {
+    const { send, logged } = await start({
+      grants: {
+        open: async () => {
+          throw new Error('connect ECONNREFUSED 10.0.0.5:5432')
+        },
+        list: async () => ({ grants: [] }),
+        ownGrant: async () => {
+          throw new Error('unused')
+        },
+      },
+    })
+    const answer = await send('POST', '/grants', {
+      body: { labName: 'amr-lab.labs.probono.eth' },
+      headers: signedIn,
+    })
+    expect(answer.status).toBe(500)
+    expect(answer.body).toEqual({
+      error: 'internal_error',
+      detail: 'the web runner failed; see its log',
+    })
+    expect(logged.join('\n')).toContain('ECONNREFUSED')
+  })
+
   it('signs in and allows only the configured origins', async () => {
     const { send } = await start()
     const answer = await send('POST', '/session', { body: {}, headers: { origin: ORIGIN } })
@@ -380,5 +419,34 @@ describe('web runner server', () => {
     const answer = await send('POST', '/quotes', { body: {}, headers: signedIn })
     expect(answer.status).toBe(502)
     expect((answer.body as { detail: string }).detail).toContain('POLICY_SIGNER_TOKEN')
+  })
+
+  it('logs every refused request on one line, without the body, the token or the prompt', async () => {
+    const { send, logged } = await start({
+      quote: async () => {
+        throw new ToolsError('provider_unreachable', 'POST http://gateway.test/v1 timed out')
+      },
+    })
+    await send('POST', '/quotes', {
+      body: { providerName: 'gw.providers.probono.eth', model: 'secret-model-body' },
+      headers: signedIn,
+    })
+    await send('POST', '/grants/grant-0000000000000001/calls', {
+      body: { providerName: 'p', model: 'm', prompt: 'outside the plan' },
+      headers: signedIn,
+    })
+    await send('GET', '/grants', { headers: { authorization: 'Bearer wrong-token' } })
+    await send('GET', '/nowhere?token=abc')
+    await send('GET', '/healthz')
+    expect(logged).toEqual([
+      'refused POST /quotes 502 provider_unreachable account 0.0.5005: POST http://gateway.test/v1 timed out',
+      'refused POST /grants/grant-0000000000000001/calls 403 not_in_plan account 0.0.5005',
+      'refused GET /grants 401 unauthorized account none',
+      'refused GET /nowhere 404 not_found account none',
+    ])
+    const all = logged.join('\n')
+    for (const secret of ['secret-model-body', 'outside the plan', TOKEN, 'wrong-token', 'abc']) {
+      expect(all).not.toContain(secret)
+    }
   })
 })

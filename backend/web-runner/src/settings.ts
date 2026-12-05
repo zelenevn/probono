@@ -1,6 +1,9 @@
-import { resolve } from 'node:path'
 import { config } from '@probono/shared'
 import { type NameSource, nameSourceFrom, parsePolicyKeyHex, ToolsError } from '@probono/tools'
+import { SettingsError } from './errors.ts'
+import { KEY_ENCRYPTION_KEY_ENV, parseKeyEncryptionKey } from './key-cipher.ts'
+
+export { SettingsError } from './errors.ts'
 
 export type Settings = {
   host: string
@@ -12,20 +15,17 @@ export type Settings = {
   signerUrl: string
   signerToken: string
   policyKeyHex: string
-  stateDir: string
   receiptTopicId: string
+  databaseUrl: string
+  keyEncryptionKey: Buffer
 }
 
 export type Env = Record<string, string | undefined>
 
-export class SettingsError extends Error {
-  override name = 'SettingsError'
-}
-
 const DEFAULT_LISTEN_URL = 'http://localhost:8088'
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const MIN_TOKEN_LENGTH = 32
-const defaultStateDir = resolve(import.meta.dirname, '..', '.data')
+export const DATABASE_URL_ENV = 'WEB_RUNNER_DB_URL'
 
 export function optional(env: Env, name: string): string | undefined {
   const value = env[name]?.trim()
@@ -130,6 +130,24 @@ function receiptTopic(env: Env): string {
   return value
 }
 
+function databaseUrl(env: Env): string {
+  const text = required(env, DATABASE_URL_ENV)
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new SettingsError(
+      `${DATABASE_URL_ENV} is not a URL; write it like postgres://user:password@host:5432/database`,
+    )
+  }
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    throw new SettingsError(
+      `${DATABASE_URL_ENV} must be a postgres:// or postgresql:// URL, like postgres://user:password@host:5432/database`,
+    )
+  }
+  return text
+}
+
 export function loadSettings(env: Env): Settings {
   checkTestnet(env)
   const allowedOrigins = origins(env)
@@ -142,7 +160,8 @@ export function loadSettings(env: Env): Settings {
     signerUrl: signerUrl(env),
     signerToken: signerToken(env),
     policyKeyHex: policyKeyHex(env),
-    stateDir: resolve(optional(env, 'WEB_RUNNER_STATE_DIR') ?? defaultStateDir),
     receiptTopicId: receiptTopic(env),
+    databaseUrl: databaseUrl(env),
+    keyEncryptionKey: parseKeyEncryptionKey(env[KEY_ENCRYPTION_KEY_ENV]),
   }
 }

@@ -6,6 +6,7 @@
 !backend/web-runner/package.json
 !backend/web-runner/package-lock.json
 !backend/web-runner/src/
+!backend/web-runner/migrations/
 **/node_modules
 **/dist
 **/coverage

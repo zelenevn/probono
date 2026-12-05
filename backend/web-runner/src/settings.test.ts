@@ -5,6 +5,8 @@ const base = {
   WEB_RUNNER_ALLOWED_ORIGINS: 'https://platform.example, http://localhost:5173',
   POLICY_SIGNER_TOKEN: 't'.repeat(32),
   PROBONO_POLICY_KEY: 'ab'.repeat(32),
+  WEB_RUNNER_DB_URL: 'postgres://web_runner:secret@probono-db-hr40lv:5432/probono',
+  WEB_RUNNER_KEY_ENCRYPTION_KEY: '0f'.repeat(32),
 }
 
 function refusal(env: Record<string, string>): string {
@@ -55,16 +57,50 @@ describe('loadSettings', () => {
     ).toContain('scratch topics')
   })
 
-  it('reads the signer, its token, the policy key and the state folder', () => {
-    const settings = loadSettings({ ...base, WEB_RUNNER_STATE_DIR: '/var/lib/web-runner' })
+  it('reads the signer, its token and the policy key', () => {
+    const settings = loadSettings(base)
     expect(settings.signerUrl).toBe('http://localhost:8081')
     expect(settings.signerToken).toBe('t'.repeat(32))
     expect(settings.policyKeyHex).toBe('ab'.repeat(32))
-    expect(settings.stateDir).toBe('/var/lib/web-runner')
-    expect(loadSettings(base).stateDir).toMatch(/web-runner\/\.data$/)
     expect(loadSettings({ ...base, POLICY_SIGNER_URL: 'https://signer.example' }).signerUrl).toBe(
       'https://signer.example',
     )
+  })
+
+  it('reads the database URL and the key encryption key, and keeps no state folder', () => {
+    const settings = loadSettings(base)
+    expect(settings.databaseUrl).toBe(base.WEB_RUNNER_DB_URL)
+    expect(settings.keyEncryptionKey.toString('hex')).toBe('0f'.repeat(32))
+    expect(Object.keys(settings)).not.toContain('stateDir')
+    expect(
+      loadSettings({ ...base, WEB_RUNNER_DB_URL: 'postgresql://u:p@localhost/db' }).databaseUrl,
+    ).toBe('postgresql://u:p@localhost/db')
+  })
+
+  it('refuses to start without the database URL or with one that is not a postgres URL', () => {
+    const { WEB_RUNNER_DB_URL: _url, ...noUrl } = base
+    expect(refusal(noUrl)).toContain('WEB_RUNNER_DB_URL')
+    expect(refusal({ ...base, WEB_RUNNER_DB_URL: 'not a url' })).toContain('WEB_RUNNER_DB_URL')
+    expect(refusal({ ...base, WEB_RUNNER_DB_URL: 'mysql://u:p@db/x' })).toContain(
+      'WEB_RUNNER_DB_URL',
+    )
+  })
+
+  it('refuses to start without the key encryption key or with a malformed one', () => {
+    const { WEB_RUNNER_KEY_ENCRYPTION_KEY: _key, ...noKey } = base
+    expect(refusal(noKey)).toContain('WEB_RUNNER_KEY_ENCRYPTION_KEY')
+    for (const bad of ['0f'.repeat(31), 'zz'.repeat(32), `${'0f'.repeat(32)}0`]) {
+      expect(refusal({ ...base, WEB_RUNNER_KEY_ENCRYPTION_KEY: bad })).toContain(
+        'WEB_RUNNER_KEY_ENCRYPTION_KEY',
+      )
+    }
+  })
+
+  it('never puts a secret setting in a refusal', () => {
+    const message = refusal({ ...base, WEB_RUNNER_DB_URL: 'mysql://u:hunter2@db/x' })
+    expect(message).not.toContain('hunter2')
+    const keyMessage = refusal({ ...base, WEB_RUNNER_KEY_ENCRYPTION_KEY: 'ab'.repeat(31) })
+    expect(keyMessage).not.toContain('ab'.repeat(31))
   })
 
   it('refuses a short signer token, a malformed policy key and a bad signer address', () => {

@@ -1,7 +1,6 @@
-import { join } from 'node:path'
-import { isRecord } from './errors.ts'
-import { readJsonFile, writeJsonFile } from './json-file.ts'
-import { oneAtATimePer } from './one-at-a-time.ts'
+export const CALLS_PER_MINUTE = 30
+export const MINUTE_MS = 60_000
+export const CALL_LEASE_MS = 15 * MINUTE_MS
 
 export type ReceiptState = {
   status: 'matched' | 'mismatched' | 'missing' | 'unreadable' | 'unchecked'
@@ -23,67 +22,26 @@ export type KeptCall = {
   receipt: ReceiptState
   createdAt: string
   receiptFrom?: number
+  reqHash?: string | null
+  resHash?: string | null
+  amountBasis?: AmountBasis
 }
 
-const grantIdForm = /^[a-z0-9-]{4,40}$/
+export type AmountBasis = 'confirmed' | 'quoted' | 'unknown'
 
-function isKeptCall(value: unknown): value is KeptCall {
-  return (
-    isRecord(value) &&
-    typeof value.callId === 'string' &&
-    typeof value.prompt === 'string' &&
-    typeof value.transactionId === 'string' &&
-    isRecord(value.receipt)
-  )
+export type CallLog = {
+  list(grantId: string): Promise<KeptCall[]>
+  start(grantId: string, call: KeptCall): Promise<void>
+  signed(grantId: string, callId: string, transactionId: string): Promise<void>
+  forget(grantId: string, callId: string): Promise<void>
+  append(grantId: string, call: KeptCall): Promise<void>
+  replace(grantId: string, callId: string, call: KeptCall): Promise<void>
 }
 
-export class CallLog {
-  readonly #dir: string
-  readonly #cache = new Map<string, KeptCall[]>()
-  readonly #perGrant = oneAtATimePer()
+export type Entered = { entered: true; leave(): Promise<void> }
 
-  private constructor(dir: string) {
-    this.#dir = dir
-  }
+export type Refused = { entered: false; reason: 'busy' | 'too_many' }
 
-  static async open(dir: string): Promise<CallLog> {
-    return new CallLog(dir)
-  }
-
-  #path(grantId: string): string {
-    if (!grantIdForm.test(grantId)) throw new RangeError(`not a grant ID: ${grantId}`)
-    return join(this.#dir, `${grantId}.json`)
-  }
-
-  async list(grantId: string): Promise<KeptCall[]> {
-    const cached = this.#cache.get(grantId)
-    if (cached) return [...cached]
-    const path = this.#path(grantId)
-    const stored = await readJsonFile(path)
-    if (stored === undefined) return []
-    const calls = isRecord(stored) ? stored.calls : undefined
-    if (!Array.isArray(calls) || !calls.every(isKeptCall)) {
-      throw new Error(`${path} cannot be read: it is not a list of calls`)
-    }
-    this.#cache.set(grantId, calls)
-    return [...calls]
-  }
-
-  async #change(grantId: string, edit: (calls: KeptCall[]) => KeptCall[]): Promise<void> {
-    await this.#perGrant(grantId, async () => {
-      const calls = edit(await this.list(grantId))
-      await writeJsonFile(this.#path(grantId), { calls })
-      this.#cache.set(grantId, calls)
-    })
-  }
-
-  append(grantId: string, call: KeptCall): Promise<void> {
-    return this.#change(grantId, (calls) => [...calls, call])
-  }
-
-  replace(grantId: string, callId: string, call: KeptCall): Promise<void> {
-    return this.#change(grantId, (calls) =>
-      calls.map((entry) => (entry.callId === callId ? call : entry)),
-    )
-  }
+export type CallGate = {
+  enter(grantId: string, at: number): Promise<Entered | Refused>
 }

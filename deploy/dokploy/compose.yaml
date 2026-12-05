@@ -276,23 +276,32 @@ services:
     image: probono/web-runner:latest
     read_only: true
     cap_drop: [ALL]
+    tmpfs:
+      # Scratch for the call record the tools write per paid call; the runner deletes it at once.
+      - /tmp:size=64m,mode=1777
     environment:
       HEDERA_NETWORK: testnet
       WEB_RUNNER_URL: http://0.0.0.0:8088
-      WEB_RUNNER_STATE_DIR: /var/lib/web-runner
-      # Until these three are set the web runner refuses to start (and restarts); the rest runs.
+      # Until these five are set the web runner refuses to start (and restarts); the rest runs.
       WEB_RUNNER_ALLOWED_ORIGINS: ${WEB_RUNNER_ALLOWED_ORIGINS:-}
       POLICY_SIGNER_TOKEN: ${POLICY_SIGNER_TOKEN:-}
       PROBONO_POLICY_KEY: ${PROBONO_POLICY_KEY:-}
+      WEB_RUNNER_DB_URL: postgres://web_runner:${PROBONO_DB_WEB_RUNNER_PASSWORD:-}@probono-db-hr40lv:5432/probono
+      # Encrypts the grants' lab keys in the database; losing it makes the stored keys useless.
+      WEB_RUNNER_KEY_ENCRYPTION_KEY: ${WEB_RUNNER_KEY_ENCRYPTION_KEY:-}
       POLICY_SIGNER_URL: http://policy-signer:8081
       PROBONO_NAME_SOURCE: ens
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
-    volumes:
-      # The lab keys of the grants opened here; losing them strands those grants' spending.
-      - web-runner-state:/var/lib/web-runner
+    networks: [default, dokploy-network]
     depends_on:
-      - policy-signer
+      policy-signer:
+        condition: service_started
+      db-setup:
+        condition: service_completed_successfully
+        # db-setup creates the web_runner login and schema; without it the deploy goes on
+        # and only the web runner fails.
+        required: false
 
 volumes:
   receipts:
@@ -301,4 +310,7 @@ volumes:
   auditor-pgdata:
   ollama:
   platform-api-state:
-  web-runner-state:
+
+networks:
+  dokploy-network:
+    external: true

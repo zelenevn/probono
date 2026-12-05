@@ -13,13 +13,15 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:network": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts --passWithNoTests",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "test:db": "vitest run --config vitest.db.config.ts"
   },
   "dependencies": {
     "@hiero-ledger/proto": "2.32.0",
     "@hiero-ledger/sdk": "2.90.1",
     "@probono/shared": "file:../../packages/shared",
-    "@probono/tools": "file:../../agents/tools"
+    "@probono/tools": "file:../../agents/tools",
+    "postgres": "3.4.10"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

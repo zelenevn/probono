@@ -28,3 +28,7 @@ export function exactFields(body: unknown, fields: readonly string[]): Record<st
   if (unknown.length > 0) throw payloadInvalid(`unknown fields: ${unknown.join(', ')}`)
   return body
 }
+
+export class SettingsError extends Error {
+  override name = 'SettingsError'
+}

@@ -11,9 +11,15 @@ const MAX_SIGNATURE_MAP_LENGTH = 4_000
 
 export type Session = { token: string; accountId: string; expiresAt: string }
 
+export type NonceBook = {
+  isUsed(nonce: string, at: number): Promise<boolean>
+  use(nonce: string, expiresAt: number, at: number): Promise<boolean>
+}
+
 export type SessionDeps = {
   allowedDomains: readonly string[]
   readAccountKey: AccountKeyReader
+  nonces: NonceBook
   now?: () => number
   newToken?: () => string
 }
@@ -55,12 +61,14 @@ function parseBody(body: unknown): SignInBody {
 
 export function createSessions(deps: SessionDeps): Sessions {
   const now = deps.now ?? Date.now
-  const nonces = new Map<string, number>()
   const sessions = new Map<string, { accountId: string; expiresAt: number }>()
 
   function forgetOld(at: number): void {
-    for (const [nonce, until] of nonces) if (until <= at) nonces.delete(nonce)
     for (const [token, session] of sessions) if (session.expiresAt <= at) sessions.delete(token)
+  }
+
+  function nonceReused(): HttpError {
+    return new HttpError(409, 'nonce_reused', 'this nonce was used before; sign a new text')
   }
 
   return {
@@ -72,9 +80,7 @@ export function createSessions(deps: SessionDeps): Sessions {
         allowedDomains: deps.allowedDomains,
         now: at,
       })
-      if (nonces.has(checked.nonce)) {
-        throw new HttpError(409, 'nonce_reused', 'this nonce was used before; sign a new text')
-      }
+      if (await deps.nonces.isUsed(checked.nonce, at)) throw nonceReused()
       const mirrorKey = await deps.readAccountKey(accountId)
       if (mirrorKey === null) {
         throw new HttpError(400, 'account_unknown', `the Mirror Node shows no account ${accountId}`)
@@ -86,10 +92,7 @@ export function createSessions(deps: SessionDeps): Sessions {
           `no key of ${accountId} that may sign alone signed this text`,
         )
       }
-      if (nonces.has(checked.nonce)) {
-        throw new HttpError(409, 'nonce_reused', 'this nonce was used before; sign a new text')
-      }
-      nonces.set(checked.nonce, checked.expiresAt)
+      if (!(await deps.nonces.use(checked.nonce, checked.expiresAt, at))) throw nonceReused()
       const token = (deps.newToken ?? newToken)()
       const expiresAt = at + SESSION_SECONDS * 1000
       sessions.set(token, { accountId, expiresAt })

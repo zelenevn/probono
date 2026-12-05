@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { memoryNonces } from '../test/support/memory-stores.ts'
 import {
   ecdsaWallet,
   ed25519Wallet,
@@ -19,6 +20,7 @@ function desk(wallet: WalletKey, overrides: Partial<SessionDeps> = {}) {
   const sessions = createSessions({
     allowedDomains: ['probono.example'],
     readAccountKey: async (accountId) => (accountId === account ? mirrorKeyOf(wallet) : null),
+    nonces: memoryNonces(),
     now: () => now,
     ...overrides,
   })
@@ -120,5 +122,27 @@ describe('sessions', () => {
       },
     })
     expect(await refusal(sessions.signIn(signed(wallet)))).toBe('502 mirror_unavailable')
+  })
+
+  it('remembers a used nonce across a restart, in the nonce book it shares', async () => {
+    const wallet = ed25519Wallet()
+    const nonces = memoryNonces()
+    const before = desk(wallet, { nonces })
+    const text = signed(wallet)
+    await before.sessions.signIn(text)
+    const after = desk(wallet, { nonces })
+    expect(await refusal(after.sessions.signIn(text))).toBe('409 nonce_reused')
+  })
+
+  it('accepts a nonce once when two sign-ins with it race', async () => {
+    const wallet = ed25519Wallet()
+    const nonces = memoryNonces()
+    const text = signed(wallet)
+    const outcomes = await Promise.all(
+      [desk(wallet, { nonces }), desk(wallet, { nonces })].map(({ sessions }) =>
+        refusal(sessions.signIn(text)),
+      ),
+    )
+    expect(outcomes.sort()).toEqual(['409 nonce_reused', 'accepted'])
   })
 })
