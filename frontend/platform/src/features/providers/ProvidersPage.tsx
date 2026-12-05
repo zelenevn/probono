@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import {
   ENS_PARENT,
   type ProviderDirectory,
@@ -62,6 +62,10 @@ export function ProvidersPage() {
         <p className={s.lede}>
           Labs pay providers approved under <span className="mono">{PROVIDERS_NAME}</span>. Each row
           is read live from the provider's ENS records on Sepolia.
+        </p>
+        <p className={s.muted}>
+          Run a model gateway? <Link to="/providers/apply">Apply for a provider name</Link> with
+          your Hedera wallet.
         </p>
       </div>
 
