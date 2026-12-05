@@ -1,5 +1,5 @@
-// Package poller copies the escrow account's payments, the receipt log and
-// the grants on the request feed from the Mirror Node into the store.
+// Package poller copies the grants on the request feed, the transfers of
+// their accounts and the receipt log from the Mirror Node into the store.
 package poller
 
 import (
@@ -12,10 +12,16 @@ import (
 
 	"github.com/zelenevn/probono/backend/indexer/internal/grant"
 	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
-	"github.com/zelenevn/probono/backend/indexer/internal/payment"
 	"github.com/zelenevn/probono/backend/indexer/internal/receipt"
 	"github.com/zelenevn/probono/backend/indexer/internal/store"
+	"github.com/zelenevn/probono/backend/indexer/internal/transfer"
 )
+
+// finishedEvery is how many passes apart the accounts of finished grants are
+// read; the first pass after a start reads them. Little moves in them once a
+// grant is finished, and their number only grows, while each costs a request
+// to the Mirror Node.
+const finishedEvery = 10
 
 // Mirror is the Mirror Node as the poller reads it.
 type Mirror interface {
@@ -28,17 +34,17 @@ type Mirror interface {
 // Store is where the poller keeps what it read and its place in each source.
 type Store interface {
 	Cursor(ctx context.Context, source string) (int64, error)
-	Save(ctx context.Context, source string, position int64, payments []payment.Payment) error
+	SaveTransfers(ctx context.Context, source string, position int64, transfers []transfer.Transfer) error
 	SaveReceipts(ctx context.Context, source string, position int64, receipts []receipt.Receipt) error
 	Checked(ctx context.Context, source string, at int64) error
 	SaveFeed(ctx context.Context, source string, position int64, grants []grant.Grant, notices []grant.Notice) error
 	GrantTaken(ctx context.Context, topic, operator, grantID, account string) (bool, error)
+	GrantAccounts(ctx context.Context, v store.GrantView) ([]store.GrantAccount, error)
 }
 
 type Config struct {
-	// Escrow are the accounts whose outgoing transfers are payments.
-	Escrow []string
-	Asset  string
+	// Asset is the asset the grants' accounts are read in.
+	Asset string
 	// Topic is the receipt log.
 	Topic string
 	// Feed is the request feed and Operator the policy signer's operator
@@ -63,6 +69,9 @@ type Poller struct {
 	log    *slog.Logger
 	now    func() time.Time
 
+	// passes counts the passes since the start; only the goroutine that
+	// runs them uses it.
+	passes int
 	// indexedAt is the time what is stored is complete up to, in Unix
 	// nanoseconds; 0 before the first pass in which no source failed.
 	indexedAt atomic.Int64
@@ -96,6 +105,9 @@ func (p *Poller) Run(ctx context.Context) {
 // IndexedAt is the time what is stored is complete up to: everything the
 // Mirror Node showed then is in the store. It is the zero time until a pass
 // has read every source as far as it could.
+//
+// The accounts of finished grants are the exception: a pass reads them only
+// every finishedEvery passes, so what moved in one since may be missing.
 func (p *Poller) IndexedAt() time.Time {
 	ns := p.indexedAt.Load()
 	if ns == 0 {
@@ -110,27 +122,15 @@ func (p *Poller) IndexedAt() time.Time {
 // decide on yet, just before that request. That is no failure, and keeps
 // the time true: everything before the request is stored.
 //
-// The sources fail or succeed on their own. The request feed is read last:
-// anyone can post on it, and each new request may take answers from the
-// Mirror Node, so however many there are, the payments and the receipt log
-// are read first.
+// The sources fail or succeed on their own. The request feed is read first,
+// so that a grant it finds has its account read in the same pass. It asks
+// the Mirror Node about at most Lookups accounts, so however many requests
+// anyone posts, its read ends, and the grants' accounts and then the receipt
+// log are read after it.
 func (p *Poller) pass(ctx context.Context) (time.Time, bool) {
-	upTo := p.now()
+	started := p.now()
+	upTo := started
 	complete := true
-	for _, account := range p.cfg.Escrow {
-		if err := p.readTransfers(ctx, account); err != nil {
-			complete = false
-			if ctx.Err() == nil {
-				p.log.Error("reading transfers failed", "account", account, "err", err)
-			}
-		}
-	}
-	if err := p.readReceipts(ctx); err != nil {
-		complete = false
-		if ctx.Err() == nil {
-			p.log.Error("reading receipts failed", "topic", p.cfg.Topic, "err", err)
-		}
-	}
 	switch stoppedAt, err := p.readFeed(ctx); {
 	case err != nil:
 		complete = false
@@ -142,37 +142,103 @@ func (p *Poller) pass(ctx context.Context) (time.Time, bool) {
 			upTo = before
 		}
 	}
-	return upTo, complete && ctx.Err() == nil
+	read := p.readGrantAccounts(ctx, started, p.passes%finishedEvery == 0)
+	if !read.complete {
+		complete = false
+	}
+	if err := p.readReceipts(ctx); err != nil {
+		complete = false
+		if ctx.Err() == nil {
+			p.log.Error("reading receipts failed", "topic", p.cfg.Topic, "err", err)
+		}
+	}
+	p.passes++
+	complete = complete && ctx.Err() == nil
+	p.log.Info("pass done", "duration", p.now().Sub(started).String(),
+		"live_accounts", read.live, "finished_accounts", read.finished, "complete", complete)
+	return upTo, complete
 }
 
-// readTransfers copies the account's new payments page by page. Each page is
-// saved with the cursor in one step, so a failure leaves the cursor at the
-// last page that was stored in full.
-func (p *Poller) readTransfers(ctx context.Context, account string) error {
+// accountsRead is what a pass did with the grants' accounts.
+type accountsRead struct {
+	// live and finished count the accounts of live and of finished grants
+	// the pass read, or tried to.
+	live, finished int
+	// complete is false when the accounts could not be listed or one of
+	// them could not be read.
+	complete bool
+}
+
+// readGrantAccounts reads the transfers of the grants' accounts: those of
+// live grants, and with finished those of finished grants too. A grant's
+// liveness is judged at now. An account that fails does not stop the
+// others.
+func (p *Poller) readGrantAccounts(ctx context.Context, now time.Time, finished bool) accountsRead {
+	accounts, err := p.store.GrantAccounts(ctx, store.GrantView{Feed: p.cfg.Feed, Operator: p.cfg.Operator, Now: now})
+	if err != nil {
+		if ctx.Err() == nil {
+			p.log.Error("listing the grants' accounts failed", "feed", p.cfg.Feed, "err", err)
+		}
+		return accountsRead{}
+	}
+	read := accountsRead{complete: true}
+	for _, account := range accounts {
+		switch {
+		case account.Live:
+			read.live++
+		case finished:
+			read.finished++
+		default:
+			continue
+		}
+		if err := p.readTransfers(ctx, account); err != nil {
+			read.complete = false
+			if ctx.Err() == nil {
+				p.log.Error("reading transfers failed", "grant", account.GrantID, "account", account.Account, "err", err)
+			}
+		}
+	}
+	return read
+}
+
+// readTransfers copies the grant account's new transfers in the asset page
+// by page: credits and refunds as well as payments, so that each can be told
+// apart later without reading the account again. Each page is saved with the
+// cursor in one step, so a failure leaves the cursor at the last page that
+// was stored in full.
+func (p *Poller) readTransfers(ctx context.Context, account store.GrantAccount) error {
 	// The asset is part of the source: after a change of asset the account
 	// is read again from its start.
-	source := store.TransfersSource(account, p.cfg.Asset)
+	source := store.TransfersSource(account.Account, p.cfg.Asset)
 	after, err := p.store.Cursor(ctx, source)
 	if err != nil {
 		return err
 	}
+	if after == 0 && account.Created > 0 {
+		// Nothing moved in the account before it was made. The Mirror Node
+		// searches 60 days at a time, so read from 0 a new account would
+		// take a request for every 60 days of the ledger's history first.
+		after = account.Created - 1
+	}
 	for {
-		page, err := p.mirror.Transfers(ctx, account, after)
+		page, err := p.mirror.Transfers(ctx, account.Account, after)
 		if err != nil {
 			return err
 		}
-		var payments []payment.Payment
+		var transfers []transfer.Transfer
 		for _, tx := range page.Transactions {
-			if found, ok := payment.From(tx, account, p.cfg.Asset); ok {
-				payments = append(payments, found)
+			// A transaction that did not move the account's balance in the
+			// asset, as one that touched only its HBAR, is no transfer here.
+			if found, ok := transfer.From(tx, account.Account, p.cfg.Asset); ok {
+				transfers = append(transfers, found)
 			}
 		}
 		if page.Last > after {
-			if err := p.store.Save(ctx, source, page.Last, payments); err != nil {
+			if err := p.store.SaveTransfers(ctx, source, page.Last, transfers); err != nil {
 				return err
 			}
-			if len(payments) > 0 {
-				p.log.Info("payments stored", "account", account, "count", len(payments))
+			if len(transfers) > 0 {
+				p.log.Info("transfers stored", "grant", account.GrantID, "account", account.Account, "count", len(transfers))
 			}
 			after = page.Last
 		}

@@ -15,7 +15,6 @@ const testDatabaseURL = "postgres://indexer:secret-password@localhost:5432/index
 func env(overrides map[string]string) func(string) string {
 	values := map[string]string{
 		"INDEXER_DATABASE_URL":     testDatabaseURL,
-		"INDEXER_ESCROW_ACCOUNT":   "0.0.11669075",
 		"INDEXER_OPERATOR_ACCOUNT": "0.0.11700642",
 	}
 	maps.Copy(values, overrides)
@@ -34,19 +33,19 @@ func TestLoadDefaults(t *testing.T) {
 		Asset:         "0.0.429274",
 		Symbol:        "USDC",
 		Decimals:      6,
-		Escrow:        []string{"0.0.11669075"},
 		PollInterval:  time.Minute,
 		ReceiptTopic:  "0.0.11726414",
 		ReceiptWindow: 5 * time.Minute,
 		RequestFeed:   "0.0.11726411",
 		Operator:      "0.0.11700642",
+		Facilitator:   "0.0.7162784",
 		CORSOrigins:   []string{"*"},
 	}
 	if cfg.Addr != want.Addr || cfg.DatabaseURL != want.DatabaseURL || cfg.MirrorURL != want.MirrorURL ||
 		cfg.Asset != want.Asset || cfg.Symbol != want.Symbol || cfg.Decimals != want.Decimals ||
-		!slices.Equal(cfg.Escrow, want.Escrow) || cfg.PollInterval != want.PollInterval ||
+		cfg.PollInterval != want.PollInterval ||
 		cfg.ReceiptTopic != want.ReceiptTopic || cfg.ReceiptWindow != want.ReceiptWindow ||
-		cfg.RequestFeed != want.RequestFeed || cfg.Operator != want.Operator ||
+		cfg.RequestFeed != want.RequestFeed || cfg.Operator != want.Operator || cfg.Facilitator != want.Facilitator ||
 		!slices.Equal(cfg.CORSOrigins, want.CORSOrigins) {
 		t.Errorf("config = %+v, want %+v", cfg, want)
 	}
@@ -57,12 +56,12 @@ func TestLoadSettings(t *testing.T) {
 		"INDEXER_ADDR":             "0.0.0.0:9000",
 		"INDEXER_MIRROR_URL":       "https://mainnet.mirrornode.hedera.com/",
 		"INDEXER_ASSET":            "0.0.0",
-		"INDEXER_ESCROW_ACCOUNT":   " 0.0.11669075, 0.0.11719024 ,,0.0.11669075",
 		"INDEXER_POLL_INTERVAL":    "500ms",
 		"INDEXER_RECEIPT_TOPIC":    "0.0.11730527",
 		"INDEXER_RECEIPT_WINDOW":   "90s",
 		"INDEXER_REQUEST_FEED":     "0.0.11730600",
 		"INDEXER_OPERATOR_ACCOUNT": " 0.0.7162784 ",
+		"INDEXER_FACILITATOR":      " 0.0.11669075 ",
 		"INDEXER_CORS_ORIGINS":     "https://app.example.com, http://localhost:5173",
 	}))
 	if err != nil {
@@ -74,18 +73,14 @@ func TestLoadSettings(t *testing.T) {
 	if cfg.Asset != HBAR || cfg.Symbol != "HBAR" || cfg.Decimals != 8 {
 		t.Errorf("asset %q %q %d", cfg.Asset, cfg.Symbol, cfg.Decimals)
 	}
-	// Labs' accounts stand in for the escrow until it exists.
-	if !slices.Equal(cfg.Escrow, []string{"0.0.11669075", "0.0.11719024"}) {
-		t.Errorf("escrow = %v", cfg.Escrow)
-	}
 	if cfg.PollInterval != 500*time.Millisecond {
 		t.Errorf("poll interval = %v", cfg.PollInterval)
 	}
 	if cfg.ReceiptTopic != "0.0.11730527" || cfg.ReceiptWindow != 90*time.Second {
 		t.Errorf("receipt topic %q, window %v", cfg.ReceiptTopic, cfg.ReceiptWindow)
 	}
-	if cfg.RequestFeed != "0.0.11730600" || cfg.Operator != "0.0.7162784" {
-		t.Errorf("request feed %q, operator %q", cfg.RequestFeed, cfg.Operator)
+	if cfg.RequestFeed != "0.0.11730600" || cfg.Operator != "0.0.7162784" || cfg.Facilitator != "0.0.11669075" {
+		t.Errorf("request feed %q, operator %q, facilitator %q", cfg.RequestFeed, cfg.Operator, cfg.Facilitator)
 	}
 	if !slices.Equal(cfg.CORSOrigins, []string{"https://app.example.com", "http://localhost:5173"}) {
 		t.Errorf("origins = %v", cfg.CORSOrigins)
@@ -121,14 +116,14 @@ func TestLoadErrors(t *testing.T) {
 		{"an asset that is not an ID", "INDEXER_ASSET", "USDC"},
 		{"decimals out of range", "INDEXER_ASSET_DECIMALS", "19"},
 		{"a symbol with a space", "INDEXER_ASSET_SYMBOL", "US DC"},
-		{"no escrow account", "INDEXER_ESCROW_ACCOUNT", ""},
-		{"only separators", "INDEXER_ESCROW_ACCOUNT", " , ,"},
-		{"an account with a leading zero", "INDEXER_ESCROW_ACCOUNT", "0.0.011669075"},
-		{"the HBAR ID as an account", "INDEXER_ESCROW_ACCOUNT", "0.0.0"},
 		{"no operator account", "INDEXER_OPERATOR_ACCOUNT", ""},
 		{"several operator accounts", "INDEXER_OPERATOR_ACCOUNT", "0.0.11700642,0.0.11669075"},
 		{"an operator with a leading zero", "INDEXER_OPERATOR_ACCOUNT", "0.0.011700642"},
 		{"the HBAR ID as the operator", "INDEXER_OPERATOR_ACCOUNT", "0.0.0"},
+		{"a facilitator that is not an ID", "INDEXER_FACILITATOR", "blocky402"},
+		{"several facilitators", "INDEXER_FACILITATOR", "0.0.7162784,0.0.11669075"},
+		{"a facilitator with a leading zero", "INDEXER_FACILITATOR", "0.0.07162784"},
+		{"the HBAR ID as the facilitator", "INDEXER_FACILITATOR", "0.0.0"},
 		{"a receipt topic that is not an ID", "INDEXER_RECEIPT_TOPIC", "receipts"},
 		{"the HBAR ID as a topic", "INDEXER_RECEIPT_TOPIC", "0.0.0"},
 		{"a request feed that is not an ID", "INDEXER_REQUEST_FEED", "requests"},

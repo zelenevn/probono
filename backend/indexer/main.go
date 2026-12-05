@@ -1,7 +1,7 @@
-// Command indexer copies the escrow account's payments, the receipt log and
-// the grants on the request feed from the Hedera Mirror Node into Postgres,
-// matches each payment to its receipt and serves them over a read-only HTTP
-// API.
+// Command indexer copies the grants on the request feed, the transfers of
+// their accounts and the receipt log from the Hedera Mirror Node into
+// Postgres, matches each payment out of a grant's account to its receipt and
+// serves them over a read-only HTTP API.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -40,6 +41,22 @@ const (
 	// past this many new requests, the rest wait for the next pass.
 	feedLookups = 100
 )
+
+// retiredSettings are settings the indexer no longer reads. A deployment may
+// still set them: it starts all the same, and the log says so.
+var retiredSettings = []string{
+	// Payments are read from the grants' own accounts.
+	"INDEXER_ESCROW_ACCOUNT",
+}
+
+// warnRetired logs a warning for each retired setting that getenv shows set.
+func warnRetired(log *slog.Logger, getenv func(string) string) {
+	for _, key := range retiredSettings {
+		if strings.TrimSpace(getenv(key)) != "" {
+			log.Warn("setting no longer read", "setting", key)
+		}
+	}
+}
 
 // noRedirect makes a client return a redirect instead of following it: the
 // Mirror Node client has no reason to talk to a host the config does not
@@ -90,6 +107,7 @@ func healthcheck(addr string) error {
 }
 
 func run(log *slog.Logger) error {
+	warnRetired(log, os.Getenv)
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
@@ -113,7 +131,6 @@ func run(log *slog.Logger) error {
 		mirror.New(cfg.MirrorURL, &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect}, mirrorLag),
 		db,
 		poller.Config{
-			Escrow:   cfg.Escrow,
 			Asset:    cfg.Asset,
 			Topic:    cfg.ReceiptTopic,
 			Feed:     cfg.RequestFeed,
@@ -139,6 +156,7 @@ func run(log *slog.Logger) error {
 		MirrorLag:     mirrorLag,
 		RequestFeed:   cfg.RequestFeed,
 		Operator:      cfg.Operator,
+		Facilitator:   cfg.Facilitator,
 		CORSOrigins:   cfg.CORSOrigins,
 	}, db, poll.IndexedAt, log)
 	srv := &http.Server{
@@ -153,8 +171,9 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("listening", "addr", cfg.Addr, "mirror", cfg.MirrorURL, "asset", cfg.Asset,
-			"escrow", cfg.Escrow, "receipt_topic", cfg.ReceiptTopic, "receipt_window", cfg.ReceiptWindow.String(),
-			"request_feed", cfg.RequestFeed, "operator", cfg.Operator, "poll_interval", cfg.PollInterval.String())
+			"receipt_topic", cfg.ReceiptTopic, "receipt_window", cfg.ReceiptWindow.String(),
+			"request_feed", cfg.RequestFeed, "operator", cfg.Operator, "facilitator", cfg.Facilitator,
+			"poll_interval", cfg.PollInterval.String())
 		errc <- srv.ListenAndServe()
 	}()
 

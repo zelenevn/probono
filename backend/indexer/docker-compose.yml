@@ -3,9 +3,9 @@
 #   docker-compose up -d --build     (with Colima: docker-compose --context colima up -d --build)
 #   docker-compose up -d postgres    (only the database, for go run and go test)
 #
-# The indexer needs .env with INDEXER_ESCROW_ACCOUNT and
-# INDEXER_OPERATOR_ACCOUNT (0.0.11700642 on testnet, the operator of the signer
-# that opened the two grants on the request feed); see .env.example.
+# The indexer needs .env with INDEXER_OPERATOR_ACCOUNT (0.0.11700642 on
+# testnet, the operator of the signer that opened the two grants on the
+# request feed); see .env.example.
 
 name: probono-indexer
 

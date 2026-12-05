@@ -41,7 +41,9 @@ type Transaction struct {
 	ID string
 	// Consensus is the consensus time in nanoseconds since the epoch. No two
 	// transactions share one.
-	Consensus      int64
+	Consensus int64
+	// Memo is the transaction memo.
+	Memo           string
 	Transfers      []Transfer
 	TokenTransfers []TokenTransfer
 }
@@ -161,7 +163,10 @@ type txEntry struct {
 	ConsensusTimestamp string `json:"consensus_timestamp"`
 	Nonce              *int64 `json:"nonce"`
 	Scheduled          *bool  `json:"scheduled"`
-	Transfers          []struct {
+	// Kept raw: the Mirror Node sends null for no memo, and a missing field
+	// fails the read instead of passing for one.
+	MemoBase64 json.RawMessage `json:"memo_base64"`
+	Transfers  []struct {
 		Account string `json:"account"`
 		Amount  int64  `json:"amount"`
 	} `json:"transfers"`
@@ -201,6 +206,10 @@ func decodePage(body []byte, after int64, settled time.Time) (Page, error) {
 		case entry.Nonce == nil || entry.Scheduled == nil:
 			return Page{}, errors.New("an entry has no nonce or scheduled flag")
 		}
+		memo, err := decodeMemo(entry.MemoBase64)
+		if err != nil {
+			return Page{}, err
+		}
 		page.Last = consensus
 		// The query asks for successes, and the Mirror Node counts a few
 		// other results as one. Only SUCCESS is a transfer that happened.
@@ -209,7 +218,7 @@ func decodePage(body []byte, after int64, settled time.Time) (Page, error) {
 		if entry.Result != "SUCCESS" || *entry.Nonce != 0 {
 			continue
 		}
-		tx := Transaction{ID: entry.TransactionID, Consensus: consensus}
+		tx := Transaction{ID: entry.TransactionID, Consensus: consensus, Memo: memo}
 		for _, t := range entry.Transfers {
 			tx.Transfers = append(tx.Transfers, Transfer{Account: t.Account, Amount: t.Amount})
 		}
@@ -249,6 +258,22 @@ func decodePage(body []byte, after int64, settled time.Time) (Page, error) {
 	}
 	page.Last, page.More = next, true
 	return page, nil
+}
+
+// decodeMemo reads an entry's memo_base64: "" when it is null.
+func decodeMemo(raw json.RawMessage) (string, error) {
+	var encoded *string
+	if nullable(raw, &encoded) != nil {
+		return "", errors.New("an entry has no readable memo")
+	}
+	if encoded == nil {
+		return "", nil
+	}
+	memo, err := base64.StdEncoding.DecodeString(*encoded)
+	if err != nil {
+		return "", errors.New("a memo is not base64")
+	}
+	return string(memo), nil
 }
 
 // Message is one message on an HCS topic.

@@ -30,12 +30,25 @@ func nextLink(bound string) string {
 	return `"/api/v1/transactions?account.id=0.0.11669075&order=asc&timestamp=` + bound + `"`
 }
 
-// entry renders one transaction entry; transfers and tokenTransfers are raw
-// JSON arrays.
+// entry renders one transaction entry with no memo, as the Mirror Node sends
+// it: memo_base64 "". transfers and tokenTransfers are raw JSON arrays.
 func entry(id, consensus, result string, nonce int, scheduled bool, transfers, tokenTransfers string) string {
 	return `{"transaction_id":"` + id + `","consensus_timestamp":"` + consensus + `","result":"` + result +
 		`","name":"CRYPTOTRANSFER","nonce":` + strconv.Itoa(nonce) + `,"scheduled":` + strconv.FormatBool(scheduled) +
-		`,"transfers":` + transfers + `,"token_transfers":` + tokenTransfers + `}`
+		`,"memo_base64":"","transfers":` + transfers + `,"token_transfers":` + tokenTransfers + `}`
+}
+
+// withMemo gives an entry rendered by entry the memo_base64 memo, a raw JSON
+// value; "" leaves the field out.
+func withMemo(entry, memo string) string {
+	const none = `"memo_base64":""`
+	if !strings.Contains(entry, none) {
+		panic("withMemo: the entry has a memo already")
+	}
+	if memo == "" {
+		return strings.Replace(entry, none+",", "", 1)
+	}
+	return strings.Replace(entry, none, `"memo_base64":`+memo, 1)
 }
 
 // list renders a response; next is a raw JSON value, a quoted link or null.
@@ -51,8 +64,10 @@ const (
 )
 
 var (
-	first  = entry("0.0.7162784-1796402135-388171470", "1796402142.467093339", "SUCCESS", 0, false, hbarTransfers, `[]`)
-	second = entry("0.0.7162784-1796402565-237310203", "1796402576.772887104", "SUCCESS", 0, false, `[]`, tokenTransfers)
+	first = entry("0.0.7162784-1796402135-388171470", "1796402142.467093339", "SUCCESS", 0, false, hbarTransfers, `[]`)
+	// second has the memo "probono:grant-bf5599b2d4d33f01".
+	second = withMemo(entry("0.0.7162784-1796402565-237310203", "1796402576.772887104", "SUCCESS", 0, false, `[]`, tokenTransfers),
+		`"cHJvYm9ubzpncmFudC1iZjU1OTliMmQ0ZDMzZjAx"`)
 )
 
 // serve answers every request with body and records the last query.
@@ -96,13 +111,71 @@ func TestTransfersReadsAPage(t *testing.T) {
 		t.Fatalf("page = %+v", page)
 	}
 	hbar, token := page.Transactions[0], page.Transactions[1]
-	if hbar.ID != "0.0.7162784-1796402135-388171470" || hbar.Consensus != 1796402142467093339 ||
+	if hbar.ID != "0.0.7162784-1796402135-388171470" || hbar.Consensus != 1796402142467093339 || hbar.Memo != "" ||
 		len(hbar.Transfers) != 4 || hbar.Transfers[2] != (Transfer{Account: testAccount, Amount: -1000000}) {
 		t.Errorf("first transaction = %+v", hbar)
 	}
-	if len(token.TokenTransfers) != 2 ||
+	if token.Memo != "probono:grant-bf5599b2d4d33f01" || len(token.TokenTransfers) != 2 ||
 		token.TokenTransfers[1] != (TokenTransfer{TokenID: "0.0.429274", Account: testAccount, Amount: -10000}) {
 		t.Errorf("second transaction = %+v", token)
+	}
+}
+
+// The Mirror Node sends memo_base64 "" for a transaction without a memo, and
+// may send null.
+func TestTransfersReadsNoMemoAsEmpty(t *testing.T) {
+	for _, memo := range []string{`""`, `null`} {
+		client, _ := serve(t, http.StatusOK, list("null", withMemo(first, memo)))
+		page, err := client.Transfers(context.Background(), testAccount, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", memo, err)
+		}
+		if len(page.Transactions) != 1 || page.Transactions[0].Memo != "" {
+			t.Errorf("%s: page = %+v", memo, page)
+		}
+	}
+}
+
+// The testnet Mirror Node's answer for the grant account 0.0.11728969 read
+// from just before its creation, less a few fields the reader does not look
+// at: the operator's two credits, without a memo.
+func TestTransfersReadsALiveAnswer(t *testing.T) {
+	const body = `{"transactions":[` +
+		`{"batch_key":null,"bytes":null,"charged_tx_fee":105910934,"consensus_timestamp":"1796390511.205539996","entity_id":null,` +
+		`"max_fee":"100000000","memo_base64":"","name":"CRYPTOTRANSFER","nft_transfers":[],"node":"0.0.5","nonce":0,` +
+		`"parent_consensus_timestamp":null,"result":"SUCCESS","scheduled":false,"staking_reward_transfers":[],` +
+		`"token_transfers":[{"token_id":"0.0.429274","account":"0.0.11700642","amount":-10000,"is_approval":false},` +
+		`{"token_id":"0.0.429274","account":"0.0.11728969","amount":10000,"is_approval":false}],` +
+		`"transaction_id":"0.0.11700642-1796390503-130771165",` +
+		`"transfers":[{"account":"0.0.802","amount":105910934,"is_approval":false},{"account":"0.0.11700642","amount":-105910934,"is_approval":false}],` +
+		`"valid_duration_seconds":"120","valid_start_timestamp":"1796390503.130771165"},` +
+		`{"batch_key":null,"bytes":null,"charged_tx_fee":2076683,"consensus_timestamp":"1796390512.225708411","entity_id":null,` +
+		`"max_fee":"100000000","memo_base64":"","name":"CRYPTOTRANSFER","nft_transfers":[],"node":"0.0.5","nonce":0,` +
+		`"parent_consensus_timestamp":null,"result":"SUCCESS","scheduled":false,"staking_reward_transfers":[],` +
+		`"token_transfers":[{"token_id":"0.0.429274","account":"0.0.11700642","amount":-15000,"is_approval":false},` +
+		`{"token_id":"0.0.429274","account":"0.0.11728969","amount":15000,"is_approval":false}],` +
+		`"transaction_id":"0.0.11700642-1796390508-829321488",` +
+		`"transfers":[{"account":"0.0.802","amount":2076683,"is_approval":false},{"account":"0.0.11700642","amount":-2076683,"is_approval":false}],` +
+		`"valid_duration_seconds":"120","valid_start_timestamp":"1796390508.829321488"}],` +
+		`"links":{"next":null}}`
+	client, _ := serve(t, http.StatusOK, body)
+
+	page, err := client.Transfers(context.Background(), "0.0.11728969", 1796390506253854103)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.More || page.Last != 1796390512225708411 || len(page.Transactions) != 2 {
+		t.Fatalf("page = %+v", page)
+	}
+	for i, want := range []struct {
+		id     string
+		amount int64
+	}{{"0.0.11700642-1796390503-130771165", 10000}, {"0.0.11700642-1796390508-829321488", 15000}} {
+		tx := page.Transactions[i]
+		if tx.ID != want.id || tx.Memo != "" || len(tx.TokenTransfers) != 2 ||
+			tx.TokenTransfers[1] != (TokenTransfer{TokenID: "0.0.429274", Account: "0.0.11728969", Amount: want.amount}) {
+			t.Errorf("transaction %d = %+v", i, tx)
+		}
 	}
 }
 
@@ -227,6 +300,8 @@ func TestTransfersFollowsAnEmptyStretch(t *testing.T) {
 
 func TestTransfersRefusesWhatItCannotRead(t *testing.T) {
 	const id = "0.0.7162784-1796402565-237310203"
+	// later is a readable entry after the cursor.
+	later := entry(id, "1796402576.772887104", "SUCCESS", 0, false, `[]`, tokenTransfers)
 	tests := []struct {
 		name   string
 		status int
@@ -239,7 +314,12 @@ func TestTransfersRefusesWhatItCannotRead(t *testing.T) {
 		{"a malformed consensus time", http.StatusOK, list("null", entry(id, "1796402576.77", "SUCCESS", 0, false, `[]`, `[]`))},
 		{"a malformed transaction ID", http.StatusOK, list("null", entry("0.0.7162784@1796402565.237310203", "1796402576.772887104", "SUCCESS", 0, false, `[]`, `[]`))},
 		{"no result", http.StatusOK, list("null", entry(id, "1796402576.772887104", "", 0, false, `[]`, `[]`))},
-		{"no nonce", http.StatusOK, list("null", `{"transaction_id":"`+id+`","consensus_timestamp":"1796402576.772887104","result":"SUCCESS","scheduled":false}`)},
+		{"no nonce", http.StatusOK, list("null", `{"transaction_id":"`+id+`","consensus_timestamp":"1796402576.772887104","result":"SUCCESS","scheduled":false,"memo_base64":""}`)},
+		{"no memo", http.StatusOK, list("null", withMemo(later, ""))},
+		{"a memo that is not a string", http.StatusOK, list("null", withMemo(later, `5`))},
+		{"a memo that is not base64", http.StatusOK, list("null", withMemo(later, `"probono:grant"`))},
+		// The reader looks at every entry before it leaves one out.
+		{"a child record's memo that is not base64", http.StatusOK, list("null", withMemo(entry(id, "1796402576.772887104", "SUCCESS", 1, false, `[]`, `[]`), `"%%%"`))},
 		{"a fractional amount", http.StatusOK, list("null", entry(id, "1796402576.772887104", "SUCCESS", 0, false, `[{"account":"0.0.3","amount":1.5}]`, `[]`))},
 		{"entries out of order", http.StatusOK, list("null", second, first)},
 		{"an entry at the cursor", http.StatusOK, list("null", first)},

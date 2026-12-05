@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/zelenevn/probono/backend/indexer/internal/config"
 )
 
 func TestHealthcheck(t *testing.T) {
@@ -47,5 +52,33 @@ func TestHealthcheck(t *testing.T) {
 	closed.Close()
 	if err := healthcheck(addr); err == nil {
 		t.Error("a closed port passed")
+	}
+}
+
+// A deployment that still sets a retired setting starts: the config loads,
+// and the log warns that the setting is no longer read.
+func TestWarnRetired(t *testing.T) {
+	env := map[string]string{
+		"INDEXER_DATABASE_URL":     "postgres://indexer@localhost:5432/indexer",
+		"INDEXER_OPERATOR_ACCOUNT": "0.0.11700642",
+		"INDEXER_ESCROW_ACCOUNT":   "0.0.11669075",
+	}
+	getenv := func(key string) string { return env[key] }
+	var b bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&b, nil))
+
+	warnRetired(log, getenv)
+	if want := `level=WARN msg="setting no longer read" setting=INDEXER_ESCROW_ACCOUNT`; !strings.Contains(b.String(), want) {
+		t.Errorf("log does not say %s:\n%s", want, &b)
+	}
+	if _, err := config.Load(getenv); err != nil {
+		t.Errorf("config: %v", err)
+	}
+
+	b.Reset()
+	env["INDEXER_ESCROW_ACCOUNT"] = " "
+	warnRetired(log, getenv)
+	if b.Len() != 0 {
+		t.Errorf("a setting that is not set was warned about:\n%s", &b)
 	}
 }

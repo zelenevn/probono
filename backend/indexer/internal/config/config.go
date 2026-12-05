@@ -19,12 +19,13 @@ const HBAR = "0.0.0"
 const DefaultAddr = "127.0.0.1:8084"
 
 // usdcTestnet is the settlement token on testnet, receiptLog the shared
-// receipt log and requestFeed the request feed
-// (packages/shared/config/probono.json).
+// receipt log, requestFeed the request feed and facilitator the account the
+// x402 facilitator pays fees from (packages/shared/config/probono.json).
 const (
 	usdcTestnet = "0.0.429274"
 	receiptLog  = "0.0.11726414"
 	requestFeed = "0.0.11726411"
+	facilitator = "0.0.7162784"
 )
 
 // knownAssets are the assets whose symbol and decimals need no setting.
@@ -48,17 +49,12 @@ type Config struct {
 	DatabaseURL string
 	MirrorURL   string
 
-	// Asset is the one asset payments are read in: 0.0.0 for HBAR or a token
-	// ID. Symbol and Decimals describe it in the API.
+	// Asset is the one asset the grants' accounts are read in: 0.0.0 for
+	// HBAR or a token ID. Symbol and Decimals describe it in the API.
 	Asset    string
 	Symbol   string
 	Decimals int
 
-	// Escrow is the escrow account providers are paid from: a transfer out
-	// of it is a payment. Payments are read from it until they are read from
-	// the grants' own accounts; meanwhile the labs' own accounts stand in for
-	// it, so it may name several.
-	Escrow       []string
 	PollInterval time.Duration
 
 	// ReceiptTopic is the HCS topic providers post usage.receipt to.
@@ -72,6 +68,9 @@ type Config struct {
 	// Operator is the policy signer's operator account: only accounts it
 	// created are grant accounts, and only its grant.closed closes a grant.
 	Operator string
+	// Facilitator is the account that pays the fee of an x402 payment: a
+	// debit of a grant's account is a payment only when it paid the fee.
+	Facilitator string
 
 	// CORSOrigins are the origins a browser may read the API from; a single
 	// "*" allows any.
@@ -96,6 +95,7 @@ func Load(getenv func(string) string) (Config, error) {
 		ReceiptTopic: get("INDEXER_RECEIPT_TOPIC", receiptLog),
 		RequestFeed:  get("INDEXER_REQUEST_FEED", requestFeed),
 		Operator:     get("INDEXER_OPERATOR_ACCOUNT", ""),
+		Facilitator:  get("INDEXER_FACILITATOR", facilitator),
 	}
 
 	if err := checkDatabaseURL(cfg.DatabaseURL); err != nil {
@@ -127,28 +127,15 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("INDEXER_ASSET_SYMBOL must be 1 to 16 letters or digits; it is required for a token other than testnet USDC"))
 	}
 
-	seen := map[string]bool{}
-	for account := range strings.SplitSeq(get("INDEXER_ESCROW_ACCOUNT", ""), ",") {
-		account = strings.TrimSpace(account)
-		if account == "" || seen[account] {
-			continue
-		}
-		if !entityID.MatchString(account) || account == HBAR {
-			errs = append(errs, fmt.Errorf("INDEXER_ESCROW_ACCOUNT: %q is not an account ID like 0.0.1234", account))
-			continue
-		}
-		seen[account] = true
-		cfg.Escrow = append(cfg.Escrow, account)
-	}
-	if len(seen) == 0 {
-		errs = append(errs, errors.New("INDEXER_ESCROW_ACCOUNT must name the escrow account, like 0.0.1234"))
-	}
-
 	switch {
 	case cfg.Operator == "":
 		errs = append(errs, errors.New("INDEXER_OPERATOR_ACCOUNT must name the policy signer's operator account, like 0.0.1234"))
 	case !entityID.MatchString(cfg.Operator) || cfg.Operator == HBAR:
 		errs = append(errs, fmt.Errorf("INDEXER_OPERATOR_ACCOUNT: %q is not an account ID like 0.0.1234", cfg.Operator))
+	}
+
+	if !entityID.MatchString(cfg.Facilitator) || cfg.Facilitator == HBAR {
+		errs = append(errs, fmt.Errorf("INDEXER_FACILITATOR: %q is not an account ID like 0.0.1234", cfg.Facilitator))
 	}
 
 	if !entityID.MatchString(cfg.ReceiptTopic) || cfg.ReceiptTopic == HBAR {

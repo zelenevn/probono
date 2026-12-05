@@ -1,8 +1,9 @@
 // Package store keeps what the indexer has read from the ledger in Postgres.
 //
 // It holds facts only. Every row can be read again from the Mirror Node, so
-// an empty database fills up to the same rows and the same answers. Payment
-// and receipt states are worked out in the queries that read them.
+// an empty database fills up to the same rows and the same answers. Which
+// transfers are payments, and the states of payments and receipts, are worked
+// out in the queries that read them.
 package store
 
 import (
@@ -41,8 +42,9 @@ const (
 
 // Why a receipt is not valid.
 const (
-	// NoTransfer: the indexer knows no payment with the receipt's
-	// transaction ID. It may still be read, if the receipt came first.
+	// NoTransfer: the indexer knows no payment out of a grant's account
+	// with the receipt's transaction ID. It may still be read, if the
+	// receipt came first.
 	NoTransfer = "no_transfer"
 	// NotFromPayee: the receipt was posted by an account other than the
 	// payment's payee.
@@ -154,25 +156,6 @@ func (s *Store) Cursor(ctx context.Context, source string) (int64, error) {
 	return position, nil
 }
 
-// Save stores the payments read from source and moves its cursor to position,
-// both or neither. A payment that is already stored is left as it is, so
-// reading the same page twice changes nothing.
-func (s *Store) Save(ctx context.Context, source string, position int64, payments []payment.Payment) error {
-	return s.inTx(ctx, "save "+source, func(tx pgx.Tx) error {
-		for _, p := range payments {
-			_, err := tx.Exec(ctx,
-				`INSERT INTO payments (tx_id, consensus_ns, payer, payee, asset, amount)
-				 VALUES ($1, $2, $3, $4, $5, $6)
-				 ON CONFLICT (tx_id) DO NOTHING`,
-				p.TxID, p.Consensus, p.Payer, p.Payee, p.Asset, p.Amount)
-			if err != nil {
-				return fmt.Errorf("payment %s: %w", p.TxID, err)
-			}
-		}
-		return moveCursor(ctx, tx, source, position)
-	})
-}
-
 // SaveReceipts stores the receipts read from source, in sequence order, and
 // moves its cursor to position, all or nothing.
 //
@@ -260,6 +243,13 @@ type View struct {
 	// Window plus Lag after the payment, so a receipt that made the window
 	// cannot still be on its way.
 	Lag time.Duration
+	// Feed and Operator pick the grants payments are read for, as in
+	// GrantView: a payment is a transfer out of one of their accounts.
+	Feed     string
+	Operator string
+	// Facilitator is the account that pays the fee of an x402 payment: a
+	// debit of a grant's account is a payment only when it paid the fee.
+	Facilitator string
 }
 
 // Page picks a slice of a list, newest first: at most Limit entries, those
@@ -271,8 +261,10 @@ type Page struct {
 
 // PaymentRow is a payment with its state.
 type PaymentRow struct {
-	// ID counts up in the order payments were stored.
+	// ID is the transfer's: it counts up in the order transfers were stored.
 	ID int64
+	// GrantID is the grant whose account paid.
+	GrantID string
 	payment.Payment
 	Status string
 	// Receipt is the receipt that matched the payment, or nil.
@@ -286,6 +278,31 @@ type ReceiptRef struct {
 	PostedBy  string
 }
 
+// withPayments picks the payments out of the transfers, as a WITH clause
+// that names them payments; the query that uses it goes on from $5. $1 is
+// the asset, $2 the feed, $3 the operator and $4 the facilitator.
+//
+// A payment is a debit of a grant's account whose fee the facilitator paid
+// and that went whole to one other account, the payee: no other account
+// moved in the asset. So a refund the operator pays to a donor is none, nor
+// is a debit split between two accounts. Only the grants of the feed and the
+// operator count, as in selectGrants, and an account is one grant's there.
+// A payment moves two accounts in the asset, and the payee's credit is no
+// debit, so a transaction ID names one payment at most.
+const withPayments = `
+	WITH payments AS (
+	       SELECT t.id, g.grant_id, t.tx_id, t.consensus_ns, t.account AS payer,
+	              t.others->0->>'account' AS payee, t.asset, -t.amount AS amount
+	       FROM transfers t
+	       JOIN grants g ON g.topic_id = $2 AND g.creator = $3 AND g.account = t.account
+	       WHERE t.asset = $1 AND t.amount < 0 AND t.fee_payer = $4
+	         AND jsonb_array_length(t.others) = 1 AND (t.others->0->>'amount')::bigint = -t.amount)`
+
+// paymentArgs are the arguments $1 to $4 of withPayments, then more.
+func (v View) paymentArgs(more ...any) []any {
+	return append([]any{v.Asset, v.Feed, v.Operator, v.Facilitator}, more...)
+}
+
 // Payments returns a page of the payments in the view's asset, newest first,
 // each with its state.
 //
@@ -293,23 +310,26 @@ type ReceiptRef struct {
 // payee, states its amount and reached consensus within the window. Only one
 // receipt can be that: later ones with the same payment, sender and amount
 // are stored as duplicates.
-func (s *Store) Payments(ctx context.Context, v View, page Page) ([]PaymentRow, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT p.id, p.tx_id, p.consensus_ns, p.payer, p.payee, p.asset, p.amount,
-		        r.seq, r.consensus_ns, r.posted_by,
-		        CASE WHEN r.seq IS NOT NULL                          THEN 'matched'
-		             WHEN c.checked_ns >= p.consensus_ns + $3 + $4   THEN 'unmatched'
-		             ELSE 'settled' END
-		 FROM payments p
-		 LEFT JOIN receipts r
-		        ON r.topic_id = $2 AND r.tx_id = p.tx_id AND r.posted_by = p.payee
-		       AND r.amount = p.amount::text AND NOT r.duplicate
-		       AND r.consensus_ns <= p.consensus_ns + $3
-		 LEFT JOIN cursors c ON c.source = $5
-		 WHERE p.asset = $1 AND ($6::bigint = 0 OR p.id < $6)
-		 ORDER BY p.id DESC
-		 LIMIT $7`,
-		v.Asset, v.Topic, v.Window.Nanoseconds(), v.Lag.Nanoseconds(), TopicSource(v.Topic), page.Before, page.Limit)
+//
+// grantID picks one grant's payments; "" picks every grant's.
+func (s *Store) Payments(ctx context.Context, v View, page Page, grantID string) ([]PaymentRow, error) {
+	rows, err := s.pool.Query(ctx, withPayments+`
+		SELECT p.id, p.grant_id, p.tx_id, p.consensus_ns, p.payer, p.payee, p.asset, p.amount,
+		       r.seq, r.consensus_ns, r.posted_by,
+		       CASE WHEN r.seq IS NOT NULL                        THEN 'matched'
+		            WHEN c.checked_ns >= p.consensus_ns + $6 + $7 THEN 'unmatched'
+		            ELSE 'settled' END
+		FROM payments p
+		LEFT JOIN receipts r
+		       ON r.topic_id = $5 AND r.tx_id = p.tx_id AND r.posted_by = p.payee
+		      AND r.amount = p.amount::text AND NOT r.duplicate
+		      AND r.consensus_ns <= p.consensus_ns + $6
+		LEFT JOIN cursors c ON c.source = $8
+		WHERE ($9::text = '' OR p.grant_id = $9) AND ($10::bigint = 0 OR p.id < $10)
+		ORDER BY p.id DESC
+		LIMIT $11`,
+		v.paymentArgs(v.Topic, v.Window.Nanoseconds(), v.Lag.Nanoseconds(), TopicSource(v.Topic),
+			grantID, page.Before, page.Limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: payments: %w", err)
 	}
@@ -317,7 +337,7 @@ func (s *Store) Payments(ctx context.Context, v View, page Page) ([]PaymentRow, 
 		var p PaymentRow
 		var seq, consensus *int64
 		var postedBy *string
-		err := row.Scan(&p.ID, &p.TxID, &p.Consensus, &p.Payer, &p.Payee, &p.Asset, &p.Amount,
+		err := row.Scan(&p.ID, &p.GrantID, &p.TxID, &p.Consensus, &p.Payer, &p.Payee, &p.Asset, &p.Amount,
 			&seq, &consensus, &postedBy, &p.Status)
 		if err == nil && seq != nil {
 			p.Receipt = &ReceiptRef{Sequence: *seq, Consensus: *consensus, PostedBy: *postedBy}
@@ -344,20 +364,20 @@ type ReceiptRow struct {
 // order, so a stranger's copy of a receipt is not from the payee rather than
 // a duplicate.
 func (s *Store) Receipts(ctx context.Context, v View, page Page) ([]ReceiptRow, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT r.id, r.topic_id, r.seq, r.consensus_ns, r.posted_by, r.tx_id, r.amount, r.message,
-		        CASE WHEN p.tx_id IS NULL                          THEN 'no_transfer'
-		             WHEN r.posted_by <> p.payee                   THEN 'not_from_payee'
-		             WHEN r.amount <> p.amount::text               THEN 'amount_mismatch'
-		             WHEN r.duplicate                              THEN 'duplicate'
-		             WHEN r.consensus_ns > p.consensus_ns + $3     THEN 'late'
-		             ELSE '' END
-		 FROM receipts r
-		 LEFT JOIN payments p ON p.tx_id = r.tx_id AND p.asset = $1
-		 WHERE r.topic_id = $2 AND ($4::bigint = 0 OR r.id < $4)
-		 ORDER BY r.id DESC
-		 LIMIT $5`,
-		v.Asset, v.Topic, v.Window.Nanoseconds(), page.Before, page.Limit)
+	rows, err := s.pool.Query(ctx, withPayments+`
+		SELECT r.id, r.topic_id, r.seq, r.consensus_ns, r.posted_by, r.tx_id, r.amount, r.message,
+		       CASE WHEN p.tx_id IS NULL                      THEN 'no_transfer'
+		            WHEN r.posted_by <> p.payee               THEN 'not_from_payee'
+		            WHEN r.amount <> p.amount::text           THEN 'amount_mismatch'
+		            WHEN r.duplicate                          THEN 'duplicate'
+		            WHEN r.consensus_ns > p.consensus_ns + $6 THEN 'late'
+		            ELSE '' END
+		FROM receipts r
+		LEFT JOIN payments p ON p.tx_id = r.tx_id
+		WHERE r.topic_id = $5 AND ($7::bigint = 0 OR r.id < $7)
+		ORDER BY r.id DESC
+		LIMIT $8`,
+		v.paymentArgs(v.Topic, v.Window.Nanoseconds(), page.Before, page.Limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: receipts: %w", err)
 	}
