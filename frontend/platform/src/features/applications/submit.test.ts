@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../../integrations/env'
 import { APPLICATION_ERRORS, applicationErrorText } from './api'
 import type { ApplicationPayload } from './payload'
 import { applicationsEndpoint, submitApplication } from './submit'
@@ -19,11 +20,23 @@ const respond = (body: unknown, status: number) => {
   return fetchMock
 }
 
-afterEach(() => vi.unstubAllGlobals())
+const builtApiUrl = env.platformApiUrl
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  env.platformApiUrl = builtApiUrl
+})
 
 describe('submitApplication', () => {
+  // Independent of the build's VITE_PLATFORM_API_URL: CI sets it from a repository variable.
   it('defaults to the platform Worker when VITE_PLATFORM_API_URL is empty', () => {
+    env.platformApiUrl = undefined
     expect(applicationsEndpoint()).toBe('/api/applications')
+  })
+
+  it('uses the platform API when VITE_PLATFORM_API_URL is set', () => {
+    env.platformApiUrl = 'https://api.example'
+    expect(applicationsEndpoint()).toBe('https://api.example/applications')
   })
 
   it('POSTs the payload as JSON and reads 201 { id, status }', async () => {
