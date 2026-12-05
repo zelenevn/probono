@@ -21,7 +21,7 @@ const transport = new StdioClientTransport({
   env,
   stderr: 'inherit',
 })
-const client = new Client({ name: 'probono-try', version: '0.3.0' })
+const client = new Client({ name: 'probono-try', version: '0.4.0' })
 await client.connect(transport)
 
 console.log(`instructions:\n${client.getInstructions()}\n`)

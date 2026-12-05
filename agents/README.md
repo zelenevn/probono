@@ -14,8 +14,7 @@ We write tools, not an agent loop. Lab, donor and provider agents are Claude Cod
 
 ## Tools
 
-- **Lab:** `quote_provider`, `open_grant`, `post_request`, `paid_call`, `post_result`
+- **Lab:** `quote_provider`, `open_grant`, `publish_request`, `paid_call`, `post_result`, and for a fixed job `job_items`, `synthesis_prompt`, `build_report`
 - **Donor:** `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`
-- **Provider:** `start_node`, `set_price`, `subcontract_call`, `show_books`
 
 Checks, the payment sequence and spending limits run inside the tools. The model chooses; it cannot skip a check or pass a limit.

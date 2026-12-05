@@ -1,0 +1,322 @@
+{
+  "topic": "Machine learning for antibiotic and antimicrobial discovery",
+  "source": "arXiv API (export.arxiv.org/api/query), retrieved 2026-12-05",
+  "terms": "arXiv descriptive metadata, abstracts included, is offered under CC0 1.0 (https://info.arxiv.org/help/api/tou.html)",
+  "papers": [
+    {
+      "id": "2610.33809v1",
+      "title": "MechGate: combining mechanism-derived measures of permeation and efflux to screen small molecule drugs targeting Escherichia coli",
+      "authors": [
+        "Lang Qin",
+        "Jagath C Rajapakse"
+      ],
+      "published": "2026-10-24",
+      "link": "https://arxiv.org/abs/2610.33809v1",
+      "abstract": "Most antibiotic molecules must cross the cell membrane and escape efflux pumps before hitting their targets. For de novo antibiotic design, very few of the in-silico-generated drug molecules can successfully pass these two steps. Existing evaluations of generated molecules do not separate these steps. Therefore, we introduce MechGate, a mechanism-resolved screening tool evaluating small drug molecules against E. coli, measuring permeation, efflux and antibacterial activity. After SMILES input, five measures are reported side by side: two for permeation via porins, one for permeation via the phospholipid membrane, one for efflux and one for activity. Each measure is read on its own, so a molecule that fails can be traced to the step that stops it. All features are taken from papers that state their mechanism rather than selected by importance ranking. On an external set of marketed antibacterials the measures give a precision of 0.789 to 0.873 against baselines near 0.44, and combining them the way the mechanism predicts raises precision to 0.92. We also find that the four public source libraries are separable from one another using physicochemical features alone; every measure here therefore draws both classes from a single library. All code is open-source and requires no commercial software."
+    },
+    {
+      "id": "2610.06190v2",
+      "title": "Bridging the Evidence-to-Execution Gap:A Reflective Agent for Multi-Objective Peptide Design",
+      "authors": [
+        "Haosen Zhang",
+        "Yang Yang"
+      ],
+      "published": "2026-10-05",
+      "link": "https://arxiv.org/abs/2610.06190v2",
+      "abstract": "Large language models can reason over scientific literature, but textual plans do not reliably produce biological sequences with the intended properties. Sequence generators capture sequence patterns, yet they do not interpret evidence, choose interventions, or reflect on outcomes. This separation creates an evidence-to-execution gap between scientific reasoning and sequence-level control. We introduce EASER, a reflective agent that connects the two through a learned property interface. The interface consists of property-specific low-rank directions trained offline and fixed during search; an LLM controller (the controller) composes them to steer a frozen diffusion generator. From retrieved evidence, sequence context, and prior outcomes, it proposes intervention hypotheses that specify anchors, editable positions, and coefficients. Probe-and-Steer tests these hypotheses and allocates further samples from their joint predicted responses; reflection updates the agent's memory. On computational antimicrobial peptide design, EASER balances activity, non-hemolysis, and non-toxicity. Explicit hypothesis formulation yields larger multi-objective gains than direct action generation, and ablations support evidence retrieval, episodic history, reflection, and Probe-and-Steer. EASER achieves the highest mean hypervolume and lowest mean IGD+ among the evaluated search policies and generators on screened candidates. These results show that a learned property interface can make literature-grounded reasoning executable at the sequence level."
+    },
+    {
+      "id": "2606.17127v1",
+      "title": "Agentic Discovery of Non-Canonical Antimicrobial Peptides with AMPGAN v3",
+      "authors": [
+        "Jay Jung",
+        "Xiaohan Zhang",
+        "Shenghan Song",
+        "Mahmoud Sayedahmed",
+        "Chijian Xiang",
+        "Yunong Xu",
+        "Ahmed AbdelKhalek",
+        "Severin T. Schneebeli",
+        "Matthew J. Wargo",
+        "Jianing Li",
+        "Safwan Wshah"
+      ],
+      "published": "2026-06-15",
+      "link": "https://arxiv.org/abs/2606.17127v1",
+      "abstract": "Antimicrobial resistance causes to over a million deaths annually. Antimicrobial peptides (AMPs) are a promising solution, but generative AMP models are not yet ready to design peptides with non-natural amino acids and/or chemical modifications, which are essential for real-world peptide drugs. We present AMPGAN v3, a multi-objective conditional GAN that expands the generative vocabulary to D-amino acids and N/C-terminus modifications such as amidation. By separating adversarial and activity-aware supervision across two specialized discriminators, AMPGAN v3 substantially improves training stability and outperforms prior generative AMP models on external classifiers. We validated five candidates spanning three structural classes in vitro; two showed activity against Gram-positive strains, with the best candidate reaching MIC 8 μg/mL against B. subtilis. To support downstream curation, we further present PepCraft, a multi-agent framework for end-to-end AMP discovery in which a Planning Agent orchestrates specialized executors for generation, filtering, and verification. Its prioritization recommendations align with our in vitro outcomes. Together, these contributions let us examine, on a small but real scale, how generative and agentic AI compose in therapeutic peptide discovery. Code: https://github.com/marszzibros/AMPGANv3"
+    },
+    {
+      "id": "2605.05829v1",
+      "title": "MP2D: Constrained Monte Carlo Tree-Guided Diffusion for Multi-Objective Protein Sequence Design",
+      "authors": [
+        "Zitai Kong",
+        "Yifan Dong",
+        "Yixuan Wu",
+        "Zhaokang Liang",
+        "Jian Wu",
+        "Hongxia Xu"
+      ],
+      "published": "2026-05-07",
+      "link": "https://arxiv.org/abs/2605.05829v1",
+      "abstract": "Designing functional protein sequences that satisfy multiple desired properties is a core research focus of protein engineering. Prior methods struggle with inability or inefficiency when dealing with numerous, often conflicting, properties. We propose Multi-Property Protein Diffusion (MP2D), a unified framework for multi-objective protein sequence optimization that integrates conditional discrete diffusion with constrained MCTS and global iterative refinement. MP2D formulates diffusion denoising as a constrained sequential decision-making process and employs MCTS to explore diverse denoising trajectories guided by Pareto-based rewards. A global iterative refinement strategy further enables repeated remasking and re-optimization of candidate sequences, while a dynamic Pareto constraint prevents candidate bloat and maintains balanced trade-offs across objectives. We evaluate MP2D on two challenging multi-objective protein design tasks: antimicrobial peptide and protein binder optimization, involving four to five conflicting properties. Experimental results demonstrate that MP2D consistently outperforms existing multi-objective baselines, achieving robust and balanced improvements across all objectives without retraining generative models. These results highlight MP2D as a practical and scalable solution for multi-objective functional protein design."
+    },
+    {
+      "id": "2602.14926v1",
+      "title": "MAC-AMP: A Closed-Loop Multi-Agent Collaboration System for Multi-Objective Antimicrobial Peptide Design",
+      "authors": [
+        "Gen Zhou",
+        "Sugitha Janarthanan",
+        "Lianghong Chen",
+        "Pingzhao Hu"
+      ],
+      "published": "2026-02-16",
+      "link": "https://arxiv.org/abs/2602.14926v1",
+      "abstract": "To address the global health threat of antimicrobial resistance, antimicrobial peptides (AMP) are being explored for their potent and promising ability to fight resistant pathogens. While artificial intelligence (AI) is being employed to advance AMP discovery and design, most AMP design models struggle to balance key goals like activity, toxicity, and novelty, using rigid or unclear scoring methods that make results hard to interpret and optimize. As the capabilities of Large Language Models (LLM) advance and evolve swiftly, we turn to AI multi-agent collaboration based on such models (multi-agent LLMs), which show rapidly rising potential in complex scientific design scenarios. Based on this, we introduce MAC-AMP, a closed-loop multi-agent collaboration (MAC) system for multi-objective AMP design. The system implements a fully autonomous simulated peer review-adaptive reinforcement learning framework that requires only a task description and example dataset to design novel AMPs. The novelty of our work lies in introducing a closed-loop multi-agent system for AMP design, with cross-domain transferability, that supports multi-objective optimization while remaining explainable rather than a 'black box'. Experiments show that MAC-AMP outperforms other AMP generative models by effectively optimizing AMP generation for multiple key molecular properties, demonstrating exceptional results in antibacterial activity, AMP likeliness, toxicity compliance, and structural reliability."
+    },
+    {
+      "id": "2602.10984v2",
+      "title": "Sample Efficient Generative Molecular Optimization with Joint Self-Improvement",
+      "authors": [
+        "Serra Korkmaz",
+        "Adam Izdebski",
+        "Jonathan Pirnay",
+        "Rasmus Møller-Larsen",
+        "Michal Kmicikiewicz",
+        "Pankhil Gawade",
+        "Maksim Pavlov",
+        "Dominik G. Grimm",
+        "Ewa Szczurek"
+      ],
+      "published": "2026-02-11",
+      "link": "https://arxiv.org/abs/2602.10984v2",
+      "abstract": "Generative molecular optimization aims to design molecules with properties surpassing those of existing compounds. However, evaluating candidate molecules is expensive, so sample efficiency, i.e., generating optimized molecules within a fixed evaluation budget, is essential. Moreover, in the offline setting, where a surrogate model approximates candidate evaluation, sample inefficiency compounds with surrogate error, further limiting performance. To address these challenges, we introduce Joint Self-Improvement (JSI), a framework for sample-efficient online and offline molecular optimization. JSI combines (i) a joint generative-predictive model trained via a joint likelihood-based loss, which aligns molecule generation and surrogate modeling, and (ii) inference-time self-improvement, which iteratively biases the generative component of the joint model toward higher-scoring molecules, using direct objective function evaluations in the online setting and the predictive component in the offline setting. Experiments across docking score optimization in both online and offline settings, as well as antimicrobial peptide optimization, demonstrate that JSI outperforms state-of-the-art methods under limited evaluation budgets. Code is available at https://github.com/szczurek-lab/jsi."
+    },
+    {
+      "id": "2511.23120v3",
+      "title": "Freeze, Diffuse, Decode: Task-Aware Adaptation of Transformer Embeddings for Antimicrobial Peptide Design",
+      "authors": [
+        "Pankhil Gawade",
+        "Adam Izdebski",
+        "Myriam Lizotte",
+        "Kevin R. Moon",
+        "Jake S. Rhodes",
+        "Guy Wolf",
+        "Ewa Szczurek"
+      ],
+      "published": "2025-11-28",
+      "link": "https://arxiv.org/abs/2511.23120v3",
+      "abstract": "Pretrained transformers provide rich, general-purpose embeddings, which are transferred to downstream tasks. However, current transfer strategies: fine-tuning and probing, either distort the pretrained geometric structure of the embeddings or lack sufficient expressivity to capture task-relevant signals. These issues become even more pronounced when supervised data are scarce. Here, we introduce Freeze, Diffuse, Decode (FDD), a novel diffusion-based framework that adapts pre-trained embeddings to downstream tasks while preserving their underlying geometric structure. FDD propagates supervised signal along the intrinsic manifold of frozen embeddings, enabling a geometry-aware adaptation of the embedding space. Applied to antimicrobial peptide design, FDD yields low-dimensional, predictive, and interpretable representations that support property prediction, retrieval, and latent-space interpolation."
+    },
+    {
+      "id": "2509.16571v1",
+      "title": "Enhancing Antimicrobial Molecule Prediction via Dynamic Routing Capsule Networks and Multi-Source Molecular Embeddings",
+      "authors": [
+        "R. He"
+      ],
+      "published": "2025-09-20",
+      "link": "https://arxiv.org/abs/2509.16571v1",
+      "abstract": "Antibiotics are a vital class of drugs closely associated with the prevention and treatment of bacterial infections. Accurate prediction of molecular antimicrobial activity remains a key challenge in the pursuit of novel antibiotic candidates. However, laboratory-based antimicrobial compounds identification is costly, time-consuming, and prone to rediscovering known antibiotics, highlighting the urgent need for efficient and accurate computational models. Recent advances in machine learning (ML) and deep learning (DL) have significantly enhanced the ability to explore chemical space and identify potential antimicrobial compounds. In this study, we particularly emphasize deep learning models and employ five chemistry language models tailored for chemical data to encode small molecules. Our model incorporates a unique capsule network architecture and introduces innovations in loss function selection and feature processing modules, demonstrating superior performance in predicting inhibitory activities against Escherichia coli and Acinetobacter baumannii. We conducted a series of ablation studies to elucidate the contributions of network design and input features. Case studies validated the usability and effectiveness of our model.To facilitate accessibility, we developed an intuitive web portal to disseminate this novel tool. Our results indicate that the proposed approach offers improved predictive accuracy and enhanced interpretability, underscoring the potential of interpretable artificial intelligence methods in accelerating antibiotic discovery and addressing the urgent challenge of antimicrobial resistance."
+    },
+    {
+      "id": "2509.18153v1",
+      "title": "A deep reinforcement learning platform for antibiotic discovery",
+      "authors": [
+        "Hanqun Cao",
+        "Marcelo D. T. Torres",
+        "Jingjie Zhang",
+        "Zijun Gao",
+        "Fang Wu",
+        "Chunbin Gu",
+        "Jure Leskovec",
+        "Yejin Choi",
+        "Cesar de la Fuente-Nunez",
+        "Guangyong Chen",
+        "Pheng-Ann Heng"
+      ],
+      "published": "2025-09-16",
+      "link": "https://arxiv.org/abs/2509.18153v1",
+      "abstract": "Antimicrobial resistance (AMR) is projected to cause up to 10 million deaths annually by 2050, underscoring the urgent need for new antibiotics. Here we present ApexAmphion, a deep-learning framework for de novo design of antibiotics that couples a 6.4-billion-parameter protein language model with reinforcement learning. The model is first fine-tuned on curated peptide data to capture antimicrobial sequence regularities, then optimised with proximal policy optimization against a composite reward that combines predictions from a learned minimum inhibitory concentration (MIC) classifier with differentiable physicochemical objectives. In vitro evaluation of 100 designed peptides showed low MIC values (nanomolar range in some cases) for all candidates (100% hit rate). Moreover, 99 our of 100 compounds exhibited broad-spectrum antimicrobial activity against at least two clinically relevant bacteria. The lead molecules killed bacteria primarily by potently targeting the cytoplasmic membrane. By unifying generation, scoring and multi-objective optimization with deep reinforcement learning in a single pipeline, our approach rapidly produces diverse, potent candidates, offering a scalable route to peptide antibiotics and a platform for iterative steering toward potency and developability within hours."
+    },
+    {
+      "id": "2507.07862v1",
+      "title": "Predicting and generating antibiotics against future pathogens with ApexOracle",
+      "authors": [
+        "Tianang Leng",
+        "Fangping Wan",
+        "Marcelo Der Torossian Torres",
+        "Cesar de la Fuente-Nunez"
+      ],
+      "published": "2025-07-10",
+      "link": "https://arxiv.org/abs/2507.07862v1",
+      "abstract": "Antimicrobial resistance (AMR) is escalating and outpacing current antibiotic development. Thus, discovering antibiotics effective against emerging pathogens is becoming increasingly critical. However, existing approaches cannot rapidly identify effective molecules against novel pathogens or emerging drug-resistant strains. Here, we introduce ApexOracle, an artificial intelligence (AI) model that both predicts the antibacterial potency of existing compounds and designs de novo molecules active against strains it has never encountered. Departing from models that rely solely on molecular features, ApexOracle incorporates pathogen-specific context through the integration of molecular features captured via a foundational discrete diffusion language model and a dual-embedding framework that combines genomic- and literature-derived strain representations. Across diverse bacterial species and chemical modalities, ApexOracle consistently outperformed state-of-the-art approaches in activity prediction and demonstrated reliable transferability to novel pathogens with little or no antimicrobial data. Its unified representation-generation architecture further enables the in silico creation of \"new-to-nature\" molecules with high predicted efficacy against priority threats. By pairing rapid activity prediction with targeted molecular generation, ApexOracle offers a scalable strategy for countering AMR and preparing for future infectious-disease outbreaks."
+    },
+    {
+      "id": "2504.17247v3",
+      "title": "OmegAMP: Targeted AMP Discovery via Biologically Informed Generation",
+      "authors": [
+        "Diogo Soares",
+        "Leon Hetzel",
+        "Paulina Szymczak",
+        "Marcelo Der Torossian Torres",
+        "Johanna Sommer",
+        "Cesar de la Fuente-Nunez",
+        "Fabian Theis",
+        "Stephan Günnemann",
+        "Ewa Szczurek"
+      ],
+      "published": "2025-04-24",
+      "link": "https://arxiv.org/abs/2504.17247v3",
+      "abstract": "Deep learning-based antimicrobial peptide (AMP) discovery faces critical challenges such as limited controllability, lack of representations that efficiently model antimicrobial properties, and low experimental hit rates. To address these challenges, we introduce OmegAMP, a framework designed for reliable AMP generation with increased controllability. Its diffusion-based generative model leverages a novel conditioning mechanism to achieve fine-grained control over desired physicochemical properties and to direct generation towards specific activity profiles, including species-specific effectiveness. This is further enhanced by a biologically informed encoding space that significantly improves overall generative performance. Complementing these generative capabilities, OmegAMP leverages a novel synthetic data augmentation strategy to train classifiers for AMP filtering, drastically reducing false positive rates and thereby increasing the likelihood of experimental success. Our in silico experiments demonstrate that OmegAMP delivers state-of-the-art performance across key stages of the AMP discovery pipeline, enabling us to achieve an unprecedented success rate in wet lab experiments. We tested 25 candidate peptides, 24 of them (96%) demonstrated antimicrobial activity, proving effective even against multi-drug resistant strains. Our findings underscore OmegAMP's potential to significantly advance computational frameworks in the fight against antimicrobial resistance."
+    },
+    {
+      "id": "2504.10983v1",
+      "title": "ProtFlow: Fast Protein Sequence Design via Flow Matching on Compressed Protein Language Model Embeddings",
+      "authors": [
+        "Zitai Kong",
+        "Yiheng Zhu",
+        "Yinlong Xu",
+        "Hanjing Zhou",
+        "Mingzhe Yin",
+        "Jialu Wu",
+        "Hongxia Xu",
+        "Chang-Yu Hsieh",
+        "Tingjun Hou",
+        "Jian Wu"
+      ],
+      "published": "2025-04-15",
+      "link": "https://arxiv.org/abs/2504.10983v1",
+      "abstract": "The design of protein sequences with desired functionalities is a fundamental task in protein engineering. Deep generative methods, such as autoregressive models and diffusion models, have greatly accelerated the discovery of novel protein sequences. However, these methods mainly focus on local or shallow residual semantics and suffer from low inference efficiency, large modeling space and high training cost. To address these challenges, we introduce ProtFlow, a fast flow matching-based protein sequence design framework that operates on embeddings derived from semantically meaningful latent space of protein language models. By compressing and smoothing the latent space, ProtFlow enhances performance while training on limited computational resources. Leveraging reflow techniques, ProtFlow enables high-quality single-step sequence generation. Additionally, we develop a joint design pipeline for the design scene of multichain proteins. We evaluate ProtFlow across diverse protein design tasks, including general peptides and long-chain proteins, antimicrobial peptides, and antibodies. Experimental results demonstrate that ProtFlow outperforms task-specific methods in these applications, underscoring its potential and broad applicability in computational protein sequence design and analysis."
+    },
+    {
+      "id": "2502.15610v6",
+      "title": "A general language model for peptide function identification",
+      "authors": [
+        "Jixiu Zhai",
+        "Zikun Wang",
+        "Chupei Tang",
+        "Haitian Zhong",
+        "Ziyang Xu",
+        "Yuhuan Liu",
+        "Shengrui Xu",
+        "Jingwan Wang",
+        "Dan Huang",
+        "Tianchi Lu"
+      ],
+      "published": "2025-02-21",
+      "link": "https://arxiv.org/abs/2502.15610v6",
+      "abstract": "Accurate identification of bioactive peptides (BPs) and protein post-translational modifications (PTMs) is essential for understanding protein function and advancing therapeutic discovery. However, most computational methods remain limited in their generalizability across diverse peptide functions. Here, we present PDeepPP, a unified deep learning framework that integrates pretrained protein language models with a hybrid transformer-CNN architecture, enabling robust identification across diverse peptide classes and PTM sites. We curated comprehensive benchmark datasets and implemented strategies to address data imbalance, allowing PDeepPP to systematically extract both global and local sequence features. Through extensive analyses including dimensionality reduction and comparison studies, PDeepPP demonstrates strong, interpretable peptide representations and achieves state-of-the-art performance in 25 of the 33 biological identification tasks. Notably, PDeepPP attains high accuracy in antimicrobial (0.9726) and phosphorylation site (0.9984) identification, with 99.5% specificity in glycosylation site prediction and substantial reduction in false negatives in antimalarial tasks. By enabling large-scale, accurate peptide analysis, PDeepPP supports biomedical research and the discovery of novel therapeutic targets for disease treatment. All code, datasets, and pretrained models are publicly available via GitHub (https://github.com/fondress/PDeepPP) and Hugging Face (https://huggingface.co/fondress/PDeppPP)"
+    },
+    {
+      "id": "2501.16405v1",
+      "title": "DepoRanker: A Web Tool to predict Klebsiella Depolymerases using Machine Learning",
+      "authors": [
+        "George Wright",
+        "Slawomir Michniewski",
+        "Eleanor Jameson",
+        "Fayyaz ul Amir Afsar Minhas"
+      ],
+      "published": "2025-01-27",
+      "link": "https://arxiv.org/abs/2501.16405v1",
+      "abstract": "Background: Phage therapy shows promise for treating antibiotic-resistant Klebsiella infections. Identifying phage depolymerases that target Klebsiella capsular polysaccharides is crucial, as these capsules contribute to biofilm formation and virulence. However, homology-based searches have limitations in novel depolymerase discovery. Objective: To develop a machine learning model for identifying and ranking potential phage depolymerases targeting Klebsiella. Methods: We developed DepoRanker, a machine learning algorithm to rank proteins by their likelihood of being depolymerases. The model was experimentally validated on 5 newly characterized proteins and compared to BLAST. Results: DepoRanker demonstrated superior performance to BLAST in identifying potential depolymerases. Experimental validation confirmed its predictive ability on novel proteins. Conclusions: DepoRanker provides an accurate and functional tool to expedite depolymerase discovery for phage therapy against Klebsiella. It is available as a webserver and open-source software. Availability: Webserver: https://deporanker.dcs.warwick.ac.uk/ Source code: https://github.com/wgrgwrght/deporanker"
+    },
+    {
+      "id": "2411.06009v1",
+      "title": "A Comprehensive Guide to Enhancing Antibiotic Discovery Using Machine Learning Derived Bio-computation",
+      "authors": [
+        "Khartik Uppalapati",
+        "Eeshan Dandamudi",
+        "S. Nick Ice",
+        "Gaurav Chandra",
+        "Kirsten Bischof",
+        "Christian L. Lorson",
+        "Kamal Singh"
+      ],
+      "published": "2024-11-08",
+      "link": "https://arxiv.org/abs/2411.06009v1",
+      "abstract": "Traditional drug discovery is a long, expensive, and complex process. Advances in Artificial Intelligence (AI) and Machine Learning (ML) are beginning to change this narrative. Here, we provide a comprehensive overview of different AI and ML tools that can be used to streamline and accelerate the drug discovery process. By using data sets to train ML algorithms, it is possible to discover drugs or drug-like compounds relatively quickly, and efficiently. Additionally, we address limitations in AI-based drug discovery and development, including the scarcity of high-quality data to train AI models and ethical considerations. The growing impact of AI on the pharmaceutical industry is also highlighted. Finally, we discuss how AI and ML can expedite the discovery of new antibiotics to combat the problem of worldwide antimicrobial resistance (AMR)."
+    },
+    {
+      "id": "2407.12296v2",
+      "title": "Discovery of novel antimicrobial peptides with notable antibacterial potency by a LLM-based foundation model",
+      "authors": [
+        "Jike Wang",
+        "Jianwen Feng",
+        "Yu Kang",
+        "Peichen Pan",
+        "Jingxuan Ge",
+        "Yan Wang",
+        "Mingyang Wang",
+        "Zhenxing Wu",
+        "Xingcai Zhang",
+        "Jiameng Yu",
+        "Xujun Zhang",
+        "Tianyue Wang",
+        "Lirong Wen",
+        "Guangning Yan",
+        "Yafeng Deng",
+        "Hui Shi",
+        "Chang-Yu Hsieh",
+        "Zhihui Jiang",
+        "Tingjun Hou"
+      ],
+      "published": "2024-07-17",
+      "link": "https://arxiv.org/abs/2407.12296v2",
+      "abstract": "Large language models (LLMs) have shown remarkable advancements in chemistry and biomedical research, acting as versatile foundation models for various tasks. We introduce AMP-Designer, an LLM-based approach for swiftly designing novel antimicrobial peptides (AMPs) with desired properties. Within 11 days, AMP-Designer achieved the de novo design of 18 AMPs with broad-spectrum activity against Gram-negative bacteria. In vitro validation revealed a 94.4% success rate, with two candidates demonstrating exceptional antibacterial efficacy, minimal hemotoxicity, stability in human plasma, and low potential to induce resistance, as evidenced by significant bacterial load reduction in murine lung infection experiments. The entire process, from design to validation, concluded in 48 days. AMP-Designer excels in creating AMPs targeting specific strains despite limited data availability, with a top candidate displaying a minimum inhibitory concentration of 2.0 μg/ml against Propionibacterium acnes. Integrating advanced machine learning techniques, AMP-Designer demonstrates remarkable efficiency, paving the way for innovative solutions to antibiotic resistance."
+    },
+    {
+      "id": "2406.02610v1",
+      "title": "MoFormer: Multi-objective Antimicrobial Peptide Generation Based on Conditional Transformer Joint Multi-modal Fusion Descriptor",
+      "authors": [
+        "Li Wang",
+        "Xiangzheng Fu",
+        "Jiahao Yang",
+        "Xinyi Zhang",
+        "Xiucai Ye",
+        "Yiping Liu",
+        "Tetsuya Sakurai",
+        "Xiangxiang Zeng"
+      ],
+      "published": "2024-06-03",
+      "link": "https://arxiv.org/abs/2406.02610v1",
+      "abstract": "Deep learning holds a big promise for optimizing existing peptides with more desirable properties, a critical step towards accelerating new drug discovery. Despite the recent emergence of several optimized Antimicrobial peptides(AMP) generation methods, multi-objective optimizations remain still quite challenging for the idealism-realism tradeoff. Here, we establish a multi-objective AMP synthesis pipeline (MoFormer) for the simultaneous optimization of multi-attributes of AMPs. MoFormer improves the desired attributes of AMP sequences in a highly structured latent space, guided by conditional constraints and fine-grained multi-descriptor.We show that MoFormer outperforms existing methods in the generation task of enhanced antimicrobial activity and minimal hemolysis. We also utilize a Pareto-based non-dominated sorting algorithm and proxies based on large model fine-tuning to hierarchically rank the candidates. We demonstrate substantial property improvement using MoFormer from two perspectives: (1) employing molecular simulations and scoring interactions among amino acids to decipher the structure and functionality of AMPs; (2) visualizing latent space to examine the qualities and distribution features, verifying an effective means to facilitate multi-objective optimization AMPs with design constraints"
+    },
+    {
+      "id": "2405.00753v1",
+      "title": "HMAMP: Hypervolume-Driven Multi-Objective Antimicrobial Peptides Design",
+      "authors": [
+        "Li Wang",
+        "Yiping Li",
+        "Xiangzheng Fu",
+        "Xiucai Ye",
+        "Junfeng Shi",
+        "Gary G. Yen",
+        "Xiangxiang Zeng"
+      ],
+      "published": "2024-05-01",
+      "link": "https://arxiv.org/abs/2405.00753v1",
+      "abstract": "Antimicrobial peptides (AMPs) have exhibited unprecedented potential as biomaterials in combating multidrug-resistant bacteria. Despite the increasing adoption of artificial intelligence for novel AMP design, challenges pertaining to conflicting attributes such as activity, hemolysis, and toxicity have significantly impeded the progress of researchers. This paper introduces a paradigm shift by considering multiple attributes in AMP design. Presented herein is a novel approach termed Hypervolume-driven Multi-objective Antimicrobial Peptide Design (HMAMP), which prioritizes the simultaneous optimization of multiple attributes of AMPs. By synergizing reinforcement learning and a gradient descent algorithm rooted in the hypervolume maximization concept, HMAMP effectively expands exploration space and mitigates the issue of pattern collapse. This method generates a wide array of prospective AMP candidates that strike a balance among diverse attributes. Furthermore, we pinpoint knee points along the Pareto front of these candidate AMPs. Empirical results across five benchmark models substantiate that HMAMP-designed AMPs exhibit competitive performance and heightened diversity. A detailed analysis of the helical structures and molecular dynamics simulations for ten potential candidate AMPs validates the superiority of HMAMP in the realm of multi-objective AMP design. The ability of HMAMP to systematically craft AMPs considering multiple attributes marks a pioneering milestone, establishing a universal computational framework for the multi-objective design of AMPs."
+    },
+    {
+      "id": "2308.10921v1",
+      "title": "Artificial intelligence-driven antimicrobial peptide discovery",
+      "authors": [
+        "Paulina Szymczak",
+        "Ewa Szczurek"
+      ],
+      "published": "2023-08-21",
+      "link": "https://arxiv.org/abs/2308.10921v1",
+      "abstract": "Antimicrobial peptides (AMPs) emerge as promising agents against antimicrobial resistance, providing an alternative to conventional antibiotics. Artificial intelligence (AI) revolutionized AMP discovery through both discrimination and generation approaches. The discriminators aid the identification of promising candidates by predicting key peptide properties such as activity and toxicity, while the generators learn the distribution over peptides and enable sampling novel AMP candidates, either de novo, or as analogues of a prototype peptide. Moreover, the controlled generation of AMPs with desired properties is achieved by discriminator-guided filtering, positive-only learning, latent space sampling, as well as conditional and optimized generation. Here we review recent achievements in AI-driven AMP discovery, highlighting the most exciting directions."
+    },
+    {
+      "id": "2212.00023v2",
+      "title": "Random Copolymer inverse design system orienting on Accurate discovering of Antimicrobial peptide-mimetic copolymers",
+      "authors": [
+        "Tianyu Wu",
+        "Yang Tang"
+      ],
+      "published": "2022-11-30",
+      "link": "https://arxiv.org/abs/2212.00023v2",
+      "abstract": "Antimicrobial resistance is one of the biggest health problem, especially in the current period of COVID-19 pandemic. Due to the unique membrane-destruction bactericidal mechanism, antimicrobial peptide-mimetic copolymers are paid more attention and it is urgent to find more potential candidates with broad-spectrum antibacterial efficacy and low toxicity. Artificial intelligence has shown significant performance on small molecule or biotech drugs, however, the higher-dimension of polymer space and the limited experimental data restrict the application of existing methods on copolymer design. Herein, we develop a universal random copolymer inverse design system via multi-model copolymer representation learning, knowledge distillation and reinforcement learning. Our system realize a high-precision antimicrobial activity prediction with few-shot data by extracting various chemical information from multi-modal copolymer representations. By pre-training a scaffold-decorator generative model via knowledge distillation, copolymer space are greatly contracted to the near space of existing data for exploration. Thus, our reinforcement learning algorithm can be adaptive for customized generation on specific scaffolds and requirements on property or structures. We apply our system on collected antimicrobial peptide-mimetic copolymers data, and we discover candidate copolymers with desired properties."
+    }
+  ]
+}

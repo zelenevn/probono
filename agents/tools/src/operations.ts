@@ -11,6 +11,7 @@ import {
   requestTopic,
   setting,
   signerFrom,
+  signerUrlOf,
   topicReaderFrom,
 } from './cli-context.ts'
 import { assertTestnet, configured, type ToolsContext } from './cli-support.ts'
@@ -21,6 +22,7 @@ import { type FundInput, fundGrant } from './fund-grant.ts'
 import { POLICY_KEY_ENV, parsePolicyPublicKey } from './grant-account.ts'
 import { type GrantCallInput, grantCall, payableProvider } from './grant-call.ts'
 import { defaultGrantKeysDir } from './grant-keys.ts'
+import { readGrantLedger } from './grant-ledger.ts'
 import { waitForFunding } from './grant-status.ts'
 import { hederaSubmitter } from './hedera-post.ts'
 import { describeRequest, findRequest, listRequests } from './list-requests.ts'
@@ -111,6 +113,10 @@ export const postRequestFor = testnetOnly(async (context, input: PostRequestInpu
 
 export const grantStatusFor = testnetOnly(async (context, grantId: string) =>
   signerFrom(context).grant(grantId),
+)
+
+export const grantLedgerFor = testnetOnly(async (context, grantId: string) =>
+  readGrantLedger(signerUrlOf(context.env), grantId, { fetch: context.fetch }),
 )
 
 export const waitForFundingFor = testnetOnly(

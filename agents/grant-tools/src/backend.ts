@@ -11,8 +11,10 @@ import {
   fundGrantFor,
   type GrantCallInput,
   type GrantCallResult,
+  type GrantLedger,
   type GrantView,
   grantCallFor,
+  grantLedgerFor,
   grantStatusFor,
   type ListedRequest,
   type Listing,
@@ -63,6 +65,7 @@ export type Backend = {
   treasuryQuote(amount: bigint | null): Promise<TreasuryQuote>
   proposeSwap(proposal: Proposal): Promise<Proposed>
   executeSwap(decisionId: string, reserve: (tinybar: bigint) => void): Promise<Executed>
+  grantLedger(grantId: string): Promise<GrantLedger>
 }
 
 export function liveBackend(context: ToolsContext): Backend {
@@ -88,6 +91,7 @@ export function liveBackend(context: ToolsContext): Backend {
     treasuryQuote: bound(treasuryQuoteFor),
     proposeSwap: bound(proposeSwapFor),
     executeSwap: bound(executeSwapFor),
+    grantLedger: bound(grantLedgerFor),
     usdcBalance: async () => {
       const account = context.env.AGENT_ACCOUNT_ID?.trim()
       if (!account) throw new ToolsError('payer_invalid', 'AGENT_ACCOUNT_ID is not set')

@@ -39,6 +39,13 @@ export {
   type GrantKey,
   loadGrantKey,
 } from './grant-keys.ts'
+export {
+  type GrantLedger,
+  grantLedgerFrom,
+  type LedgerPayment,
+  type LedgerPlanLine,
+  readGrantLedger,
+} from './grant-ledger.ts'
 export { type GrantPayerDeps, grantPaymentSigner } from './grant-payer.ts'
 export {
   awaitsFunding,
@@ -56,6 +63,27 @@ export {
   type ListRequestsDeps,
   listRequests,
 } from './list-requests.ts'
+export {
+  type Extraction,
+  extractionLabels,
+  extractionPrompt,
+  JOB_DIR_ENV,
+  type JobFiles,
+  type JobItem,
+  type JobSettings,
+  jobFileNames,
+  jobItems,
+  type LiteratureJob,
+  loadJob,
+  type Note,
+  type Paper,
+  parseExtraction,
+  parseJob,
+  plannedCalls,
+  promptHash,
+  SYNTHESIS_MAX_CHARS,
+  synthesisPrompt,
+} from './literature-job.ts'
 export { loadMandate, type Mandate, mandateRoom, parseMandate } from './mandate.ts'
 export { lookupPayment, type PaymentStatus } from './mirror.ts'
 export {
@@ -75,6 +103,7 @@ export {
   executeSwapFor,
   fundGrantFor,
   grantCallFor,
+  grantLedgerFor,
   grantStatusFor,
   listRequestsFor,
   namedCallFor,
@@ -121,6 +150,31 @@ export {
   type ReceiptCheck,
   saveCallRecord,
 } from './records.ts'
+export {
+  type Attempt,
+  type CallGroup,
+  citationNote,
+  escapeHtml,
+  type JobRows,
+  jobRows,
+  type PaperRow,
+  type ReportInput,
+  type ReportStatus,
+  renderReport,
+  reportClaim,
+  reportStatus,
+} from './report.ts'
+export {
+  loadRecords,
+  type ReportInputs,
+  readReport,
+  readReportInputs,
+  reportPath,
+  sha256Hex,
+  type WrittenReport,
+  writeReport,
+  writeReportInputs,
+} from './report-files.ts'
 export { checkReceipt, postResult, type ReceiptDeps, type ResultInput } from './results.ts'
 export {
   type AccountState,

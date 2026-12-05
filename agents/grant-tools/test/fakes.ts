@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { GrantRequest, TreasuryDecision } from '@probono/shared'
 import {
+  type GrantLedger,
   type GrantView,
   type ListedRequest,
   type PaidCallResult,
@@ -257,7 +258,22 @@ export function successes(): Backend {
         ),
       }
     },
+    grantLedger: async () => ledger,
   }
+}
+
+export const ledger: GrantLedger = {
+  grantId: GRANT_ID,
+  account: GRANT_ACCOUNT,
+  state: 'active',
+  title: 'Summaries',
+  budget: 20_000n,
+  plan: [{ provider: 'node-1.probono.eth', model: 'stub-model', calls: 2, unitPrice: 10_000n }],
+  accepted: 20_000n,
+  spent: 10_000n,
+  refunded: 0n,
+  reserved: 0n,
+  payments: [{ transactionId: PAY_TX, amount: 10_000n }],
 }
 
 const treasuryInputs: TreasuryInputs = {
@@ -324,6 +340,7 @@ export function untouchable(): Backend {
     treasuryQuote: touched,
     proposeSwap: touched,
     executeSwap: touched,
+    grantLedger: touched,
   }
 }
 
@@ -340,6 +357,10 @@ export function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     waitMaxSeconds: 60,
     names: 'ENS on Sepolia through the public default RPC at ethereum-sepolia-rpc.publicnode.com',
     secrets: [SECRET],
+    recordsDir: join(dataDir, 'records'),
+    reportsDir: join(dataDir, 'reports'),
+    jobDir: null,
+    resultBaseUrl: null,
     ...overrides,
   }
 }

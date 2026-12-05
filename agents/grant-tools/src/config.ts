@@ -20,6 +20,10 @@ export type ServerConfig = {
   waitMaxSeconds: number
   names: string
   secrets: string[]
+  recordsDir: string
+  reportsDir: string
+  jobDir: string | null
+  resultBaseUrl: string | null
 }
 
 export const DEFAULT_SESSION_MAX_USDC = '0.10'
@@ -71,6 +75,26 @@ function sessionMaxTinybar(env: Env): bigint {
   return tinybar
 }
 
+function resultBaseUrl(env: Env): string | null {
+  const text = value(env, 'PROBONO_RESULT_BASE_URL')
+  if (text === undefined) return null
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new ConfigError('PROBONO_RESULT_BASE_URL must be an http or https URL')
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.search || url.hash) {
+    throw new ConfigError(
+      'PROBONO_RESULT_BASE_URL must be an http or https URL with no query or fragment',
+    )
+  }
+  if (url.username || url.password) {
+    throw new ConfigError('PROBONO_RESULT_BASE_URL must not carry credentials')
+  }
+  return text.replace(/\/+$/, '')
+}
+
 function secretVariants(env: Env): string[] {
   return secretNames
     .map((name) => value(env, name))
@@ -101,6 +125,10 @@ export function loadConfig(env: Env): ServerConfig {
     waitMaxSeconds: wholeNumber(env, 'AGENT_WAIT_MAX_SECONDS', DEFAULT_WAIT_MAX_SECONDS, 1),
     names: namesOf(env),
     secrets: secretVariants(env),
+    recordsDir: resolve(value(env, 'PROBONO_RECORDS_DIR') ?? join(dataDir, 'records')),
+    reportsDir: resolve(value(env, 'PROBONO_REPORTS_DIR') ?? join(dataDir, 'reports')),
+    jobDir: value(env, 'PROBONO_JOB_DIR') ? resolve(value(env, 'PROBONO_JOB_DIR') as string) : null,
+    resultBaseUrl: resultBaseUrl(env),
   }
 }
 

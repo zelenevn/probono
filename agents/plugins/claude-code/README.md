@@ -83,6 +83,8 @@ PROBONO_TREASURY_POLICY=/path/treasury-policy.json \
 node ~/.claude/plugins/cache/probono/probono/<version>/dist/run-donor.mjs
 ```
 
+`dist/run-lab.mjs --task <file>` does the same for the lab with a task file as the prompt; it exits `0` when it posted a result and `4` when it completed without one, otherwise as below (see [`agents/grant-tools/README.md`](../../grant-tools/README.md#the-unattended-lab)). The job tools need `PROBONO_JOB_DIR`, and `post_result` with `from_report` needs `PROBONO_RESULT_BASE_URL`; neither is a plugin setting yet, so set them in the environment.
+
 In practice put the variables in a file readable only by you and run `node --env-file=donor.env .../run-donor.mjs` from cron or launchd. Exit codes: `0` the run completed and gave, `4` it completed with nothing to fund, `1` it did not complete or did nothing (for example the tools server did not connect), `2` a setting is wrong, `3` another run holds the funding lock or the run lock (it stops at once, before starting the agent), `5` it timed out, `130` or `143` it was stopped by SIGINT or SIGTERM. A lock left by a run that is no longer running is taken over. `AGENT_MODEL`, `AGENT_MAX_TURNS` (default 40), `AGENT_RUN_TIMEOUT_SECONDS` (default 1800) and `AGENT_KILL_GRACE_SECONDS` (default 10) tune the run; `CLAUDE_BIN` names the `claude` executable if it is not on `PATH`.
 
 ## Decision log, reports and the pause switch
@@ -104,11 +106,20 @@ touch <data folder>/PAUSED
 
 While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. If the file's folder cannot be read, the agent counts as paused. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
 
+## New in 0.4.0
+
+- `job_items` (lab): returns a fixed job's title, specification, plan and one ready-made prompt per item, so the agent passes each prompt to `paid_call` as given.
+- `synthesis_prompt` (lab): assembles the job's last prompt from the answers the grant's paid calls returned.
+- `build_report` (lab): writes the grant's self-contained HTML report and returns its path, SHA-256, public address and a summary; `post_result` with `from_report: true` publishes it.
+- `dist/run-lab.mjs --task <file>`: one unattended lab run with a task file as the prompt (see "The unattended donor" above).
+
+Follow-up: the job folder (`PROBONO_JOB_DIR`) and the report's base URL (`PROBONO_RESULT_BASE_URL`) are not plugin settings yet; set them in the environment.
+
 ## Tools
 
 | Role | Tool | Moves money or posts |
 | --- | --- | --- |
-| lab | `quote_provider`, `grant_status`, `wait_for_funding`, `check_receipt` | no |
+| lab | `quote_provider`, `grant_status`, `wait_for_funding`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report` | no (`build_report` writes a local file) |
 | lab | `open_grant`, `publish_request`, `post_result` | posts |
 | lab | `paid_call` | pays from the grant |
 | donor | `list_requests`, `verify_request`, `grant_status`, `donor_standing` | no |
