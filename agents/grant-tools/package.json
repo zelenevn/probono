@@ -20,7 +20,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@probono/shared": "file:../../packages/shared",
-    "@probono/tools": "file:../../packages/tools",
+    "@probono/tools": "file:../tools",
     "zod": "4.6.7"
   },
   "devDependencies": {

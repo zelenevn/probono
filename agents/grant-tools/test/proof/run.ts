@@ -32,20 +32,23 @@ import {
   readUsdcBalance,
   type ToolsContext,
 } from '@probono/tools'
-import { startTestProvider } from '../../../../packages/tools/test/support/test-provider.ts'
-import { restoredReservations, signerDeps } from '../../../../services/signer/src/app.ts'
-import { topicPublisher } from '../../../../services/signer/src/decision-log.ts'
-import { hederaAccountCreator, testnetClient } from '../../../../services/signer/src/hedera.ts'
-import { transferPreparer } from '../../../../services/signer/src/payment-transfer.ts'
-import { openRegistryFromLedger } from '../../../../services/signer/src/rebuild-command.ts'
-import { oneAtATimePerKey } from '../../../../services/signer/src/serialized.ts'
-import { createSignerServer } from '../../../../services/signer/src/server.ts'
-import { loadOperator } from '../../../../services/signer/src/settings.ts'
+import { restoredReservations, signerDeps } from '../../../../backend/policy-signer/src/app.ts'
+import { topicPublisher } from '../../../../backend/policy-signer/src/decision-log.ts'
+import {
+  hederaAccountCreator,
+  testnetClient,
+} from '../../../../backend/policy-signer/src/hedera.ts'
+import { transferPreparer } from '../../../../backend/policy-signer/src/payment-transfer.ts'
+import { openRegistryFromLedger } from '../../../../backend/policy-signer/src/rebuild-command.ts'
+import { oneAtATimePerKey } from '../../../../backend/policy-signer/src/serialized.ts'
+import { createSignerServer } from '../../../../backend/policy-signer/src/server.ts'
+import { loadOperator } from '../../../../backend/policy-signer/src/settings.ts'
 import {
   createAccount,
   createScratchTopic,
   sendUsdc,
-} from '../../../../services/signer/test/support/testnet.ts'
+} from '../../../../backend/policy-signer/test/support/testnet.ts'
+import { startTestProvider } from '../../../tools/test/support/test-provider.ts'
 import { loadConfig } from '../../src/config.ts'
 import { runHeadless } from '../../src/headless.ts'
 

@@ -8,19 +8,22 @@ import { AccountCreateTransaction, type Client, Hbar, PrivateKey } from '@hiero-
 import { config, readTopic, type TopicMessage } from '@probono/shared'
 import { postMessage } from '@probono/shared/hedera'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { restoredReservations, signerDeps } from '../../../../services/signer/src/app.ts'
-import { topicPublisher } from '../../../../services/signer/src/decision-log.ts'
-import { hederaAccountCreator, testnetClient } from '../../../../services/signer/src/hedera.ts'
-import { transferPreparer } from '../../../../services/signer/src/payment-transfer.ts'
-import { openRegistryFromLedger } from '../../../../services/signer/src/rebuild-command.ts'
-import { oneAtATimePerKey } from '../../../../services/signer/src/serialized.ts'
-import { createSignerServer } from '../../../../services/signer/src/server.ts'
-import { loadOperator, type Operator } from '../../../../services/signer/src/settings.ts'
+import { restoredReservations, signerDeps } from '../../../../backend/policy-signer/src/app.ts'
+import { topicPublisher } from '../../../../backend/policy-signer/src/decision-log.ts'
+import {
+  hederaAccountCreator,
+  testnetClient,
+} from '../../../../backend/policy-signer/src/hedera.ts'
+import { transferPreparer } from '../../../../backend/policy-signer/src/payment-transfer.ts'
+import { openRegistryFromLedger } from '../../../../backend/policy-signer/src/rebuild-command.ts'
+import { oneAtATimePerKey } from '../../../../backend/policy-signer/src/serialized.ts'
+import { createSignerServer } from '../../../../backend/policy-signer/src/server.ts'
+import { loadOperator, type Operator } from '../../../../backend/policy-signer/src/settings.ts'
 import {
   createScratchTopic,
   sendUsdc,
   waitFor,
-} from '../../../../services/signer/test/support/testnet.ts'
+} from '../../../../backend/policy-signer/test/support/testnet.ts'
 import { runCli } from '../../src/cli.ts'
 import { lookupPayment } from '../../src/mirror.ts'
 import { startTestProvider, type TestProvider } from '../support/test-provider.ts'
