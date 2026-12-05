@@ -55,15 +55,18 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
     mirror: { fetch: signer.mirrorFetch },
   })
   const opened = await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
-  signer.views.set(
-    opened.grantId,
-    grantView(opened.grantId, {
-      account: opened.accountId,
-      state: 'active',
-      accepted: 100_000n,
-      terms: { budget: 100_000n, fundBy: 1, spendBy: 2 },
-    }),
-  )
+  const second = await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
+  for (const grant of [opened, second]) {
+    signer.views.set(
+      grant.grantId,
+      grantView(grant.grantId, {
+        account: grant.accountId,
+        state: 'active',
+        accepted: 100_000n,
+        terms: { budget: 100_000n, fundBy: 1, spendBy: 2 },
+      }),
+    )
+  }
   signer.requestPayment = async (body) => policySignedPayment(body, opened.accountId, policyKey)
   const gateway = fakeGateway()
   let receipts: TopicRead = { messages: [], rejected: [], nextSequence: 1 }
@@ -94,6 +97,7 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
     signer,
     gateway,
     grantId: opened.grantId,
+    secondGrantId: second.grantId,
     recordsDir: join(scratch.dir, 'records'),
     reads,
     setReceipts: (read: TopicRead) => {
@@ -463,5 +467,47 @@ describe('call desk', () => {
     expect(lines).toEqual([
       `grant ${grantId}: transaction 0.0.7162784-1796388464-000000011 ended in paid_but_no_answer (502): paid, but no answer: HTTP 400`,
     ])
+  })
+
+  it('releases the grant’s lock after a failed call', async () => {
+    let fail = true
+    const { calls, grantId } = await world({
+      runCall: async () => {
+        if (fail) throw new ToolsError('signer_refused', 'not_in_plan')
+        return {
+          answer: 'a',
+          amount: 1n,
+          transactionId: '0.0.2-1796388464-000000001',
+        } as GrantCallResult
+      },
+      checkReceipt: async () => ({ status: 'missing', sequenceNumber: null, mismatches: [] }),
+    })
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe(
+      'tools signer_refused not_in_plan',
+    )
+    fail = false
+    expect((await calls.call(LAB_ACCOUNT, grantId, body)).answer).toBe('a')
+  })
+
+  it('holds the lock and the rate limit per grant', async () => {
+    let release: () => void = () => undefined
+    const result = { answer: 'a', amount: 1n, transactionId: '0.0.2-1796388464-000000001' }
+    const { calls, grantId, secondGrantId } = await world({
+      runCall: (input) =>
+        input.grantId === grantId && input.request.messages[0]?.content === 'hold'
+          ? new Promise((done) => {
+              release = () => done(result as GrantCallResult)
+            })
+          : Promise.resolve(result as GrantCallResult),
+      checkReceipt: async () => ({ status: 'missing', sequenceNumber: null, mismatches: [] }),
+    })
+    const held = calls.call(LAB_ACCOUNT, grantId, { ...body, prompt: 'hold' })
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('409 call_in_progress')
+    expect((await calls.call(LAB_ACCOUNT, secondGrantId, body)).answer).toBe('a')
+    release()
+    await held
+    for (let at = 1; at < CALLS_PER_MINUTE; at += 1) await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('429 too_many_calls')
+    expect((await calls.call(LAB_ACCOUNT, secondGrantId, body)).answer).toBe('a')
   })
 })

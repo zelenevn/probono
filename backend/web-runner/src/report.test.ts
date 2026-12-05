@@ -76,4 +76,18 @@ describe('renderCallReport', () => {
   it('says so when there are no calls', () => {
     expect(renderCallReport(grant, [])).toContain('No calls were made from this grant here.')
   })
+
+  it('escapes the provider name and the model', () => {
+    const html = renderCallReport(grant, [
+      {
+        ...answered,
+        providerName: '<b>gw</b>.providers.probono.eth',
+        model: 'm"<script>x</script>',
+      },
+    ])
+    expect(html).toContain('&lt;b&gt;gw&lt;/b&gt;.providers.probono.eth')
+    expect(html).toContain('m&quot;&lt;script&gt;x&lt;/script&gt;')
+    expect(html).not.toContain('<b>gw')
+    expect(html).not.toContain('<script')
+  })
 })
