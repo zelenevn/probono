@@ -143,7 +143,11 @@ export function CallsPanel({
                   {c.model} · {formatUsdc(c.amount)} USDC · receipt {c.receipt}
                 </summary>
                 <p className={s.prompt}>{c.prompt}</p>
-                <p className={s.answerText}>{c.answer}</p>
+                {c.answer === null ? (
+                  <p className="pb-hint">No answer ({c.outcome ?? 'not answered'}).</p>
+                ) : (
+                  <p className={s.answerText}>{c.answer}</p>
+                )}
                 <ExtLink href={hashscanTransaction(c.transactionId)}>
                   {toDisplayTxId(c.transactionId)}
                 </ExtLink>

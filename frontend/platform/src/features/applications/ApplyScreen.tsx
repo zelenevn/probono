@@ -33,10 +33,11 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
   const parent = networkFrom(config.data).ens[spec.parent]
   const ensName = (label: string) => `${label}.${parent}`
   const fieldOrder = spec.fields.map((f) => f.name)
-  const { form, setForm, shown, control, check, formRef, id } = useApplicationForm(
+  const { form, setForm, shown, control, check, formRef, id, discardDraft } = useApplicationForm(
     emptyForm(spec),
     (values) => validateForm(role, values),
     fieldOrder,
+    `probono.apply.${role}`,
   )
   const setAgent = useCallback(
     (agentAccount: string) => setForm((f) => ({ ...f, agentAccount })),
@@ -66,6 +67,9 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
   const mine = useMyApplications(connected ? wallet.accountId : null)
   const [remembered] = useState(rememberedApplications)
   const justSent = flow.result?.ok ? flow.result.id : null
+  useEffect(() => {
+    if (justSent) discardDraft()
+  }, [justSent, discardDraft])
   const activeId =
     picked ??
     justSent ??

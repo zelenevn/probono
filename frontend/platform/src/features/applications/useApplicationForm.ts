@@ -1,15 +1,24 @@
-import { type ChangeEvent, useCallback, useId, useRef, useState } from 'react'
+import { type ChangeEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { clearDraft, readDraft, saveDraft } from './draft'
 import { describedBy } from './Field'
 
 // Form state shared by the lab and donor applications: values, errors shown after the first
-// submit attempt, and props for each native control.
+// submit attempt, and props for each native control. With `draftKey` the values survive a
+// reload of the tab (sessionStorage) until `discardDraft`.
 
 export function useApplicationForm<F extends Record<string, string>>(
   empty: F,
   validate: (form: F) => Partial<Record<keyof F, string>>,
   fieldOrder: readonly (keyof F & string)[],
+  draftKey?: string,
 ) {
-  const [form, setForm] = useState<F>(empty)
+  const [form, setForm] = useState<F>(() => (draftKey ? readDraft(draftKey, empty) : empty))
+  useEffect(() => {
+    if (draftKey) saveDraft(draftKey, form)
+  }, [draftKey, form])
+  const discardDraft = useCallback(() => {
+    if (draftKey) clearDraft(draftKey)
+  }, [draftKey])
   const [attempted, setAttempted] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
   const uid = useId()
@@ -38,5 +47,5 @@ export function useApplicationForm<F extends Record<string, string>>(
     return false
   }
 
-  return { form, setForm, errors, shown, control, check, formRef, id }
+  return { form, setForm, errors, shown, control, check, formRef, id, discardDraft }
 }

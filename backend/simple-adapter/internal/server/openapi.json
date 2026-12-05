@@ -177,7 +177,7 @@
       "ChatRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["model", "messages", "max_tokens"],
+        "required": ["model", "messages"],
         "properties": {
           "model": {
             "type": "string",
@@ -194,7 +194,18 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
-            "description": "Caps everything the model generates, reasoning included. The upper bound is `SIMPLE_ADAPTER_MAX_TOKENS` (8192 by default)."
+            "description": "Caps everything the model generates, reasoning included. The upper bound is `SIMPLE_ADAPTER_MAX_TOKENS` (8192 by default). Either this or `maxTokens` is required; when both are given, the smaller one is used."
+          },
+          "maxTokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "The canonical inference request's name for the same limit. The provider gateway adds `max_tokens` with its tier's limit when a body has none, so a canonical body can arrive with both; the smaller one is used."
+          },
+          "template": {
+            "type": "string",
+            "enum": ["chatml"],
+            "description": "The canonical inference request's prompt template. Only `chatml` is accepted; it has no effect on the vendor call."
           },
           "seed": {
             "type": "integer",
