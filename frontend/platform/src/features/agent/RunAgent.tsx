@@ -8,7 +8,6 @@ import {
   type AgentRole,
   MANDATE_FILE,
   pluginSettings,
-  settingsText,
   TREASURY_POLICY_FILE,
 } from './pluginSettings'
 
@@ -21,7 +20,7 @@ const EXAMPLE_TASK: Record<AgentRole, string> = {
 const joinPath = (folder: string, file: string) =>
   folder ? `${folder.replace(/[/\\]+$/, '')}/${file}` : `/path/to/${file}`
 
-/** "Run an agent": the plugin settings for this name, the donor's files and the first run. */
+/** "With an agent": numbered steps from installing the plugin to the first task. */
 export function RunAgent({
   role,
   accountId,
@@ -31,70 +30,77 @@ export function RunAgent({
   accountId: string
   ensName: string
 }) {
-  const headingId = useId()
   const folderId = useId()
   const [folder, setFolder] = useState('')
   const config = usePlatformConfig()
 
+  const files =
+    role === 'donor'
+      ? {
+          mandate: joinPath(folder, MANDATE_FILE),
+          treasuryPolicy: joinPath(folder, TREASURY_POLICY_FILE),
+        }
+      : undefined
+
+  const donorFiles = role === 'donor' && (
+    <li>
+      <h3 className={s.stepName}>Save your mandate and treasury policy</h3>
+      <MandateFiles />
+      <div className="pb-field">
+        <label className="pb-label" htmlFor={folderId}>
+          Folder with the two files on the agent’s machine
+        </label>
+        <input
+          id={folderId}
+          className="pb-input pb-input--mono"
+          placeholder="/home/you/probono"
+          spellCheck={false}
+          autoCapitalize="none"
+          value={folder}
+          onChange={(e) => setFolder(e.target.value.trim())}
+          aria-describedby={`${folderId}-hint`}
+        />
+        <p className="pb-hint" id={`${folderId}-hint`}>
+          The settings <span className="mono">donor_mandate</span> and{' '}
+          <span className="mono">treasury_policy</span> below take their absolute paths.
+        </p>
+      </div>
+    </li>
+  )
+
+  const lastSteps = (
+    <>
+      <li>
+        <h3 className={s.stepName}>Start the agent</h3>
+        <CodeBlock title="Terminal" text={`claude --agent probono:${role}\n`} />
+      </li>
+      <li>
+        <h3 className={s.stepName}>Give it a task</h3>
+        <p className={s.small}>One paragraph is enough, for example:</p>
+        <blockquote className={s.quote}>{EXAMPLE_TASK[role]}</blockquote>
+      </li>
+    </>
+  )
+
   return (
-    <section className={`pb-card ${s.path}`} aria-labelledby={headingId}>
-      <h2 id={headingId} className="pb-card__title">
-        Run an agent
-      </h2>
+    <div className={s.panel}>
       <p className={s.small}>
-        A Claude Code agent with the Probono plugin works for {ensName} on your machine. It holds
-        the agent account’s key there and signs everything itself.{' '}
-        <strong>
-          You enter the private key yourself in <span className="mono">/plugin configure</span>; the
-          platform never sees it.
-        </strong>
+        The agent works for <span className="mono">{ensName}</span> and signs with the agent
+        account’s key, which stays on your machine.{' '}
+        <strong>The platform never sees the key: you type it yourself.</strong>
       </p>
 
-      {role === 'donor' && (
-        <>
-          <MandateFiles />
-          <div className="pb-field">
-            <label className="pb-label" htmlFor={folderId}>
-              Folder with the two files on the agent’s machine
-            </label>
-            <input
-              id={folderId}
-              className="pb-input pb-input--mono"
-              placeholder="/home/you/probono"
-              spellCheck={false}
-              autoCapitalize="none"
-              value={folder}
-              onChange={(e) => setFolder(e.target.value.trim())}
-              aria-describedby={`${folderId}-hint`}
-            />
-            <p className="pb-hint" id={`${folderId}-hint`}>
-              Save both files there. The settings <span className="mono">donor_mandate</span> and{' '}
-              <span className="mono">treasury_policy</span> take their absolute paths.
-            </p>
-          </div>
-        </>
-      )}
-
       {!platformApiConfigured() ? (
-        <p className="pb-notice" role="status">
-          The platform API is not configured here, so the plugin settings cannot be shown.
-        </p>
+        <>
+          <p className="pb-notice" role="status">
+            The platform API is not configured here, so the plugin settings cannot be shown.
+          </p>
+          <ol className={s.steps}>{lastSteps}</ol>
+        </>
       ) : (
         <QueryState query={config}>
           {(cfg) => {
-            const block = pluginSettings({
-              role,
-              accountId,
-              ensName,
-              config: cfg,
-              files:
-                role === 'donor'
-                  ? {
-                      mandate: joinPath(folder, MANDATE_FILE),
-                      treasuryPolicy: joinPath(folder, TREASURY_POLICY_FILE),
-                    }
-                  : undefined,
-            })
+            const block = pluginSettings({ role, accountId, ensName, config: cfg, files })
             const ready = block.blockers.length === 0
             return (
               <>
@@ -113,34 +119,44 @@ export function RunAgent({
                     </button>
                   </div>
                 )}
-                <CodeBlock
-                  title="Plugin settings"
-                  text={settingsText(block)}
-                  copyLabel="Copy"
-                  disabled={!ready}
-                />
-                <p className={s.small}>
-                  Run the two commands in Claude Code. It asks for each setting when the plugin is
-                  installed; <span className="mono">/plugin configure probono@probono</span> changes
-                  them later. Leave <span className="mono">request_topic</span> and{' '}
-                  <span className="mono">receipt_topic</span> empty for the shared Probono topics,
-                  and type <span className="mono">private_key</span> yourself.
-                </p>
-                {block.notes.map((n) => (
-                  <p key={n} className="pb-notice">
-                    {n}
-                  </p>
-                ))}
+                <ol className={s.steps}>
+                  <li>
+                    <h3 className={s.stepName}>Install the Probono plugin</h3>
+                    <p className={s.small}>Run both commands in Claude Code.</p>
+                    <CodeBlock
+                      title="Claude Code"
+                      text={`${block.commands.join('\n')}\n`}
+                      disabled={!ready}
+                    />
+                  </li>
+                  {donorFiles}
+                  <li>
+                    <h3 className={s.stepName}>Enter the settings</h3>
+                    <p className={s.small}>
+                      Claude Code asks for each one while installing. Leave{' '}
+                      <span className="mono">request_topic</span> and{' '}
+                      <span className="mono">receipt_topic</span> empty for the shared topics, and
+                      type <span className="mono">private_key</span> yourself. To change them later:{' '}
+                      <span className="mono">/plugin configure probono@probono</span>.
+                    </p>
+                    <CodeBlock
+                      title="Settings"
+                      text={`${block.settings.map(([k, v]) => `${k}=${v}`).join('\n')}\n`}
+                      disabled={!ready}
+                    />
+                    {block.notes.map((n) => (
+                      <p key={n} className="pb-notice">
+                        {n}
+                      </p>
+                    ))}
+                  </li>
+                  {lastSteps}
+                </ol>
               </>
             )
           }}
         </QueryState>
       )}
-
-      <h3 className={s.subTitle}>First run</h3>
-      <CodeBlock title="Start the agent" text={`claude --agent probono:${role}\n`} />
-      <p className={s.small}>Then give it a task in one paragraph, for example:</p>
-      <blockquote className={s.quote}>{EXAMPLE_TASK[role]}</blockquote>
-    </section>
+    </div>
   )
 }

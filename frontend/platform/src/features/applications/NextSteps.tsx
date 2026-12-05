@@ -1,18 +1,26 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { RunAgent } from '../agent/RunAgent'
 import type { ApplicationRecord } from './api'
 import { ROLES } from './roles'
 import s from './Status.module.css'
 
-const BROWSER_TEXT = {
-  lab: 'Open a grant, publish its request, make paid model calls and publish the report, all from this site. Your wallet signs the request and the result, so they come from your lab’s account. For the paid calls a small service, the web runner, creates and keeps one key per grant: that key moves only that grant’s money, only with the policy signer’s approval and only within the plan.',
-  donor:
-    'Open a grant that is collecting funds, read its checks and press "Fund this grant". Your wallet sends USDC straight to the grant account; anything left unspent comes back to the same account.',
-  provider: '',
+const BROWSER_POINTS = {
+  lab: [
+    'Open a grant and publish its request.',
+    'Make the paid model calls once donors fund it.',
+    'Publish the report as the result.',
+  ],
+  donor: [
+    'Open a grant that is collecting funds and read its checks.',
+    'Press "Fund this grant": your wallet sends USDC straight to the grant account.',
+    'Anything left unspent comes back to the same account.',
+  ],
 } as const
 
-/** After the name is issued: work in the browser or run an agent, side by side. */
+type Path = 'browser' | 'agent'
+
+/** After the name is issued: pick a way to work, then see only that way's steps. */
 export function NextSteps({
   application,
   walletAccount,
@@ -21,28 +29,48 @@ export function NextSteps({
   walletAccount: string | null
 }) {
   const headingId = useId()
-  const browserId = useId()
-  const spec = ROLES[application.role]
+  const [path, setPath] = useState<Path>('browser')
 
   if (application.role === 'provider') return <ProviderNext application={application} />
-
+  const role = application.role
+  const spec = ROLES[role]
   const sameAccount = walletAccount !== null && walletAccount === application.agentAccount
+
+  const option = (value: Path, title: string, text: string) => (
+    <button
+      type="button"
+      className={s.option}
+      aria-pressed={path === value}
+      onClick={() => setPath(value)}
+    >
+      <span className={s.optionTitle}>{title}</span>
+      <span className={s.optionText}>{text}</span>
+    </button>
+  )
+
   return (
-    <section className={s.path} aria-labelledby={headingId}>
-      <h2 id={headingId} className="pb-title">
-        Your name is ready. Choose how to work
+    <section className={s.next} aria-labelledby={headingId}>
+      <h2 id={headingId} className="pb-card__title">
+        How do you want to work?
       </h2>
-      <p className={s.small}>Both paths work with the same name, and you can mix them.</p>
-      <div className={s.paths}>
-        <section className={`pb-card ${s.path}`} aria-labelledby={browserId}>
-          <h2 id={browserId} className="pb-card__title">
-            Work in the browser
-          </h2>
-          <p className={s.small}>{BROWSER_TEXT[application.role]}</p>
+      <fieldset className={s.choice} aria-labelledby={headingId}>
+        {option('browser', 'In the browser', 'On this site. Your wallet confirms every step.')}
+        {option('agent', 'With an agent', 'Claude Code works for you from your own machine.')}
+      </fieldset>
+
+      {path === 'browser' ? (
+        <div className={s.panel}>
+          <ul className={s.points}>
+            {BROWSER_POINTS[role].map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
           <p className={s.small}>
-            You confirm every signature in your wallet, and the page says what you sign first.
+            {role === 'lab'
+              ? 'Your wallet signs the request and the result, and the page says what you sign first. The paid calls go through the web runner: one key per grant that moves only that grant’s money, within the plan and with the policy signer’s approval.'
+              : 'Your wallet confirms every payment, and the page says what you sign first.'}
           </p>
-          {application.role === 'lab' && !sameAccount && (
+          {role === 'lab' && !sameAccount && (
             <p className="pb-notice">
               The browser workspace needs your name to point to the connected wallet’s account.
               {` ${application.ensName}`} points to {application.agentAccount}
@@ -51,16 +79,13 @@ export function NextSteps({
           )}
           <p>
             <Link className="pb-btn pb-btn--primary" to={spec.browserPath}>
-              {application.role === 'lab' ? 'Open the lab workspace' : 'Find a grant to fund'}
+              {role === 'lab' ? 'Open the lab workspace' : 'Find a grant to fund'}
             </Link>
           </p>
-        </section>
-        <RunAgent
-          role={application.role}
-          accountId={application.agentAccount}
-          ensName={application.ensName}
-        />
-      </div>
+        </div>
+      ) : (
+        <RunAgent role={role} accountId={application.agentAccount} ensName={application.ensName} />
+      )}
     </section>
   )
 }

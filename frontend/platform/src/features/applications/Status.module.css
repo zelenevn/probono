@@ -94,7 +94,8 @@ li[data-state="pending"] .stepTitle {
   max-width: 100%;
 }
 
-/* Plugin settings: an inverted code block (dark on the light theme). */
+/* Code to copy: a sunken panel in both themes. Long values (policy_key) wrap, so nothing
+   hides behind a horizontal scrollbar. */
 .copy svg {
   width: 14px;
   height: 14px;
@@ -102,16 +103,17 @@ li[data-state="pending"] .stepTitle {
 
 .env {
   margin: 0;
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-text);
-  color: var(--color-text-inverse);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: var(--leading-relaxed);
   font-variant-ligatures: none;
-  overflow-x: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Copyable code and files */
@@ -162,7 +164,131 @@ li[data-state="pending"] .stepTitle {
   gap: var(--space-4);
 }
 
-/* Next steps: two paths side by side */
+/* Next steps: choose a way to work, then see only its steps */
+.next {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.choice {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-3);
+}
+
+.option {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.option:hover {
+  border-color: var(--color-text-muted);
+}
+
+.option:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.option[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.optionTitle {
+  font-weight: var(--weight-semibold);
+}
+
+.optionText {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.panel {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.panel > p {
+  margin: 0;
+}
+
+.points {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.points li::marker {
+  color: var(--color-text-subtle);
+}
+
+/* Numbered steps: the number in a ring, the step's content beside it. */
+.steps {
+  counter-reset: step;
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps > li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  column-gap: var(--space-4);
+  row-gap: var(--space-3);
+  align-content: start;
+}
+
+.steps > li::before {
+  content: counter(step);
+  grid-column: 1;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  border: 1px solid var(--color-border-strong);
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+}
+
+.steps > li > * {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.stepName {
+  grid-row: 1;
+  align-self: center;
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+}
+
+/* Provider: one card once the name is issued */
 .paths {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
