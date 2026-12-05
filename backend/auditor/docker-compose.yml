@@ -1,0 +1,100 @@
+# The auditor, its Postgres and one worker for local runs. Run from this
+# folder:
+#
+#   docker compose up -d --build     (with Colima: docker --context colima compose up -d --build)
+#   docker compose up -d postgres    (only the database, for go run and go test)
+#
+# The auditor needs .env and registry.json, the worker .env.worker and
+# worker-models.json, all in this folder:
+#
+#   cp .env.example .env                                # fill in
+#   cp .env.worker.example .env.worker                  # fill in
+#   cp registry.example.json registry.json              # models and providers
+#   cp worker-models.example.json worker-models.json    # what the reference server has
+#
+# The database is published on 127.0.0.1:5433, next to the indexer's 5432.
+#
+# The build context is the repository root: the auditor imports
+# packages/shared. One image holds both binaries.
+#
+# A second model with its own reference server is one more worker: copy the
+# auditor-worker service under a new name with its own env file and models
+# file.
+
+name: probono-auditor
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: auditor
+      # Local only: the port below is published on 127.0.0.1.
+      POSTGRES_PASSWORD: ${AUDITOR_POSTGRES_PASSWORD:-auditor}
+      POSTGRES_DB: auditor
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${AUDITOR_POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auditor -d auditor"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+  auditor:
+    build:
+      context: ../..
+      dockerfile: backend/auditor/Dockerfile
+    image: auditor:dev
+    env_file:
+      # Not required, so that the database can be started alone without it.
+      - path: ./.env
+        required: false
+    environment:
+      # These win over .env, which may hold go run values.
+      AUDITOR_ADDR: 0.0.0.0:8082
+      AUDITOR_DATABASE_URL: postgres://auditor:${AUDITOR_POSTGRES_PASSWORD:-auditor}@postgres:5432/auditor
+      AUDITOR_REGISTRY_FILE: /etc/auditor/registry.json
+    volumes:
+      - ./registry.json:/etc/auditor/registry.json:ro
+    ports:
+      # Plain HTTP: put a TLS proxy in front before publishing it more widely.
+      - "127.0.0.1:${AUDITOR_PORT:-8082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  auditor-worker:
+    image: auditor:dev
+    entrypoint: ["/auditor-worker"]
+    env_file:
+      # Its own file: the worker is not given the auditor's Hedera key.
+      - path: ./.env.worker
+        required: false
+    environment:
+      AUDITOR_WORKER_ADDR: 0.0.0.0:8086
+      AUDITOR_WORKER_DATABASE_URL: postgres://auditor:${AUDITOR_POSTGRES_PASSWORD:-auditor}@postgres:5432/auditor
+      AUDITOR_WORKER_MODELS_FILE: /etc/auditor/worker-models.json
+    volumes:
+      - ./worker-models.json:/etc/auditor/worker-models.json:ro
+    healthcheck:
+      # The image's own check is the auditor's.
+      test: ["CMD", "/auditor-worker", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # The auditor migrates the database; the worker only waits for it.
+      auditor:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  # The audits, the queue and the outbox. Scores can be worked out again from
+  # the receipt log; accepted audits without a verdict cannot.
+  pgdata:

@@ -1,3 +1,6 @@
-# local registry, audits and outbox
+# local registry and worker models file
 /registry.json
-/data/
+/worker-models.json
+
+# The root .gitignore keeps .env.* out; this one is an example.
+!.env.worker.example

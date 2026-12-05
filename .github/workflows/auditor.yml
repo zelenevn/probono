@@ -44,6 +44,23 @@ jobs:
       # preinstalled Go downloads it and checks it against the Go checksum
       # database.
       GOTOOLCHAIN: go1.26.11
+      # The store, worker, server and end-to-end tests run against the
+      # service below; without it they are skipped.
+      AUDITOR_TEST_DATABASE_URL: postgres://auditor:auditor@127.0.0.1:5432/auditor
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: auditor
+          POSTGRES_PASSWORD: auditor
+          POSTGRES_DB: auditor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U auditor -d auditor"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
     defaults:
       run:
         working-directory: backend/auditor
