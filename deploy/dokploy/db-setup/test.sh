@@ -131,6 +131,19 @@ for name in $logins; do
   done
 done
 
+echo "== database rights"
+for name in $logins; do
+  if docker exec -e PGPASSWORD="$(password_of "$name")" "$db" \
+    psql -h "$db" -U "$name" -d template1 -qAt -c 'select 1' >/dev/null 2>&1; then
+    fail "$name can connect to template1"
+  fi
+  if as "$name" -c "create temporary table scratch (id int)" 2>/dev/null; then
+    fail "$name can create temporary tables in probono"
+  fi
+done
+[ "$(docker exec "$db" psql -U probono_admin -d probono -qAt -c "select has_database_privilege('public', 'probono', 'connect')")" = f ] \
+  || fail "PUBLIC can still connect to probono"
+
 echo "== rotation"
 docker run --rm --network "$net" -e PROBONO_DB_HOST="$db" -e PROBONO_DB_ADMIN_PASSWORD="$admin" \
   -e PROBONO_DB_WEB_RUNNER_PASSWORD=rotated0123456789abcdef "$tag" >/dev/null

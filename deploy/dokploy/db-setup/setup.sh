@@ -44,7 +44,19 @@ until pg_isready -q; do
   sleep 2
 done
 
-psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -c 'revoke create on schema public from public'
+psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
+\set VERBOSITY terse
+revoke create on schema public from public;
+select format('revoke connect, temporary on database %I from public', current_database()) \gexec
+select (select rolsuper from pg_roles where rolname = current_user)
+  or pg_get_userbyid(datdba) = current_user as may_revoke
+from pg_database where datname = 'template1' \gset
+\if :may_revoke
+revoke connect on database template1 from public;
+\else
+\echo db-setup: cannot revoke connect on database template1 from public as :USER (neither superuser nor its owner); do it as its owner
+\endif
+SQL
 
 for name in $logins; do
   variable=$(variable_of "$name")
@@ -70,6 +82,7 @@ where n.nspname = :'login' and n.nspowner <> (select oid from pg_roles where rol
 select format('create schema if not exists %I authorization %I', :'login', :'login') \gexec
 select format('revoke all on schema %I from public', :'login') \gexec
 select format('alter role %I set search_path = %I', :'login', :'login') \gexec
+select format('grant connect on database %I to %I', current_database(), :'login') \gexec
 SQL
   then
     echo "db-setup: stopped at login $name" >&2
