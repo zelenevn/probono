@@ -12,7 +12,7 @@ TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet on
 - **The signer's token for opening grants** (`POLICY_SIGNER_TOKEN`), as a setting.
 - It never holds a user's account key. Sign-in proves the account with one wallet signature; the lab's account key stays in the wallet.
 
-Its state is in PostgreSQL (`WEB_RUNNER_DB_URL`); it needs no volume of its own. In Dokploy that is the shared instance `probono-db-hr40lv`, database `probono`, reached over the external network `dokploy-network`. The login `web_runner` (password `PROBONO_DB_WEB_RUNNER_PASSWORD`) owns the schema `web_runner` and has `search_path = web_runner` set on the role, so the migrations and every query land in that schema with no schema name in the code. It needs no superuser right and no right on `public`. The login and schema are made by the `db-setup` service of the compose file. The tables:
+Its state is in PostgreSQL (`WEB_RUNNER_DB_URL`); it needs no volume of its own. In Dokploy that is the shared instance `probono-db-hr40lv`, database `probono`, reached over the external network `probono-db`. The login `web_runner` (password `PROBONO_DB_WEB_RUNNER_PASSWORD`) owns the schema `web_runner` and has `search_path = web_runner` set on the role, so the migrations and every query land in that schema with no schema name in the code. It needs no superuser right and no right on `public`. The login and schema are made by the `db-setup` service of the compose file. The tables:
 
 | Table | What |
 | --- | --- |

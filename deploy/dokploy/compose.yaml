@@ -293,15 +293,13 @@ services:
       PROBONO_NAME_SOURCE: ens
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
     depends_on:
       policy-signer:
         condition: service_started
       db-setup:
+        # db-setup creates the web_runner login and schema; if it fails, the web runner does not start.
         condition: service_completed_successfully
-        # db-setup creates the web_runner login and schema; without it the deploy goes on
-        # and only the web runner fails.
-        required: false
 
 volumes:
   receipts:
@@ -312,5 +310,5 @@ volumes:
   platform-api-state:
 
 networks:
-  dokploy-network:
+  probono-db:
     external: true
