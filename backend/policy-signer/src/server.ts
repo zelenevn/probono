@@ -158,8 +158,21 @@ function allow(request: IncomingMessage, method: string): void {
   }
 }
 
+const publicPaths = /^\/(?:healthz|policy-key|grants|grants\/[^/]+)$/
+
+function isPublicRead(request: IncomingMessage, pathname: string): boolean {
+  return (request.method === 'GET' || request.method === 'OPTIONS') && publicPaths.test(pathname)
+}
+
 async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps) {
   const { pathname, searchParams } = new URL(request.url ?? '/', 'http://signer')
+  if (isPublicRead(request, pathname)) {
+    response.setHeader('access-control-allow-origin', '*')
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, { 'access-control-allow-methods': 'GET' })
+      return response.end()
+    }
+  }
   if (pathname === '/healthz') {
     allow(request, 'GET')
     return send(response, 200, { status: 'ok' })

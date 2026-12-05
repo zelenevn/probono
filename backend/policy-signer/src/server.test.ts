@@ -41,6 +41,23 @@ afterEach(async () => {
   close = undefined
 })
 
+async function startRaw(overrides: Partial<ServerDeps> = {}) {
+  const server = createSignerServer({
+    policyKey,
+    grantsToken: TOKEN,
+    openGrant: async () => opened,
+    openSignedGrant: async () => opened,
+    grantView: async (grantId) => (grantId === view.grantId ? view : null),
+    listGrants: async () => listing,
+    requestPayment: async () => approval,
+    log: () => undefined,
+    ...overrides,
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  close = () => new Promise((done) => server.close(() => done()))
+  return { port: (server.address() as AddressInfo).port }
+}
+
 async function start(overrides: Partial<ServerDeps> = {}) {
   const logged: string[] = []
   const server = createSignerServer({
@@ -500,5 +517,57 @@ describe('POST /payments', () => {
   it('answers 405 to other methods', async () => {
     const { send } = await start()
     await expect(send('GET', '/payments', undefined, {})).resolves.toMatchObject({ status: 405 })
+  })
+})
+
+describe('reads from a browser', () => {
+  const origin = { origin: 'https://probono.example' }
+
+  it.each([
+    ['/healthz'],
+    ['/policy-key'],
+    ['/grants'],
+    [`/grants/${view.grantId}`],
+    ['/grants/grant-ffffffffffffffff'],
+  ])('lets any origin read GET %s', async (path) => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: origin })
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it.each([['/healthz'], ['/policy-key'], ['/grants'], [`/grants/${view.grantId}`]])(
+    'answers a preflight for GET %s with GET only',
+    async (path) => {
+      const { port } = await startRaw()
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: 'OPTIONS',
+        headers: { ...origin, 'access-control-request-method': 'GET' },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get('access-control-allow-origin')).toBe('*')
+      expect(response.headers.get('access-control-allow-methods')).toBe('GET')
+    },
+  )
+
+  it.each([
+    ['/grants', JSON.stringify({ labGrantKey: 'k', labAccountId: '0.0.6' })],
+    ['/payments', JSON.stringify({})],
+  ])('sends no CORS headers on POST %s', async (path, body) => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: 'POST',
+      body,
+      headers: { ...origin, 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('sends no CORS headers on a preflight for POST /payments', async () => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}/payments`, {
+      method: 'OPTIONS',
+      headers: { ...origin, 'access-control-request-method': 'POST' },
+    })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
   })
 })
