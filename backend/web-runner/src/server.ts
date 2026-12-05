@@ -159,35 +159,76 @@ function preflight(cors: Record<string, string>): Reply {
   }
 }
 
+function requestPath(request: IncomingMessage): string | null {
+  try {
+    return new URL(request.url ?? '/', 'http://runner').pathname
+  } catch {
+    return null
+  }
+}
+
+function handle(
+  request: IncomingMessage,
+  response: ServerResponse,
+  deps: RunnerDeps,
+  log: (line: string) => void,
+): void {
+  const pathname = requestPath(request)
+  if (pathname === null) {
+    send(
+      response,
+      json(400, {
+        error: 'invalid_request_target',
+        detail: 'the request target is not a path this service can read',
+      }),
+      corsHeaders(request, false, deps),
+    )
+    return
+  }
+  const publicRoute = pathname === '/healthz'
+  const cors = corsHeaders(request, publicRoute, deps)
+  if (request.method === 'OPTIONS') {
+    send(
+      response,
+      publicRoute ? { status: 204, body: '', contentType: 'text/plain' } : preflight(cors),
+      cors,
+    )
+    return
+  }
+  const handled = publicRoute
+    ? Promise.resolve().then(() => {
+        allow(request, 'GET')
+        return json(200, { status: 'ok' })
+      })
+    : route(request, pathname, deps)
+  handled.then(
+    (reply) => send(response, reply, cors),
+    (error: unknown) => {
+      const failure = asHttpError(error)
+      if (failure.status >= 500 && failure.code === 'internal_error') {
+        log(`${request.method} ${pathname} failed: ${errorMessage(error)}`)
+      }
+      send(response, json(failure.status, { error: failure.code, detail: failure.message }), cors)
+    },
+  )
+}
+
 export function createRunnerServer(deps: RunnerDeps): Server {
   const log = deps.log ?? ((line: string) => console.error(line))
   return createServer((request, response) => {
-    const { pathname } = new URL(request.url ?? '/', 'http://runner')
-    const publicRoute = pathname === '/healthz'
-    const cors = corsHeaders(request, publicRoute, deps)
-    if (request.method === 'OPTIONS') {
+    try {
+      handle(request, response, deps, log)
+    } catch (error) {
+      log(`${request.method} ${request.url} failed: ${errorMessage(error)}`)
+      if (response.headersSent) {
+        response.destroy()
+        return
+      }
       send(
         response,
-        publicRoute ? { status: 204, body: '', contentType: 'text/plain' } : preflight(cors),
-        cors,
+        json(500, { error: 'internal_error', detail: 'the web runner failed; see its log' }),
+        {},
       )
-      return
     }
-    const handled = publicRoute
-      ? Promise.resolve().then(() => {
-          allow(request, 'GET')
-          return json(200, { status: 'ok' })
-        })
-      : route(request, pathname, deps)
-    handled.then(
-      (reply) => send(response, reply, cors),
-      (error: unknown) => {
-        const failure = asHttpError(error)
-        if (failure.status >= 500 && failure.code === 'internal_error') {
-          log(`${request.method} ${pathname} failed: ${errorMessage(error)}`)
-        }
-        send(response, json(failure.status, { error: failure.code, detail: failure.message }), cors)
-      },
-    )
   })
 }

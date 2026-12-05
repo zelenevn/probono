@@ -1,4 +1,4 @@
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect } from 'node:net'
 import {
   SignerAnswerError,
   ToolsError,
@@ -21,6 +21,46 @@ afterEach(async () => {
 })
 
 type Sent = { status: number; headers: Headers; body: unknown; text: string }
+
+function rawGet(port: number, target: string): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1')
+    let text = ''
+    socket.setEncoding('utf8')
+    socket.setTimeout(2000, () => {
+      socket.destroy()
+      reject(new Error(`no answer to GET ${target}`))
+    })
+    socket.on('data', (chunk: string) => {
+      text += chunk
+    })
+    socket.on('error', reject)
+    socket.on('end', () => {
+      const split = text.indexOf('\r\n\r\n')
+      const head = text.slice(0, split).toLowerCase()
+      const status = Number(head.split(' ')[1])
+      let rest = text.slice(split + 4)
+      let body = ''
+      if (head.includes('transfer-encoding: chunked')) {
+        for (;;) {
+          const line = rest.indexOf('\r\n')
+          const size = Number.parseInt(rest.slice(0, line), 16)
+          if (!size) break
+          body += rest.slice(line + 2, line + 2 + size)
+          rest = rest.slice(line + 4 + size)
+        }
+      } else {
+        body = rest
+      }
+      try {
+        resolve({ status, body: JSON.parse(body) })
+      } catch {
+        resolve({ status, body: null })
+      }
+    })
+    socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`)
+  })
+}
 
 async function start(overrides: Partial<RunnerDeps> = {}) {
   const logged: string[] = []
@@ -101,7 +141,7 @@ async function start(overrides: Partial<RunnerDeps> = {}) {
     }
     return { status: response.status, headers: response.headers, body, text }
   }
-  return { send, logged }
+  return { send, logged, port }
 }
 
 const listed = {
@@ -272,6 +312,32 @@ describe('web runner server', () => {
     expect(notFound.status).toBe(404)
     const wrongMethod = await send('GET', '/session')
     expect(wrongMethod.status).toBe(405)
+  })
+
+  it.each(['//', '//?x', 'http://'])(
+    'answers 400 to the request target %s and keeps serving',
+    async (target) => {
+      const { send, port } = await start()
+      const answer = await rawGet(port, target)
+      expect(answer.status).toBe(400)
+      expect(answer.body).toEqual({ error: 'invalid_request_target', detail: expect.any(String) })
+      expect((await send('GET', '/healthz')).status).toBe(200)
+    },
+  )
+
+  it('answers 500 and logs when the request callback throws, and keeps serving', async () => {
+    const { send, logged } = await start({
+      allowedOrigins: {
+        includes: () => {
+          throw new Error('origins unreadable')
+        },
+      } as unknown as readonly string[],
+    })
+    const answer = await send('GET', '/grants', { headers: signedIn })
+    expect(answer.status).toBe(500)
+    expect(answer.body).toEqual({ error: 'internal_error', detail: expect.any(String) })
+    expect(logged.join('\n')).toContain('origins unreadable')
+    expect((await send('GET', '/healthz')).status).toBe(200)
   })
 
   it('hides an unexpected failure behind a 500 and logs it', async () => {
