@@ -468,7 +468,7 @@ describe('web runner server', () => {
     const detail = (line ?? '').slice(head.length)
     expect(detail).toHaveLength(300)
     expect(detail.startsWith(`upstream said??${forged}?xxx`)).toBe(true)
-    expect(line).not.toMatch(/[\r\n\u0007]/)
+    expect(line).not.toMatch(/[^\x20-\x7e]/)
   })
 
   it('logs no detail on the call and report routes, not even for an internal error', async () => {
