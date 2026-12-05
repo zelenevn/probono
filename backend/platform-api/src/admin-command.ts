@@ -114,7 +114,7 @@ async function approve(
   }
   const resolved = await deps.resolveName(record.ensName, namespaces[record.role])
   if (resolved?.account === record.agentAccount && record.status === 'approved') {
-    return alreadyIssued(deps, record, dryRun, givenTransaction)
+    return alreadyIssued(deps, record, dryRun, givenTransaction ?? record.ensTransaction)
   }
   if (resolved) {
     const agent =
@@ -156,6 +156,15 @@ async function approve(
     return 1
   }
   done.push(`${record.ensName} admitted in ENS with ${transaction}`)
+  try {
+    await deps.api.decide(record.id, { decision: 'ens_transaction', ensTransaction: transaction })
+  } catch (error) {
+    report(deps, done, [
+      `saving ${transaction} on ${record.id} failed: ${errorMessage(error)}; rerun approve with --ens-transaction ${transaction}`,
+    ])
+    return 1
+  }
+  done.push(`${transaction} saved on ${record.id}`)
   if (!(await waitForName(deps, record))) {
     report(deps, done, [
       `${record.ensName} does not yet resolve to ${record.agentAccount}; not marked name_issued`,

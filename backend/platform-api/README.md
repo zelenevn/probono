@@ -133,12 +133,19 @@ curl 'https://probono-platform-api.zlnck.dev/applications?account=0.0.11749487'
 
 ### `POST /admin/applications/{id}/decision`
 
-Admin. Bearer `PLATFORM_ADMIN_TOKEN`, compared in constant time. Body `{ "decision": "approve" }`, `{ "decision": "reject", "reason": "…" }` or `{ "decision": "name_issued", "ensTransaction": "0x…" }`; `ensTransaction` may be `null` or left out when the transaction is not known, and is then stored as `null`. Allowed moves: submitted to approved or rejected; approved to name_issued or rejected; anything else is `409 invalid_transition`. Answers the application.
+Admin. Bearer `PLATFORM_ADMIN_TOKEN`, compared in constant time. Body one of:
+
+- `{ "decision": "approve" }`: submitted to approved;
+- `{ "decision": "reject", "reason": "…" }`: submitted or approved to rejected;
+- `{ "decision": "ens_transaction", "ensTransaction": "0x…" }`: saves the ENS transaction on an approved application, which stays approved; the admin's command sends it as soon as the ENS write returns its hash;
+- `{ "decision": "name_issued" }`, with `"ensTransaction": "0x…"` or with the hash missing or `null`: approved to name_issued. A missing or `null` hash keeps the hash already saved; `ensTransaction` stays `null` only for a name issued outside the command.
+
+Anything else is `409 invalid_transition`. Answers the application.
 
 ```sh
 curl -X POST https://probono-platform-api.zlnck.dev/admin/applications/app-f25fe0510211ab35/decision \
-  -H "authorization: Bearer $PLATFORM_ADMIN_TOKEN" -H 'content-type: application/json' -d '{"decision":"approve"}'
-{"id":"app-f25fe0510211ab35","role":"lab","status":"approved",…,"approvedAt":"2026-12-05T18:02:11.000Z",…}
+  -H "authorization: Bearer $PLATFORM_ADMIN_TOKEN" -H 'content-type: application/json' -d '{"decision":"name_issued"}'
+{"id":"app-f25fe0510211ab35","role":"lab","status":"name_issued",…,"nameIssuedAt":"2026-12-05T18:04:30.000Z",…,"ensTransaction":"0x5f2c…"}
 ```
 
 ### `GET /admin/applications`
@@ -202,4 +209,4 @@ npm run admin -- reject <id> --reason "not a research lab"
 npm run admin -- approve <id> [--dry-run] [--ens-transaction 0x…]
 ```
 
-`approve` checks the name is still free in ENS, marks the application approved, admits the name with the shared registrar (`npm run ens -- admit …` in `packages/shared`, with `ENS_ADMIN_PRIVATE_KEY`; for a provider with `--endpoint openai=<endpoint> --models <models> --status active`), waits until the ENS reader resolves the name to the agent account, then marks it `name_issued` with the transaction. An application that is already approved is carried on from the ENS step. When its name already resolves to its agent account, `approve` marks it `name_issued` and says so; the transaction is then not known, so it records `--ens-transaction 0x…` when given and `null` otherwise. When the name resolves to any other account, or the application is still submitted and the name already resolves, it stops and prints what it found. `--dry-run` simulates the ENS write and changes nothing. A step that fails prints what was done and what was not.
+`approve` checks the name is still free in ENS, marks the application approved, admits the name with the shared registrar (`npm run ens -- admit …` in `packages/shared`, with `ENS_ADMIN_PRIVATE_KEY`; for a provider with `--endpoint openai=<endpoint> --models <models> --status active`), waits until the ENS reader resolves the name to the agent account, then marks it `name_issued` with the transaction. The hash is saved on the application (`ens_transaction`) as soon as the ENS write returns it, while the application is still approved and before the wait, so a rerun after a timeout has it. An application that is already approved is carried on from the ENS step. When its name already resolves to its agent account, `approve` marks it `name_issued` with the saved hash, or `--ens-transaction 0x…` when given, and says so; `null` is left only for a name issued outside the command. When the name resolves to any other account, or the application is still submitted and the name already resolves, it stops and prints what it found. `--dry-run` simulates the ENS write and changes nothing. A step that fails prints what was done and what was not.

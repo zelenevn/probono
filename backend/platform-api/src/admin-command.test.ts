@@ -50,6 +50,13 @@ function setup(fixture: Fixture = {}) {
       decisions.push({ id, decision })
       const found = records.find((entry) => entry.id === id)
       if (!found) throw new HttpError(404, 'unknown_application', 'no such application')
+      if (decision.decision === 'approve') found.status = 'approved'
+      if (decision.decision === 'reject') found.status = 'rejected'
+      if (decision.decision === 'ens_transaction') found.ensTransaction = decision.ensTransaction
+      if (decision.decision === 'name_issued') {
+        found.status = 'name_issued'
+        found.ensTransaction = decision.ensTransaction ?? found.ensTransaction
+      }
       return found
     },
   }
@@ -102,9 +109,36 @@ describe('the admin command', () => {
     expect(admitted).toEqual([['admit', 'labs', 'amr-lab', '--account', '0.0.1002']])
     expect(decisions.map((entry) => entry.decision)).toEqual([
       { decision: 'approve' },
+      { decision: 'ens_transaction', ensTransaction: TX },
       { decision: 'name_issued', ensTransaction: TX },
     ])
     expect(out.join('\n')).toContain('name_issued')
+  })
+
+  it('saves the hash before waiting, so a rerun after a timeout marks name_issued with it', async () => {
+    const records = [record()]
+    const first = setup({ records, resolves: [null] })
+    await expect(runAdmin(['approve', 'app-00000000000000aa'], first.deps)).resolves.toBe(1)
+    expect(first.decisions.map((entry) => entry.decision)).toEqual([
+      { decision: 'approve' },
+      { decision: 'ens_transaction', ensTransaction: TX },
+    ])
+    expect(records[0]).toMatchObject({ status: 'approved', ensTransaction: TX })
+    const rerun = setup({ records, resolves: ['0.0.1002'] })
+    await expect(runAdmin(['approve', 'app-00000000000000aa'], rerun.deps)).resolves.toBe(0)
+    expect(rerun.admitted).toEqual([])
+    expect(rerun.decisions.map((entry) => entry.decision)).toEqual([
+      { decision: 'name_issued', ensTransaction: TX },
+    ])
+    expect(rerun.out.join('\n')).toContain(`recorded the ENS transaction ${TX}`)
+    expect(records[0]).toMatchObject({ status: 'name_issued', ensTransaction: TX })
+  })
+
+  it('stops and prints the hash when saving it fails', async () => {
+    const { deps, decisions, out } = setup({ failDecision: 'ens_transaction' })
+    await expect(runAdmin(['approve', 'app-00000000000000aa'], deps)).resolves.toBe(1)
+    expect(decisions.map((entry) => entry.decision.decision)).toEqual(['approve'])
+    expect(out.join('\n')).toMatch(new RegExp(`not done: .*${TX}`))
   })
 
   it('admits a provider with its endpoint, models and status', async () => {
@@ -177,7 +211,10 @@ describe('the admin command', () => {
       resolves: [null, '0.0.1002'],
     })
     await expect(runAdmin(['approve', 'app-00000000000000aa'], deps)).resolves.toBe(0)
-    expect(decisions.map((entry) => entry.decision.decision)).toEqual(['name_issued'])
+    expect(decisions.map((entry) => entry.decision.decision)).toEqual([
+      'ens_transaction',
+      'name_issued',
+    ])
   })
 
   it('marks an approved application whose name already resolves to its agent as name_issued', async () => {

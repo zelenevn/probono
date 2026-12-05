@@ -368,6 +368,15 @@ function readDecision(body: unknown): Decision {
     }
     return { decision: 'reject', reason: body.reason.trim() }
   }
+  if (body.decision === 'ens_transaction') {
+    if (
+      typeof body.ensTransaction !== 'string' ||
+      !ensTransactionPattern.test(body.ensTransaction)
+    ) {
+      payloadInvalid('ens_transaction needs ensTransaction, a transaction hash like 0x…')
+    }
+    return { decision: 'ens_transaction', ensTransaction: body.ensTransaction }
+  }
   if (body.decision === 'name_issued') {
     const transaction = body.ensTransaction ?? null
     if (
@@ -378,7 +387,7 @@ function readDecision(body: unknown): Decision {
     }
     return { decision: 'name_issued', ensTransaction: transaction }
   }
-  return payloadInvalid('decision must be approve, reject or name_issued')
+  return payloadInvalid('decision must be approve, reject, ens_transaction or name_issued')
 }
 
 function newestFirst(records: ApplicationRecord[]): ApplicationRecord[] {

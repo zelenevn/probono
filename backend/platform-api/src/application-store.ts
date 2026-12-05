@@ -26,6 +26,7 @@ export type ApplicationRecord = {
 export type Decision =
   | { decision: 'approve' }
   | { decision: 'reject'; reason: string }
+  | { decision: 'ens_transaction'; ensTransaction: string }
   | { decision: 'name_issued'; ensTransaction: string | null }
 
 type Document = { applications: ApplicationRecord[] }
@@ -33,6 +34,7 @@ type Document = { applications: ApplicationRecord[] }
 const moves: Record<Decision['decision'], { from: ApplicationStatus[]; to: ApplicationStatus }> = {
   approve: { from: ['submitted'], to: 'approved' },
   reject: { from: ['submitted', 'approved'], to: 'rejected' },
+  ens_transaction: { from: ['approved'], to: 'approved' },
   name_issued: { from: ['approved'], to: 'name_issued' },
 }
 
@@ -80,9 +82,10 @@ export class ApplicationStore {
         record.rejectedAt = at
         record.rejectionReason = decision.reason
       }
+      if (decision.decision === 'ens_transaction') record.ensTransaction = decision.ensTransaction
       if (decision.decision === 'name_issued') {
         record.nameIssuedAt = at
-        record.ensTransaction = decision.ensTransaction
+        record.ensTransaction = decision.ensTransaction ?? record.ensTransaction
       }
       return { value: document, result: record }
     })

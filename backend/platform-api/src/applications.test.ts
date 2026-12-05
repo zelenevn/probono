@@ -729,6 +729,29 @@ describe('the admin route', () => {
     const issued = await decide(id, { decision: 'name_issued' })
     expect(issued.status).toBe(200)
     expect(issued.body).toMatchObject({ status: 'name_issued', ensTransaction: null })
+    const other = await submitted()
+    await decide(other, { decision: 'approve' })
+    const nulled = await decide(other, { decision: 'name_issued', ensTransaction: null })
+    expect(nulled.body).toMatchObject({ status: 'name_issued', ensTransaction: null })
+  })
+
+  it('saves the ENS transaction on an approved application and keeps it when the name is issued', async () => {
+    const id = await submitted()
+    const hash = `0x${'c'.repeat(64)}`
+    const early = await decide(id, { decision: 'ens_transaction', ensTransaction: hash })
+    expect(early.status).toBe(409)
+    expect(early.body.error).toBe('invalid_transition')
+    await decide(id, { decision: 'approve' })
+    expect((await decide(id, { decision: 'ens_transaction' })).body.error).toBe('payload_invalid')
+    const saved = await decide(id, { decision: 'ens_transaction', ensTransaction: hash })
+    expect(saved.status).toBe(200)
+    expect(saved.body).toMatchObject({
+      status: 'approved',
+      ensTransaction: hash,
+      nameIssuedAt: null,
+    })
+    const issued = await decide(id, { decision: 'name_issued' })
+    expect(issued.body).toMatchObject({ status: 'name_issued', ensTransaction: hash })
   })
 
   it('rejects with a reason only, and knows no unknown application', async () => {
