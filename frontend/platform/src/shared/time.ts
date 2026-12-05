@@ -28,3 +28,6 @@ export const formatTime = (at: Instant, seconds = false) =>
 /** "5 Dec, 18:00 UTC", or "5 Dec, 18:00:52 UTC" with seconds. */
 export const formatDayTime = (at: Instant, seconds = false) =>
   `${formatDay(at)}, ${formatTime(at, seconds)}`
+
+/** "5 Dec, 18:00", for a table whose column header says UTC. */
+export const formatDayClock = (at: Instant) => `${formatDay(at)}, ${time.format(new Date(at))}`
