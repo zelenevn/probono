@@ -42,6 +42,15 @@ describe('callHistory', () => {
     expect(parsed[1]).toMatchObject({ answer: 'Hello!', outcome: 'answered', receipt: 'missing' })
   })
 
+  it('reads an explicit pending receipt as pending', () => {
+    const pending = {
+      ...answered,
+      receipt: { status: 'pending', sequenceNumber: null, mismatches: [] },
+    }
+    expect(callHistory.parse([pending])[0]?.receipt).toBe('pending')
+    expect(callHistory.parse([{ ...answered, receipt: 'pending' }])[0]?.receipt).toBe('pending')
+  })
+
   it('reads entries without an outcome', () => {
     const { outcome: _outcome, ...withoutOutcome } = answered
     expect(callHistory.parse([withoutOutcome])[0]?.outcome).toBeUndefined()

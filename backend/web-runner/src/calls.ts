@@ -20,6 +20,7 @@ import { toolsHttpError } from './tool-errors.ts'
 
 export const MAX_PROMPT_LENGTH = 16_000
 export const CALLS_PER_MINUTE = 30
+export const RECEIPT_GRACE_SECONDS = 60
 const MINUTE_MS = 60_000
 const settledReceipts: readonly ReceiptState['status'][] = ['matched', 'mismatched']
 
@@ -129,9 +130,14 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       }
     })
 
+  function withinGrace(createdAt: string): boolean {
+    return now() - Date.parse(createdAt) < RECEIPT_GRACE_SECONDS * 1000
+  }
+
   async function checkedReceipt(
     grantId: string,
     transactionId: string,
+    createdAt: string,
     fromSequence: number,
     read: ReceiptReader,
   ): Promise<ReceiptState> {
@@ -140,6 +146,9 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       logError(
         `grant ${grantId}: the receipt check of transaction ${transactionId} failed: ${receipt.reason}: ${receipt.detail ?? ''}`,
       )
+    }
+    if (receipt.status === 'missing' && withinGrace(createdAt)) {
+      return { ...receipt, status: 'pending' }
     }
     return receipt
   }
@@ -239,7 +248,13 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       }
       throw error
     }
-    const receipt = await checkedReceipt(grantId, result.transactionId, receiptFrom, tracked)
+    const receipt = await checkedReceipt(
+      grantId,
+      result.transactionId,
+      createdAt,
+      receiptFrom,
+      tracked,
+    )
     const kept: KeptCall = {
       ...asked,
       answer: result.answer,
@@ -286,7 +301,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
         updated.push(call)
         continue
       }
-      const receipt = await checkedReceipt(grantId, call.transactionId, from, once)
+      const receipt = await checkedReceipt(grantId, call.transactionId, call.createdAt, from, once)
       if (receipt.status === 'unchecked' || receipt.status === call.receipt.status) {
         updated.push(call)
         continue
