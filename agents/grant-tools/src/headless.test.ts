@@ -111,6 +111,19 @@ describe('the headless run', () => {
     })
   })
 
+  it('passes the name source and the Sepolia RPC address through to the tools server', () => {
+    const config = mcpConfig({
+      PROBONO_NAME_SOURCE: 'ens',
+      SEPOLIA_RPC_URL: 'https://eth-sepolia.g.alchemy.com/v2/secret-api-key',
+    })
+    expect(config).not.toContain('secret-api-key')
+    const reference = (name: string) => `\${${name}}`
+    expect(JSON.parse(config).mcpServers.probono.env).toEqual({
+      PROBONO_NAME_SOURCE: reference('PROBONO_NAME_SOURCE'),
+      SEPOLIA_RPC_URL: reference('SEPOLIA_RPC_URL'),
+    })
+  })
+
   it('reads the role’s instruction file without its front matter', async () => {
     const text = await roleInstructions('donor')
     expect(text.startsWith('You act for a donor')).toBe(true)

@@ -10,7 +10,7 @@ import {
   toMirrorTxId,
 } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ENDPOINT, PAY_TO } from '../test/support/fixtures.ts'
+import { ENDPOINT, PAY_TO, standInNames } from '../test/support/fixtures.ts'
 import {
   GRANT_ACCOUNT,
   GRANT_ID,
@@ -124,7 +124,7 @@ function context(env: Record<string, string> = {}): CliContext {
       AGENT_ACCOUNT_KEY: donorKey.toStringDer(),
       AGENT_ENS_NAME: 'donor-a.probono.eth',
       PROBONO_POLICY_KEY: policy.toStringRaw(),
-      PROBONO_NAME_DIRECTORY: join(dir, 'names.json'),
+      ...standInNames(join(dir, 'names.json')),
       PROBONO_DONOR_MANDATE: join(dir, 'mandate.json'),
       PROBONO_DONATIONS_PATH: join(dir, 'donations.json'),
       POLICY_SIGNER_URL: 'http://signer.test',

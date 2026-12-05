@@ -2,11 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { tempRegistryPath } from '../test/support/fakes.ts'
 import { ENS_BLOCK } from '../test/support/payments.ts'
-import {
-  ProviderResolverError,
-  providerDirectoryStandIn,
-  unconfiguredProviderResolver,
-} from './provider-resolver.ts'
+import { ProviderResolverError, providerDirectoryStandIn } from './provider-resolver.ts'
 
 const directory = {
   block: ENS_BLOCK,
@@ -82,13 +78,5 @@ describe('providerDirectoryStandIn', () => {
   it.each(broken)('fails on a file with %s', async (_name, content) => {
     const resolve = providerDirectoryStandIn(directoryFile(content))
     await expect(resolve('a.eth')).rejects.toThrow(ProviderResolverError)
-  })
-})
-
-describe('unconfiguredProviderResolver', () => {
-  it('fails every lookup', async () => {
-    await expect(unconfiguredProviderResolver('node-1.probono.eth')).rejects.toThrow(
-      ProviderResolverError,
-    )
   })
 })

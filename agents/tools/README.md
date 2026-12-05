@@ -67,18 +67,44 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 | Variable | Used by | Notes |
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | `open-grant`, `post-request`, `post-result` | The lab's own account. Its ID goes to the signer as `labAccountId`; it pays for and signs the `grant.request` and `grant.result` messages. Never a grant key. |
-| `AGENT_ENS_NAME` | `post-request` | The lab's name, written as `lab` in the request |
+| `AGENT_ENS_NAME` | `post-request` | The lab's name, written as `lab` in the request. With ENS it must be `<label>.labs.probono.eth` and resolve to `AGENT_ACCOUNT_ID`, or every donor's check fails |
 | `POLICY_SIGNER_URL` | `open-grant`, `grant-call` | Default `http://localhost:8081` |
 | `POLICY_SIGNER_TOKEN` | `open-grant` | Bearer token for `POST /grants`. Never printed. |
 | `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex: 64 characters is ED25519, 66 starting `02` or `03` is compressed ECDSA (secp256k1). Anything else is `config_invalid`. The lab's own configuration, never taken from the signer's answer. |
 | `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `agents/tools/.grant-keys/`, git-ignored |
-| `PROBONO_NAME_DIRECTORY` | `post-request`, `grant-call` | The stand-in name directory, see "Names" |
+| `PROBONO_NAME_SOURCE` | `post-request`, `grant-call` | `ens` (default) or `file`, see "Names" |
+| `SEPOLIA_RPC_URL` | `post-request`, `grant-call` | The Sepolia RPC that ENS names are read through. Unset: `https://ethereum-sepolia-rpc.publicnode.com`. Must be `http` or `https`, or `config_invalid` |
+| `PROBONO_NAME_DIRECTORY` | `post-request`, `grant-call` | The stand-in name directory, only with `PROBONO_NAME_SOURCE=file`, see "Names" |
 | `REQUEST_FEED_TOPIC_ID` | `post-request`, `post-result` and the donor commands | Overrides the shared config's request feed (the network tests use scratch topics). `0.0.xxxxx` counts as unset. |
 | `RECEIPT_LOG_TOPIC_ID` | `check-receipt` | Overrides the shared config's receipt log, the same way |
 
 ### Names
 
-`@probono/shared` has no ENS resolver yet. `NameResolver` (`src/names.ts`) is the interface these tools need: a name in, `{ account, status, endpoint? }` or `null` out. The stand-in, `nameDirectoryStandIn`, reads the file named by `PROBONO_NAME_DIRECTORY` on every lookup, in the policy signer's directory format, so one file can serve both:
+Every party is an ENS name under `probono.eth` on Sepolia ([`ens/README.md`](../../ens/README.md)): labs under `labs`, donors under `donors`, providers under `providers`. `NameResolver` (`src/names.ts`) takes a name and the namespace it must sit in, and answers `{ account, status, endpoint?, block? }` or `null`. Where names come from is chosen by `PROBONO_NAME_SOURCE`:
+
+| `PROBONO_NAME_SOURCE` | Reads | Allowed |
+| --- | --- | --- |
+| `ens` (default, also when unset) | ENS through `@probono/shared/ens`, at one Sepolia block per name, via `SEPOLIA_RPC_URL` or the public RPC | always |
+| `file` | the stand-in JSON named by `PROBONO_NAME_DIRECTORY` | only when `REQUEST_FEED_TOPIC_ID` and `RECEIPT_LOG_TOPIC_ID` are both set and neither is one of the shared topics in `@probono/shared` (`0.0.11726411`, `0.0.11726414`) |
+
+Anything else is `config_invalid`: another value, `file` without a directory, `file` on a shared topic, or `PROBONO_NAME_DIRECTORY` set while the source is `ens` (so a leftover path is never silently ignored). The local stack and the tests use `file`, because they create throwaway accounts that no ENS name points at.
+
+**From ENS** (`src/ens-names.ts`):
+
+- A name must be `<label>.<namespace>.probono.eth` in the namespace asked for: the lab's name under `labs`, every provider under `providers`. A name in another namespace, or not a Probono agent name at all, is `null` and is not read.
+- `null` also for a name with no valid `hedera.account` record; a name that does not exist reads that way, because every record is unset.
+- `status` is `active` or `delisted` exactly as written; anything else is `unknown`.
+- `endpoint` is the first of `agent-endpoint[openai]`, `agent-endpoint[http]` that is set and is an `http` or `https` URL.
+- `block` is the Sepolia block the records were read at.
+- Only the configured RPC is asked. If it fails, the lookup throws `resolver_failed` with the reader's message; it is never read as "not found", and it does not fall back to another RPC.
+- Nothing is cached: every lookup reads ENS, so a delisting or a changed account counts from the next call.
+
+What uses it:
+
+- `verify-request` resolves `lab` under `labs` and requires its account to be the account that paid for the message, and resolves every plan provider under `providers` and requires `active`. A name that does not resolve fails its check with `<name> does not resolve under <namespace>.probono.eth`; a failed read (`resolver_failed`) is an error, not a failed check.
+- `post-request`, `grant-call` and the buyer's named quote and call (`namedQuoteFor`, `namedCallFor`) resolve the provider under `providers`, require `active`, and take its endpoint from the name. A provider with no endpoint record fails with `name_unresolved: <name> has no endpoint record (agent-endpoint), so it cannot be called by name` (or `quoted` when pricing a plan). `grant-call --provider <url>` still overrides the endpoint; the payment still goes only to the account the name resolves to, and the signer checks that again.
+
+**The stand-in file** (`nameDirectoryStandIn`) is read on every lookup, in the policy signer's directory format, so one file can serve both:
 
 ```json
 {
@@ -90,7 +116,7 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 }
 ```
 
-Labs and donors go in the same `providers` object. `endpoint` is new and optional: it is where a provider is quoted. A name that is not listed resolves to `null`. A missing or malformed file, or no `PROBONO_NAME_DIRECTORY`, is `resolver_failed`. Statuses are read as written; anything but `active` and `delisted` is `unknown`.
+Labs and donors go in the same `providers` object, and the stand-in answers by the exact name, whatever the namespace. `endpoint` is optional: it is where a provider is quoted and called. A name that is not listed resolves to `null`. A missing or malformed file is `resolver_failed`. Statuses are read as written; anything but `active` and `delisted` is `unknown`.
 
 ### Command line
 
@@ -162,7 +188,7 @@ A donor finds requests on the request feed, checks them and funds them from its 
 | `PROBONO_DONOR_MANDATE` | `verify-request`, `fund-grant` | Path of the mandate file, below. Required. |
 | `PROBONO_DONATIONS_PATH` | `verify-request`, `fund-grant` | The local record of what was given. Default `agents/tools/.donations/donations.json`, git-ignored |
 | `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three | As for the lab |
-| `PROBONO_NAME_DIRECTORY` | `verify-request`, `fund-grant` | As for the lab |
+| `PROBONO_NAME_SOURCE`, `SEPOLIA_RPC_URL`, `PROBONO_NAME_DIRECTORY` | `verify-request`, `fund-grant` | As for the lab |
 
 The mandate:
 
@@ -231,7 +257,7 @@ A donor holds HBAR; grants are funded in USDC. When a verified grant needs USDC 
 | `PROBONO_TREASURY_POLICY` | all three commands | Path of the policy file, below. Required. |
 | `PROBONO_SWAPS_PATH` | all three commands | The local swap record. Default `agents/tools/.swaps/swaps.json`, git-ignored |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME` | all three commands | The donor: it swaps, and publishes `treasury.decision` and `treasury.swap` to the request feed |
-| `PROBONO_DONOR_MANDATE`, `PROBONO_DONATIONS_PATH`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three commands | As for `fund-grant`: the requests are listed and verified the same way |
+| `PROBONO_DONOR_MANDATE`, `PROBONO_DONATIONS_PATH`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_SOURCE`, `SEPOLIA_RPC_URL`, `PROBONO_NAME_DIRECTORY`, `POLICY_SIGNER_URL`, `REQUEST_FEED_TOPIC_ID` | all three commands | As for `fund-grant`: the requests are listed and verified the same way |
 
 The policy file:
 
@@ -419,6 +445,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | --- | --- |
 | `npm run check` | Type-check, Biome lint, unit tests. Offline. |
 | `npm run test:coverage` | Unit tests with coverage |
+| `npm run test:network:ens` | Read-only, spends nothing: resolves the live provider names on Sepolia with their accounts, statuses and block, refuses to call `open-models` by name while it has no endpoint record, lists each namespace, fails the lab check for an unadmitted lab (`lab-a.labs.probono.eth`), and with `http://127.0.0.1:1` as the RPC raises `resolver_failed` both directly and from `verify-request`. Uses `SEPOLIA_RPC_URL` from the root `.env`, or the public RPC |
 | `npm run test:network` | Runs every file in `test/network`, so it also runs the grant path below and spends what that row lists. `paid-call.test.ts` alone starts the test provider and makes three real 0.01 USDC payments: a `probono call`; a call whose first answer is lost after settlement (same transaction ID on the retry, one debit); and a call whose provider fails after settlement (`paid_but_no_answer`, one payment). Needs `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` and `PROVIDER_ACCOUNT_ID`. |
 | `npm run test:network -- test/network/grant-path.test.ts` | Stage 1: the lab's side from the command line, against a policy signer started in the test (from `backend/policy-signer`) with a throwaway policy key, refund key and token, scratch request and receipt topics, a throwaway lab account and payee, and the test provider. Opens a grant, opens a second one with another `PROBONO_POLICY_KEY` (refused, `policy_key_mismatch`), publishes the request, funds it with a plain 0.02 USDC transfer and pays 0.01 USDC for one call from the grant; checks `SUCCESS` on the Mirror Node and the payment as spent in the signer. Stage 2, against the same signer: with a throwaway donor account (5 HBAR and 0.02 USDC from the operator), the lab opens and publishes a second grant, the donor lists, verifies (five passes) and funds it with 0.02 USDC, the grant becomes `active`, `grant.funding` from the donor is on the scratch feed, and a second `fund-grant` is refused because the recorded gift used up the per-grant limit. Stage 3: `grant.result` for the first grant, and `check-receipt` for its paid call, first `missing`, then `matched` after the operator posts a matching `usage.receipt` on the scratch receipt log. In all, from `HEDERA_OPERATOR_ID`: three throwaway accounts (lab 5 HBAR, donor 5 HBAR, payee 0 HBAR), two scratch topics, three grant accounts (about 1.5 HBAR in fees each), 0.04 USDC (0.02 into the first grant, 0.02 to the donor, who gives it to the second grant), and six topic messages; 0.01 USDC is paid to the payee through Blocky402. Writes the IDs to `evidence.json` in a temporary directory and prints its path. |
 | `npm run test:network -- test/network/treasury.test.ts` | The donor's swap on testnet with a scratch topic and a throwaway donor (4 HBAR from the operator, associated with USDC; the verified need is given to the test as 0.03 USDC instead of coming from a grant): a quote, an approved proposal to swap 0.5 HBAR, its execution, the swap on the Mirror Node with the USDC the published `treasury.swap` states, a proposal the policy rejects (`verified_grants`) and one to wait, all valid `treasury.decision` messages from the donor on the scratch topic. Returns the USDC and the HBAR left to the operator at the end. Refuses to start if the operator holds less than 320 HBAR. |

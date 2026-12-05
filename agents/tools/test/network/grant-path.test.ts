@@ -141,7 +141,7 @@ beforeAll(async () => {
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
     receiptTopicId,
-    providerDirectoryPath: names,
+    names: { source: 'file' as const, path: names },
     perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
   }
@@ -173,6 +173,7 @@ beforeAll(async () => {
     POLICY_SIGNER_TOKEN: grantsToken,
     PROBONO_POLICY_KEY: policyKey.publicKey.toStringRaw(),
     PROBONO_GRANT_KEYS_DIR: join(runDir, 'grant-keys'),
+    PROBONO_NAME_SOURCE: 'file',
     PROBONO_NAME_DIRECTORY: names,
     PROBONO_RECORDS_DIR: join(runDir, 'records'),
     REQUEST_FEED_TOPIC_ID: requestTopicId,

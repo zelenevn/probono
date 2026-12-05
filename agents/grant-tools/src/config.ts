@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { hbarUnits, usdcUnits } from '@probono/tools'
+import { describeNames, hbarUnits, nameSourceFrom, ToolsError, usdcUnits } from '@probono/tools'
 
 export const roles = ['lab', 'donor', 'buyer'] as const
 
@@ -18,6 +18,7 @@ export type ServerConfig = {
   sessionMaxTinybar: bigint
   sessionMaxCalls: number
   waitMaxSeconds: number
+  names: string
   secrets: string[]
 }
 
@@ -26,7 +27,7 @@ export const DEFAULT_SESSION_MAX_HBAR = '10'
 export const DEFAULT_SESSION_MAX_CALLS = 10
 export const DEFAULT_WAIT_MAX_SECONDS = 600
 
-const secretNames = ['AGENT_ACCOUNT_KEY', 'POLICY_SIGNER_TOKEN']
+const secretNames = ['AGENT_ACCOUNT_KEY', 'POLICY_SIGNER_TOKEN', 'SEPOLIA_RPC_URL']
 
 export class ConfigError extends Error {
   override name = 'ConfigError'
@@ -77,6 +78,15 @@ function secretVariants(env: Env): string[] {
     .flatMap((secret) => [secret, secret.replace(/^0x/i, '')])
 }
 
+function namesOf(env: Env): string {
+  try {
+    return describeNames(nameSourceFrom(env))
+  } catch (error) {
+    if (error instanceof ToolsError) throw new ConfigError(error.detail)
+    throw error
+  }
+}
+
 export function loadConfig(env: Env): ServerConfig {
   const role = roleOf(env)
   const dataDir = resolve(value(env, 'AGENT_DATA_DIR') ?? join(homedir(), '.probono', role))
@@ -89,6 +99,7 @@ export function loadConfig(env: Env): ServerConfig {
     sessionMaxTinybar: sessionMaxTinybar(env),
     sessionMaxCalls: wholeNumber(env, 'AGENT_SESSION_MAX_CALLS', DEFAULT_SESSION_MAX_CALLS, 0),
     waitMaxSeconds: wholeNumber(env, 'AGENT_WAIT_MAX_SECONDS', DEFAULT_WAIT_MAX_SECONDS, 1),
+    names: namesOf(env),
     secrets: secretVariants(env),
   }
 }

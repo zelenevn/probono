@@ -57,7 +57,7 @@ Topics and grant accounts stay on the ledger; grant accounts never hold HBAR (th
 Settings, all from `.env` (written by setup):
 
 - **Gateway:** upstream `http://ollama:11434/v1`; paid in testnet USDC to the provider account; one price for the model, 0.001 USDC, as a single tier of 256 output tokens (`.state/prices.json`); receipts on, signed by the provider's key, posted to the scratch receipt topic under the name `provider.local.probono.eth`.
-- **Signer:** the root operator pays for grant accounts, refunds and its messages; throwaway policy and refund keys; `PER_CALL_CAP_USDC` 0.01; the scratch topics (`REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`); the name file as its provider directory; closing job at its defaults (first run 136 s after start, then every 30 s).
+- **Signer:** the root operator pays for grant accounts, refunds and its messages; throwaway policy and refund keys; `PER_CALL_CAP_USDC` 0.01; the scratch topics (`REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`); the name file as its provider directory, chosen with `PROBONO_NAME_SOURCE=file` (allowed because both topics are scratch topics; the startup line says `names resolved with the stand-in provider directory`); closing job at its defaults (first run 136 s after start, then every 30 s).
 - **Indexer:** watches the lab's own account as the escrow (as `deploy/netcup` does) and the scratch receipt topic, polling every 15 s.
 
 The model can be changed before setup with `LOCAL_MODEL=<ollama model> ./setup.sh`; the price file names it.
@@ -68,7 +68,7 @@ The simple adapter is not part of the default stack. `docker compose --profile v
 
 ## The end-to-end run
 
-`./run-grant.sh` runs the project's own command line (`agents/tools/src/bin.ts`) from the host against the stack, as the lab or the donor, with an environment it builds from `.env` only (never the root `.env`), and checks each step against the Mirror Node, the signer and the indexer:
+`./run-grant.sh` runs the project's own command line (`agents/tools/src/bin.ts`) from the host against the stack, as the lab or the donor, with an environment it builds from `.env` only (never the root `.env`), with names read from the stand-in name file (`PROBONO_NAME_SOURCE=file`) because no ENS name points at the throwaway accounts, and checks each step against the Mirror Node, the signer and the indexer:
 
 1. Quote the gateway; one plain paid call from the lab's own account; the answer is model text; the ledger shows the provider paid.
 2. The gateway's `usage.receipt` for that call is on the scratch receipt topic, posted by the provider, and `check-receipt` reports `matched`.

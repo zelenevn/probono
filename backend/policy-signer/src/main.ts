@@ -4,6 +4,7 @@ import { repeatEvery } from './closing-job.ts'
 import { topicPublisher } from './decision-log.ts'
 import { errorMessage } from './errors.ts'
 import { hederaAccountCreator, testnetClient } from './hedera.ts'
+import { describeNames } from './name-source.ts'
 import { transferPreparer } from './payment-transfer.ts'
 import { openRegistryFromLedger } from './rebuild-command.ts'
 import { returnSubmitter } from './return-transfer.ts'
@@ -23,9 +24,7 @@ async function start(): Promise<void> {
 
   console.log('waiting for the receipt log to catch up before rebuilding reservations')
   const reservations = await restoredReservations({ settings, registry })
-  const resolver = settings.providerDirectoryPath
-    ? `the stand-in provider directory ${settings.providerDirectoryPath}`
-    : 'no provider directory, so every payment is refused with resolver_failed'
+  const resolver = describeNames(settings.names)
 
   const client = testnetClient(settings)
   const wired = wireSigner({

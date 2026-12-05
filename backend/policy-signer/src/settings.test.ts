@@ -45,7 +45,7 @@ describe('loadSettings', () => {
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
     expect(settings.requestTopicId).toBe(config.topics.requests.id)
     expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
-    expect(settings.providerDirectoryPath).toBeNull()
+    expect(settings.names).toEqual({ source: 'ens', rpcUrl: null })
   })
 
   it('runs the closing job every 30 seconds, starting 136 seconds after startup', async () => {
@@ -93,9 +93,73 @@ describe('loadSettings', () => {
     expect((await loadSettings({ ...env, PER_CALL_CAP_USDC: text })).perCallCap).toBe(units)
   })
 
-  it('reads the stand-in provider directory path', async () => {
-    const settings = await loadSettings({ ...env, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' })
-    expect(settings.providerDirectoryPath).toBe('/tmp/providers.json')
+  describe('the name source', () => {
+    const scratch = { REQUEST_FEED_TOPIC_ID: '0.0.9001', RECEIPT_LOG_TOPIC_ID: '0.0.9002' }
+    const standIn = {
+      ...scratch,
+      PROBONO_NAME_SOURCE: 'file',
+      PROVIDER_DIRECTORY_PATH: '/tmp/providers.json',
+    }
+
+    it('reads names from ENS through the configured Sepolia RPC', async () => {
+      const settings = await loadSettings({
+        ...env,
+        SEPOLIA_RPC_URL: 'https://eth-sepolia.g.alchemy.com/v2/key',
+      })
+      expect(settings.names).toEqual({
+        source: 'ens',
+        rpcUrl: 'https://eth-sepolia.g.alchemy.com/v2/key',
+      })
+    })
+
+    it('accepts ens named explicitly', async () => {
+      const settings = await loadSettings({ ...env, PROBONO_NAME_SOURCE: 'ens' })
+      expect(settings.names).toEqual({ source: 'ens', rpcUrl: null })
+    })
+
+    it('reads the stand-in directory when it is chosen and both topics are scratch topics', async () => {
+      const settings = await loadSettings({ ...env, ...standIn })
+      expect(settings.names).toEqual({ source: 'file', path: '/tmp/providers.json' })
+    })
+
+    it('refuses an RPC address that is not an http(s) URL, without echoing it', async () => {
+      const error = await loadSettings({ ...env, SEPOLIA_RPC_URL: 'ftp://rpc/secret-key' }).catch(
+        (caught: unknown) => caught,
+      )
+      expect(error).toBeInstanceOf(SettingsError)
+      expect((error as Error).message).not.toContain('secret-key')
+    })
+
+    it.each([
+      ['an unknown source', { PROBONO_NAME_SOURCE: 'dns' }],
+      ['the file source without a directory', { ...scratch, PROBONO_NAME_SOURCE: 'file' }],
+      [
+        'a directory without choosing the file source',
+        { ...scratch, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' },
+      ],
+      [
+        'the file source on the shared topics',
+        { PROBONO_NAME_SOURCE: 'file', PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' },
+      ],
+      [
+        'the file source with the shared receipt log',
+        { ...standIn, RECEIPT_LOG_TOPIC_ID: config.topics.receipts.id },
+      ],
+      [
+        'the file source with the shared request feed',
+        { ...standIn, REQUEST_FEED_TOPIC_ID: config.topics.requests.id },
+      ],
+      [
+        'the file source with the shared topics swapped',
+        {
+          ...standIn,
+          REQUEST_FEED_TOPIC_ID: config.topics.receipts.id,
+          RECEIPT_LOG_TOPIC_ID: config.topics.requests.id,
+        },
+      ],
+    ])('refuses to start with %s', async (_case, extra) => {
+      await expect(loadSettings({ ...env, ...extra })).rejects.toThrow(SettingsError)
+    })
   })
 
   it('reads the port, the registry path and the limit from the environment', async () => {

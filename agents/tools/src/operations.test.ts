@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ENDPOINT, PAY_TO, PAYER_ID, sampleRequest } from '../test/support/fixtures.ts'
+import {
+  ENDPOINT,
+  PAY_TO,
+  PAYER_ID,
+  sampleRequest,
+  standInNames,
+} from '../test/support/fixtures.ts'
 import { FakeWorld, failure } from '../test/support/world.ts'
 import { namedCallFor, namedQuoteFor } from './operations.ts'
 
@@ -30,7 +36,7 @@ async function contextResolvingTo(account: string) {
     env: {
       AGENT_ACCOUNT_ID: PAYER_ID,
       AGENT_ACCOUNT_KEY: PrivateKey.generateED25519().toStringDer(),
-      PROBONO_NAME_DIRECTORY: names,
+      ...standInNames(names),
       PROBONO_RECORDS_DIR: join(dir, 'records'),
     },
     fetch: world.fetch,

@@ -47,6 +47,7 @@ function cliEnv(env: Env, role: Role): NodeJS.ProcessEnv {
     HEDERA_NETWORK: 'testnet',
     POLICY_SIGNER_URL: signerUrl,
     PROBONO_POLICY_KEY: need(env, 'PROBONO_POLICY_KEY'),
+    PROBONO_NAME_SOURCE: 'file',
     PROBONO_NAME_DIRECTORY: paths.namesFile,
     REQUEST_FEED_TOPIC_ID: need(env, 'REQUEST_FEED_TOPIC_ID'),
     RECEIPT_LOG_TOPIC_ID: need(env, 'RECEIPT_LOG_TOPIC_ID'),

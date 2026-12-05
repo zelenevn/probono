@@ -114,7 +114,7 @@ beforeAll(async () => {
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
     receiptTopicId: requestTopicId,
-    providerDirectoryPath: null,
+    names: { source: 'ens', rpcUrl: null },
     perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
     registryPath: join(runDir, 'grants.json'),

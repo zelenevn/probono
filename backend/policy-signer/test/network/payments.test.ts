@@ -163,7 +163,7 @@ beforeAll(async () => {
     usdcTokenId: config.usdc.tokenId,
     requestTopicId,
     receiptTopicId,
-    providerDirectoryPath: providerDirectory(),
+    names: { source: 'file', path: providerDirectory() },
     perCallCap: null,
     mirrorNodeUrl: config.mirrorNodeUrl,
   }
@@ -195,7 +195,7 @@ beforeAll(async () => {
     requestTopicId,
     receiptTopicId,
     throwawayPolicyKey: policyKey.publicKey.toStringRaw(),
-    providerDirectory: settings.providerDirectoryPath,
+    names: settings.names,
   })
   console.log(`evidence in ${evidencePath}`)
 })

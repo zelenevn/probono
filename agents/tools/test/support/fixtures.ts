@@ -6,6 +6,15 @@ export const ENDPOINT = 'http://provider.test/v1/inference'
 export const PAY_TO = '0.0.11718303'
 export const PAYER_ID = '0.0.11700642'
 
+export function standInNames(path: string): Record<string, string> {
+  return {
+    PROBONO_NAME_SOURCE: 'file',
+    PROBONO_NAME_DIRECTORY: path,
+    REQUEST_FEED_TOPIC_ID: '0.0.9001',
+    RECEIPT_LOG_TOPIC_ID: '0.0.9002',
+  }
+}
+
 export const sampleRequest: InferenceRequest = {
   model: 'stub-model',
   template: 'chatml',

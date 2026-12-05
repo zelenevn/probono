@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ToolsError } from './errors.ts'
-import { nameDirectoryStandIn, unconfiguredNameResolver } from './names.ts'
+import { nameDirectoryStandIn } from './names.ts'
 
 let path: string
 
@@ -35,17 +35,20 @@ describe('nameDirectoryStandIn', () => {
       },
     })
     const resolve = nameDirectoryStandIn(path)
-    expect(await resolve('node-1.probono.eth')).toEqual({
+    expect(await resolve('node-1.probono.eth', 'providers')).toEqual({
       account: '0.0.11718303',
       status: 'active',
       endpoint: 'http://127.0.0.1:8090/v1/inference',
     })
-    expect(await resolve('lab-a.probono.eth')).toEqual({ account: '0.0.4004', status: 'active' })
+    expect(await resolve('lab-a.probono.eth', 'providers')).toEqual({
+      account: '0.0.4004',
+      status: 'active',
+    })
   })
 
   it('answers null for a name that is not in the directory', async () => {
     await directory({ block: 7, providers: {} })
-    expect(await nameDirectoryStandIn(path)('nobody.probono.eth')).toBeNull()
+    expect(await nameDirectoryStandIn(path)('nobody.probono.eth', 'providers')).toBeNull()
   })
 
   it('reads statuses as written: anything but active or delisted is unknown', async () => {
@@ -57,8 +60,8 @@ describe('nameDirectoryStandIn', () => {
       },
     })
     const resolve = nameDirectoryStandIn(path)
-    expect((await resolve('a.probono.eth'))?.status).toBe('delisted')
-    expect((await resolve('b.probono.eth'))?.status).toBe('unknown')
+    expect((await resolve('a.probono.eth', 'providers'))?.status).toBe('delisted')
+    expect((await resolve('b.probono.eth', 'providers'))?.status).toBe('unknown')
   })
 
   it.each([
@@ -78,10 +81,8 @@ describe('nameDirectoryStandIn', () => {
     ],
   ])('fails with resolver_failed on %s', async (_name, document) => {
     if (document !== null) await directory(document)
-    expect(await reasonOf(nameDirectoryStandIn(path)('a.probono.eth'))).toBe('resolver_failed')
-  })
-
-  it('fails with resolver_failed when no directory is configured', async () => {
-    expect(await reasonOf(unconfiguredNameResolver('a.probono.eth'))).toBe('resolver_failed')
+    expect(await reasonOf(nameDirectoryStandIn(path)('a.probono.eth', 'providers'))).toBe(
+      'resolver_failed',
+    )
   })
 })

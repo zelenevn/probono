@@ -51,7 +51,7 @@ const settings: AppSettings = {
   usdcTokenId: USDC,
   requestTopicId: config.topics.requests.id,
   receiptTopicId: RECEIPTS,
-  providerDirectoryPath: providerDirectory(),
+  names: { source: 'file', path: providerDirectory() },
   perCallCap: null,
   mirrorNodeUrl: BASE,
   grantsToken: TOKEN,

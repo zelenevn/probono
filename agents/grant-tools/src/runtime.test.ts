@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GRANT_ID, successes } from '../test/fakes.ts'
-import { loadConfig, presentOrUnreadable } from './config.ts'
+import { ConfigError, loadConfig, presentOrUnreadable } from './config.ts'
 import { createRuntime } from './runtime.ts'
 import { callTool } from './tools.ts'
 
@@ -107,5 +107,47 @@ describe('the decision log file', () => {
     expect(await callTool('paid_call', call, runtime)).toMatchObject({
       reason: 'decision_log_failed',
     })
+  })
+})
+
+describe('the name source', () => {
+  const base = { AGENT_ROLE: 'donor' }
+
+  it('reads names from ENS by default and says so', () => {
+    expect(loadConfig(base).names).toBe(
+      'ENS on Sepolia through the public default RPC at ethereum-sepolia-rpc.publicnode.com',
+    )
+  })
+
+  it('names the configured RPC host only, and keeps the whole URL among the secrets', () => {
+    const rpc = 'https://eth-sepolia.g.alchemy.com/v2/secret-api-key'
+    const config = loadConfig({ ...base, SEPOLIA_RPC_URL: rpc })
+    expect(config.names).toBe(
+      'ENS on Sepolia through the configured RPC at eth-sepolia.g.alchemy.com',
+    )
+    expect(config.secrets).toContain(rpc)
+  })
+
+  it('names the stand-in file when it is chosen on scratch topics', () => {
+    const config = loadConfig({
+      ...base,
+      PROBONO_NAME_SOURCE: 'file',
+      PROBONO_NAME_DIRECTORY: '/tmp/names.json',
+      REQUEST_FEED_TOPIC_ID: '0.0.9001',
+      RECEIPT_LOG_TOPIC_ID: '0.0.9002',
+    })
+    expect(config.names).toBe(
+      'the stand-in name directory /tmp/names.json (allowed on scratch topics only)',
+    )
+  })
+
+  it('refuses to start on the stand-in file with the shared topics', () => {
+    expect(() =>
+      loadConfig({
+        ...base,
+        PROBONO_NAME_SOURCE: 'file',
+        PROBONO_NAME_DIRECTORY: '/tmp/names.json',
+      }),
+    ).toThrow(ConfigError)
   })
 })

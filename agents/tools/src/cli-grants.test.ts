@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { PrivateKey, PublicKey, Transaction } from '@hiero-ledger/sdk'
 import { config, type Message, toMirrorTxId } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ENDPOINT, PAY_TO } from '../test/support/fixtures.ts'
+import { ENDPOINT, PAY_TO, standInNames } from '../test/support/fixtures.ts'
 import {
   GRANT_ACCOUNT,
   GRANT_ID,
@@ -130,7 +130,7 @@ function context(env: Record<string, string> = {}): CliContext {
       AGENT_ENS_NAME: 'lab-a.probono.eth',
       PROBONO_POLICY_KEY: policy.publicKey.toStringRaw(),
       PROBONO_GRANT_KEYS_DIR: join(dir, 'keys'),
-      PROBONO_NAME_DIRECTORY: join(dir, 'names.json'),
+      ...standInNames(join(dir, 'names.json')),
       PROBONO_RECORDS_DIR: join(dir, 'records'),
       POLICY_SIGNER_URL: 'http://signer.test',
       ...env,

@@ -3,6 +3,7 @@ import { PrivateKey } from '@hiero-ledger/sdk'
 import { config, entityIdPattern } from '@probono/shared'
 import { isDerHex, withoutHexPrefix } from './hex.ts'
 import { fetchAccount, type MirrorOptions } from './mirror.ts'
+import type { NameSource } from './name-source.ts'
 import { isRecord } from './records.ts'
 import { LAPSE_SECONDS_ROUNDED_UP } from './reservations.ts'
 
@@ -19,7 +20,7 @@ export type Settings = {
   usdcTokenId: string
   requestTopicId: string
   receiptTopicId: string
-  providerDirectoryPath: string | null
+  names: NameSource
   perCallCap: bigint | null
   facilitatorFeePayer: string
   grantsToken: string
@@ -76,6 +77,61 @@ function topicId(env: Env, name: string, fallback: string): string {
     throw new SettingsError(`${name} ${value} is not a topic ID like 0.0.1234`)
   }
   return value
+}
+
+export const NAME_SOURCE_ENV = 'PROBONO_NAME_SOURCE'
+export const PROVIDER_DIRECTORY_ENV = 'PROVIDER_DIRECTORY_PATH'
+export const SEPOLIA_RPC_ENV = 'SEPOLIA_RPC_URL'
+
+type Topics = { requestTopicId: string; receiptTopicId: string }
+
+const sharedTopics: readonly string[] = [config.topics.requests.id, config.topics.receipts.id]
+
+function sepoliaRpcUrl(env: Env): string | null {
+  const text = optional(env, SEPOLIA_RPC_ENV)
+  if (text === undefined) return null
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new SettingsError(`${SEPOLIA_RPC_ENV} is not a URL`)
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new SettingsError(`${SEPOLIA_RPC_ENV} must be an http or https URL`)
+  }
+  return text
+}
+
+function standInDirectory(env: Env, topics: Topics): NameSource {
+  const path = optional(env, PROVIDER_DIRECTORY_ENV)
+  if (!path) {
+    throw new SettingsError(`${NAME_SOURCE_ENV}=file needs ${PROVIDER_DIRECTORY_ENV}`)
+  }
+  const shared = [topics.requestTopicId, topics.receiptTopicId].filter((id) =>
+    sharedTopics.includes(id),
+  )
+  if (shared.length > 0) {
+    throw new SettingsError(
+      `${NAME_SOURCE_ENV}=file is allowed on scratch topics only, but ${shared.join(' and ')} ` +
+        `${shared.length > 1 ? 'are shared topics' : 'is a shared topic'}; set REQUEST_FEED_TOPIC_ID ` +
+        `and RECEIPT_LOG_TOPIC_ID to your own topics, or read names from ENS`,
+    )
+  }
+  return { source: 'file', path }
+}
+
+function nameSource(env: Env, topics: Topics): NameSource {
+  const source = optional(env, NAME_SOURCE_ENV) ?? 'ens'
+  if (source === 'file') return standInDirectory(env, topics)
+  if (source !== 'ens') {
+    throw new SettingsError(`${NAME_SOURCE_ENV} must be ens or file, got ${source}`)
+  }
+  if (optional(env, PROVIDER_DIRECTORY_ENV)) {
+    throw new SettingsError(
+      `${PROVIDER_DIRECTORY_ENV} is set but names are read from ENS; set ${NAME_SOURCE_ENV}=file to use the stand-in, or unset it`,
+    )
+  }
+  return { source: 'ens', rpcUrl: sepoliaRpcUrl(env) }
 }
 
 function derPrivateKey(name: string, text: string): PrivateKey {
@@ -198,13 +254,17 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
   if (policyKey.publicKey.toStringRaw() === refundKey.publicKey.toStringRaw()) {
     throw new SettingsError('POLICY_KEY and REFUND_KEY must differ')
   }
+  const topics = {
+    requestTopicId: topicId(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id),
+    receiptTopicId: topicId(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id),
+  }
   const settings = {
     policyKey,
     refundKey,
     grantsToken: grantsToken(env),
     registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
     maxOpenGrants: maxOpenGrants(env),
-    providerDirectoryPath: optional(env, 'PROVIDER_DIRECTORY_PATH') ?? null,
+    names: nameSource(env, topics),
     perCallCap: perCallCap(env),
     closingIntervalSeconds: wholeSeconds(env, 'CLOSING_INTERVAL_SECONDS', {
       fallback: DEFAULT_CLOSING_INTERVAL_SECONDS,
@@ -218,8 +278,7 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
     usdcTokenId: config.usdc.tokenId,
-    requestTopicId: topicId(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id),
-    receiptTopicId: topicId(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id),
+    ...topics,
     facilitatorFeePayer: config.facilitator.feePayer,
   }
   return { ...settings, ...(await loadOperator(env, mirror)) }

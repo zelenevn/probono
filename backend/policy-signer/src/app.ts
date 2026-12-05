@@ -13,14 +13,11 @@ import {
   loadGrantLedger,
 } from './ledger.ts'
 import { fetchTopicMessagesSince, type MirrorOptions } from './mirror.ts'
+import { resolverForNames } from './name-source.ts'
 import { type GrantOpenerDeps, grantOpener } from './open-grant.ts'
 import type { PrepareTransfer } from './payment-transfer.ts'
 import { paymentDesk } from './payments.ts'
-import {
-  providerDirectoryStandIn,
-  type ResolveProvider,
-  unconfiguredProviderResolver,
-} from './provider-resolver.ts'
+import type { ResolveProvider } from './provider-resolver.ts'
 import type { GrantRegistry } from './registry.ts'
 import { ReservationStore, spendable } from './reservations.ts'
 import type { SubmitReturn } from './return-transfer.ts'
@@ -38,7 +35,7 @@ export type AppSettings = Pick<
   | 'usdcTokenId'
   | 'requestTopicId'
   | 'receiptTopicId'
-  | 'providerDirectoryPath'
+  | 'names'
   | 'perCallCap'
   | 'mirrorNodeUrl'
   | 'grantsToken'
@@ -72,12 +69,8 @@ export function ledgerSources(settings: AppSettings, mirror: MirrorOptions = {})
   }
 }
 
-export function providerResolver(
-  settings: Pick<AppSettings, 'providerDirectoryPath'>,
-): ResolveProvider {
-  return settings.providerDirectoryPath
-    ? providerDirectoryStandIn(settings.providerDirectoryPath)
-    : unconfiguredProviderResolver
+export function providerResolver(settings: Pick<AppSettings, 'names'>): ResolveProvider {
+  return resolverForNames(settings.names)
 }
 
 export async function restoredReservations(args: {

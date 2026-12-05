@@ -60,7 +60,3 @@ export function providerDirectoryStandIn(path: string): ResolveProvider {
     return readEntry(path, name, providers[name], block)
   }
 }
-
-export const unconfiguredProviderResolver: ResolveProvider = async () => {
-  throw new ProviderResolverError('no provider directory is configured')
-}

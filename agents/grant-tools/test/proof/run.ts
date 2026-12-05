@@ -263,7 +263,7 @@ const settings = {
   usdcTokenId: config.usdc.tokenId,
   requestTopicId,
   receiptTopicId,
-  providerDirectoryPath: names,
+  names: { source: 'file' as const, path: names },
   perCallCap: null,
   mirrorNodeUrl: config.mirrorNodeUrl,
 }
@@ -292,6 +292,7 @@ const common = {
   HEDERA_NETWORK: 'testnet',
   POLICY_SIGNER_URL: signerUrl,
   PROBONO_POLICY_KEY: policyKey.publicKey.toStringRaw(),
+  PROBONO_NAME_SOURCE: 'file',
   PROBONO_NAME_DIRECTORY: names,
   REQUEST_FEED_TOPIC_ID: requestTopicId,
   RECEIPT_LOG_TOPIC_ID: receiptTopicId,
