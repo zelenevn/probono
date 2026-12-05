@@ -282,20 +282,26 @@ type ReceiptRef struct {
 // that names them payments; the query that uses it goes on from $5. $1 is
 // the asset, $2 the feed, $3 the operator and $4 the facilitator.
 //
-// A payment is a debit of a grant's account whose fee the facilitator paid
-// and that went whole to one other account, the payee: no other account
-// moved in the asset. So a refund the operator pays to a donor is none, nor
-// is a debit split between two accounts. Only the grants of the feed and the
-// operator count, as in selectGrants, and an account is one grant's there.
-// A payment moves two accounts in the asset, and the payee's credit is no
-// debit, so a transaction ID names one payment at most.
+// A payment is a debit of a grant's account by a CRYPTOTRANSFER the
+// facilitator submitted, that went whole to one other account, the payee:
+// no other account moved in the asset. So a refund the operator pays to a
+// donor is none, nor is a debit split between two accounts. An x402 payment
+// is a top-level transfer, so a child record (nonce above 0) is none even
+// when the facilitator paid its parent's fee, nor is a record of another
+// type. Only the grants of the feed and the operator count, as in
+// selectGrants, and an account is one grant's there.
+//
+// Receipts are matched by transaction ID, so it must name one payment at
+// most. A child record has its parent's ID, and only the parent is a
+// payment. A payment moves two accounts in the asset, and the payee's
+// credit is no debit.
 const withPayments = `
 	WITH payments AS (
 	       SELECT t.id, g.grant_id, t.tx_id, t.consensus_ns, t.account AS payer,
 	              t.others->0->>'account' AS payee, t.asset, -t.amount AS amount
 	       FROM transfers t
 	       JOIN grants g ON g.topic_id = $2 AND g.creator = $3 AND g.account = t.account
-	       WHERE t.asset = $1 AND t.amount < 0 AND t.fee_payer = $4
+	       WHERE t.asset = $1 AND t.amount < 0 AND t.type = 'CRYPTOTRANSFER' AND t.nonce = 0 AND t.fee_payer = $4
 	         AND jsonb_array_length(t.others) = 1 AND (t.others->0->>'amount')::bigint = -t.amount)`
 
 // paymentArgs are the arguments $1 to $4 of withPayments, then more.

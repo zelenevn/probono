@@ -248,13 +248,21 @@ type GrantAccount struct {
 	Created int64
 	// Live is the grant's liveness at the view's time, as in GrantRow.
 	Live bool
+	// Finished is when a grant that is not live finished, in nanoseconds:
+	// the operator's grant.closed or the end of LiveAfterSpendBy, whichever
+	// came first; 0 for a live grant. Transfers made just before it may
+	// reach the Mirror Node after it.
+	Finished int64
 }
 
 // GrantAccounts returns the accounts of the grants on the view's feed, of the
 // view's operator, oldest grant first.
 func (s *Store) GrantAccounts(ctx context.Context, v GrantView) ([]GrantAccount, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT g.grant_id, g.account, g.account_created_ns, `+grantLive+`
+		`SELECT g.grant_id, g.account, g.account_created_ns, `+grantLive+`,
+		        CASE WHEN `+grantLive+` THEN 0
+		             ELSE LEAST(c.consensus_ns,
+		                        CASE WHEN g.spend_by + $4 < $3 THEN (g.spend_by + $4) * 1000000000 END) END
 		 FROM grants g`+grantClosed+`
 		 WHERE g.topic_id = $1 AND g.creator = $2
 		 ORDER BY g.id`,
@@ -264,7 +272,7 @@ func (s *Store) GrantAccounts(ctx context.Context, v GrantView) ([]GrantAccount,
 	}
 	accounts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (GrantAccount, error) {
 		var a GrantAccount
-		err := row.Scan(&a.GrantID, &a.Account, &a.Created, &a.Live)
+		err := row.Scan(&a.GrantID, &a.Account, &a.Created, &a.Live, &a.Finished)
 		return a, err
 	})
 	if err != nil {
@@ -275,21 +283,26 @@ func (s *Store) GrantAccounts(ctx context.Context, v GrantView) ([]GrantAccount,
 
 // SaveTransfers stores the transfers read from source and moves its cursor
 // to position, both or neither. A transfer that is already stored is left as
-// it is, so reading the same page twice changes nothing.
+// it is, so reading the same page twice changes nothing. A transfer is one
+// per account, asset and consensus time: a child record has its parent's
+// transaction ID, but a consensus time of its own.
 func (s *Store) SaveTransfers(ctx context.Context, source string, position int64, transfers []transfer.Transfer) error {
 	return s.inTx(ctx, "save "+source, func(tx pgx.Tx) error {
 		for _, t := range transfers {
+			// A child record's transaction ID alone would not say which
+			// record failed.
+			name := fmt.Sprintf("transfer %s at %d", t.TxID, t.Consensus)
 			others, err := othersJSON(t.Others)
 			if err != nil {
-				return fmt.Errorf("transfer %s: %w", t.TxID, err)
+				return fmt.Errorf("%s: %w", name, err)
 			}
 			_, err = tx.Exec(ctx,
-				`INSERT INTO transfers (account, tx_id, consensus_ns, fee_payer, asset, amount, memo, others)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-				 ON CONFLICT (account, asset, tx_id) DO NOTHING`,
-				t.Account, t.TxID, t.Consensus, t.FeePayer, t.Asset, t.Amount, t.Memo, others)
+				`INSERT INTO transfers (account, tx_id, consensus_ns, type, nonce, fee_payer, asset, amount, memo, others)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+				 ON CONFLICT (account, asset, consensus_ns) DO NOTHING`,
+				t.Account, t.TxID, t.Consensus, t.Type, t.Nonce, t.FeePayer, t.Asset, t.Amount, t.Memo, others)
 			if err != nil {
-				return fmt.Errorf("transfer %s: %w", t.TxID, err)
+				return fmt.Errorf("%s: %w", name, err)
 			}
 		}
 		return moveCursor(ctx, tx, source, position)

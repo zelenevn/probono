@@ -112,11 +112,11 @@ func openGranted(t *testing.T) (*Store, context.Context) {
 }
 
 // pay is a payment of amount out of the grant's account to the provider, as
-// the poller reads it: the facilitator paid the fee, and nothing else moved
-// in the asset. txID is the facilitator's.
+// the poller reads it: a CRYPTOTRANSFER the facilitator submitted, and
+// nothing else moved in the asset. txID is the facilitator's.
 func pay(txID string, consensus, amount int64) transfer.Transfer {
 	return transfer.Transfer{
-		Account: grantAccount, TxID: txID, Consensus: consensus, FeePayer: facilitator, Asset: usdc,
+		Account: grantAccount, TxID: txID, Consensus: consensus, Type: "CRYPTOTRANSFER", FeePayer: facilitator, Asset: usdc,
 		Amount: -amount, Others: []transfer.Movement{{Account: provider, Amount: amount}},
 	}
 }
@@ -250,37 +250,46 @@ func TestSaveAndListPayments(t *testing.T) {
 	}
 }
 
-// A transfer is read back as it was stored: the memo as written, the other
-// accounts' movements in their order, none when nothing else moved, and the
-// largest amounts exactly.
+// A transfer is read back as it was stored: its type and nonce, the memo as
+// written, the other accounts' movements in their order, none when nothing
+// else moved, and the largest amounts exactly.
 func TestTransferIsStoredAsRead(t *testing.T) {
 	s, ctx := open(t)
 	stored := []transfer.Transfer{
 		{
-			Account: grantAccount, TxID: facilitated(100), Consensus: t0, FeePayer: facilitator, Asset: usdc,
+			Account: grantAccount, TxID: facilitated(100), Consensus: t0, Type: "CRYPTOTRANSFER", FeePayer: facilitator, Asset: usdc,
 			Amount: -10000, Memo: "x402 · café 研究",
 			Others: []transfer.Movement{{Account: "0.0.10", Amount: 2500}, {Account: provider, Amount: 7500}},
 		},
 		{
-			Account: grantAccount, TxID: operator + "-1796402577-000000001", Consensus: t0 + 1, FeePayer: operator, Asset: usdc,
-			Amount: math.MaxInt64, Others: []transfer.Movement{},
+			Account: grantAccount, TxID: operator + "-1796402577-000000001", Consensus: t0 + 1, Type: "TOKENAIRDROP", FeePayer: operator,
+			Asset: usdc, Amount: math.MaxInt64, Others: []transfer.Movement{},
 		},
 		{
-			Account: grantAccount, TxID: facilitated(102), Consensus: t0 + 2, FeePayer: facilitator, Asset: usdc,
+			Account: grantAccount, TxID: facilitated(102), Consensus: t0 + 2, Type: "CRYPTOTRANSFER", Nonce: math.MaxInt32,
+			FeePayer: facilitator, Asset: usdc,
 			Amount: math.MinInt64 + 1, Others: []transfer.Movement{{Account: provider, Amount: math.MaxInt64}},
 		},
 	}
 	save(t, ctx, s, stored...)
 
+	if got := storedTransfers(t, ctx, s); !reflect.DeepEqual(got, stored) {
+		t.Errorf("transfers = %+v\nwant %+v", got, stored)
+	}
+}
+
+// storedTransfers reads back every stored transfer, in the order stored.
+func storedTransfers(t *testing.T, ctx context.Context, s *Store) []transfer.Transfer {
+	t.Helper()
 	rows, err := s.pool.Query(ctx,
-		`SELECT account, tx_id, consensus_ns, fee_payer, asset, amount, memo, others::text FROM transfers ORDER BY id`)
+		`SELECT account, tx_id, consensus_ns, type, nonce, fee_payer, asset, amount, memo, others::text FROM transfers ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (transfer.Transfer, error) {
 		var tr transfer.Transfer
 		var others string
-		if err := row.Scan(&tr.Account, &tr.TxID, &tr.Consensus, &tr.FeePayer, &tr.Asset, &tr.Amount, &tr.Memo, &others); err != nil {
+		if err := row.Scan(&tr.Account, &tr.TxID, &tr.Consensus, &tr.Type, &tr.Nonce, &tr.FeePayer, &tr.Asset, &tr.Amount, &tr.Memo, &others); err != nil {
 			return tr, err
 		}
 		return tr, json.Unmarshal([]byte(others), &tr.Others)
@@ -288,9 +297,7 @@ func TestTransferIsStoredAsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got, stored) {
-		t.Errorf("transfers = %+v\nwant %+v", got, stored)
-	}
+	return got
 }
 
 // Reading a page again, as after a crash between the Mirror Node's answer and
@@ -298,8 +305,8 @@ func TestTransferIsStoredAsRead(t *testing.T) {
 func TestSaveTransfersIsIdempotent(t *testing.T) {
 	s, ctx := openGranted(t)
 	refund := transfer.Transfer{
-		Account: grantAccount, TxID: operator + "-1796402577-000000001", Consensus: 120, FeePayer: operator, Asset: usdc,
-		Amount: -500, Others: []transfer.Movement{{Account: donor, Amount: 500}},
+		Account: grantAccount, TxID: operator + "-1796402577-000000001", Consensus: 120, Type: "CRYPTOTRANSFER", FeePayer: operator,
+		Asset: usdc, Amount: -500, Others: []transfer.Movement{{Account: donor, Amount: 500}},
 	}
 	page := []transfer.Transfer{pay(facilitated(100), 110, 1000), refund}
 
@@ -309,7 +316,7 @@ func TestSaveTransfersIsIdempotent(t *testing.T) {
 		}
 	}
 	// The same page saved under another source: a transfer is one per
-	// account, asset and transaction, whoever read it.
+	// account, asset and consensus time, whoever read it.
 	if err := s.SaveTransfers(ctx, TransfersSource(provider, usdc), 120, page); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +325,7 @@ func TestSaveTransfersIsIdempotent(t *testing.T) {
 	}
 	// The provider's side of the payment is a transfer of its own.
 	theirs := transfer.Transfer{
-		Account: provider, TxID: page[0].TxID, Consensus: 110, FeePayer: facilitator, Asset: usdc,
+		Account: provider, TxID: page[0].TxID, Consensus: 110, Type: "CRYPTOTRANSFER", FeePayer: facilitator, Asset: usdc,
 		Amount: 1000, Others: []transfer.Movement{{Account: grantAccount, Amount: -1000}},
 	}
 	save(t, ctx, s, theirs)
@@ -369,11 +376,11 @@ func TestSaveTransfersIsAtomic(t *testing.T) {
 	}
 }
 
-// ledger is a transaction as the Mirror Node lists it: feePayer paid its fee
-// in HBAR, and it moved USDC as given.
+// ledger is a CRYPTOTRANSFER as the Mirror Node lists it: feePayer paid its
+// fee in HBAR, and it moved USDC as given.
 func ledger(feePayer string, seconds int64, moves ...mirror.TokenTransfer) mirror.Transaction {
 	return mirror.Transaction{
-		ID: fmt.Sprintf("%s-%d-000000001", feePayer, 1796402576+seconds), Consensus: t0 + seconds*1e9,
+		ID: fmt.Sprintf("%s-%d-000000001", feePayer, 1796402576+seconds), Consensus: t0 + seconds*1e9, Type: "CRYPTOTRANSFER",
 		Transfers: []mirror.Transfer{
 			{Account: feePayer, Amount: -120000}, {Account: "0.0.3", Amount: 5000}, {Account: "0.0.98", Amount: 115000},
 		},
@@ -383,6 +390,20 @@ func ledger(feePayer string, seconds int64, moves ...mirror.TokenTransfer) mirro
 
 func moved(account string, amount int64) mirror.TokenTransfer {
 	return mirror.TokenTransfer{TokenID: usdc, Account: account, Amount: amount}
+}
+
+// child makes tx the nonce-th child record of a transaction: a transfer a
+// contract made, through the token's ERC-20 facade or a system contract. It
+// keeps its parent's transaction ID, and the fee is on its parent's record.
+func child(tx mirror.Transaction, nonce int64) mirror.Transaction {
+	tx.Nonce, tx.Transfers = nonce, nil
+	return tx
+}
+
+// typed gives tx another type.
+func typed(tx mirror.Transaction, name string) mirror.Transaction {
+	tx.Type = name
+	return tx
 }
 
 // Every movement of the grant's account is stored; a payment is only a debit
@@ -410,6 +431,13 @@ func TestWhichTransfersArePayments(t *testing.T) {
 		{"a debit the payee got less of", ledger(facilitator, 9, moved(grantAccount, -10000), moved(provider, 9999)), false},
 		{"a payment listed in parts", ledger(facilitator, 8,
 			moved(provider, 6000), moved(grantAccount, -6000), moved(grantAccount, -4000), moved(provider, 4000)), true},
+		// An x402 payment is a top-level CRYPTOTRANSFER. A transfer a
+		// contract made in a transaction the facilitator submitted, or one
+		// of another type, has the same shape and is none.
+		{"a facilitator's child record", child(ledger(facilitator, 10, moved(grantAccount, -10000), moved(provider, 10000)), 1), false},
+		{"a facilitator's airdrop", typed(ledger(facilitator, 11, moved(grantAccount, -10000), moved(provider, 10000)), "TOKENAIRDROP"), false},
+		// A contribution through the token's ERC-20 facade.
+		{"a donor's child record", child(ledger(donor, 12, moved(donor, -10000), moved(grantAccount, 10000)), 1), false},
 	}
 
 	var transfers []transfer.Transfer
@@ -433,8 +461,8 @@ func TestWhichTransfersArePayments(t *testing.T) {
 	save(t, ctx, s, transfers...)
 	saveReceipts(t, ctx, s, receipts...)
 
-	if n := count(t, s, "transfers"); n != len(cases) {
-		t.Errorf("%d transfers stored, want %d", n, len(cases))
+	if got := storedTransfers(t, ctx, s); !reflect.DeepEqual(got, transfers) {
+		t.Errorf("transfers = %+v\nwant %+v", got, transfers)
 	}
 	rows, err := s.Payments(ctx, view, Page{Limit: 100}, "")
 	if err != nil {
@@ -449,6 +477,47 @@ func TestWhichTransfersArePayments(t *testing.T) {
 	}
 	equalMaps(t, "payment", got, wantStates)
 	equalMaps(t, "receipt", reasons(t, ctx, s, view), wantReasons)
+}
+
+// A transaction's records share its ID and differ in consensus time: each is
+// a transfer of its own, stored once however often it is read. Only the
+// transaction itself can be a payment, so a receipt that names the ID names
+// one payment.
+func TestRecordsOfOneTransaction(t *testing.T) {
+	s, ctx := openGranted(t)
+	parent := ledger(facilitator, 1, moved(grantAccount, -10000), moved(provider, 10000))
+	// A contract the payment set off moves more of the grant's USDC, to
+	// the provider and to someone else, under the payment's ID.
+	first := child(ledger(facilitator, 1, moved(grantAccount, -500), moved(provider, 500)), 1)
+	second := child(ledger(facilitator, 1, moved(grantAccount, -700), moved(stranger, 700)), 2)
+	first.Consensus, second.Consensus = parent.Consensus+1, parent.Consensus+2
+	var page []transfer.Transfer
+	for _, tx := range []mirror.Transaction{parent, first, second} {
+		tr, ok := transfer.From(tx, grantAccount, usdc)
+		if !ok {
+			t.Fatalf("no transfer of the grant's account in %+v", tx)
+		}
+		page = append(page, tr)
+	}
+
+	// A page can end at the transaction and the next begin with its child
+	// records. Reading either again, as after a crash, changes nothing.
+	save(t, ctx, s, page[0])
+	save(t, ctx, s, page[1:]...)
+	save(t, ctx, s, page...)
+	save(t, ctx, s, page[1:]...)
+	if got := storedTransfers(t, ctx, s); !reflect.DeepEqual(got, page) {
+		t.Errorf("transfers = %+v\nwant %+v", got, page)
+	}
+
+	saveReceipts(t, ctx, s, rcpt(1, parent.Consensus+3, provider, parent.ID, "10000"))
+	equalMaps(t, "payment", states(t, ctx, s, view), map[string]string{parent.ID: "matched #1"})
+	if rows, err := s.Payments(ctx, view, Page{Limit: 10}, ""); err != nil || len(rows) != 1 || rows[0].Consensus != parent.Consensus {
+		t.Errorf("payments = %+v, %v; want the transaction itself", rows, err)
+	}
+	if rows, err := s.Receipts(ctx, view, Page{Limit: 10}); err != nil || len(rows) != 1 || rows[0].Reason != "" {
+		t.Errorf("receipts = %+v, %v; want one valid receipt", rows, err)
+	}
 }
 
 // Payments of one grant are those out of its account, paged as all payments

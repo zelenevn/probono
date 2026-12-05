@@ -1,5 +1,5 @@
-// Package mirror reads an account's transfers and a topic's messages from the
-// Hedera Mirror Node.
+// Package mirror reads the records that touch an account and a topic's
+// messages from the Hedera Mirror Node.
 package mirror
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -35,20 +36,29 @@ type TokenTransfer struct {
 	Amount  int64
 }
 
-// Transaction is one successful transfer as the Mirror Node lists it.
+// Transaction is one successful record as the Mirror Node lists it: a
+// transaction someone submitted, or a child record of one, such as a
+// transfer a contract made.
 type Transaction struct {
-	// ID is in the Mirror Node form, "shard.realm.num-seconds-nanos".
+	// ID is in the Mirror Node form, "shard.realm.num-seconds-nanos". A
+	// child record has its parent's.
 	ID string
 	// Consensus is the consensus time in nanoseconds since the epoch. No two
-	// transactions share one.
+	// records share one, so it names a record where the ID may not.
 	Consensus int64
+	// Type is the Mirror Node's name for the kind of transaction, such as
+	// CRYPTOTRANSFER or TOKENAIRDROP.
+	Type string
+	// Nonce is 0 for a transaction and counts up from 1 for its child
+	// records.
+	Nonce int64
 	// Memo is the transaction memo.
 	Memo           string
 	Transfers      []Transfer
 	TokenTransfers []TokenTransfer
 }
 
-// Page is one page of an account's transfers, oldest first.
+// Page is one page of the records that touch an account, oldest first.
 type Page struct {
 	Transactions []Transaction
 	// Last is the consensus time the page reaches: everything up to it has
@@ -76,24 +86,30 @@ func New(baseURL string, hc *http.Client, lag time.Duration) *Client {
 	return &Client{baseURL: strings.TrimRight(baseURL, "/"), hc: hc, lag: lag, now: time.Now}
 }
 
-// Transfers returns the next page of successful transfers that touch the
+// Transfers returns the next page of successful records that touch the
 // account and reached consensus after the given time, oldest first. After 0
 // reads from the start of the Mirror Node's history.
+//
+// Records of every type are read, child records too. An asset moves by more
+// than a CRYPTOTRANSFER: an airdrop that settles at once, or a transfer
+// through a token's ERC-20 facade or a system contract, which the ledger
+// records as a child record under its parent's transaction ID. The policy
+// signer counts every successful transaction of a grant's account, whatever
+// its type, and the indexer reads the same. A child record is told apart
+// from its parent by its consensus time.
 //
 // The Mirror Node searches 60 days at a time. A page that holds all of a
 // stretch it searched, short or empty, names the end of the stretch, and Last
 // moves there with More set.
 //
-// Child records are left out: they share the transaction ID of their parent.
 // An entry that cannot be read fails the whole page, so a cursor never moves
 // past something the indexer did not understand.
 func (c *Client) Transfers(ctx context.Context, account string, after int64) (Page, error) {
 	query := url.Values{
-		"account.id":      {account},
-		"transactiontype": {"CRYPTOTRANSFER"},
-		"result":          {"success"},
-		"order":           {"asc"},
-		"limit":           {strconv.Itoa(pageSize)},
+		"account.id": {account},
+		"result":     {"success"},
+		"order":      {"asc"},
+		"limit":      {strconv.Itoa(pageSize)},
 	}
 	if after > 0 {
 		query.Set("timestamp", "gt:"+FormatTimestamp(after))
@@ -161,6 +177,7 @@ type txEntry struct {
 	TransactionID      string `json:"transaction_id"`
 	Result             string `json:"result"`
 	ConsensusTimestamp string `json:"consensus_timestamp"`
+	Name               string `json:"name"`
 	Nonce              *int64 `json:"nonce"`
 	Scheduled          *bool  `json:"scheduled"`
 	// Kept raw: the Mirror Node sends null for no memo, and a missing field
@@ -179,7 +196,7 @@ type txEntry struct {
 
 var txIDPattern = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-\d{1,19}-\d{9}$`)
 
-// decodePage reads a page of transfers read after the given time. settled is
+// decodePage reads a page of records read after the given time. settled is
 // the latest time up to which the Mirror Node is taken to have the whole
 // ledger: now less its lag.
 func decodePage(body []byte, after int64, settled time.Time) (Page, error) {
@@ -201,10 +218,13 @@ func decodePage(body []byte, after int64, settled time.Time) (Page, error) {
 			return Page{}, errors.New("entries are not in consensus order")
 		case !txIDPattern.MatchString(entry.TransactionID):
 			return Page{}, errors.New("an entry has no readable transaction ID")
-		case entry.Result == "":
-			return Page{}, errors.New("an entry has no result")
+		case entry.Name == "" || entry.Result == "":
+			return Page{}, errors.New("an entry has no name or result")
 		case entry.Nonce == nil || entry.Scheduled == nil:
 			return Page{}, errors.New("an entry has no nonce or scheduled flag")
+		case *entry.Nonce < 0 || *entry.Nonce > math.MaxInt32:
+			// The ledger's nonce is an int32 that counts up from 0.
+			return Page{}, errors.New("an entry has no readable nonce")
 		}
 		memo, err := decodeMemo(entry.MemoBase64)
 		if err != nil {
@@ -212,13 +232,14 @@ func decodePage(body []byte, after int64, settled time.Time) (Page, error) {
 		}
 		page.Last = consensus
 		// The query asks for successes, and the Mirror Node counts a few
-		// other results as one. Only SUCCESS is a transfer that happened.
-		// An executed scheduled transfer is kept: the query asks for
-		// transfers only, so its schedule's record is not on the page.
-		if entry.Result != "SUCCESS" || *entry.Nonce != 0 {
+		// other results as one. Only SUCCESS is a record of what happened.
+		// An executed scheduled transaction is kept like any other: it
+		// has its own consensus time, apart from its schedule's record,
+		// whose transaction ID it shares.
+		if entry.Result != "SUCCESS" {
 			continue
 		}
-		tx := Transaction{ID: entry.TransactionID, Consensus: consensus, Memo: memo}
+		tx := Transaction{ID: entry.TransactionID, Consensus: consensus, Type: entry.Name, Nonce: *entry.Nonce, Memo: memo}
 		for _, t := range entry.Transfers {
 			tx.Transfers = append(tx.Transfers, Transfer{Account: t.Account, Amount: t.Amount})
 		}

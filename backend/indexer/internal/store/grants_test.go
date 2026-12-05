@@ -674,9 +674,11 @@ func TestGrantAccounts(t *testing.T) {
 		}
 		return got
 	}
-	// Stored in sequence order within a page.
+	// Stored in sequence order within a page. A closed grant finished when
+	// the operator's grant.closed reached consensus.
+	closedAt := t0 + 6
 	want := []GrantAccount{
-		{GrantID: "grant-closed", Account: "0.0.11728991", Created: t0 - 1000 + 1, Live: false},
+		{GrantID: "grant-closed", Account: "0.0.11728991", Created: t0 - 1000 + 1, Live: false, Finished: closedAt},
 		{GrantID: "grant-running", Account: "0.0.11728990", Created: t0 - 1000 + 2, Live: true},
 		{GrantID: "grant-far", Account: "0.0.11728992", Created: t0 - 1000 + 5, Live: true},
 	}
@@ -686,7 +688,9 @@ func TestGrantAccounts(t *testing.T) {
 
 	later := grantView
 	later.Now = time.Unix(spendBy+int64(LiveAfterSpendBy/time.Second)+1, 0)
-	want[1].Live = false
+	// A grant past its spendBy finished at the end of LiveAfterSpendBy; one
+	// the operator closed before that keeps the earlier time.
+	want[1].Live, want[1].Finished = false, (spendBy+int64(LiveAfterSpendBy/time.Second))*1e9
 	if got := read(later); !slices.Equal(got, want) {
 		t.Errorf("accounts an hour and a second after spendBy = %+v\nwant %+v", got, want)
 	}

@@ -3,9 +3,11 @@ package mirror
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,11 +32,11 @@ func nextLink(bound string) string {
 	return `"/api/v1/transactions?account.id=0.0.11669075&order=asc&timestamp=` + bound + `"`
 }
 
-// entry renders one transaction entry with no memo, as the Mirror Node sends
-// it: memo_base64 "". transfers and tokenTransfers are raw JSON arrays.
-func entry(id, consensus, result string, nonce int, scheduled bool, transfers, tokenTransfers string) string {
+// entry renders one CRYPTOTRANSFER entry with no memo, as the Mirror Node
+// sends it: memo_base64 "". transfers and tokenTransfers are raw JSON arrays.
+func entry(id, consensus, result string, nonce int64, scheduled bool, transfers, tokenTransfers string) string {
 	return `{"transaction_id":"` + id + `","consensus_timestamp":"` + consensus + `","result":"` + result +
-		`","name":"CRYPTOTRANSFER","nonce":` + strconv.Itoa(nonce) + `,"scheduled":` + strconv.FormatBool(scheduled) +
+		`","name":"CRYPTOTRANSFER","nonce":` + strconv.FormatInt(nonce, 10) + `,"scheduled":` + strconv.FormatBool(scheduled) +
 		`,"memo_base64":"","transfers":` + transfers + `,"token_transfers":` + tokenTransfers + `}`
 }
 
@@ -49,6 +51,19 @@ func withMemo(entry, memo string) string {
 		return strings.Replace(entry, none+",", "", 1)
 	}
 	return strings.Replace(entry, none, `"memo_base64":`+memo, 1)
+}
+
+// named gives an entry rendered by entry another name, a raw JSON value; ""
+// leaves the field out.
+func named(entry, name string) string {
+	const transfer = `"name":"CRYPTOTRANSFER"`
+	if !strings.Contains(entry, transfer) {
+		panic("named: the entry has another name already")
+	}
+	if name == "" {
+		return strings.Replace(entry, transfer+",", "", 1)
+	}
+	return strings.Replace(entry, transfer, `"name":`+name, 1)
 }
 
 // list renders a response; next is a raw JSON value, a quoted link or null.
@@ -96,13 +111,13 @@ func TestTransfersReadsAPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// No transactiontype: an asset moves by more than a CRYPTOTRANSFER.
 	want := url.Values{
-		"account.id":      {testAccount},
-		"transactiontype": {"CRYPTOTRANSFER"},
-		"result":          {"success"},
-		"order":           {"asc"},
-		"limit":           {"100"},
-		"timestamp":       {"gt:1796402000.000000001"},
+		"account.id": {testAccount},
+		"result":     {"success"},
+		"order":      {"asc"},
+		"limit":      {"100"},
+		"timestamp":  {"gt:1796402000.000000001"},
 	}
 	if query.Encode() != want.Encode() {
 		t.Errorf("query = %q, want %q", query.Encode(), want.Encode())
@@ -112,6 +127,7 @@ func TestTransfersReadsAPage(t *testing.T) {
 	}
 	hbar, token := page.Transactions[0], page.Transactions[1]
 	if hbar.ID != "0.0.7162784-1796402135-388171470" || hbar.Consensus != 1796402142467093339 || hbar.Memo != "" ||
+		hbar.Type != "CRYPTOTRANSFER" || hbar.Nonce != 0 ||
 		len(hbar.Transfers) != 4 || hbar.Transfers[2] != (Transfer{Account: testAccount, Amount: -1000000}) {
 		t.Errorf("first transaction = %+v", hbar)
 	}
@@ -172,7 +188,7 @@ func TestTransfersReadsALiveAnswer(t *testing.T) {
 		amount int64
 	}{{"0.0.11700642-1796390503-130771165", 10000}, {"0.0.11700642-1796390508-829321488", 15000}} {
 		tx := page.Transactions[i]
-		if tx.ID != want.id || tx.Memo != "" || len(tx.TokenTransfers) != 2 ||
+		if tx.ID != want.id || tx.Type != "CRYPTOTRANSFER" || tx.Nonce != 0 || tx.Memo != "" || len(tx.TokenTransfers) != 2 ||
 			tx.TokenTransfers[1] != (TokenTransfer{TokenID: "0.0.429274", Account: "0.0.11728969", Amount: want.amount}) {
 			t.Errorf("transaction %d = %+v", i, tx)
 		}
@@ -194,40 +210,76 @@ func TestTransfersFromTheStartSendsNoTimestamp(t *testing.T) {
 	}
 }
 
-// Records that are not the transaction itself, or did not move anything, are
-// left out, and the cursor still moves past them.
-func TestTransfersSkipsWhatIsNotATransfer(t *testing.T) {
-	const id = "0.0.7162784-1796402565-237310203"
-	tests := []struct {
-		name  string
-		entry string
-	}{
-		{"a child record", entry(id, "1796402576.772887105", "SUCCESS", 1, false, hbarTransfers, `[]`)},
-		{"another result", entry(id, "1796402576.772887105", "SUCCESS_BUT_MISSING_EXPECTED_OPERATION", 0, false, hbarTransfers, `[]`)},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			client, _ := serve(t, http.StatusOK, list("null", first, test.entry))
-			page, err := client.Transfers(context.Background(), testAccount, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(page.Transactions) != 1 || page.Last != 1796402576772887105 {
-				t.Errorf("page = %+v", page)
-			}
-		})
-	}
-}
-
-// An executed scheduled transfer is the only record of it this query returns.
-func TestTransfersKeepsAScheduledTransfer(t *testing.T) {
-	scheduled := entry("0.0.11733815-1796414081-787000507", "1796414116.000281208", "SUCCESS", 0, true, hbarTransfers, `[]`)
-	client, _ := serve(t, http.StatusOK, list("null", scheduled))
+// A record of something that did not happen is left out, and the cursor
+// still moves past it. The Mirror Node lists it among the successes.
+func TestTransfersSkipsWhatDidNotHappen(t *testing.T) {
+	failed := entry("0.0.7162784-1796402565-237310203", "1796402576.772887105", "SUCCESS_BUT_MISSING_EXPECTED_OPERATION", 0, false, hbarTransfers, `[]`)
+	client, _ := serve(t, http.StatusOK, list("null", first, failed))
 	page, err := client.Transfers(context.Background(), testAccount, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Transactions) != 1 || page.Transactions[0].ID != "0.0.11733815-1796414081-787000507" {
+	if len(page.Transactions) != 1 || page.Last != 1796402576772887105 {
+		t.Errorf("page = %+v", page)
+	}
+}
+
+// A transfer through a token's ERC-20 facade or a system contract is a child
+// record of the contract call: it has the call's transaction ID, a nonce
+// above 0 and its own consensus time. It is kept, as is a record of any
+// type, whether or not it moved anything; what it did to an account is the
+// reader's to judge.
+func TestTransfersKeepsChildRecordsAndEveryType(t *testing.T) {
+	const call = "0.0.11700642-1796402565-237310203"
+	parent := named(entry(call, "1796402576.772887104", "SUCCESS", 0, false, hbarTransfers, `[]`), `"CONTRACTCALL"`)
+	child := strings.Replace(entry(call, "1796402576.772887105", "SUCCESS", 1, false, `[]`, tokenTransfers),
+		`"nonce":1,`, `"nonce":1,"parent_consensus_timestamp":"1796402576.772887104",`, 1)
+	airdrop := named(entry("0.0.11700642-1796402570-000000001", "1796402580.000000001", "SUCCESS", 0, false, hbarTransfers, tokenTransfers),
+		`"TOKENAIRDROP"`)
+	client, _ := serve(t, http.StatusOK, list("null", parent, child, airdrop))
+
+	page, err := client.Transfers(context.Background(), testAccount, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type record struct {
+		ID        string
+		Consensus int64
+		Type      string
+		Nonce     int64
+		Tokens    int
+	}
+	want := []record{
+		{call, 1796402576772887104, "CONTRACTCALL", 0, 0},
+		{call, 1796402576772887105, "CRYPTOTRANSFER", 1, 2},
+		{"0.0.11700642-1796402570-000000001", 1796402580000000001, "TOKENAIRDROP", 0, 2},
+	}
+	var got []record
+	for _, tx := range page.Transactions {
+		got = append(got, record{tx.ID, tx.Consensus, tx.Type, tx.Nonce, len(tx.TokenTransfers)})
+	}
+	if !slices.Equal(got, want) || page.Last != 1796402580000000001 {
+		t.Errorf("records = %+v, last %d\nwant %+v", got, page.Last, want)
+	}
+	if moved := page.Transactions[1].TokenTransfers[1]; moved != (TokenTransfer{TokenID: "0.0.429274", Account: testAccount, Amount: -10000}) {
+		t.Errorf("the child record moved %+v", moved)
+	}
+}
+
+// An executed scheduled transfer has its schedule's transaction ID and a
+// consensus time of its own, after the record that set it off; both are
+// kept.
+func TestTransfersKeepsAScheduledTransfer(t *testing.T) {
+	const id = "0.0.11733815-1796414081-787000507"
+	schedule := named(entry(id, "1796414116.000281207", "SUCCESS", 0, false, hbarTransfers, `[]`), `"SCHEDULECREATE"`)
+	scheduled := entry(id, "1796414116.000281208", "SUCCESS", 0, true, hbarTransfers, `[]`)
+	client, _ := serve(t, http.StatusOK, list("null", schedule, scheduled))
+	page, err := client.Transfers(context.Background(), testAccount, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Transactions) != 2 || page.Transactions[1].ID != id || page.Transactions[1].Type != "CRYPTOTRANSFER" ||
+		page.Transactions[1].Consensus != 1796414116000281208 {
 		t.Errorf("page = %+v", page)
 	}
 }
@@ -314,12 +366,20 @@ func TestTransfersRefusesWhatItCannotRead(t *testing.T) {
 		{"a malformed consensus time", http.StatusOK, list("null", entry(id, "1796402576.77", "SUCCESS", 0, false, `[]`, `[]`))},
 		{"a malformed transaction ID", http.StatusOK, list("null", entry("0.0.7162784@1796402565.237310203", "1796402576.772887104", "SUCCESS", 0, false, `[]`, `[]`))},
 		{"no result", http.StatusOK, list("null", entry(id, "1796402576.772887104", "", 0, false, `[]`, `[]`))},
-		{"no nonce", http.StatusOK, list("null", `{"transaction_id":"`+id+`","consensus_timestamp":"1796402576.772887104","result":"SUCCESS","scheduled":false,"memo_base64":""}`)},
+		{"no name", http.StatusOK, list("null", named(later, ""))},
+		{"an empty name", http.StatusOK, list("null", named(later, `""`))},
+		{"a name that is not a string", http.StatusOK, list("null", named(later, `null`))},
+		{"no nonce", http.StatusOK, list("null", `{"transaction_id":"`+id+`","consensus_timestamp":"1796402576.772887104","result":"SUCCESS","name":"CRYPTOTRANSFER","scheduled":false,"memo_base64":""}`)},
+		{"a negative nonce", http.StatusOK, list("null", entry(id, "1796402576.772887104", "SUCCESS", -1, false, `[]`, `[]`))},
+		{"a nonce beyond an int32", http.StatusOK, list("null", entry(id, "1796402576.772887104", "SUCCESS", math.MaxInt32+1, false, `[]`, `[]`))},
 		{"no memo", http.StatusOK, list("null", withMemo(later, ""))},
 		{"a memo that is not a string", http.StatusOK, list("null", withMemo(later, `5`))},
 		{"a memo that is not base64", http.StatusOK, list("null", withMemo(later, `"probono:grant"`))},
 		// The reader looks at every entry before it leaves one out.
-		{"a child record's memo that is not base64", http.StatusOK, list("null", withMemo(entry(id, "1796402576.772887104", "SUCCESS", 1, false, `[]`, `[]`), `"%%%"`))},
+		{"a failed record's memo that is not base64", http.StatusOK,
+			list("null", withMemo(entry(id, "1796402576.772887104", "SUCCESS_BUT_MISSING_EXPECTED_OPERATION", 0, false, `[]`, `[]`), `"%%%"`))},
+		{"a failed record's empty name", http.StatusOK,
+			list("null", named(entry(id, "1796402576.772887104", "SUCCESS_BUT_MISSING_EXPECTED_OPERATION", 0, false, `[]`, `[]`), `""`))},
 		{"a fractional amount", http.StatusOK, list("null", entry(id, "1796402576.772887104", "SUCCESS", 0, false, `[{"account":"0.0.3","amount":1.5}]`, `[]`))},
 		{"entries out of order", http.StatusOK, list("null", second, first)},
 		{"an entry at the cursor", http.StatusOK, list("null", first)},

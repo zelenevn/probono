@@ -1,4 +1,4 @@
-// Package transfer reads what a ledger transfer did to one account: how much
+// Package transfer reads what a ledger record did to one account: how much
 // it moved in one asset, who paid its fee and what the other accounts got.
 package transfer
 
@@ -20,16 +20,25 @@ type Movement struct {
 	Amount  int64
 }
 
-// Transfer is one transfer that moved an account's balance in an asset.
-// Every field comes from the ledger.
+// Transfer is one record that moved an account's balance in an asset,
+// whatever its type. Every field comes from the ledger.
 type Transfer struct {
 	// Account is the account the transfer was read for: a grant's account.
 	Account string
-	// TxID is in the Mirror Node form, "shard.realm.num-seconds-nanos".
+	// TxID is in the Mirror Node form, "shard.realm.num-seconds-nanos". A
+	// child record has its parent's.
 	TxID string
-	// Consensus is the consensus time in nanoseconds since the epoch.
+	// Consensus is the consensus time in nanoseconds since the epoch. It
+	// names the record, where TxID may not.
 	Consensus int64
-	// FeePayer is the account in TxID: the one that paid the fee.
+	// Type is the Mirror Node's name for the kind of transaction, such as
+	// CRYPTOTRANSFER.
+	Type string
+	// Nonce is 0 for a transaction and counts up from 1 for its child
+	// records.
+	Nonce int64
+	// FeePayer is the account in TxID: the one that paid the fee, of the
+	// parent transaction for a child record.
 	FeePayer string
 	// Asset is "0.0.0" for HBAR, otherwise a token ID.
 	Asset string
@@ -48,6 +57,10 @@ type Transfer struct {
 // Each account's entries in the asset are summed: the net change is what
 // the transfer did, however the ledger split it. HBAR entries include the
 // network fee, so the fee payer's HBAR movement is its fee as well.
+//
+// A record of any type, a child record too, is read alike: what makes a
+// transfer is that the account's balance moved. A record that did not move
+// it, such as a token association, is none.
 func From(tx mirror.Transaction, account, asset string) (Transfer, bool) {
 	net, ok := nets(tx, asset)
 	if !ok || net[account] == 0 {
@@ -66,6 +79,8 @@ func From(tx mirror.Transaction, account, asset string) (Transfer, bool) {
 		Account:   account,
 		TxID:      tx.ID,
 		Consensus: tx.Consensus,
+		Type:      tx.Type,
+		Nonce:     tx.Nonce,
 		FeePayer:  feePayer,
 		Asset:     asset,
 		Amount:    net[account],

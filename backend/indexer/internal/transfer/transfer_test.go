@@ -23,13 +23,16 @@ const (
 // x402Fee is what the facilitator pays for an x402 transfer.
 var x402Fee = []mirror.Transfer{{Account: feeAccount, Amount: 416367}, {Account: facilitator, Amount: -416367}}
 
-// tx is a transaction whose fee feePayer paid; it pays the fee in HBAR
+// tx is a CRYPTOTRANSFER whose fee feePayer paid; it pays the fee in HBAR
 // unless hbar already holds the transaction's HBAR entries.
 func tx(feePayer string, hbar []mirror.Transfer, tokens ...mirror.TokenTransfer) mirror.Transaction {
 	if hbar == nil {
 		hbar = []mirror.Transfer{{Account: feeAccount, Amount: 2076683}, {Account: feePayer, Amount: -2076683}}
 	}
-	return mirror.Transaction{ID: feePayer + "-1796402565-237310203", Consensus: consensus, Transfers: hbar, TokenTransfers: tokens}
+	return mirror.Transaction{
+		ID: feePayer + "-1796402565-237310203", Consensus: consensus, Type: "CRYPTOTRANSFER",
+		Transfers: hbar, TokenTransfers: tokens,
+	}
 }
 
 func usdcTo(account string, amount int64) mirror.TokenTransfer {
@@ -39,8 +42,8 @@ func usdcTo(account string, amount int64) mirror.TokenTransfer {
 // read is the Transfer From returns for the grant account in USDC.
 func read(feePayer string, amount int64, others ...Movement) Transfer {
 	return Transfer{
-		Account: grant, TxID: feePayer + "-1796402565-237310203", Consensus: consensus, FeePayer: feePayer,
-		Asset: usdc, Amount: amount, Others: others,
+		Account: grant, TxID: feePayer + "-1796402565-237310203", Consensus: consensus, Type: "CRYPTOTRANSFER",
+		FeePayer: feePayer, Asset: usdc, Amount: amount, Others: others,
 	}
 }
 
@@ -80,8 +83,8 @@ func TestFrom(t *testing.T) {
 			name: "HBAR", asset: hbar,
 			tx: tx(facilitator, append([]mirror.Transfer{{Account: grant, Amount: -15000000}, {Account: payee, Amount: 15000000}}, x402Fee...)),
 			want: Transfer{
-				Account: grant, TxID: facilitator + "-1796402565-237310203", Consensus: consensus, FeePayer: facilitator,
-				Asset: hbar, Amount: -15000000,
+				Account: grant, TxID: facilitator + "-1796402565-237310203", Consensus: consensus, Type: "CRYPTOTRANSFER",
+				FeePayer: facilitator, Asset: hbar, Amount: -15000000,
 				Others: []Movement{{payee, 15000000}, {facilitator, -416367}, {feeAccount, 416367}},
 			},
 			ok: true,
@@ -144,6 +147,38 @@ func TestFrom(t *testing.T) {
 				t.Fatalf("From = %+v, %v; want %+v, %v", got, ok, test.want, test.ok)
 			}
 		})
+	}
+}
+
+// A record of another type, or a child record, is a transfer like any other
+// when it moved the account, and keeps its type and nonce; one that did not
+// is none.
+func TestFromReadsEveryRecord(t *testing.T) {
+	// A transfer through the token's ERC-20 facade: the contract call's
+	// child record, under the call's transaction ID, one nanosecond after
+	// it.
+	child := tx(facilitator, []mirror.Transfer{}, usdcTo(grant, -10000), usdcTo(payee, 10000))
+	child.Nonce, child.Consensus = 1, consensus+1
+	want := read(facilitator, -10000, Movement{payee, 10000})
+	want.Nonce, want.Consensus = 1, consensus+1
+	if got, ok := From(child, grant, usdc); !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("child record: From = %+v, %v; want %+v", got, ok, want)
+	}
+
+	airdrop := tx(operator, nil, usdcTo(operator, -10000), usdcTo(grant, 10000))
+	airdrop.Type = "TOKENAIRDROP"
+	want = read(operator, 10000, Movement{operator, -10000})
+	want.Type = "TOKENAIRDROP"
+	if got, ok := From(airdrop, grant, usdc); !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("airdrop: From = %+v, %v; want %+v", got, ok, want)
+	}
+
+	// The operator associates the grant's account with the token: a fee,
+	// no USDC.
+	associate := tx(operator, nil)
+	associate.Type = "TOKENASSOCIATE"
+	if got, ok := From(associate, grant, usdc); ok {
+		t.Errorf("token association: From = %+v, want none", got)
 	}
 }
 
