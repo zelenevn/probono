@@ -12,7 +12,7 @@ import { MAX_PROMPT } from './plan'
 
 const RUNNER = sampleConfig.webRunner.url
 const SIGNER = sampleConfig.policySigner.url
-const LAB_NAME = 'halvorsen.labs.probono.eth'
+const LAB_NAME = 'genomics-lab.labs.probono.eth'
 const TOKEN = 'sample-runner-token'
 
 type PlanLine = { provider: string; model: string; calls: number; unitPrice: string }
@@ -142,35 +142,8 @@ function signerView(g: MockGrant) {
 }
 
 export const handlers: HttpHandler[] = [
-  // Lab name: the sample wallet holds an issued lab name whose agent account is the wallet.
-  http.get(platformUrl('/applications'), ({ request }) => {
-    const account = new URL(request.url).searchParams.get('account')
-    return HttpResponse.json({
-      applications:
-        account === MOCK_ACCOUNT
-          ? [
-              {
-                id: 'app-sample-lab',
-                role: 'lab',
-                status: 'name_issued',
-                ensName: LAB_NAME,
-                submittedAt: '2026-12-04T10:00:00Z',
-              },
-            ]
-          : [],
-    })
-  }),
-  http.get(platformUrl('/applications/app-sample-lab'), () =>
-    HttpResponse.json({
-      id: 'app-sample-lab',
-      role: 'lab',
-      status: 'name_issued',
-      ensName: LAB_NAME,
-      label: 'halvorsen',
-      agentAccount: MOCK_ACCOUNT,
-      ownerAccount: MOCK_ACCOUNT,
-    }),
-  ),
+  // The lab name itself comes from the application mocks (features/applications/mocks.ts):
+  // the sample wallet holds the issued lab name genomics-lab.labs.probono.eth.
 
   // Web runner.
   http.post(`${RUNNER}/session`, async ({ request }) => {
