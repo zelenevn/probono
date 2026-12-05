@@ -84,48 +84,95 @@ function preflight(request: IncomingMessage, matching: Route[], allowed: string[
   }
 }
 
+function requestUrl(request: IncomingMessage): URL | null {
+  try {
+    return new URL(request.url ?? '/', 'http://platform-api')
+  } catch {
+    return null
+  }
+}
+
+function handle(
+  request: IncomingMessage,
+  response: ServerResponse,
+  deps: ServerDeps,
+  log: (line: string) => void,
+): void {
+  const url = requestUrl(request)
+  if (url === null) {
+    send(
+      response,
+      {
+        status: 400,
+        body: {
+          error: 'invalid_request_target',
+          detail: 'the request target is not a path this service can read',
+        },
+      },
+      {},
+    )
+    return
+  }
+  const matching = deps.routes.filter((route) => route.pattern.test(url.pathname))
+  const route = matching.find((candidate) => candidate.method === request.method)
+  const cors = corsHeaders(route?.access, request.headers.origin, deps.allowedOrigins)
+  const run = async (): Promise<Answer> => {
+    if (matching.length === 0) {
+      throw new HttpError(404, 'not_found', `nothing at ${url.pathname}`)
+    }
+    if (request.method === 'OPTIONS') return preflight(request, matching, deps.allowedOrigins)
+    if (!route) {
+      throw new HttpError(405, 'method_not_allowed', `${request.method} is not allowed here`)
+    }
+    const params = route.pattern.exec(url.pathname)?.slice(1) ?? []
+    let body: Promise<Buffer> | undefined
+    const readOnce = () => {
+      body ??= readBody(request, route.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
+      return body
+    }
+    return route.handle({
+      request,
+      url,
+      params: params.map((param) => param ?? ''),
+      body: readOnce,
+      json: async () => parseJson(await readOnce()),
+    })
+  }
+  run().then(
+    (answer) => send(response, answer, answer.status === 204 && !route ? {} : cors),
+    (error: unknown) => {
+      const failure = asHttpError(error)
+      if (failure.status >= 500) {
+        log(`${request.method} ${url.pathname} failed: ${errorMessage(error)}`)
+      }
+      send(
+        response,
+        { status: failure.status, body: { error: failure.code, detail: failure.message } },
+        cors,
+      )
+    },
+  )
+}
+
 export function createPlatformServer(deps: ServerDeps): Server {
   const log = deps.log ?? ((line: string) => console.error(line))
   return createServer((request, response) => {
-    const url = new URL(request.url ?? '/', 'http://platform-api')
-    const matching = deps.routes.filter((route) => route.pattern.test(url.pathname))
-    const route = matching.find((candidate) => candidate.method === request.method)
-    const cors = corsHeaders(route?.access, request.headers.origin, deps.allowedOrigins)
-    const run = async (): Promise<Answer> => {
-      if (matching.length === 0) {
-        throw new HttpError(404, 'not_found', `nothing at ${url.pathname}`)
+    try {
+      handle(request, response, deps, log)
+    } catch (error) {
+      log(`${request.method} ${request.url} failed: ${errorMessage(error)}`)
+      if (response.headersSent) {
+        response.destroy()
+        return
       }
-      if (request.method === 'OPTIONS') return preflight(request, matching, deps.allowedOrigins)
-      if (!route) {
-        throw new HttpError(405, 'method_not_allowed', `${request.method} is not allowed here`)
-      }
-      const params = route.pattern.exec(url.pathname)?.slice(1) ?? []
-      let body: Promise<Buffer> | undefined
-      const readOnce = () => {
-        body ??= readBody(request, route.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES)
-        return body
-      }
-      return route.handle({
-        request,
-        url,
-        params: params.map((param) => param ?? ''),
-        body: readOnce,
-        json: async () => parseJson(await readOnce()),
-      })
+      send(
+        response,
+        {
+          status: 500,
+          body: { error: 'internal_error', detail: 'the platform API failed; see its log' },
+        },
+        {},
+      )
     }
-    run().then(
-      (answer) => send(response, answer, answer.status === 204 && !route ? {} : cors),
-      (error: unknown) => {
-        const failure = asHttpError(error)
-        if (failure.status >= 500) {
-          log(`${request.method} ${url.pathname} failed: ${errorMessage(error)}`)
-        }
-        send(
-          response,
-          { status: failure.status, body: { error: failure.code, detail: failure.message } },
-          cors,
-        )
-      },
-    )
   })
 }

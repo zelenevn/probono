@@ -1,4 +1,4 @@
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configRoutes } from './config-route.ts'
 import { HttpError } from './http.ts'
@@ -17,11 +17,51 @@ afterEach(async () => {
   close = undefined
 })
 
-async function start(routes: Route[]) {
+function rawGet(port: number, target: string): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1')
+    let text = ''
+    socket.setEncoding('utf8')
+    socket.setTimeout(2000, () => {
+      socket.destroy()
+      reject(new Error(`no answer to GET ${target}`))
+    })
+    socket.on('data', (chunk: string) => {
+      text += chunk
+    })
+    socket.on('error', reject)
+    socket.on('end', () => {
+      const split = text.indexOf('\r\n\r\n')
+      const head = text.slice(0, split).toLowerCase()
+      const status = Number(head.split(' ')[1])
+      let rest = text.slice(split + 4)
+      let body = ''
+      if (head.includes('transfer-encoding: chunked')) {
+        for (;;) {
+          const line = rest.indexOf('\r\n')
+          const size = Number.parseInt(rest.slice(0, line), 16)
+          if (!size) break
+          body += rest.slice(line + 2, line + 2 + size)
+          rest = rest.slice(line + 4 + size)
+        }
+      } else {
+        body = rest
+      }
+      try {
+        resolve({ status, body: JSON.parse(body) })
+      } catch {
+        resolve({ status, body: null })
+      }
+    })
+    socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`)
+  })
+}
+
+async function start(routes: Route[], allowedOrigins: string[] = settings.allowedOrigins) {
   const logged: string[] = []
   const server = createPlatformServer({
     routes,
-    allowedOrigins: settings.allowedOrigins,
+    allowedOrigins,
     log: (line) => logged.push(line),
   })
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -29,7 +69,7 @@ async function start(routes: Route[]) {
   const { port } = server.address() as AddressInfo
   const call = (path: string, init: RequestInit = {}) =>
     fetch(`http://127.0.0.1:${port}${path}`, init)
-  return { call, logged }
+  return { call, logged, port }
 }
 
 const extraRoutes: Route[] = [
@@ -165,6 +205,41 @@ describe('platform HTTP server', () => {
     })
     expect(response.status).toBe(400)
     await expect(response.json()).resolves.toMatchObject({ error: 'payload_invalid' })
+  })
+
+  it.each(['//', '//?x', 'http://'])(
+    'answers 400 to the request target %s and keeps serving',
+    async (target) => {
+      const { call, port } = await start(configRoutes(settings, async () => null))
+      const answer = await rawGet(port, target)
+      expect(answer.status).toBe(400)
+      expect(answer.body).toEqual({ error: 'invalid_request_target', detail: expect.any(String) })
+      expect((await call('/healthz')).status).toBe(200)
+    },
+  )
+
+  it('answers 500 and logs when the request callback throws, and keeps serving', async () => {
+    const unreadable = {
+      includes: () => {
+        throw new Error('origins unreadable')
+      },
+    } as unknown as string[]
+    const { call, logged } = await start(
+      [...configRoutes(settings, async () => null), ...extraRoutes],
+      unreadable,
+    )
+    const answer = await call('/signed', {
+      method: 'POST',
+      headers: { origin: 'https://platform.example', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(answer.status).toBe(500)
+    await expect(answer.json()).resolves.toEqual({
+      error: 'internal_error',
+      detail: expect.any(String),
+    })
+    expect(logged.join('\n')).toContain('origins unreadable')
+    expect((await call('/healthz')).status).toBe(200)
   })
 
   it('passes refusals through and hides internal failures', async () => {
