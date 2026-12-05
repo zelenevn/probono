@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PrivateKey } from '@hiero-ledger/sdk'
 import type { Message, TopicMessage } from '@probono/shared'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeLedger } from '../test/support/treasury-ledger.ts'
 import { type CliContext, runCli } from './cli.ts'
+import { DECISION_POLL_MS, DECISION_WAIT_MS } from './treasury.ts'
 
 const DONOR_ACCOUNT = '0.0.8008'
 const donorKey = PrivateKey.generateED25519()
@@ -99,9 +100,24 @@ describe('the swap commands', () => {
     ])
   })
 
-  it('swap-execute refuses an unknown decision with its reason code', async () => {
-    const code = await runCli(['swap-execute', '--decision', 'swap-0000000000000000'], context())
-    expect(code).toBe(1)
+  it('swap-execute refuses an unknown decision with its reason code after the wait', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    try {
+      const started = Date.now()
+      let settled = false
+      const running = runCli(['swap-execute', '--decision', 'swap-0000000000000000'], context())
+      running.finally(() => {
+        settled = true
+      })
+      while (!settled) {
+        await vi.advanceTimersByTimeAsync(DECISION_POLL_MS)
+        await new Promise((done) => setImmediate(done))
+      }
+      expect(await running).toBe(1)
+      expect(Date.now() - started).toBeGreaterThanOrEqual(DECISION_WAIT_MS)
+    } finally {
+      vi.useRealTimers()
+    }
     expect(err[0]).toMatch(/^error decision_unknown/)
   })
 

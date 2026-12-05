@@ -1,10 +1,10 @@
-import { config, MIRROR_NODE_TIMEOUT_MS } from '@probono/shared'
+import { config } from '@probono/shared'
 import { ToolsError } from './errors.ts'
-import { fetchWithTimeout, RequestFailedError } from './http.ts'
 import {
   integerAmount,
   isNotFoundBody,
   type MirrorOptions,
+  mirrorFetch,
   mirrorGet,
   mirrorUrl,
 } from './mirror.ts'
@@ -86,27 +86,20 @@ function quoteFailed(detail: string, cause?: unknown): ToolsError {
 
 async function routerCall(data: string, options: MirrorOptions): Promise<bigint[]> {
   const url = mirrorUrl('/api/v1/contracts/call', options)
-  let response: Response
-  try {
-    response = await fetchWithTimeout(
-      url,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({
-          block: 'latest',
-          data,
-          to: evmAddressOf(saucerswapTestnet.router),
-          estimate: false,
-        }),
-      },
-      options,
-      MIRROR_NODE_TIMEOUT_MS,
-    )
-  } catch (error) {
-    if (error instanceof RequestFailedError) throw quoteFailed(error.message, error)
-    throw error
-  }
+  const response = await mirrorFetch(
+    url,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        block: 'latest',
+        data,
+        to: evmAddressOf(saucerswapTestnet.router),
+        estimate: false,
+      }),
+    },
+    options,
+  )
   let body: unknown
   try {
     body = await response.json()

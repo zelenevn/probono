@@ -309,11 +309,19 @@ Pure: no network, no clock. It takes the proposal (`action`, `amount` in tinybar
 
 An approval carries `minOut = usdcOut × (10000 − maxSlippageBps) / 10000`, rounded down. Nothing else sets the minimum.
 
+### Mirror Node reads in the swap commands
+
+Every Mirror Node read behind `swap-quote`, `swap-propose` and `swap-execute` (the donor's account and key, its USDC balance, the request feed, Hedera's exchange rate, the router's quotes through `contracts/call`, the donor's router calls of the last 24 hours, the verification of each request, and the swap's own transaction) is tried up to three times (`MIRROR_TRIES`), 1 s apart, when it times out (10 s each, `MIRROR_NODE_TIMEOUT_MS`) or cannot connect. An answer, even an error or a malformed one, is not read again. When the last try fails, the error is `mirror_error`, and its detail names the request and the number of tries. Only reads are tried again: nothing signed or published is sent again because of this. Other commands read once, but a feed read that fails is reported as `mirror_error` too.
+
+The request feed was the read that failed in the two-agent proof runs. One quote reads the whole feed twice at the same moment, once for the inputs and once for the list of requests, and with about 30 messages each read normally answers in 30 to 200 ms. On 2026-12-05, one of the two identical reads got no answer before the 10 s limit in 6 of 16 quotes, and in 2 of 6 bursts that repeated them alone after 3 s idle; the other read, sent at the same moment, answered at once. So the swap commands now send one read where two identical ones are in flight at the same time and share its answer (`sharingReads`), and the feed read is tried again like the others. The time limit is unchanged.
+
 ### Propose (`proposeSwap`)
 
 Refuses a malformed action, a negative amount or a reason that is empty or longer than 200 characters (`request_invalid`) before anything is read. Otherwise it gathers the inputs with a fresh quote for exactly the proposed amount, runs `decideSwap`, and publishes every outcome, approved or rejected, swap, wait or skip, to the request feed as `treasury.decision`: a new `decisionId` (`swap-` and 16 hex), the donor's name, `policyHash`, `inputsHash` (SHA-256 of the canonical JSON of the inputs, amounts as strings), the quote, `slippageLimit` (the policy's), the action, the amount, the reason, the verdict and, when rejected, `failedRule`. It returns the decision ID, the verdict and the published message.
 
 ### Execute (`executeSwap`)
+
+The Mirror Node shows a message a few seconds after consensus, so a decision `swap-propose` has just published may not be on the feed yet. When the decision is not on the first read, `executeSwap` reads the feed again every 2 s (`DECISION_POLL_MS`) for up to 20 s (`DECISION_WAIT_MS`) before refusing with `decision_unknown`; a decision that is on the first read costs no wait. The wait happens before the swap lock is taken, so the lock's 2 s limit does not see it. It does count against `maxQuoteAgeSeconds`, which is checked after it.
 
 Takes only a decision ID. It reads the request feed and refuses, in this order:
 
@@ -330,7 +338,7 @@ Takes only a decision ID. It reads the request feed and refuses, in this order:
 | `swap_pending` | An earlier swap has no definite answer from the Mirror Node |
 | `swap_limit_exceeded` | Re-checked on fresh ledger state: the amount is above `maxSwapHbar`, the 24-hour total would pass `maxDailyHbar`, or the HBAR left would be under `minReserveHbar` |
 
-All of that, from settling earlier pending swaps to recording the new one, runs while `<swaps record>.lock` is held (`swaps_locked` after 2 s). A caller can pass `reserve(tinybar)`, called with the amount after every check and before signing; if it throws, nothing is signed or recorded and its error is rethrown. The agent tools server holds its HBAR session ceiling through it.
+All of that after the decision is found, from settling earlier pending swaps to recording the new one, runs while `<swaps record>.lock` is held (`swaps_locked` after 2 s). A caller can pass `reserve(tinybar)`, called with the amount after every check and before signing; if it throws, nothing is signed or recorded and its error is rethrown. The agent tools server holds its HBAR session ceiling through it.
 
 Then it builds one `ContractExecuteTransaction` to the router: `swapExactETHForTokens(minOut, [WHBAR, USDC], donor's EVM address, now + 120 s)` with the approved amount as payable HBAR, a gas limit of 400 000, a transaction ID generated before the first attempt and a 120 s validity. The minimum is computed from the decision's own quote and slippage limit; the caller cannot change it or the amount. The recipient is the account's `evm_address` from the Mirror Node, which for an account with an EVM alias is the alias (decision 0004). It records the swap as `pending`, submits the same signed bytes up to three times (`DUPLICATE_TRANSACTION` means an earlier attempt arrived), and polls the Mirror Node every 3 s until the transaction shows or its validity and 15 s have passed:
 

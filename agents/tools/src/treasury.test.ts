@@ -13,10 +13,14 @@ import {
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fakeLedger, HBAR } from '../test/support/treasury-ledger.ts'
 import { ToolsError, type ToolsReasonCode } from './errors.ts'
+import { MIRROR_TRIES } from './mirror.ts'
 import type { SwapOutcome } from './saucerswap.ts'
 import { readSwaps } from './swap-record.ts'
 import {
+  DECISION_POLL_MS,
+  DECISION_WAIT_MS,
   executeSwap,
+  mirrorLedger,
   proposeSwap,
   SWAP_PENDING_GRACE_MS,
   type TreasuryDeps,
@@ -404,6 +408,59 @@ describe('executeSwap', () => {
     expect(submitted.length).toBe(before)
   })
 
+  function laggingFeed(hiddenReads: number): {
+    reads: () => number
+    readFeed: TreasuryDeps['readFeed']
+  } {
+    let reads = 0
+    return {
+      reads: () => reads,
+      readFeed: async () => {
+        reads += 1
+        const shown =
+          reads <= hiddenReads
+            ? feed.filter((entry) => entry.message.type !== 'treasury.decision')
+            : [...feed]
+        return { messages: shown, rejected: [], nextSequence: feed.length + 1 }
+      },
+    }
+  }
+
+  it('swaps without waiting when the decision is on the feed from the first read', async () => {
+    const decisionId = await approved()
+    const lagging = laggingFeed(0)
+    const before = clock.t
+    const executed = await executeSwap({ decisionId }, deps({ readFeed: lagging.readFeed }))
+    expect(executed.decisionId).toBe(decisionId)
+    expect(lagging.reads()).toBe(1)
+    expect(clock.t).toBe(before)
+  })
+
+  it('waits for a decision the Mirror Node does not show yet, then swaps', async () => {
+    const decisionId = await approved()
+    const lagging = laggingFeed(1)
+    const before = clock.t
+    const executed = await executeSwap({ decisionId }, deps({ readFeed: lagging.readFeed }))
+    expect(executed).toMatchObject({ decisionId, hbarIn: 2n * HBAR, usdcOut: 89_500n })
+    expect(submitted).toEqual([executed.transactionId])
+    expect(lagging.reads()).toBe(2)
+    expect(clock.t - before).toBe(DECISION_POLL_MS)
+  })
+
+  it('refuses with decision_unknown once a decision has not appeared for the whole wait', async () => {
+    await approved()
+    const lagging = laggingFeed(Number.POSITIVE_INFINITY)
+    const before = clock.t
+    const error = await refusal(
+      executeSwap({ decisionId: 'swap-0000000000000000' }, deps({ readFeed: lagging.readFeed })),
+    )
+    expect(error.reason).toBe('decision_unknown')
+    expect(clock.t - before).toBe(DECISION_WAIT_MS)
+    expect(lagging.reads()).toBe(DECISION_WAIT_MS / DECISION_POLL_MS + 1)
+    expect(submitted).toHaveLength(0)
+    expect(await readSwaps(swapsPath)).toHaveLength(0)
+  })
+
   it('reports a swap the ledger refused as swap_failed, with nothing moved but the fee', async () => {
     submitMode = 'refused-on-ledger'
     const current = deps()
@@ -484,6 +541,35 @@ describe('executeSwap', () => {
     expect(lookups.every((lookup) => lookup.minOut === 89_100n)).toBe(true)
     expect((await readSwaps(swapsPath))[0]).toMatchObject({ status: 'pending', usdcOut: null })
     expect(swaps()).toHaveLength(0)
+  })
+
+  it('submits a signed swap exactly once when every read after signing times out', async () => {
+    const reads = {
+      fetch: ((_input: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_, fail) => {
+          init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
+        })) as typeof fetch,
+      timeoutMs: 5,
+      mirrorTries: MIRROR_TRIES,
+      sleep: async () => {},
+    }
+    const timingOut = fakeLedger({
+      ...ledger,
+      lookupSwap: (transactionId, accountId, minOut) =>
+        mirrorLedger(reads).lookupSwap(transactionId, accountId, minOut),
+    })
+    const current = deps({
+      ledger: timingOut,
+      submit: async (bytes) => {
+        submitted.push(toMirrorTxId(String(Transaction.fromBytes(bytes).transactionId)))
+      },
+    })
+    const decisionId = await approved(current)
+    const error = await refusal(executeSwap({ decisionId }, current))
+    expect(error.reason).toBe('mirror_error')
+    expect(submitted).toHaveLength(1)
+    expect(error.transactionId).toBe(submitted[0])
+    expect((await readSwaps(swapsPath))[0]).toMatchObject({ status: 'pending' })
   })
 
   it('publishes an earlier swap whose message failed before making the next swap', async () => {

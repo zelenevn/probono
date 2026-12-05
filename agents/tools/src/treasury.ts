@@ -67,6 +67,8 @@ export type { Proposal } from './treasury-policy.ts'
 
 const DAY_SECONDS = 86_400
 export const SWAP_PENDING_GRACE_MS = 5 * 60_000
+export const DECISION_WAIT_MS = 20_000
+export const DECISION_POLL_MS = 2_000
 
 export type TreasuryLedger = {
   quoteUsdcOut(tinybarIn: bigint): Promise<bigint>
@@ -447,8 +449,19 @@ async function assertLimits(
   }
 }
 
+async function feedWithDecision(decisionId: string, deps: TreasuryDeps): Promise<TopicRead> {
+  const clock = clockOf(deps)
+  const deadline = clock.now() + DECISION_WAIT_MS
+  for (;;) {
+    const feed = await deps.readFeed(1)
+    const found = decisionsOn(feed).some((entry) => entry.message.decisionId === decisionId)
+    if (found || clock.now() >= deadline) return feed
+    await clock.sleep(DECISION_POLL_MS)
+  }
+}
+
 async function prepareSwap(input: ExecuteInput, deps: TreasuryDeps) {
-  const feed = await deps.readFeed(1)
+  const feed = await feedWithDecision(input.decisionId, deps)
   const decision = findDecision(input.decisionId, feed, deps.donor.accountId)
   return withSwapsLock(deps.swapsPath, async () => {
     await settlePending(deps)
