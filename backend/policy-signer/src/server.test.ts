@@ -1,4 +1,4 @@
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect } from 'node:net'
 import { MirrorNodeError } from '@probono/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GrantListQueryError, type GrantPage, type PageQuery } from './grant-list.ts'
@@ -32,6 +32,46 @@ const approval: PaymentAnswer = {
   transactionId: '0.0.7162784-1796375473-285836711',
   transaction: 'CgQKAhgD',
   lapsesAt: 1_796_375_609,
+}
+
+function rawGet(port: number, target: string): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1')
+    let text = ''
+    socket.setEncoding('utf8')
+    socket.setTimeout(2000, () => {
+      socket.destroy()
+      reject(new Error(`no answer to GET ${target}`))
+    })
+    socket.on('data', (chunk: string) => {
+      text += chunk
+    })
+    socket.on('error', reject)
+    socket.on('end', () => {
+      const split = text.indexOf('\r\n\r\n')
+      const head = text.slice(0, split).toLowerCase()
+      const status = Number(head.split(' ')[1])
+      let rest = text.slice(split + 4)
+      let body = ''
+      if (head.includes('transfer-encoding: chunked')) {
+        for (;;) {
+          const line = rest.indexOf('\r\n')
+          const size = Number.parseInt(rest.slice(0, line), 16)
+          if (!size) break
+          body += rest.slice(line + 2, line + 2 + size)
+          rest = rest.slice(line + 4 + size)
+        }
+      } else {
+        body = rest
+      }
+      try {
+        resolve({ status, body: JSON.parse(body) })
+      } catch {
+        resolve({ status, body: null })
+      }
+    })
+    socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`)
+  })
 }
 
 let close: (() => Promise<void>) | undefined
@@ -90,7 +130,7 @@ async function start(overrides: Partial<ServerDeps> = {}) {
       body,
       body ? { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` } : {},
     )
-  return { call, send, logged }
+  return { call, send, logged, port }
 }
 
 describe('signer HTTP API', () => {
@@ -198,6 +238,21 @@ describe('signer HTTP API', () => {
     await expect(call('DELETE', '/grants')).resolves.toMatchObject({ status: 405 })
     await expect(call('POST', '/policy-key', '{}')).resolves.toMatchObject({ status: 405 })
   })
+
+  it.each(['//', '//?x', 'http://'])(
+    'answers 400 to the request target %s and keeps serving',
+    async (target) => {
+      const { call, logged, port } = await start()
+      const answer = await rawGet(port, target)
+      expect(answer.status).toBe(400)
+      expect(answer.body).toEqual({ error: 'invalid_request_target', detail: expect.any(String) })
+      expect(logged).toEqual([])
+      await expect(call('GET', '/healthz')).resolves.toEqual({
+        status: 200,
+        body: { status: 'ok' },
+      })
+    },
+  )
 
   it('does not reveal the details of an internal error', async () => {
     const { call } = await start({

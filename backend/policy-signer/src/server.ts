@@ -167,8 +167,20 @@ function isPublicRead(request: IncomingMessage, pathname: string): boolean {
   return request.method === 'OPTIONS' && request.headers['access-control-request-method'] === 'GET'
 }
 
+function requestUrl(request: IncomingMessage): URL {
+  try {
+    return new URL(request.url ?? '/', 'http://signer')
+  } catch {
+    throw new HttpError(
+      400,
+      'invalid_request_target',
+      'the request target is not a path this service can read',
+    )
+  }
+}
+
 async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps) {
-  const { pathname, searchParams } = new URL(request.url ?? '/', 'http://signer')
+  const { pathname, searchParams } = requestUrl(request)
   if (isPublicRead(request, pathname)) {
     response.setHeader('access-control-allow-origin', '*')
     if (request.method === 'OPTIONS') {
@@ -218,12 +230,21 @@ async function route(request: IncomingMessage, response: ServerResponse, deps: S
 export function createSignerServer(deps: ServerDeps): Server {
   const log = deps.log ?? ((line: string) => console.error(line))
   return createServer((request, response) => {
-    route(request, response, deps).catch((error: unknown) => {
+    const fail = (error: unknown) => {
       const failure = asHttpError(error)
       if (failure.status >= 500) {
         log(`${request.method} ${request.url} failed: ${errorMessage(error)}`)
       }
+      if (response.headersSent) {
+        response.destroy()
+        return
+      }
       send(response, failure.status, { error: failure.code, detail: failure.message })
-    })
+    }
+    try {
+      route(request, response, deps).catch(fail)
+    } catch (error) {
+      fail(error)
+    }
   })
 }

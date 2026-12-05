@@ -59,6 +59,7 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | --- | --- | --- |
 | 400 | `invalid_request`, `invalid_json` | Missing or unknown fields, a bad key or account ID, a body that is not JSON |
 | 400 | `invalid_query` | `GET /grants` with a `limit` that is not a whole number from 1 to 50, an `after` that is not a grant ID, or an `after` that names no grant in the registry |
+| 400 | `invalid_request_target` | A request target that is not a path, such as `//` or `http://` |
 | 400 | `stale_request` | `POST /payments`, or a signed `POST /grants`, whose `requestedAt` is more than 60 seconds from the signer's clock |
 | 400 | `lab_name_invalid` | A signed `POST /grants` whose `labName` is not `<label>.labs.probono.eth` |
 | 401 | `signature_invalid` | A signed `POST /grants` whose signature does not verify over the body |
