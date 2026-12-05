@@ -244,6 +244,8 @@ services:
       retries: 3
       start_period: 15m
 
+  # Prepares the logins and schemas on the shared Postgres, then exits. Every service that
+  # uses the database waits for it to succeed; when it fails, the deploy stops on purpose.
   db-setup:
     build:
       context: ./db-setup
@@ -261,7 +263,7 @@ services:
       PROBONO_DB_PLATFORM_API_PASSWORD: ${PROBONO_DB_PLATFORM_API_PASSWORD:-}
       PROBONO_DB_WEB_RUNNER_PASSWORD: ${PROBONO_DB_WEB_RUNNER_PASSWORD:-}
       PROBONO_DB_PROVIDER_GATEWAY_PASSWORD: ${PROBONO_DB_PROVIDER_GATEWAY_PASSWORD:-}
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
 
   platform-api:
     <<: *hardened
@@ -284,8 +286,9 @@ services:
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
     depends_on:
+      # No required: false. If db-setup fails, the platform API does not start and the deploy stops.
       db-setup:
         condition: service_completed_successfully
 
@@ -324,5 +327,5 @@ volumes:
   web-runner-state:
 
 networks:
-  dokploy-network:
+  probono-db:
     external: true
