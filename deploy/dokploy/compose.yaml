@@ -13,7 +13,7 @@
 # key, takes no payment), the auditor worker and Ollama (the auditor's
 # reference model server). The indexer and the auditor keep their data in the
 # shared Postgres instance probono-db-hr40lv (database probono, one login and
-# schema each), reached over Dokploy's network.
+# schema each), reached over the external network probono-db.
 #
 # Secrets and per-deploy settings are Dokploy environment variables of the
 # compose service; ${VAR:?...} marks the ones without which nothing starts.
@@ -128,16 +128,17 @@ services:
       INDEXER_RECEIPT_TOPIC: ${RECEIPT_TOPIC:-0.0.11730527}
       INDEXER_FACILITATOR: ${INDEXER_FACILITATOR:-0.0.7162784}
       INDEXER_CORS_ORIGINS: ${INDEXER_CORS_ORIGINS:-*}
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
     depends_on:
       db-setup:
         condition: service_completed_successfully
-        required: false
 
   auditor:
     <<: *hardened
     build: *auditor-build
     image: probono/auditor:latest
+    # 0 while the auditor's data is copied in (README.md): it must not serve on an empty schema.
+    scale: ${AUDITOR_SCALE:-1}
     read_only: true
     cap_drop: [ALL]
     environment:
@@ -155,11 +156,10 @@ services:
       AUDITOR_ENS_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
     volumes:
       - ./config/auditor-registry.json:/etc/auditor/registry.json:ro
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
     depends_on:
       db-setup:
         condition: service_completed_successfully
-        required: false
       indexer:
         condition: service_started
 
@@ -169,6 +169,7 @@ services:
     build: *auditor-build
     image: probono/auditor:latest
     entrypoint: ["/auditor-worker"]
+    scale: ${AUDITOR_SCALE:-1}
     read_only: true
     cap_drop: [ALL]
     environment:
@@ -186,11 +187,10 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
     depends_on:
       db-setup:
         condition: service_completed_successfully
-        required: false
       # The auditor migrates the database; the worker only waits for it.
       auditor:
         condition: service_started
@@ -282,5 +282,5 @@ volumes:
   web-runner-state:
 
 networks:
-  dokploy-network:
+  probono-db:
     external: true

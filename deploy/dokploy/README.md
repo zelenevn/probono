@@ -44,7 +44,7 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 | `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` | for the platform API | The admin token (32+ characters) and the frontend's origins, comma-separated; without either only the platform API fails to start. `PLATFORM_API_PUBLIC_URL`, `POLICY_SIGNER_PUBLIC_URL` and `WEB_RUNNER_URL` have defaults in `compose.yaml` |
 | `WEB_RUNNER_ALLOWED_ORIGINS`, `PROBONO_POLICY_KEY` | for the web runner | The platform's origins, comma-separated, and the policy public key as raw hex (the signer's `GET /policy-key`); it also uses `POLICY_SIGNER_TOKEN`. Without them only the web runner fails to start |
-| `PROBONO_DB_INDEXER_PASSWORD`, `PROBONO_DB_AUDITOR_PASSWORD` | for the indexer and the auditor | Passwords of the logins `indexer` and `auditor` on the shared Postgres (database `probono`); the auditor worker uses `auditor`'s. Without them only these three fail to start |
+| `PROBONO_DB_INDEXER_PASSWORD`, `PROBONO_DB_AUDITOR_PASSWORD` | for the indexer and the auditor | Passwords of the logins `indexer` and `auditor` on the shared Postgres (database `probono`); the auditor worker uses `auditor`'s. Without them only these three fail to start. `AUDITOR_SCALE` (default 1) is 0 only while the auditor's data is moved (below) |
 
 A change to a variable takes effect at the next deploy (Dokploy → Deploy, or run the workflow).
 
@@ -66,7 +66,7 @@ The netcup stack (Coolify, [`deploy/netcup`](../netcup/README.md)) belongs to an
 
 ## Indexer and auditor: moving to the shared Postgres
 
-The indexer and the auditor (with its worker) used to have a Postgres container each, `indexer-db` and `auditor-db`. They now use the shared instance `probono-db-hr40lv` (database `probono`) over `dokploy-network`, as the logins `indexer` and `auditor`; each login owns the schema of its name and has it as its `search_path`, so goose's `goose_db_version` and every table land there. `db-setup` creates the logins and schemas. Each of the three holds at most 5 connections (its pgx pool's `MaxConns`), 15 in all. The old volumes `indexer-pgdata` and `auditor-pgdata` stay declared in `compose.yaml` but are no longer mounted, so the old data stays on the server until it is removed by hand (step 5).
+The indexer and the auditor (with its worker) used to have a Postgres container each, `indexer-db` and `auditor-db`. They now use the shared instance `probono-db-hr40lv` (database `probono`) over the external network `probono-db`, as the logins `indexer` and `auditor`; each login owns the schema of its name and has it as its `search_path`, so goose's `goose_db_version` and every table land there. `db-setup` creates the logins and schemas. Each of the three holds at most 5 connections (its pgx pool's `MaxConns`), 15 in all. The old volumes `indexer-pgdata` and `auditor-pgdata` stay declared in `compose.yaml` but are no longer mounted, so the old data stays on the server until it is removed by hand (step 5).
 
 | Table | Rebuildable | If it is lost |
 | --- | --- | --- |
@@ -78,25 +78,35 @@ The indexer and the auditor (with its worker) used to have a Postgres container 
 | auditor: `providers` | mostly: registry and topic at start | Scores are recomputed from the topic, but unposted outbox rows no longer count |
 | auditor: `binding`, `workers` | yes | Rewritten at start from the settings and by the workers' heartbeats |
 
-So the indexer is not copied: it re-indexes into its empty schema. The auditor's whole database is copied by [`migrate-auditor-db.sh`](./migrate-auditor-db.sh), by hand, never automatically: `pg_dump --data-only` of the old database, restored as the login `auditor` with `search_path` set to `auditor` in one transaction, then every table compared (row count and a checksum of its rows) and the identity sequences too. It stops at the first error, and refuses to run while any other session of `auditor` is open, when the two sides are at different migrations, or when the new schema already holds an audit, job, result, delisting action or outbox row of its own.
+So the indexer is not copied: it re-indexes into its empty schema. The auditor's whole database is copied by [`migrate-auditor-db.sh`](./migrate-auditor-db.sh), by hand, never automatically, and the auditor never serves on the new schema before the copy: it is deployed at scale 0, its schema is made by `/auditor migrate` (migrations only, no binding, no server), the data is copied in, and only then is it started.
+
+What the script does: in the temporary old database it renames the schema `public` to `auditor`, so that `pg_dump --data-only` names the new schema itself and no line of the dump is rewritten, and renames it back when it ends, however it ends. The load is one transaction as the login `auditor`: it locks the tables, counts again what would block a copy, empties them, loads the dump and compares every table (row count and a checksum of its rows) and every identity sequence with the old database; any error or difference rolls the whole transaction back. It refuses to start while any other session of `auditor` is open, when the two sides are at different migrations or hold different tables, or when the new schema already holds an audit, job, result, delisting action or outbox row of its own. **The dump is a file in `$TMPDIR` (mode 0600) while the script runs and holds the labs' requests and responses**; the script removes it when it ends, also on an error or Ctrl-C. [`test-migrate-auditor-db.sh`](./test-migrate-auditor-db.sh) runs all of this against throwaway containers (Docker and Go needed).
 
 The order, on the server, as root:
 
-1. **Variables.** Set `PROBONO_DB_INDEXER_PASSWORD` and `PROBONO_DB_AUDITOR_PASSWORD` in Dokploy, the same values `db-setup` gives the two logins.
-2. **Deploy.** `db-setup` creates the logins and schemas; the indexer starts reading from the start, the auditor migrates its schema, binds it and imports its posted messages from the topic. If `indexer-db` and `auditor-db` are still running (orphans of the old file), remove the containers only: `docker rm -f <container>` keeps their volumes. Then stop the auditor and its worker at once, so that the new schema takes no audit before the copy:
+1. **Variables.** In Dokploy set `PROBONO_DB_INDEXER_PASSWORD` and `PROBONO_DB_AUDITOR_PASSWORD`, the same values `db-setup` gives the two logins, and `AUDITOR_SCALE=0`.
+2. **Deploy** (Dokploy → Deploy). `db-setup` creates the logins and schemas, the indexer starts reading from the start, and `auditor` and `auditor-worker` get no container (their image is still built). `indexer-db` and `auditor-db` are no longer in the file; Dokploy removes them as orphans and their volumes stay. Then make the auditor's schema, with the image just built:
 
    ```sh
-   P=$(docker ps -a --filter label=com.docker.compose.service=auditor --format '{{.Label "com.docker.compose.project"}}' | head -1)
-   docker stop $(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=auditor) \
-               $(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=auditor-worker)
-   docker volume ls --filter name=pgdata     # expect ${P}_indexer-pgdata and ${P}_auditor-pgdata
+   P=$(docker ps --filter label=com.docker.compose.service=indexer --format '{{.Label "com.docker.compose.project"}}' | head -1)
+   docker ps -a --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=auditor   # expect nothing
+   read -rs PW     # the value of PROBONO_DB_AUDITOR_PASSWORD
+   export AUDITOR_DATABASE_URL="postgres://auditor:$PW@probono-db-hr40lv:5432/probono"
+   docker run --rm --network probono-db -e AUDITOR_DATABASE_URL probono/auditor:latest migrate
+   unset PW AUDITOR_DATABASE_URL
    ```
 
-3. **Copy.** Start the old database on its volume, temporarily, with no network; with existing data it needs no password variable, and `--rm` removes the container (not the volume) when it stops. Then run the script from Dokploy's checkout of this repository (`/etc/dokploy/compose/$P/code`):
+3. **Copy.** First make sure nothing uses the old volume; if `auditor-db` is still there (Dokploy did not remove it), stop it with `docker stop` and do not remove it, then use it itself in place of the temporary container below (`docker start` it, `--network none` does not apply). Otherwise start the old database on its volume, temporarily and with no network; with existing data it needs no password variable, and `--rm` removes only the container when it stops:
 
    ```sh
-   docker run -d --rm --name probono-old-auditor-db --network none \
-     -v "${P}_auditor-pgdata:/var/lib/postgresql/data" postgres:17-alpine
+   V=${P}_auditor-pgdata
+   docker volume inspect "$V" >/dev/null                        # the volume exists
+   if [ -n "$(docker ps -a -q --filter volume=$V)" ]; then
+     docker ps -a --filter volume=$V; echo "the volume is in use: stop here"
+   else
+     docker run -d --rm --name probono-old-auditor-db --network none \
+       -v "$V:/var/lib/postgresql/data" postgres:17-alpine
+   fi
    until docker exec probono-old-auditor-db pg_isready -q -U auditor -d auditor; do sleep 1; done
    NEW=$(docker ps -q --filter name=probono-db-hr40lv)
    # only if the shared instance asks for a password over its local socket:
@@ -105,6 +115,6 @@ The order, on the server, as root:
    docker stop probono-old-auditor-db
    ```
 
-   Then start the auditor and the worker again (`docker start` with the same two containers, or Deploy in Dokploy). If the script refuses because the new schema holds rows of its own, nothing was copied: the new auditor took audits before step 2's stop, and which data wins has to be decided first.
-4. **Check.** The auditor starts (its log shows the reconcile, with no score warning), `GET https://probono-auditor.zlnck.dev/healthz` shows the `unsettledAudits` and `unpostedMessages` of before, `GET /providers` the same scores. The indexer's `/healthz` answers and `indexedAt` in its answers stops being `null` once it has read every source; `/grants` lists the grants again.
+   If the script stops, nothing was copied: every check before the load changes nothing, and the load is one transaction that was rolled back, so the new schema is exactly as `migrate` left it (and the old database's schema is `public` again). Fix the cause it names and run it again. Only "the new schema already holds … row(s) of its own" means an auditor ran on the new schema; then which data wins has to be decided before anything else.
+4. **Start the auditor.** Remove `AUDITOR_SCALE` in Dokploy (or set it to 1) and deploy. Check: its log shows the reconcile with no score warning; `GET https://probono-auditor.zlnck.dev/healthz` shows the `unsettledAudits` and `unpostedMessages` of before; `GET /providers` the same scores. The indexer's `/healthz` answers, `indexedAt` stops being `null` once it has read every source, and `/grants` lists the grants again.
 5. **Remove the old volumes**, once both are checked: `docker volume rm ${P}_indexer-pgdata ${P}_auditor-pgdata`, then drop their two lines from `compose.yaml` and the old `INDEXER_DB_PASSWORD` and `AUDITOR_DB_PASSWORD` from Dokploy.
