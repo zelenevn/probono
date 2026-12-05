@@ -492,6 +492,53 @@ describe('POST /applications from a wallet', () => {
     await expectRefusal({ ...walletBody(), signatureMap: 'AAAA' }, 401, 'signature_invalid')
   })
 
+  it('refuses a signature by the agent account’s key when the applicant is another account', async () => {
+    await expectRefusal(walletBody({ key: agentKey }), 401, 'signature_invalid')
+    await expectRefusal(agentBody({ key: agentKey }), 401, 'signature_invalid')
+  })
+
+  it('reports the first broken rule when a payload breaks two', async () => {
+    await expectRefusal(
+      walletBody({ form: labForm('Bad_Label'), lines: { Role: 'donor' } }),
+      400,
+      'payload_invalid',
+    )
+    await expectRefusal(
+      walletBody({ lines: { Network: 'hedera:mainnet' }, expiresAt: new Date(NOW - 1) }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(
+      walletBody({
+        issuedAt: new Date(NOW - 700_000),
+        expiresAt: new Date(NOW - 100_000),
+        key: strangerKey,
+      }),
+      400,
+      'message_expired',
+    )
+    expect((await post(walletBody({ nonce: 'aaaabbbbccccddddaaaabbbbccccdddd' }))).status).toBe(201)
+    await expectRefusal(
+      walletBody({
+        nonce: 'aaaabbbbccccddddaaaabbbbccccdddd',
+        form: labForm('other-lab'),
+        key: strangerKey,
+      }),
+      409,
+      'nonce_reused',
+    )
+    await expectRefusal(
+      walletBody({ form: labForm('taken-lab', '0.0.777') }),
+      400,
+      'account_unknown',
+    )
+    await expectRefusal(
+      walletBody({ form: labForm('taken-lab'), key: strangerKey }),
+      401,
+      'signature_invalid',
+    )
+  })
+
   it('refuses a name that resolves in ENS or that another open application asks for', async () => {
     await expectRefusal(walletBody({ form: labForm('taken-lab') }), 409, 'name_taken')
     const first = await post(walletBody({ form: labForm('wanted-lab') }))
@@ -690,6 +737,21 @@ describe('the admin route', () => {
     const rejected = await decide(id, { decision: 'reject', reason: 'not a lab' })
     expect(rejected.body).toMatchObject({ status: 'rejected', rejectionReason: 'not a lab' })
     expect((await decide('app-0000000000000000', { decision: 'approve' })).status).toBe(404)
+  })
+
+  it('cannot move a rejected application', async () => {
+    const id = await submitted()
+    expect((await decide(id, { decision: 'reject', reason: 'not a lab' })).status).toBe(200)
+    for (const body of [
+      { decision: 'approve' },
+      { decision: 'reject', reason: 'again' },
+      { decision: 'name_issued', ensTransaction: `0x${'b'.repeat(64)}` },
+    ]) {
+      const answer = await decide(id, body)
+      expect(answer.status).toBe(409)
+      expect(answer.body.error).toBe('invalid_transition')
+    }
+    expect((await get(`/applications/${id}`)).body.status).toBe('rejected')
   })
 
   it('lists every application for the admin', async () => {
