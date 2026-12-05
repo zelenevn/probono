@@ -12,8 +12,8 @@ import {
   ledgerFromFeed,
   loadGrantLedger,
 } from './ledger.ts'
-import { fetchTopicMessagesSince, type MirrorOptions } from './mirror.ts'
-import { resolverForNames } from './name-source.ts'
+import { fetchAccount, fetchTopicMessagesSince, type MirrorOptions } from './mirror.ts'
+import { labResolverForNames, resolverForNames } from './name-source.ts'
 import { type GrantOpenerDeps, grantOpener } from './open-grant.ts'
 import type { PrepareTransfer } from './payment-transfer.ts'
 import { paymentDesk } from './payments.ts'
@@ -24,12 +24,19 @@ import type { SubmitReturn } from './return-transfer.ts'
 import { oneAtATimePerKey, type PerKeyTurn } from './serialized.ts'
 import type { ServerDeps } from './server.ts'
 import type { Settings } from './settings.ts'
+import {
+  NONCE_WINDOW_SECONDS,
+  NonceMemory,
+  type ResolveLab,
+  signedGrantOpener,
+} from './signed-open.ts'
 
 export type AppSettings = Pick<
   Settings,
   | 'policyKey'
   | 'refundKey'
   | 'maxOpenGrants'
+  | 'maxOpenGrantsPerLab'
   | 'operatorAccountId'
   | 'facilitatorFeePayer'
   | 'usdcTokenId'
@@ -97,6 +104,7 @@ type SignerCore = {
   registry: GrantRegistry
   reservations: ReservationStore
   mirror?: MirrorOptions
+  resolveLab?: ResolveLab | null
   log?: (line: string) => void
 }
 
@@ -129,16 +137,25 @@ export function signerDeps(args: SignerArgs): ServerDeps {
   const { settings, registry, reservations, createAccount } = args
   const sources = ledgerSources(settings, args.mirror)
   const policyKey = settings.policyKey.publicKey
+  const openGrant = grantOpener({
+    registry,
+    policyKey,
+    refundKey: settings.refundKey.publicKey,
+    maxOpenGrants: settings.maxOpenGrants,
+    maxOpenGrantsPerLab: settings.maxOpenGrantsPerLab,
+    countOpenGrants: (records) => countOpenGrants(records, sources),
+    createAccount,
+  })
   return {
     policyKey: { type: publicKeyType(policyKey), key: policyKey.toStringRaw() },
     grantsToken: settings.grantsToken,
-    openGrant: grantOpener({
-      registry,
-      policyKey,
-      refundKey: settings.refundKey.publicKey,
-      maxOpenGrants: settings.maxOpenGrants,
-      countOpenGrants: (records) => countOpenGrants(records, sources),
-      createAccount,
+    openGrant,
+    openSignedGrant: signedGrantOpener({
+      resolveLab: args.resolveLab ?? labResolverForNames(settings.names),
+      accountKey: async (accountId) => (await fetchAccount(accountId, sources.mirror)).key,
+      now: sources.now,
+      nonces: new NonceMemory(NONCE_WINDOW_SECONDS),
+      open: openGrant,
     }),
     grantView: async (grantId) => {
       const record = registry.find(grantId)

@@ -8,7 +8,19 @@ import type { GrantRecord, GrantRegistry } from './registry.ts'
 import { creationMemo, grantAccountMemo } from './registry-rebuild.ts'
 import { oneAtATime } from './serialized.ts'
 
-export type OpenGrantRefusal = 'invalid_request' | 'too_many_open_grants'
+export type OpenGrantRefusal =
+  | 'invalid_request'
+  | 'too_many_open_grants'
+  | 'too_many_open_grants_for_lab'
+  | 'unauthorized'
+  | 'names_not_from_ens'
+  | 'lab_name_invalid'
+  | 'lab_name_mismatch'
+  | 'lab_delisted'
+  | 'lab_key_not_on_account'
+  | 'signature_invalid'
+  | 'stale_request'
+  | 'nonce_reused'
 
 export class OpenGrantError extends Error {
   override name = 'OpenGrantError'
@@ -29,6 +41,7 @@ export type GrantOpenerDeps = {
   policyKey: PublicKey
   refundKey: PublicKey
   maxOpenGrants: number
+  maxOpenGrantsPerLab: number
   countOpenGrants: (records: GrantRecord[]) => Promise<number>
   createAccount: (creation: AccountCreation) => Promise<CreatedGrantAccount>
   newGrantId?: () => string
@@ -51,17 +64,21 @@ function invalid(detail: string, cause?: unknown): never {
   throw new OpenGrantError('invalid_request', detail, { cause })
 }
 
-export function parseLabGrantKey(value: unknown): PublicKey {
-  if (typeof value !== 'string') invalid('labGrantKey must be a string')
+export function parsePublicKeyHex(value: unknown, field: string): PublicKey {
+  if (typeof value !== 'string') invalid(`${field} must be a string`)
   const text = withoutHexPrefix(value)
   try {
     if (rawEd25519Hex.test(text)) return PublicKey.fromStringED25519(text)
     if (compressedEcdsaHex.test(text)) return PublicKey.fromStringECDSA(text)
     if (isDerHex(text)) return PublicKey.fromString(text)
   } catch (error) {
-    invalid('labGrantKey is not a valid public key', error)
+    invalid(`${field} is not a valid public key`, error)
   }
-  return invalid('labGrantKey must be a raw ED25519, compressed ECDSA or DER public key in hex')
+  return invalid(`${field} must be a raw ED25519, compressed ECDSA or DER public key in hex`)
+}
+
+export function parseLabGrantKey(value: unknown): PublicKey {
+  return parsePublicKeyHex(value, 'labGrantKey')
 }
 
 function validateOpenRequest(body: unknown, deps: GrantOpenerDeps) {
@@ -98,6 +115,14 @@ async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGran
     throw new OpenGrantError(
       'too_many_open_grants',
       `${open} grants are still open; the limit is ${deps.maxOpenGrants}`,
+    )
+  }
+  const ofLab = deps.registry.list().filter((record) => record.labAccountId === labAccountId)
+  const openOfLab = await deps.countOpenGrants(ofLab)
+  if (openOfLab >= deps.maxOpenGrantsPerLab) {
+    throw new OpenGrantError(
+      'too_many_open_grants_for_lab',
+      `lab ${labAccountId} has ${openOfLab} grants still open; the limit per lab is ${deps.maxOpenGrantsPerLab}`,
     )
   }
   const grantId = nextUnusedGrantId(deps)

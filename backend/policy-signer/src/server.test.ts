@@ -7,6 +7,7 @@ import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
 import { PaymentRequestError } from './payment-request.ts'
 import { DecisionNotPublishedError, type PaymentAnswer } from './payments.ts'
 import { createSignerServer, type ServerDeps } from './server.ts'
+import { LabResolverError } from './signed-open.ts'
 
 const policyKey = { type: 'ED25519' as const, key: 'aa'.repeat(32) }
 const TOKEN = 'grants-token-0123456789abcdef0123456789'
@@ -46,6 +47,7 @@ async function start(overrides: Partial<ServerDeps> = {}) {
     policyKey,
     grantsToken: TOKEN,
     openGrant: async () => opened,
+    openSignedGrant: async () => opened,
     grantView: async (grantId) => (grantId === view.grantId ? view : null),
     listGrants: async () => listing,
     requestPayment: async () => approval,
@@ -243,6 +245,93 @@ describe('POST /grants access', () => {
     const { send } = await start()
     await expect(send('GET', `/grants/${view.grantId}`, undefined, {})).resolves.toMatchObject({
       status: 200,
+    })
+  })
+})
+
+describe('POST /grants signed by the lab', () => {
+  const body = JSON.stringify({
+    labGrantKey: 'k',
+    labAccountId: '0.0.6',
+    labName: 'amr-lab.labs.probono.eth',
+    requestedAt: 1,
+    nonce: 'n',
+  })
+  const signedHeaders = {
+    'content-type': 'application/json',
+    'x-probono-lab-key': 'ab'.repeat(32),
+    'x-probono-lab-signature': 'cd'.repeat(64),
+  }
+
+  it('opens a grant without a token, passing the body and both headers through', async () => {
+    const received: unknown[] = []
+    let tokenOpens = 0
+    const { send } = await start({
+      openGrant: async () => {
+        tokenOpens += 1
+        return opened
+      },
+      openSignedGrant: async (parsed, headers) => {
+        received.push(parsed, headers)
+        return opened
+      },
+    })
+    const response = await send('POST', '/grants', body, signedHeaders)
+    expect(response).toEqual({ status: 201, body: opened })
+    expect(received).toEqual([
+      JSON.parse(body),
+      { key: 'ab'.repeat(32), signature: 'cd'.repeat(64) },
+    ])
+    expect(tokenOpens).toBe(0)
+  })
+
+  it('takes the token path when a bearer token is sent, even with lab headers', async () => {
+    let signedOpens = 0
+    const { send } = await start({
+      openSignedGrant: async () => {
+        signedOpens += 1
+        return opened
+      },
+    })
+    const response = await send('POST', '/grants', body, {
+      ...signedHeaders,
+      authorization: 'Bearer wrong-token',
+    })
+    expect(response).toMatchObject({ status: 401, body: { error: 'unauthorized' } })
+    expect(signedOpens).toBe(0)
+  })
+
+  it.each([
+    ['unauthorized', 401],
+    ['names_not_from_ens', 403],
+    ['lab_name_invalid', 400],
+    ['lab_name_mismatch', 403],
+    ['lab_delisted', 403],
+    ['lab_key_not_on_account', 403],
+    ['signature_invalid', 401],
+    ['stale_request', 400],
+    ['nonce_reused', 409],
+    ['too_many_open_grants_for_lab', 409],
+  ] as const)('maps %s to HTTP %i', async (reason, status) => {
+    const { send } = await start({
+      openSignedGrant: async () => {
+        throw new OpenGrantError(reason, 'refused')
+      },
+    })
+    const response = await send('POST', '/grants', body, signedHeaders)
+    expect(response).toMatchObject({ status, body: { error: reason } })
+  })
+
+  it('answers 502 ens_unavailable when ENS cannot be read', async () => {
+    const { send } = await start({
+      openSignedGrant: async () => {
+        throw new LabResolverError('RPC timed out')
+      },
+    })
+    const response = await send('POST', '/grants', body, signedHeaders)
+    expect(response).toEqual({
+      status: 502,
+      body: { error: 'ens_unavailable', detail: 'RPC timed out' },
     })
   })
 })

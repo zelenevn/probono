@@ -32,6 +32,7 @@ function deps(overrides: Partial<GrantOpenerDeps> = {}): GrantOpenerDeps {
     policyKey: policy,
     refundKey: refund,
     maxOpenGrants: 3,
+    maxOpenGrantsPerLab: 3,
     countOpenGrants: async (records) => records.length,
     createAccount: async (creation) => {
       creations.push(creation)
@@ -112,6 +113,33 @@ describe('grantOpener', () => {
     await open(body)
     await expect(open(body)).rejects.toMatchObject({ reason: 'too_many_open_grants' })
     expect(creations).toHaveLength(2)
+  })
+
+  it('refuses a lab that already has the configured number of open grants', async () => {
+    const open = grantOpener(deps({ maxOpenGrants: 10, maxOpenGrantsPerLab: 2 }))
+    await open(body)
+    await open(body)
+    await expect(open(body)).rejects.toMatchObject({ reason: 'too_many_open_grants_for_lab' })
+    await expect(open({ ...body, labAccountId: '0.0.601' })).resolves.toMatchObject({
+      accountId: '0.0.9003',
+    })
+    expect(creations).toHaveLength(3)
+  })
+
+  it('counts only the open grants of the asking lab', async () => {
+    const counted: string[][] = []
+    const open = grantOpener(
+      deps({
+        maxOpenGrantsPerLab: 1,
+        countOpenGrants: async (records) => {
+          counted.push(records.map((record) => record.labAccountId))
+          return records.length
+        },
+      }),
+    )
+    await open({ ...body, labAccountId: '0.0.601' })
+    await open(body)
+    expect(counted.slice(-2)).toEqual([['0.0.601'], []])
   })
 
   it('does not let concurrent requests slip past the limit', async () => {

@@ -14,6 +14,7 @@ export type Settings = {
   refundKey: PrivateKey
   registryPath: string
   maxOpenGrants: number
+  maxOpenGrantsPerLab: number
   host: string
   port: number
   mirrorNodeUrl: string
@@ -38,6 +39,7 @@ export class SettingsError extends Error {
 
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_MAX_OPEN_GRANTS = 50
+const DEFAULT_MAX_OPEN_GRANTS_PER_LAB = 3
 const MIN_TOKEN_LENGTH = 32
 const RAW_KEY_HEX_LENGTH = 64
 const DEFAULT_CLOSING_INTERVAL_SECONDS = 30
@@ -183,12 +185,12 @@ function listenAddress(env: Env): { host: string; port: number } {
   throw new SettingsError(`POLICY_SIGNER_URL ${text} has no port to listen on`)
 }
 
-function maxOpenGrants(env: Env): number {
-  const text = optional(env, 'MAX_OPEN_GRANTS')
-  if (text === undefined) return DEFAULT_MAX_OPEN_GRANTS
+function positiveInteger(env: Env, name: string, fallback: number): number {
+  const text = optional(env, name)
+  if (text === undefined) return fallback
   const value = Number(text)
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new SettingsError(`MAX_OPEN_GRANTS must be a positive integer, got ${text}`)
+    throw new SettingsError(`${name} must be a positive integer, got ${text}`)
   }
   return value
 }
@@ -263,7 +265,12 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     refundKey,
     grantsToken: grantsToken(env),
     registryPath: optional(env, 'GRANT_REGISTRY_PATH') ?? defaultRegistryPath,
-    maxOpenGrants: maxOpenGrants(env),
+    maxOpenGrants: positiveInteger(env, 'MAX_OPEN_GRANTS', DEFAULT_MAX_OPEN_GRANTS),
+    maxOpenGrantsPerLab: positiveInteger(
+      env,
+      'MAX_OPEN_GRANTS_PER_LAB',
+      DEFAULT_MAX_OPEN_GRANTS_PER_LAB,
+    ),
     names: nameSource(env, topics),
     perCallCap: perCallCap(env),
     closingIntervalSeconds: wholeSeconds(env, 'CLOSING_INTERVAL_SECONDS', {

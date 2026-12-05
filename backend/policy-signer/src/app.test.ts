@@ -1,7 +1,15 @@
 import type { AddressInfo } from 'node:net'
 import { PrivateKey } from '@hiero-ledger/sdk'
-import { config, encodeMessage, type GrantRequest, type PolicyDecision } from '@probono/shared'
+import {
+  canonicalBytes,
+  config,
+  encodeMessage,
+  type GrantRequest,
+  type PolicyDecision,
+} from '@probono/shared'
+import { createEnsReader } from '@probono/shared/ens'
 import { afterEach, describe, expect, it } from 'vitest'
+import { fakeEnsClient } from '../test/support/ens.ts'
 import { tableFetch, tempRegistryPath } from '../test/support/fakes.ts'
 import {
   FEE_PAYER,
@@ -20,6 +28,7 @@ import {
   signerDeps,
   wireSigner,
 } from './app.ts'
+import { labResolver } from './name-source.ts'
 import type { PreparedTransfer } from './payment-transfer.ts'
 import { GrantRegistry } from './registry.ts'
 import { lapseOf, ReservationStore } from './reservations.ts'
@@ -47,6 +56,7 @@ const settings: AppSettings = {
   policyKey: PrivateKey.generateED25519(),
   refundKey: PrivateKey.generateED25519(),
   maxOpenGrants: 1,
+  maxOpenGrantsPerLab: 3,
   operatorAccountId: OPERATOR,
   facilitatorFeePayer: config.facilitator.feePayer,
   usdcTokenId: USDC,
@@ -144,6 +154,7 @@ async function start(
   fetchImpl: typeof fetch,
   reservations = new ReservationStore(),
   appSettings: AppSettings = settings,
+  resolveLab: ReturnType<typeof labResolver> | null = null,
 ) {
   const registry = GrantRegistry.open(tempRegistryPath('app'))
   await registry.add({
@@ -163,6 +174,7 @@ async function start(
       inTurn: oneAtATimePerKey(),
       closingNeedsOperator: () => [],
       mirror: { fetch: fetchImpl },
+      resolveLab,
       createAccount: async () => {
         created += 1
         return { accountId: '0.0.9001', transactionId: `${OPERATOR}-1-000000001` }
@@ -211,7 +223,19 @@ async function start(
     })
     return { status: response.status, body: await response.json() }
   }
-  return { call, pay, created: () => created, published, registry, reservations }
+  const openSigned = async (body: Record<string, unknown>, key: PrivateKey) => {
+    const response = await fetch(`http://127.0.0.1:${port}/grants`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: {
+        'content-type': 'application/json',
+        'x-probono-lab-key': key.publicKey.toStringDer(),
+        'x-probono-lab-signature': Buffer.from(key.sign(canonicalBytes(body))).toString('hex'),
+      },
+    })
+    return { status: response.status, body: await response.json() }
+  }
+  return { call, pay, openSigned, created: () => created, published, registry, reservations }
 }
 
 function withReceipts(fetchImpl: typeof fetch, published: PolicyDecision[]): typeof fetch {
@@ -398,6 +422,128 @@ describe('the wired signer', () => {
     const response = await call('POST', '/grants', body, 'wrong-token-0123456789abcdef0123456789')
     expect(response.status).toBe(401)
     expect(created()).toBe(0)
+  })
+})
+
+describe('a grant opened with the lab signature, names from a faked ENS', () => {
+  const OTHER_LAB = '0.0.602'
+  const labAccountKey = PrivateKey.generateED25519()
+  const otherLabKey = PrivateKey.generateED25519()
+  const roomy = { ...settings, maxOpenGrants: 10, maxOpenGrantsPerLab: 1 }
+  const ens = createEnsReader({
+    client: fakeEnsClient({
+      'lab-a.labs.probono.eth': { 'hedera.account': LAB, status: 'active' },
+      'lab-b.labs.probono.eth': { 'hedera.account': OTHER_LAB },
+      'gone.labs.probono.eth': { 'hedera.account': OTHER_LAB, status: 'delisted' },
+    }),
+  })
+
+  function mirrorWithLabs() {
+    return tableFetch({
+      ...routes(),
+      [`/api/v1/accounts/${LAB}`]: {
+        account: LAB,
+        memo: '',
+        key: { _type: 'ED25519', key: labAccountKey.publicKey.toStringRaw() },
+        created_timestamp: CREATED,
+        deleted: false,
+      },
+      [`/api/v1/accounts/${OTHER_LAB}`]: {
+        account: OTHER_LAB,
+        memo: '',
+        key: { _type: 'ED25519', key: otherLabKey.publicKey.toStringRaw() },
+        created_timestamp: CREATED,
+        deleted: false,
+      },
+    })
+  }
+
+  function signedBody(labAccountId: string, labName: string) {
+    return {
+      labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
+      labAccountId,
+      labName,
+      requestedAt: Math.floor(Date.now() / 1000),
+      nonce: `nonce-${Math.random().toString(16).slice(2)}-0123456789`,
+    }
+  }
+
+  it('opens a grant for a registered lab that signed with its account key', async () => {
+    const { openSigned, created, registry } = await start(
+      mirrorWithLabs(),
+      new ReservationStore(),
+      roomy,
+      labResolver(ens),
+    )
+    const response = await openSigned(signedBody(OTHER_LAB, 'lab-b.labs.probono.eth'), otherLabKey)
+    expect(response).toMatchObject({ status: 201, body: { accountId: '0.0.9001' } })
+    expect(created()).toBe(1)
+    expect(registry.list().map((record) => record.labAccountId)).toEqual([LAB, OTHER_LAB])
+  })
+
+  it('refuses a lab that already holds the per-lab limit of open grants', async () => {
+    const { openSigned, created } = await start(
+      mirrorWithLabs(),
+      new ReservationStore(),
+      roomy,
+      labResolver(ens),
+    )
+    const response = await openSigned(signedBody(LAB, 'lab-a.labs.probono.eth'), labAccountKey)
+    expect(response).toMatchObject({ status: 409, body: { error: 'too_many_open_grants_for_lab' } })
+    expect(created()).toBe(0)
+  })
+
+  it('applies the per-lab limit to the token path too', async () => {
+    const { call, created } = await start(mirrorWithLabs(), new ReservationStore(), roomy)
+    const response = await call('POST', '/grants', {
+      labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
+      labAccountId: LAB,
+    })
+    expect(response).toMatchObject({ status: 409, body: { error: 'too_many_open_grants_for_lab' } })
+    expect(created()).toBe(0)
+  })
+
+  it('refuses a delisted lab and a name that resolves to another account', async () => {
+    const { openSigned, created } = await start(
+      mirrorWithLabs(),
+      new ReservationStore(),
+      roomy,
+      labResolver(ens),
+    )
+    await expect(
+      openSigned(signedBody(OTHER_LAB, 'gone.labs.probono.eth'), otherLabKey),
+    ).resolves.toMatchObject({ status: 403, body: { error: 'lab_delisted' } })
+    await expect(
+      openSigned(signedBody(OTHER_LAB, 'lab-a.labs.probono.eth'), otherLabKey),
+    ).resolves.toMatchObject({ status: 403, body: { error: 'lab_name_mismatch' } })
+    expect(created()).toBe(0)
+  })
+
+  it('refuses the signed path when the signer reads names from a file', async () => {
+    const { openSigned } = await start(mirrorWithLabs(), new ReservationStore(), roomy)
+    await expect(
+      openSigned(signedBody(OTHER_LAB, 'lab-b.labs.probono.eth'), otherLabKey),
+    ).resolves.toMatchObject({ status: 403, body: { error: 'names_not_from_ens' } })
+  })
+
+  it('answers 502 when ENS cannot be read', async () => {
+    const broken = createEnsReader({
+      client: {
+        getBlockNumber: async () => {
+          throw new Error('RPC down')
+        },
+        getEnsText: async () => null,
+      },
+    })
+    const { openSigned } = await start(
+      mirrorWithLabs(),
+      new ReservationStore(),
+      roomy,
+      labResolver(broken),
+    )
+    await expect(
+      openSigned(signedBody(OTHER_LAB, 'lab-b.labs.probono.eth'), otherLabKey),
+    ).resolves.toMatchObject({ status: 502, body: { error: 'ens_unavailable' } })
   })
 })
 
