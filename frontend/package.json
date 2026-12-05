@@ -33,6 +33,7 @@
     "@walletconnect/modal": "2.7.0",
     "@walletconnect/universal-provider": "2.23.7",
     "buffer": "6.0.3",
+    "canonicalize": "5.1.0",
     "ethers": "6.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

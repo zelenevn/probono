@@ -55,6 +55,9 @@ env:
   # Public Reown project ID (it ships in the bundle). Read from the repository variable or
   # secret REOWN_PROJECT_ID, else the team's project `probono` on cloud.reown.com.
   VITE_REOWN_PROJECT_ID: ${{ vars.REOWN_PROJECT_ID || secrets.REOWN_PROJECT_ID || '970c9f584e186699604a8e5b5b5978b5' }}
+  # The platform API (config, applications, checks, spec and report hosting). Set the repository
+  # variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.
+  VITE_PLATFORM_API_URL: ${{ vars.PLATFORM_API_URL || '' }}
 
 jobs:
   check:

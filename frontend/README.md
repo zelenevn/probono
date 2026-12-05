@@ -25,11 +25,15 @@ Write all project documentation, task descriptions, demo materials and user-faci
 | Platform | `/` | Browse indexed grants, see their budgets and statuses, and open the provider directory, donor view or lab view. |
 | Platform | `/grants/:grantId` | Read the task, plan, funding and spending deadlines. Inspect contributions, remaining balance and refunds. Expand a payment to check the provider and follow its payment and receipt links to HashScan. Open the published report and see its hash. |
 | Platform | `/providers` | Look up each provider's ENS name and see its current endpoint, model from the manifest, Hedera payment account and status. Show the reason for delisting when the source provides it. |
-| Platform | `/lab` | Sign in with a Hedera wallet, apply for a lab name, and follow the application from submission to an issued ENS name. Once the name exists, copy the plugin settings. Describe a task and copy it into the plugin. |
+| Platform | `/lab` | Connect a Hedera wallet and apply for a lab name. Follow the application until the name is issued, then choose to work in the browser or run an agent (plugin settings and first run). |
 | Platform | `/labs/:ensName` | See a lab's grants, reserved, spent and refunded amounts, and calls per provider and model. The page is public, and a signed-in owner lands here. |
-| Platform | `/donor` | Set research fields, a per-grant cap and a total budget. Find the agent account to fund with HBAR, inspect funded requests, and review the agent's five checks. Explain alongside the checks that the agent cannot assess scientific merit. |
-| Platform | `/donor/apply` | Connect a Hedera wallet and apply for a donor name under `donors.probono.eth`. The application is signed with the wallet like a lab's. |
+| Platform | `/donor` | For a donor with an agent: funded requests from its `grant.funding` messages with the five checks, swap decisions, the policy hash, and the agent account's balances. Build the two files the donor agent reads (`mandate.json`, `treasury-policy.json`). |
+| Platform | `/donor/apply` | Apply for a donor name under `donors.probono.eth`, signed with the wallet like a lab's. `/providers/apply` does the same for a provider name. |
 | Platform | `/decisions/:decisionId` | Inspect an HBAR-to-USDC swap proposal on one screen. Show the amount, quote, slippage limit, reason and verdict. Link the HCS decision record and any executed swap to HashScan. For a rejected proposal, name the rule that failed. |
+| Platform | `/lab/workspace` | A lab whose name points to the wallet's account works without an agent: sign in to the web runner, open a grant with live quotes, upload the spec, publish the request from the wallet, make paid calls, publish the report and result. |
+| Platform | `/grants/:grantId` (fund) | While a grant is open: read the four request checks, then fund it in USDC from the wallet, swapping HBAR for USDC on the team's SaucerSwap pool if needed. Check the report's hash in the browser. |
+| Platform | `/donor/contributions` | The connected wallet's contributions and refunds across all grants, from the ledger. |
+| Platform | `/owner` | The owner of an agent account withdraws everything or revokes the agent's key from the wallet. |
 
 The donor view displays the agent's recorded result for each check:
 - the lab's ENS name and account;
@@ -89,7 +93,7 @@ npm run e2e                              # Playwright smoke suite, desktop and m
 
 **Public URLs.** The landing page is at `https://probono-lab.app` (also `www.probono-lab.app`) and the platform at `https://platform.probono-lab.app`, on the `probono-lab.app` zone in the same Cloudflare account. These custom domains were attached to the `probono-landing` and `probono-platform` Workers through the dashboard (Workers custom domains), not in `wrangler.jsonc`: the CI token has Workers permissions only, and a deploy that declared routes would need zone permissions. The `*.dadlidursl.workers.dev` addresses stay up for previews and as a fallback. Still to do in the dashboard: a Redirect Rule from `www.probono-lab.app` to the apex. Every production build must use the new URLs (`PROD_*` in the workflow), or the landing page's links fall back to workers.dev.
 
-The public build settings (live data only, `VITE_MOCKS=0`, and the public indexer URL) live in the workflow's `env`. Deploys need `CLOUDFLARE_API_TOKEN` (Workers edit, one account) and `CLOUDFLARE_ACCOUNT_ID` as secrets of the `CLOUDFLARE` GitHub environment; without them the preview and deploy jobs skip with a notice.
+The public build settings (live data only, `VITE_MOCKS=0`, the public indexer URL) live in the workflow's `env`. The platform API address comes from the repository variable `PLATFORM_API_URL`; until it is set, the browser flows show that the service is not configured. Deploys need `CLOUDFLARE_API_TOKEN` (Workers edit, one account) and `CLOUDFLARE_ACCOUNT_ID` as secrets of the `CLOUDFLARE` GitHub environment; without them the preview and deploy jobs skip with a notice.
 
 ## First integration
 

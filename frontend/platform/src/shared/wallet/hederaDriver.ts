@@ -1,4 +1,7 @@
 import type { AppKit } from '@reown/appkit'
+import { probono } from '../../integrations/probono'
+import { toMirrorTxId } from '../txid'
+import type { TransactionIntent } from './intents'
 import { HEDERA_NETWORK, toAccountId, type WalletDriver } from './types'
 
 // Real wallets: Reown AppKit with the native `hedera` adapter from @hashgraph/hedera-wallet-connect,
@@ -15,9 +18,81 @@ const CLOSE_GRACE_MS = 1500
 export async function createHederaDriver(projectId: string): Promise<WalletDriver> {
   await import('./polyfills')
   const [
-    { HederaAdapter, HederaChainDefinition, HederaProvider, hederaNamespace },
+    {
+      HederaAdapter,
+      HederaChainDefinition,
+      HederaProvider,
+      hederaNamespace,
+      transactionToBase64String,
+    },
     { createAppKit },
-  ] = await Promise.all([import('@hashgraph/hedera-wallet-connect'), import('@reown/appkit')])
+    sdk,
+  ] = await Promise.all([
+    import('@hashgraph/hedera-wallet-connect'),
+    import('@reown/appkit'),
+    import('@hiero-ledger/sdk'),
+  ])
+
+  let client: InstanceType<typeof sdk.Client> | undefined
+
+  /** Builds the SDK transaction for an intent, paid by `payer`, frozen for testnet. */
+  function buildTransaction(payer: string, intent: TransactionIntent) {
+    const { AccountId, Hbar, TransactionId } = sdk
+    let tx:
+      | InstanceType<typeof sdk.TransferTransaction>
+      | InstanceType<typeof sdk.TopicMessageSubmitTransaction>
+      | InstanceType<typeof sdk.ContractExecuteTransaction>
+      | InstanceType<typeof sdk.AccountUpdateTransaction>
+    switch (intent.kind) {
+      case 'transfer': {
+        const transfer = new sdk.TransferTransaction()
+        if (intent.tinybars && intent.tinybars !== '0') {
+          transfer
+            .addHbarTransfer(intent.from, Hbar.fromTinybars(`-${intent.tinybars}`))
+            .addHbarTransfer(intent.to, Hbar.fromTinybars(intent.tinybars))
+        }
+        if (intent.token) {
+          const amount = BigInt(intent.token.amount)
+          transfer
+            .addTokenTransfer(
+              intent.token.tokenId,
+              intent.from,
+              sdk.Long.fromString((-amount).toString()),
+            )
+            .addTokenTransfer(
+              intent.token.tokenId,
+              intent.to,
+              sdk.Long.fromString(amount.toString()),
+            )
+        }
+        if (intent.memo) transfer.setTransactionMemo(intent.memo)
+        tx = transfer
+        break
+      }
+      case 'topicMessage':
+        tx = new sdk.TopicMessageSubmitTransaction()
+          .setTopicId(intent.topicId)
+          .setMessage(intent.message)
+          // One chunk: Probono messages are at most 1024 bytes.
+          .setMaxChunks(1)
+        break
+      case 'contractCall':
+        tx = new sdk.ContractExecuteTransaction()
+          .setContractId(intent.contractId)
+          .setGas(intent.gas)
+          .setPayableAmount(Hbar.fromTinybars(intent.payableTinybars))
+          .setFunctionParameters(hexToBytes(intent.data))
+        break
+      case 'keyUpdate':
+        tx = new sdk.AccountUpdateTransaction()
+          .setAccountId(intent.accountId)
+          .setKey(sdk.PublicKey.fromString(intent.publicKey))
+        break
+    }
+    tx.setTransactionId(TransactionId.generate(AccountId.fromString(payer)))
+    client ??= sdk.Client.forTestnet()
+    return tx.freezeWith(client)
+  }
 
   const testnet = HederaChainDefinition.Native.Testnet
   const origin = window.location.origin
@@ -123,6 +198,17 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
       return { signatureMap }
     },
 
+    async execute(accountId, intent) {
+      const transaction = buildTransaction(accountId, intent)
+      const result = await provider.hedera_signAndExecuteTransaction({
+        signerAccountId: `${HEDERA_NETWORK}:${accountId}`,
+        transactionList: transactionToBase64String(transaction),
+      })
+      const transactionId = toMirrorTxId(String(result.transactionId))
+      await waitForResult(transactionId)
+      return { transactionId }
+    },
+
     onAccountChange(listener) {
       let last = currentAccount()
       return appKit.subscribeAccount((account) => {
@@ -135,4 +221,42 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
       }, hederaNamespace)
     },
   }
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.replace(/^0x/, '')
+  const bytes = new Uint8Array(clean.length / 2)
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16)
+  return bytes
+}
+
+/** How long to wait for the Mirror Node to report a submitted transaction's final result. */
+const RESULT_WAIT_MS = 60_000
+
+/**
+ * The wallet answers once the network accepts the transaction, before it runs. Waits until the
+ * Mirror Node reports the result and throws with the result code unless it is SUCCESS, so a
+ * failed transfer, swap or message never shows as done.
+ */
+async function waitForResult(transactionId: string): Promise<void> {
+  const url = `${probono.mirrorNodeUrl}/api/v1/transactions/${transactionId}`
+  const until = Date.now() + RESULT_WAIT_MS
+  while (Date.now() < until) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500))
+    try {
+      const response = await fetch(url, { headers: { accept: 'application/json' } })
+      if (!response.ok) continue
+      const body = (await response.json()) as { transactions?: Array<{ result?: string }> }
+      const result = body.transactions?.[0]?.result
+      if (!result) continue
+      if (result === 'SUCCESS') return
+      throw new Error(`The transaction failed on Hedera: ${result}.`)
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('The transaction failed')) throw error
+    }
+  }
+  throw new Error(
+    `The transaction ${transactionId} was submitted, but its result is not on the Mirror Node yet. Check it on HashScan before trying again.`,
+  )
 }

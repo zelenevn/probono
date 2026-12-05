@@ -30,6 +30,20 @@ const DonorPage = lazy(() =>
 const DonorApplyPage = lazy(() =>
   import('../features/donor/DonorApplyPage').then((m) => ({ default: m.DonorApplyPage })),
 )
+const ProviderApplyPage = lazy(() =>
+  import('../features/providers/ProviderApplyPage').then((m) => ({ default: m.ProviderApplyPage })),
+)
+const MyContributionsPage = lazy(() =>
+  import('../features/funding/MyContributionsPage').then((m) => ({
+    default: m.MyContributionsPage,
+  })),
+)
+const WorkspacePage = lazy(() =>
+  import('../features/workspace/WorkspacePage').then((m) => ({ default: m.WorkspacePage })),
+)
+const OwnerPage = lazy(() =>
+  import('../features/owner/OwnerPage').then((m) => ({ default: m.OwnerPage })),
+)
 const DecisionPage = lazy(() =>
   import('../features/decisions/DecisionPage').then((m) => ({ default: m.DecisionPage })),
 )
@@ -46,11 +60,15 @@ export function App() {
               <Route path="grants/:grantId" element={<GrantPage />} />
               <Route path="payments" element={<PaymentsPage />} />
               <Route path="providers" element={<ProvidersPage />} />
+              <Route path="providers/apply" element={<ProviderApplyPage />} />
               <Route path="lab" element={<LabPage />} />
+              <Route path="lab/workspace" element={<WorkspacePage />} />
               <Route path="labs/:ensName" element={<LabUsagePage />} />
               <Route path="donor" element={<DonorPage />} />
               <Route path="donor/apply" element={<DonorApplyPage />} />
+              <Route path="donor/contributions" element={<MyContributionsPage />} />
               <Route path="decisions/:decisionId" element={<DecisionPage />} />
+              <Route path="owner" element={<OwnerPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>

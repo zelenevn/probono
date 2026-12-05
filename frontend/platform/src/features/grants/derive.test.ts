@@ -127,9 +127,9 @@ describe('grant state', () => {
     expect(g.status).toBe('active')
   })
 
-  it('is refunded when fundBy passes short of budget, and everything is due back', () => {
+  it('expires when fundBy passes short of budget, and everything is due back', () => {
     const g = derive({ credits: [credit(5, 5000n), credit(6, 3000n, DONOR_B)], now: ms(1001) })
-    expect(g.status).toBe('refunded')
+    expect(g.status).toBe('expired')
     expect(g.closedAt).toBe(ms(1000))
     expect(g.closedBy).toBe('fundBy')
     expect(g.refundDue).toBe(8000n)
@@ -141,15 +141,15 @@ describe('grant state', () => {
       debits: [debit(1100, 5000n, DONOR_A), debit(1101, 3000n, DONOR_B)],
       now: ms(1200),
     })
-    expect(g.status).toBe('refunded')
+    expect(g.status).toBe('expired')
     expect(g.refunded).toBe(8000n)
     expect(g.refundDue).toBe(0n)
     expect(g.warnings).toEqual([])
   })
 
-  it('treats a refunded grant with no money as refunded with nothing due', () => {
+  it('treats an expired grant with no money as expired with nothing due', () => {
     const g = derive({ now: ms(1001) })
-    expect(g.status).toBe('refunded')
+    expect(g.status).toBe('expired')
     expect(g.received).toBe(0n)
     expect(g.refundDue).toBe(0n)
   })
@@ -175,7 +175,7 @@ describe('grant state', () => {
       credits: [credit(5, 5000n), credit(1001, 15000n, DONOR_B)],
       now: ms(1002),
     })
-    expect(late.status).toBe('refunded')
+    expect(late.status).toBe('expired')
     expect(late.accepted).toBe(5000n)
     expect(late.contributions[1]?.excessReason).toBe('late')
     expect(late.refundDue).toBe(20000n)

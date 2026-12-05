@@ -24,9 +24,9 @@ const STATUSES = [
 
 type StatusFilter = (typeof STATUSES)[number]['value']
 
-/** Refunded grants are finished too, so they sit under Closed. */
+/** Expired grants (funding fell short) are finished too, so they sit under Closed. */
 const inStatus = (g: GrantSummary, status: StatusFilter) =>
-  status === '' || g.status === status || (status === 'closed' && g.status === 'refunded')
+  status === '' || g.status === status || (status === 'closed' && g.status === 'expired')
 
 const matchesSearch = (g: GrantSummary, q: string) => {
   const needle = q.trim().toLowerCase()

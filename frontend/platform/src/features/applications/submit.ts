@@ -1,67 +1,42 @@
-import { env } from '../../integrations/env'
+import { ServiceError, serviceJson } from '../../integrations/platform'
+import { applicationErrorText, applicationsBase, submitAnswer } from './api'
 import type { ApplicationPayload } from './payload'
 
-// ---------------------------------------------------------------------------------------------
-// The ONE place that knows where applications go. The backend that receives, verifies and stores
-// them is not decided yet; when it is, change this module and nothing else.
+// The ONE place that sends an application.
 //
-// Contract
-//   Request:  POST <endpoint>, Content-Type: application/json, body = ApplicationPayload
-//             { role: 'lab' | 'donor', form: Record<string, string>, message: string,
-//               signatureMap: string (base64), accountId: '0.0.x' }
-//   Success:  any 2xx. Optional JSON body { status?: string, id?: string }.
-//             The platform Worker answers 202 { status: 'received', id } and stores nothing yet.
-//   Failure:  any other status; an optional JSON body { error?: string, detail?: string }.
+// Contract (platform API and the platform Worker alike)
+//   Request:  POST <applicationsBase()>, Content-Type: application/json, body = ApplicationPayload
+//             { role: 'lab' | 'donor' | 'provider', form: Record<string, string>, message,
+//               signatureMap (base64), accountId: '0.0.x' }
+//   Success:  201 { id, status: 'submitted' }
+//   Failure:  { error, detail } with the codes in api.ts (APPLICATION_ERRORS).
 //
-// Endpoint: VITE_APPLICATIONS_URL when set (cross-origin: the receiver must allow CORS for the
-// platform origins), otherwise the platform Worker's /api/applications.
-// ---------------------------------------------------------------------------------------------
+// Endpoint: VITE_PLATFORM_API_URL + /applications when set (cross-origin: the receiver allows CORS
+// for the platform origins), otherwise the platform Worker's /api/applications.
 
-export const applicationsEndpoint = (): string => env.applicationsUrl ?? '/api/applications'
+export const applicationsEndpoint = applicationsBase
 
 export type SubmitResult =
-  | { ok: true; httpStatus: number; status: string; id: string | null }
-  | { ok: false; httpStatus: number | null; error: string }
-
-const str = (value: unknown) => (typeof value === 'string' && value ? value : null)
+  | { ok: true; id: string; status: string }
+  | { ok: false; httpStatus: number | null; code: string; error: string }
 
 export async function submitApplication(
   payload: ApplicationPayload,
-  options: { endpoint?: string; fetch?: typeof fetch; signal?: AbortSignal } = {},
+  options: { endpoint?: string; signal?: AbortSignal } = {},
 ): Promise<SubmitResult> {
-  const doFetch = options.fetch ?? fetch
-  let response: Response
   try {
-    response = await doFetch(options.endpoint ?? applicationsEndpoint(), {
+    const answer = await serviceJson(options.endpoint ?? applicationsEndpoint(), submitAnswer, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(payload),
+      body: payload,
       signal: options.signal,
     })
-  } catch {
-    return { ok: false, httpStatus: null, error: 'The application service could not be reached.' }
-  }
-
-  let body: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = await response.json()
-    if (parsed && typeof parsed === 'object') body = parsed as Record<string, unknown>
-  } catch {
-    // Not JSON: the status alone decides.
-  }
-
-  if (response.ok) {
+    return { ok: true, id: answer.id, status: answer.status }
+  } catch (error) {
     return {
-      ok: true,
-      httpStatus: response.status,
-      status: str(body.status) ?? 'received',
-      id: str(body.id),
+      ok: false,
+      httpStatus: error instanceof ServiceError ? error.status : null,
+      code: error instanceof ServiceError ? error.code : 'unknown',
+      error: applicationErrorText(error),
     }
-  }
-  return {
-    ok: false,
-    httpStatus: response.status,
-    error:
-      str(body.detail) ?? str(body.error) ?? `The application service answered ${response.status}.`,
   }
 }

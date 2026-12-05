@@ -11,7 +11,7 @@ import {
 // Draft contract. Confirm field names and statuses with the indexer owner
 // (the indexer README still lists `requested` and `funded`).
 
-export const grantStatus = z.enum(['open', 'active', 'closed', 'refunded'])
+export const grantStatus = z.enum(['open', 'active', 'closed', 'expired'])
 export const paymentStatus = z.enum(['authorised', 'settled', 'matched', 'unmatched', 'expired'])
 
 // Grant and payment shapes below are a draft built from the design boards.
@@ -147,7 +147,16 @@ export const grantDetail = grantSummary.extend({
   excess: amount.optional(),
   /** Live: refund transfers back to donors, oldest first. */
   refunds: z
-    .array(z.object({ txId: hederaTxId, to: hederaAccountId, amount, at: isoDate }))
+    .array(
+      z.object({
+        txId: hederaTxId,
+        to: hederaAccountId,
+        amount,
+        at: isoDate,
+        /** The transfer's memo; the signer's returns carry `probono:return:<kind>:<grantId>`. */
+        memo: z.string().nullable().optional(),
+      }),
+    )
     .optional(),
   /** Live: HCS messages that make up the grant's public record. */
   records: z

@@ -16,6 +16,13 @@ export function createMockDriver(): WalletDriver {
     signMessage: async (accountId, text) => ({
       signatureMap: toBase64(`sample-signature:${accountId}:${text.length}`),
     }),
+    // A testnet-shaped transaction ID; nothing is sent.
+    execute: async (accountId) => {
+      const now = Date.now()
+      return {
+        transactionId: `${accountId}-${Math.floor(now / 1000)}-${String((now % 1000) * 1e6).padStart(9, '0')}`,
+      }
+    },
     onAccountChange: () => () => {},
   }
 }
