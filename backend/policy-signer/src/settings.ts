@@ -67,8 +67,15 @@ function checkTestnet(env: Env): void {
   if (config.network !== 'testnet') throw new SettingsError('the shared config is not testnet')
   mustMatch(env, 'HEDERA_MIRROR_URL', config.mirrorNodeUrl.replace(/\/+$/, ''))
   mustMatch(env, 'HEDERA_USDC_TOKEN_ID', config.usdc.tokenId)
-  mustMatch(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id)
-  mustMatch(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id)
+}
+
+function topicId(env: Env, name: string, fallback: string): string {
+  const value = optional(env, name)
+  if (value === undefined) return fallback
+  if (!entityIdPattern.test(value)) {
+    throw new SettingsError(`${name} ${value} is not a topic ID like 0.0.1234`)
+  }
+  return value
 }
 
 function derPrivateKey(name: string, text: string): PrivateKey {
@@ -211,8 +218,8 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
     ...listenAddress(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
     usdcTokenId: config.usdc.tokenId,
-    requestTopicId: config.topics.requests.id,
-    receiptTopicId: config.topics.receipts.id,
+    requestTopicId: topicId(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id),
+    receiptTopicId: topicId(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id),
     facilitatorFeePayer: config.facilitator.feePayer,
   }
   return { ...settings, ...(await loadOperator(env, mirror)) }

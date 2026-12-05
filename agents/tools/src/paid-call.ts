@@ -16,7 +16,7 @@ export const MIN_VALIDITY_LEFT_MS = 30_000
 export const MIRROR_POLL_MS = 3_000
 export const MIRROR_GRACE_MS = 15_000
 
-const retryableClientStatuses = new Set([408, 425, 429])
+const retryableClientStatuses = new Set([408, 409, 425, 429])
 
 export { type Clock, systemClock } from './clock.ts'
 
@@ -148,12 +148,20 @@ function paymentHeader(quote: Quote, payment: SignedPayment): string {
   return encodePaymentSignatureHeader(payload)
 }
 
+function openAiError(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { code, message } = value as Record<string, unknown>
+  const parts = [code, message].filter((part) => typeof part === 'string' && part.length > 0)
+  return parts.length > 0 ? parts.join(': ') : undefined
+}
+
 function providerReason(status: number, text: string): string {
   const fields = ['error', 'errorReason', 'invalidReason', 'errorMessage', 'invalidMessage']
   try {
     const body = JSON.parse(text) as Record<string, unknown>
     const reasons = fields
       .map((field) => body?.[field])
+      .map((value) => (typeof value === 'string' ? value : openAiError(value)))
       .filter((value) => typeof value === 'string')
     if (reasons.length > 0) return `HTTP ${status}: ${reasons.join('; ')}`
   } catch {

@@ -31,9 +31,10 @@ npm start
 | `PER_CALL_CAP_USDC` | no, new | Most one payment may move, in whole USDC with at most 6 decimals (`1.00` is 1,000,000 units). Unset: no cap beyond the plan's unit price. Zero, negative or more than 6 decimals: the service refuses to start |
 | `CLOSING_INTERVAL_SECONDS` | no, new | How often the closing job looks at every grant, whole seconds, default 30, from 1 to 3,600 |
 | `CLOSING_STARTUP_DELAY_SECONDS` | no, new | How long after startup the closing job first runs, whole seconds, default and minimum 136; a smaller value refuses to start, see "After a restart" under "Returning money" |
-| `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset. `RECEIPT_LOG_TOPIC_ID` is checked from this task on |
+| `HEDERA_NETWORK`, `HEDERA_MIRROR_URL`, `HEDERA_USDC_TOKEN_ID` | no | Optional; if set they must equal testnet and the `@probono/shared` config, or the service refuses to start. The `0.0.xxxxx` placeholders count as unset |
+| `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | no | The request feed and the receipt log. Unset (or a `0.0.xxxxx` placeholder): the topics of the `@probono/shared` config. Set: these topics instead, as the tools read them, so a local stack can run on scratch topics ([`deploy/local`](../../deploy/local/README.md)). A value that is not a topic ID refuses to start. The startup line names both topics |
 
-The network, Mirror Node, USDC token, request feed, receipt log and facilitator fee payer come from `@probono/shared`. Error messages never contain a key or the token.
+The network, Mirror Node, USDC token and facilitator fee payer come from `@probono/shared`, and so do the request feed and the receipt log unless the two variables above name others. Error messages never contain a key or the token.
 
 ## API
 
