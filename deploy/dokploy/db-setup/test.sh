@@ -64,6 +64,19 @@ out=$(docker run --rm --network "$net" -e PROBONO_DB_HOST="$db" -e PROBONO_DB_AD
 echo "$out"
 [ "$(echo "$out" | grep -c 'is empty; skipping')" -eq 6 ] || fail "not every login was skipped"
 
+echo "== a password that cannot go into a URL unescaped"
+for bad in "it'sbad" "user@host"; do
+  if out=$(docker run --rm --network "$net" -e PROBONO_DB_HOST="$db" -e PROBONO_DB_ADMIN_PASSWORD="$admin" \
+    -e PROBONO_DB_PLATFORM_API_PASSWORD="$bad" "$tag" 2>&1); then
+    fail "db-setup accepted a password with a character outside [0-9A-Za-z._~-]"
+  fi
+  echo "$out"
+  echo "$out" | grep -q PROBONO_DB_PLATFORM_API_PASSWORD || fail "the refusal does not name the variable"
+  echo "$out" | grep -qF "$bad" && fail "the refusal printed the password"
+  [ "$(docker exec "$db" psql -U probono_admin -d probono -qAt -c "select count(*) from pg_roles where rolname = 'platform_api'")" = 0 ] \
+    || fail "a login was made with a refused password"
+done
+
 echo "== a schema that exists and belongs to someone else"
 docker exec "$db" psql -U probono_admin -d probono -qc "create schema auditor authorization probono_admin"
 if out=$(run_setup 2>&1); then

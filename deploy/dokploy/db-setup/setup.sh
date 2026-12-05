@@ -6,6 +6,27 @@ if [ -z "${PROBONO_DB_ADMIN_PASSWORD:-}" ]; then
   exit 1
 fi
 
+logins="indexer auditor policy_signer platform_api web_runner provider_gateway"
+
+variable_of() {
+  printf 'PROBONO_DB_%s_PASSWORD' "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+}
+
+refused=0
+for name in $logins; do
+  variable=$(variable_of "$name")
+  eval "value=\${$variable:-}"
+  case "$value" in
+    *[!0-9A-Za-z._~-]*)
+      echo "db-setup: $variable holds a character outside 0-9 A-Z a-z . _ ~ -; it goes into a URL unescaped, so use hex (openssl rand -hex 32)" >&2
+      refused=1
+      ;;
+  esac
+done
+if [ "$refused" -ne 0 ]; then
+  exit 1
+fi
+
 export PGHOST="${PROBONO_DB_HOST:-probono-db-hr40lv}"
 export PGPORT="${PROBONO_DB_PORT:-5432}"
 export PGDATABASE="${PROBONO_DB_NAME:-probono}"
@@ -25,8 +46,8 @@ done
 
 psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -c 'revoke create on schema public from public'
 
-for name in indexer auditor policy_signer platform_api web_runner provider_gateway; do
-  variable="PROBONO_DB_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_PASSWORD"
+for name in $logins; do
+  variable=$(variable_of "$name")
   eval "value=\${$variable:-}"
   if [ -z "$value" ]; then
     echo "db-setup: $variable is empty; skipping login $name"
