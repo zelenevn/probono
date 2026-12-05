@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TopicRead } from '@probono/shared'
+import { MirrorNodeError } from '@probono/shared'
 import {
   checkReceipt,
   type GrantCallDeps,
@@ -83,6 +84,14 @@ const possiblyPaid: Partial<Record<string, string>> = {
   mirror_error: 'payment_unknown',
 }
 
+function failedCheck(error: unknown): { reason: string; detail: string } {
+  if (error instanceof ToolsError) return { reason: error.reason, detail: error.detail }
+  if (error instanceof MirrorNodeError) {
+    return { reason: 'mirror_unavailable', detail: errorMessage(error) }
+  }
+  return { reason: 'receipt_check_failed', detail: errorMessage(error) }
+}
+
 function parseCall(body: unknown) {
   const fields = exactFields(body, ['providerName', 'model', 'prompt'])
   const { prompt } = fields
@@ -115,10 +124,25 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
           sequenceNumber: check.sequenceNumber,
           mismatches: check.mismatches,
         }
-      } catch {
-        return unchecked
+      } catch (error) {
+        return { ...unchecked, ...failedCheck(error) }
       }
     })
+
+  async function checkedReceipt(
+    grantId: string,
+    transactionId: string,
+    fromSequence: number,
+    read: ReceiptReader,
+  ): Promise<ReceiptState> {
+    const receipt = await receiptOf(transactionId, fromSequence, read)
+    if (receipt.reason) {
+      logError(
+        `grant ${grantId}: the receipt check of transaction ${transactionId} failed: ${receipt.reason}: ${receipt.detail ?? ''}`,
+      )
+    }
+    return receipt
+  }
 
   let logEnd = 1
   const tracked: ReceiptReader = async (fromSequence) => {
@@ -209,7 +233,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       }
       throw error
     }
-    const receipt = await receiptOf(result.transactionId, receiptFrom, tracked)
+    const receipt = await checkedReceipt(grantId, result.transactionId, receiptFrom, tracked)
     const kept: KeptCall = {
       ...asked,
       answer: result.answer,
@@ -256,7 +280,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
         updated.push(call)
         continue
       }
-      const receipt = await receiptOf(call.transactionId, from, once)
+      const receipt = await checkedReceipt(grantId, call.transactionId, from, once)
       if (receipt.status === 'unchecked' || receipt.status === call.receipt.status) {
         updated.push(call)
         continue

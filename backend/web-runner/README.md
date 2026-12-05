@@ -172,7 +172,7 @@ curl -X POST https://probono-web-runner.zlnck.dev/grants/grant-0000000000000001/
 #   "transactionId":"0.0.7162784-1796493278-801607583","receipt":{"status":"missing","sequenceNumber":null,"mismatches":[]}}
 ```
 
-`receipt.status` is `matched`, `mismatched` (`mismatches` names the fields), `missing` (the provider has not posted it yet; it is checked again when the calls are read), `unreadable`, or `unchecked` (the log could not be read).
+`receipt.status` is `matched`, `mismatched` (`mismatches` names the fields), `missing` (the provider has not posted it yet; it is checked again when the calls are read), `unreadable`, or `unchecked` (the check failed; `reason` and `detail` say why, for example `mirror_error`, and the failure is logged).
 
 A refusal by the signer or the tools comes back with its own reason code, unchanged: a signer refusal is `403` with the signer's code (`not_in_plan`, `over_budget`, `amount_above_unit_price`, …); a tools refusal keeps the tools' code (`404 name_unresolved`, `409 provider_not_active`, `422 over_max_amount`, `502 provider_unreachable`, `502 paid_but_no_answer`, …). A call whose payment was signed but that did not end with an answer is kept in the call list with its transaction: `outcome` is `paid_but_no_answer` (paid, at the quoted amount), `payment_unknown` (the Mirror Node could not say whether it was paid; kept at the quoted amount) or the tools' reason with amount `0` (certainly not paid). The report's total counts the amounts as kept. If the call log cannot be written after a payment, the answer still comes back with a `notice` saying it was not saved, a refusal comes back unchanged, and the write error is logged.
 

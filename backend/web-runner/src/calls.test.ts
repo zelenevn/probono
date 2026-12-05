@@ -419,4 +419,26 @@ describe('call desk', () => {
     expect(lines.join('\n')).toContain('0.0.7162784-1796388464-000000005')
     await scratch.remove()
   })
+
+  it('logs a failed receipt check and returns it with its reason', async () => {
+    const lines: string[] = []
+    const { calls, grantId } = await world({
+      logError: (line) => lines.push(line),
+      readReceipts: async () => {
+        throw new ToolsError('mirror_error', 'Mirror Node returned HTTP 503')
+      },
+    })
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(made.receipt).toEqual({
+      status: 'unchecked',
+      sequenceNumber: null,
+      mismatches: [],
+      reason: 'mirror_error',
+      detail: 'Mirror Node returned HTTP 503',
+    })
+    const logged = lines.join('\n')
+    expect(logged).toContain(grantId)
+    expect(logged).toContain(made.transactionId)
+    expect(logged).toContain('mirror_error')
+  })
 })

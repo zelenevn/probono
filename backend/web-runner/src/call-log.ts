@@ -7,6 +7,8 @@ export type ReceiptState = {
   status: 'matched' | 'mismatched' | 'missing' | 'unreadable' | 'unchecked'
   sequenceNumber: number | null
   mismatches: string[]
+  reason?: string
+  detail?: string
 }
 
 export type KeptCall = {
