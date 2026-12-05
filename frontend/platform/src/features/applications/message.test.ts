@@ -19,7 +19,6 @@ const fields: MessageFields = {
   formHash: 'sha256:abc123',
   nonce: '00112233445566778899aabbccddeeff',
   issuedAt: new Date('2026-12-05T10:00:00.000Z'),
-  expiresAt: new Date('2026-12-05T10:10:00.000Z'),
 }
 
 describe('buildApplicationMessage', () => {
@@ -58,11 +57,11 @@ describe('buildApplicationMessage', () => {
 
   it('rejects non-ASCII or multi-line fields', () => {
     expect(() => buildApplicationMessage({ ...fields, ensName: 'gén.labs.probono.eth' })).toThrow(
-      /ensName/,
+      /Requested name/,
     )
     expect(() =>
       buildApplicationMessage({ ...fields, agentAccount: '0.0.1\nRole: donor' }),
-    ).toThrow(/agentAccount/)
+    ).toThrow(/Agent account/)
     expect(() => buildApplicationMessage({ ...fields, nonce: '' })).toThrow(/nonce/)
   })
 })

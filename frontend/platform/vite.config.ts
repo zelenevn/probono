@@ -9,8 +9,6 @@ import {
 } from '../vite.shared.config.ts'
 
 const frontendDir = fileURLToPath(new URL('..', import.meta.url))
-// The shared network config (Mirror Node URL, topic and token IDs), imported as JSON.
-const sharedConfigDir = fileURLToPath(new URL('../../packages/shared/config', import.meta.url))
 
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
@@ -35,9 +33,8 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
-    // Shared styles and brand assets live one level up, in frontend/; the network config in
-    // packages/shared/config.
-    fs: { allow: [frontendDir, sharedConfigDir] },
+    // Shared styles and brand assets live one level up, in frontend/. Nothing outside frontend/.
+    fs: { allow: [frontendDir] },
   },
   preview: { port: 5174, strictPort: true },
   build: productionBuild,

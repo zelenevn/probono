@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import approvedFixture from '../../../../../packages/shared/fixtures/treasury.decision/valid/approved.json'
-import rejectedFixture from '../../../../../packages/shared/fixtures/treasury.decision/valid/rejected.json'
-import swapFixture from '../../../../../packages/shared/fixtures/treasury.swap/valid/basic.json'
 import type { MirrorTopicMessage } from '../payments/model'
+import approvedFixture from './__fixtures__/decision-approved.json'
+import rejectedFixture from './__fixtures__/decision-rejected.json'
+import swapFixture from './__fixtures__/swap-basic.json'
 import {
   checkDonor,
   deriveDecisions,

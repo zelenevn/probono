@@ -13,11 +13,12 @@ import type { ApplicationPayload } from './payload'
 //             The platform Worker answers 202 { status: 'received', id } and stores nothing yet.
 //   Failure:  any other status; an optional JSON body { error?: string, detail?: string }.
 //
-// Endpoint: VITE_APPLICATIONS_URL when set (cross-origin: the receiver must allow CORS for the
+// Endpoint: VITE_PLATFORM_API_URL + /applications when set (cross-origin: the receiver must allow CORS for the
 // platform origins), otherwise the platform Worker's /api/applications.
 // ---------------------------------------------------------------------------------------------
 
-export const applicationsEndpoint = (): string => env.applicationsUrl ?? '/api/applications'
+export const applicationsEndpoint = (): string =>
+  env.platformApiUrl ? `${env.platformApiUrl}/applications` : '/api/applications'
 
 export type SubmitResult =
   | { ok: true; httpStatus: number; status: string; id: string | null }

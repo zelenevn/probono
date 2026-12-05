@@ -1,11 +1,5 @@
 import { HEDERA_NETWORK } from '../../shared/wallet/types'
-import {
-  type ApplicationRole,
-  buildApplicationMessage,
-  formHash,
-  MESSAGE_TTL_MS,
-  newNonce,
-} from './message'
+import { type ApplicationRole, buildApplicationMessage, formHash, newNonce } from './message'
 
 /** Form contents as submitted: every field a trimmed string. */
 export type ApplicationFormData = Record<string, string>
@@ -50,7 +44,6 @@ export async function applicationMessage(draft: DraftApplication): Promise<strin
     formHash: await formHash(draft.form),
     nonce: draft.nonce ?? newNonce(),
     issuedAt,
-    expiresAt: new Date(issuedAt.getTime() + MESSAGE_TTL_MS),
   })
 }
 

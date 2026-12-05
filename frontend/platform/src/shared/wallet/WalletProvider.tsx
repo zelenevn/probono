@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 import { env } from '../../integrations/env'
+import { assertIntent, type ExecutedTransaction, type TransactionIntent } from './intents'
 import {
   HEDERA_NETWORK,
   type SignedMessage,
@@ -143,6 +144,16 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     [accountId],
   )
 
+  const execute = useCallback(
+    async (intent: TransactionIntent): Promise<ExecutedTransaction> => {
+      const driver = driverRef.current
+      if (!driver || !accountId) throw new Error('Connect your wallet first.')
+      assertIntent(intent)
+      return driver.execute(accountId, intent)
+    },
+    [accountId],
+  )
+
   const preload = useCallback(() => {
     if (availability !== 'unconfigured') getDriver().catch(() => {})
   }, [availability, getDriver])
@@ -157,9 +168,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       connect,
       disconnect,
       signMessage,
+      execute,
       preload,
     }),
-    [availability, status, accountId, error, connect, disconnect, signMessage, preload],
+    [availability, status, accountId, error, connect, disconnect, signMessage, execute, preload],
   )
 
   return <WalletContext value={value}>{children}</WalletContext>

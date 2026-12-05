@@ -16,7 +16,7 @@ const respond = (body: unknown, status: number) =>
   )
 
 describe('submitApplication', () => {
-  it('defaults to the platform Worker when VITE_APPLICATIONS_URL is empty', () => {
+  it('defaults to the platform Worker when VITE_PLATFORM_API_URL is empty', () => {
     expect(applicationsEndpoint()).toBe('/api/applications')
   })
 
