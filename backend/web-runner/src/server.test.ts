@@ -449,4 +449,53 @@ describe('web runner server', () => {
       expect(all).not.toContain(secret)
     }
   })
+
+  it('cleans the logged detail of an upstream error and cuts it to 300 characters', async () => {
+    const forged = 'refused GET /grants 200 ok account 0.0.1'
+    const { send, logged } = await start({
+      quote: async () => {
+        throw new ToolsError(
+          'provider_unreachable',
+          `upstream said\r\n${forged}\u0007${'x'.repeat(400)}`,
+        )
+      },
+    })
+    await send('POST', '/quotes', { body: {}, headers: signedIn })
+    expect(logged).toHaveLength(1)
+    const [line] = logged
+    const head = 'refused POST /quotes 502 provider_unreachable account 0.0.5005: '
+    expect(line?.startsWith(head)).toBe(true)
+    const detail = (line ?? '').slice(head.length)
+    expect(detail).toHaveLength(300)
+    expect(detail.startsWith(`upstream said??${forged}?xxx`)).toBe(true)
+    expect(line).not.toMatch(/[\r\n\u0007]/)
+  })
+
+  it('logs no detail on the call and report routes, not even for an internal error', async () => {
+    const { send, logged } = await start({
+      calls: {
+        call: async () => {
+          throw new Error('failed while sending prompt: Name the only even prime.')
+        },
+        list: async () => {
+          throw new Error('list failed for prompt: Name the only even prime.')
+        },
+        refreshed: async () => [],
+        report: async () => {
+          throw new Error('report failed with prompt: Name the only even prime.')
+        },
+      },
+    })
+    await send('POST', '/grants/grant-0000000000000001/calls', {
+      body: { providerName: 'p', model: 'm', prompt: 'Name the only even prime.' },
+      headers: signedIn,
+    })
+    await send('GET', '/grants/grant-0000000000000001/calls', { headers: signedIn })
+    await send('GET', '/grants/grant-0000000000000001/report', { headers: signedIn })
+    expect(logged).toEqual([
+      'refused POST /grants/grant-0000000000000001/calls 500 internal_error account 0.0.5005',
+      'refused GET /grants/grant-0000000000000001/calls 500 internal_error account 0.0.5005',
+      'refused GET /grants/grant-0000000000000001/report 500 internal_error account 0.0.5005',
+    ])
+  })
 })

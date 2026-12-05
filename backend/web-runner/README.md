@@ -120,7 +120,7 @@ SQL
 
 All answers are JSON unless stated. Errors are `{"error":"<code>","detail":"<text>"}`. `GET /healthz` allows any origin; every other route allows only `WEB_RUNNER_ALLOWED_ORIGINS` and answers their preflight. Every route but `/healthz` and `/session` needs `Authorization: Bearer <token>` from `POST /session`.
 
-Every refused request (any 4xx or 5xx answer) is logged on standard error, one line each: `refused <method> <path> <status> <code> account <signed-in account or none>`. A 5xx also carries its detail, except on `/grants/{grantId}/calls` and `/report`, where the call desk logs its own lines with the grant and transaction; `internal_error` always carries the underlying error. The line never holds the body, the query string, the token or the prompt.
+Every refused request (any 4xx or 5xx answer) is logged on standard error, one line each: `refused <method> <path> <status> <code> account <signed-in account or none>`. A 5xx also carries its detail (for `internal_error`, the underlying error), with control characters and line breaks turned into `?` and cut to 300 characters; the path is cleaned the same way and cut to 200. The call and report routes (`/grants/{grantId}/calls`, `/grants/{grantId}/report`) never log a detail, not even for `internal_error`, because it could hold the prompt or the answer; the call desk logs its own lines there, with the grant and transaction. The line never holds the body, the query string, the token or the prompt.
 
 | Method and path | Answer |
 | --- | --- |

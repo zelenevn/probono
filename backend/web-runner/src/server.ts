@@ -94,9 +94,14 @@ function signedInAccount(request: IncomingMessage, sessions: Sessions): string |
 }
 
 const MAX_LOGGED_PATH = 200
+const MAX_LOGGED_DETAIL = 300
 
 function loggedPath(pathname: string): string {
   return pathname.replace(/[^\x21-\x7e]/g, '?').slice(0, MAX_LOGGED_PATH)
+}
+
+function loggedDetail(detail: string): string {
+  return detail.replace(/[^\x20-\x7e]/g, '?').slice(0, MAX_LOGGED_DETAIL)
 }
 
 function refusalLine(
@@ -108,9 +113,9 @@ function refusalLine(
 ): string {
   const account = signedInAccount(request, sessions) ?? 'none'
   const head = `refused ${request.method} ${loggedPath(pathname)} ${failure.status} ${failure.code} account ${account}`
-  if (failure.code === 'internal_error') return `${head}: ${errorMessage(error)}`
-  if (failure.status >= 500 && !grantPath.test(pathname)) return `${head}: ${failure.message}`
-  return head
+  if (failure.status < 500 || grantPath.test(pathname)) return head
+  const detail = failure.code === 'internal_error' ? errorMessage(error) : failure.message
+  return `${head}: ${loggedDetail(detail)}`
 }
 
 export function sessionAccount(request: IncomingMessage, sessions: Sessions): string {
