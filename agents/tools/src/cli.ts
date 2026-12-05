@@ -3,6 +3,13 @@ import { loadPayerAccount } from './account.ts'
 import { donorCommands, donorUsage, parseDonorArgs, runDonorCommand } from './cli-donor.ts'
 import { grantUsage, labCommands, parseLabArgs, runLabCommand } from './cli-grants.ts'
 import {
+  type OwnerContext,
+  ownerCommands,
+  ownerUsage,
+  parseOwnerArgs,
+  runOwnerCommand,
+} from './cli-owner.ts'
+import {
   assertTestnet,
   buildRequest,
   type CliContext,
@@ -31,6 +38,7 @@ const usage = `usage:
 ${grantUsage}
 ${donorUsage}
 ${treasuryUsage}
+${ownerUsage}
 
 options for --prompt: --seed <int> (default 0), --max-tokens <int> (default 256)`
 
@@ -101,7 +109,7 @@ function isParseError(error: unknown): error is Error {
   return error instanceof Error && 'code' in error && /^ERR_PARSE_ARGS/.test(String(error.code))
 }
 
-type Run = (context: CliContext) => Promise<void>
+type Run = (context: OwnerContext) => Promise<void>
 
 function parse(args: string[]): Run {
   const command = args[0] ?? ''
@@ -112,6 +120,10 @@ function parse(args: string[]): Run {
   if (donorCommands.has(command)) {
     const values = parseDonorArgs(args)
     return (context) => runDonorCommand(command, values, context)
+  }
+  if (ownerCommands.has(command)) {
+    const values = parseOwnerArgs(args)
+    return (context) => runOwnerCommand(command, values, context)
   }
   if (treasuryCommands.has(command)) {
     const values = parseTreasuryArgs(args)
@@ -126,7 +138,7 @@ function asUsageError(error: unknown): UsageError {
   return new UsageError(isParseError(error) ? error.message : String(error))
 }
 
-export async function runCli(args: string[], context: CliContext): Promise<number> {
+export async function runCli(args: string[], context: OwnerContext): Promise<number> {
   let run: Run
   try {
     run = parse(args)
