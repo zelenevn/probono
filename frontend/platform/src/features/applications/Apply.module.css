@@ -9,6 +9,23 @@
   gap: var(--space-4);
 }
 
+.name {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: clamp(1rem, 0.9rem + 0.6vw, 1.375rem);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+.nameTitle {
+  overflow-wrap: anywhere;
+}
+
+.parent {
+  color: var(--color-text-subtle);
+}
+
 .lede {
   margin: 0;
   max-width: 62ch;
@@ -63,6 +80,9 @@
   color: var(--color-text);
   font-family: var(--font-display);
   font-size: var(--text-base);
+  line-height: 1;
+  /* Newsreader's figures sit high in their line box: nudge them to the ring's centre. */
+  padding-top: 0.1em;
 }
 
 .body {
@@ -187,4 +207,20 @@
 
 .disclosure[open] summary {
   margin-bottom: var(--space-2);
+}
+
+/* Past the form: "Apply for another name" sits below, closed until asked for. */
+.another {
+  display: grid;
+  gap: var(--space-6);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-border);
+}
+
+.anotherHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  align-items: center;
+  justify-content: space-between;
 }
