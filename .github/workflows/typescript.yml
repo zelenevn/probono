@@ -11,6 +11,8 @@ name: typescript
 #   backend/policy-signer  imports shared
 #   agents/grant-tools     imports shared and agents/tools (its sources); the proof run
 #                          imports the signer's and agents/tools' sources
+#   backend/platform-api   imports shared and agents/tools (its sources)
+#   backend/web-runner     imports shared and agents/tools (its sources)
 # Every package is therefore tested on a change to any of them.
 #
 # The repository only allows actions owned by zelenevn, so every step is shell: git for the
@@ -26,6 +28,8 @@ on:
       - backend/policy-signer/**
       - .github/workflows/typescript.yml
       - .github/scripts/install-node.sh
+      - backend/platform-api/**
+      - backend/web-runner/**
   pull_request:
     paths:
       - packages/shared/**
@@ -34,6 +38,8 @@ on:
       - backend/policy-signer/**
       - .github/workflows/typescript.yml
       - .github/scripts/install-node.sh
+      - backend/platform-api/**
+      - backend/web-runner/**
   workflow_dispatch:
 
 permissions:
@@ -67,6 +73,10 @@ jobs:
             also: ''
           - package: agents/grant-tools
             also: agents/tools backend/policy-signer
+          - package: backend/platform-api
+            also: agents/tools
+          - package: backend/web-runner
+            also: agents/tools
     steps:
       - name: Check out
         env:

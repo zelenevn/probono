@@ -39,8 +39,8 @@ env:
   WORKERS_SUBDOMAIN: dadlidursl
   # Public values baked into the builds. VITE_* values are public by design. Not named
   # PLATFORM_URL/LANDING_URL: the smoke suite reads those to pick its target.
-  PROD_PLATFORM_URL: https://probono-platform.dadlidursl.workers.dev
-  PROD_LANDING_URL: https://probono-landing.dadlidursl.workers.dev
+  PROD_PLATFORM_URL: https://platform.probono-lab.app
+  PROD_LANDING_URL: https://probono-lab.app
   # The public Probono indexer (T09). It serves /payments and /receipts; grants and decisions are
   # read live from HCS. Screens whose indexer endpoint is not live yet show a calm empty state.
   INDEXER_URL: https://indexer.fluffyliberta.com

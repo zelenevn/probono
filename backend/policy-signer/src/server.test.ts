@@ -7,6 +7,7 @@ import { type OpenedGrant, OpenGrantError } from './open-grant.ts'
 import { PaymentRequestError } from './payment-request.ts'
 import { DecisionNotPublishedError, type PaymentAnswer } from './payments.ts'
 import { createSignerServer, type ServerDeps } from './server.ts'
+import { LabResolverError } from './signed-open.ts'
 
 const policyKey = { type: 'ED25519' as const, key: 'aa'.repeat(32) }
 const TOKEN = 'grants-token-0123456789abcdef0123456789'
@@ -40,12 +41,30 @@ afterEach(async () => {
   close = undefined
 })
 
+async function startRaw(overrides: Partial<ServerDeps> = {}) {
+  const server = createSignerServer({
+    policyKey,
+    grantsToken: TOKEN,
+    openGrant: async () => opened,
+    openSignedGrant: async () => opened,
+    grantView: async (grantId) => (grantId === view.grantId ? view : null),
+    listGrants: async () => listing,
+    requestPayment: async () => approval,
+    log: () => undefined,
+    ...overrides,
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  close = () => new Promise((done) => server.close(() => done()))
+  return { port: (server.address() as AddressInfo).port }
+}
+
 async function start(overrides: Partial<ServerDeps> = {}) {
   const logged: string[] = []
   const server = createSignerServer({
     policyKey,
     grantsToken: TOKEN,
     openGrant: async () => opened,
+    openSignedGrant: async () => opened,
     grantView: async (grantId) => (grantId === view.grantId ? view : null),
     listGrants: async () => listing,
     requestPayment: async () => approval,
@@ -247,6 +266,94 @@ describe('POST /grants access', () => {
   })
 })
 
+describe('POST /grants signed by the lab', () => {
+  const body = JSON.stringify({
+    labGrantKey: 'k',
+    labAccountId: '0.0.6',
+    labName: 'amr-lab.labs.probono.eth',
+    requestedAt: 1,
+    nonce: 'n',
+  })
+  const signedHeaders = {
+    'content-type': 'application/json',
+    'x-probono-lab-key': 'ab'.repeat(32),
+    'x-probono-lab-signature': 'cd'.repeat(64),
+  }
+
+  it('opens a grant without a token, passing the body and both headers through', async () => {
+    const received: unknown[] = []
+    let tokenOpens = 0
+    const { send } = await start({
+      openGrant: async () => {
+        tokenOpens += 1
+        return opened
+      },
+      openSignedGrant: async (parsed, headers) => {
+        received.push(parsed, headers)
+        return opened
+      },
+    })
+    const response = await send('POST', '/grants', body, signedHeaders)
+    expect(response).toEqual({ status: 201, body: opened })
+    expect(received).toEqual([
+      JSON.parse(body),
+      { key: 'ab'.repeat(32), signature: 'cd'.repeat(64) },
+    ])
+    expect(tokenOpens).toBe(0)
+  })
+
+  it('takes the token path when a bearer token is sent, even with lab headers', async () => {
+    let signedOpens = 0
+    const { send } = await start({
+      openSignedGrant: async () => {
+        signedOpens += 1
+        return opened
+      },
+    })
+    const response = await send('POST', '/grants', body, {
+      ...signedHeaders,
+      authorization: 'Bearer wrong-token',
+    })
+    expect(response).toMatchObject({ status: 401, body: { error: 'unauthorized' } })
+    expect(signedOpens).toBe(0)
+  })
+
+  it.each([
+    ['unauthorized', 401],
+    ['names_not_from_ens', 403],
+    ['lab_name_invalid', 400],
+    ['lab_name_mismatch', 403],
+    ['lab_delisted', 403],
+    ['lab_key_not_on_account', 403],
+    ['signature_invalid', 401],
+    ['stale_request', 400],
+    ['nonce_reused', 409],
+    ['too_many_open_grants_for_lab', 409],
+    ['too_many_grants_for_lab_today', 429],
+  ] as const)('maps %s to HTTP %i', async (reason, status) => {
+    const { send } = await start({
+      openSignedGrant: async () => {
+        throw new OpenGrantError(reason, 'refused')
+      },
+    })
+    const response = await send('POST', '/grants', body, signedHeaders)
+    expect(response).toMatchObject({ status, body: { error: reason } })
+  })
+
+  it('answers 502 ens_unavailable when ENS cannot be read', async () => {
+    const { send } = await start({
+      openSignedGrant: async () => {
+        throw new LabResolverError('RPC timed out')
+      },
+    })
+    const response = await send('POST', '/grants', body, signedHeaders)
+    expect(response).toEqual({
+      status: 502,
+      body: { error: 'ens_unavailable', detail: 'RPC timed out' },
+    })
+  })
+})
+
 describe('GET /grants', () => {
   it('lists the registry without a token and passes the page query through', async () => {
     let asked: PageQuery | undefined
@@ -411,5 +518,80 @@ describe('POST /payments', () => {
   it('answers 405 to other methods', async () => {
     const { send } = await start()
     await expect(send('GET', '/payments', undefined, {})).resolves.toMatchObject({ status: 405 })
+  })
+})
+
+describe('reads from a browser', () => {
+  const origin = { origin: 'https://probono.example' }
+
+  it.each([
+    ['/healthz'],
+    ['/policy-key'],
+    ['/grants'],
+    [`/grants/${view.grantId}`],
+    ['/grants/grant-ffffffffffffffff'],
+  ])('lets any origin read GET %s', async (path) => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: origin })
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it.each([['/healthz'], ['/policy-key'], ['/grants'], [`/grants/${view.grantId}`]])(
+    'answers a preflight for GET %s with GET only',
+    async (path) => {
+      const { port } = await startRaw()
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: 'OPTIONS',
+        headers: { ...origin, 'access-control-request-method': 'GET' },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get('access-control-allow-origin')).toBe('*')
+      expect(response.headers.get('access-control-allow-methods')).toBe('GET')
+    },
+  )
+
+  it.each([
+    ['/grants', JSON.stringify({ labGrantKey: 'k', labAccountId: '0.0.6' })],
+    ['/payments', JSON.stringify({})],
+  ])('sends no CORS headers on POST %s', async (path, body) => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: 'POST',
+      body,
+      headers: { ...origin, 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it.each([['POST'], ['PUT'], ['DELETE']])(
+    'sends no CORS headers on a preflight for %s /grants',
+    async (method) => {
+      const { port } = await startRaw()
+      const response = await fetch(`http://127.0.0.1:${port}/grants`, {
+        method: 'OPTIONS',
+        headers: { ...origin, 'access-control-request-method': method },
+      })
+      expect(response.headers.get('access-control-allow-origin')).toBeNull()
+      expect(response.headers.get('access-control-allow-methods')).toBeNull()
+      expect(response.status).not.toBe(204)
+    },
+  )
+
+  it('sends no CORS headers on a preflight that names no method', async () => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}/grants`, {
+      method: 'OPTIONS',
+      headers: origin,
+    })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('sends no CORS headers on a preflight for POST /payments', async () => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}/payments`, {
+      method: 'OPTIONS',
+      headers: { ...origin, 'access-control-request-method': 'POST' },
+    })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
   })
 })

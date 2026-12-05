@@ -94,6 +94,8 @@ describe('the headless run', () => {
       'mcp__probono__fund_grant',
       'mcp__probono__grant_status',
       'mcp__probono__donor_standing',
+      'mcp__probono__apply_for_name',
+      'mcp__probono__application_status',
     ])
   })
 

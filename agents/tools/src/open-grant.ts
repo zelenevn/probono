@@ -4,13 +4,14 @@ import { assertGrantAccountKey, parsePolicyKeyHex, readAccountKey } from './gran
 import { assignGrantKey, createGrantKey } from './grant-keys.ts'
 import type { MirrorOptions } from './mirror.ts'
 import { hashscanUrl } from './paid-call.ts'
-import type { SignerClient } from './signer-client.ts'
+import type { LabSigner, SignerClient } from './signer-client.ts'
 
 export type OpenGrantDeps = MirrorOptions & {
   signer: Pick<SignerClient, 'openGrant'>
   keysDir: string
   labAccountId: string
   policyKeyHex: string
+  lab?: LabSigner
   sleep?: Sleep
 }
 
@@ -25,7 +26,7 @@ export type OpenedGrant = {
 export async function openGrant(deps: OpenGrantDeps): Promise<OpenedGrant> {
   const policyKeyHex = parsePolicyKeyHex(deps.policyKeyHex)
   const pending = await createGrantKey(deps.keysDir)
-  const opened = await deps.signer.openGrant(pending.publicKeyHex, deps.labAccountId)
+  const opened = await deps.signer.openGrant(pending.publicKeyHex, deps.labAccountId, deps.lab)
   try {
     const mirrorKey = await readAccountKey(opened.accountId, deps)
     assertGrantAccountKey(mirrorKey, policyKeyHex, pending.publicKeyHex)

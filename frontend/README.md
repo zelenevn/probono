@@ -91,6 +91,8 @@ npm run e2e                              # Playwright smoke suite, desktop and m
 - **PRs from this repository:** both Workers get a preview version under the alias `pr-<number>`. A bot comment links `https://pr-<n>-probono-landing.dadlidursl.workers.dev` and the matching platform URL. Previews never replace production.
 - **Push to `main`:** deploy the platform, then the landing page, then smoke-check the public URLs.
 
+**Public URLs.** The landing page is at `https://probono-lab.app` (also `www.probono-lab.app`) and the platform at `https://platform.probono-lab.app`, on the `probono-lab.app` zone in the same Cloudflare account. These custom domains were attached to the `probono-landing` and `probono-platform` Workers through the dashboard (Workers custom domains), not in `wrangler.jsonc`: the CI token has Workers permissions only, and a deploy that declared routes would need zone permissions. The `*.dadlidursl.workers.dev` addresses stay up for previews and as a fallback. Still to do in the dashboard: a Redirect Rule from `www.probono-lab.app` to the apex. Every production build must use the new URLs (`PROD_*` in the workflow), or the landing page's links fall back to workers.dev.
+
 The public build settings (live data only, `VITE_MOCKS=0`, the public indexer URL) live in the workflow's `env`. The platform API address comes from the repository variable `PLATFORM_API_URL`; until it is set, the browser flows show that the service is not configured. Deploys need `CLOUDFLARE_API_TOKEN` (Workers edit, one account) and `CLOUDFLARE_ACCOUNT_ID` as secrets of the `CLOUDFLARE` GitHub environment; without them the preview and deploy jobs skip with a notice.
 
 ## First integration

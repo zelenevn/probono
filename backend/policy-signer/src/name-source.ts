@@ -1,5 +1,6 @@
 import {
   createEnsReader,
+  EnsReadError,
   type EnsReader,
   type EnsTextClient,
   PUBLIC_SEPOLIA_RPC,
@@ -12,6 +13,7 @@ import {
   providerDirectoryStandIn,
   type ResolveProvider,
 } from './provider-resolver.ts'
+import { LabResolverError, type ResolveLab } from './signed-open.ts'
 
 export type NameSource = { source: 'ens'; rpcUrl: string | null } | { source: 'file'; path: string }
 
@@ -80,4 +82,22 @@ export function describeNames(names: NameSource): string {
   }
   if (names.rpcUrl) return 'ENS on Sepolia through the configured RPC'
   return `ENS on Sepolia through the public default RPC at ${new URL(PUBLIC_SEPOLIA_RPC).host}`
+}
+
+export function labResolver(reader: Pick<EnsReader, 'resolveAgent'>): ResolveLab {
+  return async (name) => {
+    try {
+      const agent = await reader.resolveAgent(name)
+      return { account: agent.account, status: agent.status }
+    } catch (error) {
+      if (error instanceof EnsReadError) {
+        throw new LabResolverError(`ENS read failed: ${error.message}`, { cause: error })
+      }
+      throw error
+    }
+  }
+}
+
+export function labResolverForNames(names: NameSource): ResolveLab | null {
+  return names.source === 'file' ? null : labResolver(sepoliaEnsReader(names.rpcUrl))
 }

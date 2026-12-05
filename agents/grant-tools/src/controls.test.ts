@@ -399,3 +399,53 @@ describe('publish_request', () => {
     })
   })
 })
+
+describe('publish_request with the platform API', () => {
+  const input = {
+    grant_id: GRANT_ID,
+    title: 'Summaries',
+    spec: 'Summarise three texts.',
+    fund_within_minutes: 15,
+    spend_within_minutes: 30,
+    plan: [{ provider: 'node-1.probono.eth', model: 'stub-model', calls: 3 }],
+  }
+  const hash = createHash('sha256').update('Summarise three texts.').digest('hex')
+  const platform = { platformUrl: 'https://platform.example' }
+
+  it('uploads the specification and publishes the address and hash it got back', async () => {
+    const postRequest = vi.fn(successes().postRequest)
+    const upload = vi.fn(async (_kind: string, grantId: string, bytes: Uint8Array) => ({
+      url: `https://platform.example/specs/${grantId}.md`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+    }))
+    const { runtime } = testRuntime(labTools, { postRequest, upload }, { config: platform })
+    const result = await callTool('publish_request', input, runtime)
+    expect(result.ok).toBe(true)
+    expect(upload.mock.calls[0]?.slice(0, 2)).toEqual(['spec', GRANT_ID])
+    expect(Buffer.from(upload.mock.calls[0]?.[2] as Uint8Array).toString()).toBe(input.spec)
+    expect(postRequest.mock.calls[0]?.[0]).toMatchObject({
+      specUri: `https://platform.example/specs/${GRANT_ID}.md`,
+      specHash: hash,
+    })
+  })
+
+  it('posts nothing when the upload fails', async () => {
+    const postRequest = vi.fn(successes().postRequest)
+    const { runtime } = testRuntime(
+      labTools,
+      { ...failing('upload', 'platform_error'), postRequest },
+      { config: platform },
+    )
+    const result = await callTool('publish_request', input, runtime)
+    expect(result).toMatchObject({ ok: false, reason: 'platform_error' })
+    expect(postRequest).not.toHaveBeenCalled()
+  })
+
+  it('does not upload without the platform API, as before', async () => {
+    const upload = vi.fn(successes().upload)
+    const { runtime } = testRuntime(labTools, { upload })
+    expect((await callTool('publish_request', input, runtime)).ok).toBe(true)
+    expect(upload).not.toHaveBeenCalled()
+  })
+})

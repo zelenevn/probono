@@ -12,7 +12,13 @@ import {
 } from '../test/support/closing.ts'
 import { tableFetch } from '../test/support/fakes.ts'
 import { planClosing } from './closing.ts'
-import { countOpenGrants, grantView, type LedgerSources, loadGrantLedger } from './ledger.ts'
+import {
+  countCreatedSince,
+  countOpenGrants,
+  grantView,
+  type LedgerSources,
+  loadGrantLedger,
+} from './ledger.ts'
 import type { GrantRecord } from './registry.ts'
 import { spendable } from './reservations.ts'
 
@@ -395,5 +401,49 @@ describe('grantView', () => {
       nextStep: { action: 'post_closed', message: { type: 'grant.closed', spent: '0' } },
     })
     expect(JSON.parse(JSON.stringify(view))).toEqual(view)
+  })
+})
+
+describe('countCreatedSince', () => {
+  const at = (accountId: string, created: string) => ({
+    [`/api/v1/accounts/${accountId}`]: {
+      account: accountId,
+      memo: '',
+      key: null,
+      created_timestamp: created,
+      deleted: false,
+    },
+  })
+  const grant = (accountId: string): GrantRecord => ({ ...record, accountId })
+
+  it('counts the grant accounts created at or after the given time, from the Mirror Node', async () => {
+    const routes = {
+      ...at('0.0.501', '99.000000000'),
+      ...at('0.0.502', '100.000000000'),
+      ...at('0.0.503', '400.000000000'),
+    }
+    const records = [grant('0.0.501'), grant('0.0.502'), grant('0.0.503')]
+    await expect(countCreatedSince(records, 100, sources(tableFetch(routes)))).resolves.toBe(2)
+  })
+
+  it('counts an account whose creation time cannot be read as created, so a failure never lets more through', async () => {
+    const routes = at('0.0.501', '99.000000000')
+    const records = [grant('0.0.501'), grant('0.0.502')]
+    await expect(
+      countCreatedSince(records, 100, sources(tableFetch(routes, ['0.0.502']))),
+    ).resolves.toBe(1)
+  })
+
+  it('reads each creation time once and keeps it', async () => {
+    let reads = 0
+    const inner = tableFetch(at('0.0.501', '150.000000000'))
+    const counting = (async (input: URL | string) => {
+      reads += 1
+      return inner(input)
+    }) as typeof fetch
+    const known = new Map<string, number>()
+    await countCreatedSince([grant('0.0.501')], 100, sources(counting), known)
+    await countCreatedSince([grant('0.0.501')], 100, sources(counting), known)
+    expect(reads).toBe(1)
   })
 })

@@ -56,6 +56,17 @@ export const toolsReasonCodes = [
   'swap_unconfirmed',
   'swaps_locked',
   'swap_unpublished',
+  'platform_unreachable',
+  'platform_error',
+  'lab_delisted',
+  'lab_name_mismatch',
+  'lab_name_invalid',
+  'lab_key_not_on_account',
+  'names_not_from_ens',
+  'ens_unavailable',
+  'too_many_open_grants',
+  'too_many_open_grants_for_lab',
+  'too_many_grants_for_lab_today',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]
