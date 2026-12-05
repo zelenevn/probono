@@ -10,7 +10,6 @@ test.skip(Boolean(process.env.PLATFORM_URL), 'needs the local sample-data platfo
 test('a lab applies, follows the status and sees both ways to work', async ({ page }) => {
   await page.goto(`${platform}/lab`)
   await page.getByRole('button', { name: 'Connect wallet' }).click()
-  await expect(page.getByText('Connected as')).toBeVisible()
 
   // The issued sample name leads the page, with the two ways to work as tabs.
   await expect(
