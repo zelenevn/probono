@@ -140,6 +140,8 @@ beforeAll(async () => {
     refundKey,
     grantsToken,
     maxOpenGrants: 50,
+    maxOpenGrantsPerLab: 3,
+    maxGrantsPerLabPerDay: 10,
     operatorAccountId: operator.operatorAccountId,
     facilitatorFeePayer: config.facilitator.feePayer,
     usdcTokenId: config.usdc.tokenId,

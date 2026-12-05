@@ -67,9 +67,9 @@ A lab opens a grant, publishes its request and pays for calls out of it. The gra
 | Variable | Used by | Notes |
 | --- | --- | --- |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` | `open-grant`, `post-request`, `post-result` | The lab's own account. Its ID goes to the signer as `labAccountId`; it pays for and signs the `grant.request` and `grant.result` messages. Never a grant key. |
-| `AGENT_ENS_NAME` | `post-request` | The lab's name, written as `lab` in the request. With ENS it must be `<label>.labs.probono.eth` and resolve to `AGENT_ACCOUNT_ID`, or every donor's check fails |
+| `AGENT_ENS_NAME` | `post-request`, `open-grant` without a token | The lab's name, written as `lab` in the request and sent to the signer when `open-grant` signs. With ENS it must be `<label>.labs.probono.eth` and resolve to `AGENT_ACCOUNT_ID`, or every donor's check fails |
 | `POLICY_SIGNER_URL` | `open-grant`, `grant-call` | Default `http://localhost:8081` |
-| `POLICY_SIGNER_TOKEN` | `open-grant` | Bearer token for `POST /grants`. Never printed. |
+| `POLICY_SIGNER_TOKEN` | `open-grant` | Optional. Bearer token for `POST /grants`, never printed. Set, `open-grant` uses it as before and sends no name. Unset, `open-grant` signs `{labGrantKey, labAccountId, labName, requestedAt, nonce}` with `AGENT_ACCOUNT_KEY` (canonical JSON, as payments are signed) and sends it with the public key in `X-Probono-Lab-Key` and `X-Probono-Lab-Signature`; the signer then needs `AGENT_ENS_NAME` to resolve in ENS to `AGENT_ACCOUNT_ID` and the key to be one of that account's keys that may sign alone. |
 | `PROBONO_POLICY_KEY` | `open-grant`, `grant-call` | The policy **public** key, raw hex: 64 characters is ED25519, 66 starting `02` or `03` is compressed ECDSA (secp256k1). Anything else is `config_invalid`. The lab's own configuration, never taken from the signer's answer. |
 | `PROBONO_GRANT_KEYS_DIR` | all three | Grant key store. Default `agents/tools/.grant-keys/`, git-ignored |
 | `PROBONO_NAME_SOURCE` | `post-request`, `grant-call` | `ens` (default) or `file`, see "Names" |
@@ -136,7 +136,7 @@ Each prints what happened, the transaction ID and its HashScan link. `--line` is
 ### `openGrant`
 
 1. Generates a new ED25519 key and writes it to `<keys dir>/pending-<public key>.json` before anything leaves the machine. The directory is created with mode 0700, the file with 0600 and `wx` (never overwritten).
-2. Sends the public key and the lab account to `POST /grants`.
+2. Sends the public key and the lab account to `POST /grants`: with the bearer token when `POLICY_SIGNER_TOKEN` is set, otherwise signed with the lab's account key together with `AGENT_ENS_NAME`, a time and a fresh 16-byte nonce (see `POLICY_SIGNER_TOKEN` above).
 3. Reads the new account from the Mirror Node (`GET /api/v1/accounts/<id>`), waiting up to 15 × 2 s for it to appear, and checks its key with `checkGrantKey` from `@probono/shared` against `PROBONO_POLICY_KEY`, and that its lab key is the key just generated.
 4. Only then files the key as `<keys dir>/<grantId>.json` (`grantId`, `accountId`, `labAccountId`, `publicKey`, `privateKey` as DER hex; 0600) and removes the pending file.
 
@@ -350,6 +350,26 @@ Every error after signing carries the transaction ID; those after which HBAR may
 
 The swap record (`{"version":1,"swaps":[{decisionId, transactionId, hbarIn, minOut, lapsesAt, status, usdcOut, published, at}]}`, amounts as strings in tinybars or micro-USDC, written atomically; a `confirmed` entry always carries `usdcOut` and a `pending` or `failed` one never does, so a record that breaks this is `config_invalid`) is local; the ledger and the feed are what the limits trust.
 
+## Applying for a name
+
+An agent can apply for its Probono name itself, before it has one, through the platform API (`backend/platform-api`) at `PROBONO_PLATFORM_API_URL`. Applying moves no money and needs no `AGENT_ENS_NAME`.
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `PROBONO_PLATFORM_API_URL` | `apply`, `applications`, and the uploads of `publish_request` and `post_result` in the tools server | The platform API's base URL, `http` or `https`, no credentials. Unset: `apply` and `applications` are `config_invalid` |
+| `AGENT_ACCOUNT_ID` | `apply`, `applications` | The applicant's account; `applications` lists its applications |
+| `AGENT_ACCOUNT_KEY` | `apply` | Signs the application. `applications` does not need it |
+
+```sh
+npm run probono -- apply --role lab --label amr-lab --field labName="AMR Lab" --field website=https://amr.example
+npm run probono -- apply --role provider --label open-models --endpoint https://models.example/v1 --models llama-3.3-70b
+npm run probono -- applications [--id app-0123456789abcdef]
+```
+
+`apply` (`buildAgentApplication` in `src/platform.ts`, `applyFor` in `src/operations.ts`) sends the agent form of `POST /applications`: `{ role, form, application, publicKey, signature }`. The form is every `--field` trimmed, plus `label`, `agentAccount` (`--agent-account`, default `AGENT_ACCOUNT_ID`), and for a provider `endpoint` and `models`. `application` is `{ role, ensName, applicantAccount, agentAccount, network: "hedera:testnet", formHash, nonce, issuedAt, expiresAt }`, with `ensName` `<label>.<labs|donors|providers>.probono.eth`, `formHash` `sha256:<hex>` of the canonical JSON of the form (as the platform's web form hashes it), a nonce of 32 lowercase hex characters (any other is `request_invalid`) and `issuedAt` and `expiresAt` in `toISOString` form, 10 minutes apart. `signature` is the account key's signature, in hex, over the canonical JSON bytes of `application`, and `publicKey` is that key in DER hex. A label that is not lowercase letters, digits and inner hyphens, an agent account that is not an account ID, a field named `label` or `agentAccount`, an empty field, or a provider without an `http`/`https` endpoint or without models is `request_invalid` before anything is sent. `applications` reads `GET /applications?account=<AGENT_ACCOUNT_ID>` and prints each application's ID, status, role, name and time, or only the one `--id` names. A refusal by the platform is `platform_error` with its code and detail (`name_taken`, `nonce_reused`, …); a platform that cannot be reached is `platform_unreachable`.
+
+`uploadFor(context, kind, grantId, bytes)` hosts a specification (`kind` `spec`) or a report (`report`) on the platform API for a grant the lab opened: `PUT /specs/<grantId>` or `PUT /reports/<grantId>` with the exact bytes (at most 1 MB, `request_invalid` above that, before anything is sent) and the headers `X-Probono-Account` (`AGENT_ACCOUNT_ID`), `X-Probono-Public-Key` (DER hex), `X-Probono-Timestamp` (Unix seconds) and `X-Probono-Signature`, the account key's signature over the canonical JSON of `{kind, grantId, sha256, timestamp}`. It returns `{url, sha256, bytes}` and refuses with `platform_error` an answer whose `sha256` or `bytes` is not that of the bytes sent, or whose `url` is not `http` or `https`. The tools server uses it in `publish_request` and `post_result`.
+
 ## Owner commands
 
 The owner of an agent keeps a stop on the ledger that does not depend on the agent: the agent's account gets the key "1 of 2: the agent's key or the owner's key". The owner's key alone can then empty the account or take the agent's key off it. These four commands are command line only. They are not agent tools, the agent tools server never reads the owner's settings, and `src/cli-owner.test.ts` fails if that changes. The table of what enforces each limit is in [`agents/README.md`](../README.md#spending-controls).
@@ -391,7 +411,7 @@ A lab can be given one fixed research job: a folder with a dataset, two fixed pr
 
 ## Operations for agents and the command line
 
-`src/operations.ts` builds every grant command's dependencies from the environment (`ToolsContext`: `env` plus optional `fetch`, `signer`, `post`, `submit` and `readTopic` for tests) and calls the function. The `probono` commands and the agent tools server in [`agents/grant-tools`](../../agents/grant-tools) both go through it, so they read the same settings the same way: `priceOf`, `openGrantFor`, `postRequestFor`, `grantStatusFor`, `waitForFundingFor`, `grantCallFor`, `postResultFor`, `checkReceiptFor`, `listRequestsFor`, `verifyRequestFor`, `fundGrantFor`, `donorStandingFor`, `namedQuoteFor`, `namedCallFor`, `treasuryQuoteFor`, `proposeSwapFor` and `executeSwapFor`.
+`src/operations.ts` builds every grant command's dependencies from the environment (`ToolsContext`: `env` plus optional `fetch`, `signer`, `post`, `submit` and `readTopic` for tests) and calls the function. The `probono` commands and the agent tools server in [`agents/grant-tools`](../../agents/grant-tools) both go through it, so they read the same settings the same way: `priceOf`, `openGrantFor`, `postRequestFor`, `grantStatusFor`, `waitForFundingFor`, `grantCallFor`, `postResultFor`, `checkReceiptFor`, `listRequestsFor`, `verifyRequestFor`, `fundGrantFor`, `donorStandingFor`, `namedQuoteFor`, `namedCallFor`, `treasuryQuoteFor`, `proposeSwapFor`, `executeSwapFor`, `applyFor` and `applicationsFor`.
 
 - `grantCall(input, deps)` (`src/grant-call.ts`) is what `grant-call` does: resolve the provider's name (status `active`, an endpoint), load the grant key, pay through `grantPaymentSigner` and `paidCall`. It returns the paid call's result with `grantId` and `grantAccount`.
 - `waitForFunding(grantId, { grant, timeoutMs, pollMs? })` (`src/grant-status.ts`) reads the grant from the policy signer every `pollMs` (default 5 s) until it leaves `awaiting_request` and `open` or `timeoutMs` has passed, and returns `{ view, settled, waitedMs }`. It never sleeps past the time limit. An unreachable signer is read again until the time limit, then its error is thrown; any other signer error is thrown at once; a time limit that is not a whole number of milliseconds is `request_invalid`.
@@ -461,12 +481,15 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `record_failed` | After a paid call, a warning, not a failure: the answer arrived but its record could not be saved. Elsewhere a failure: the donation record could not be written or its lock created, a gift that is no longer pending was to change, or a call record is not a complete record or the receipt check could not be saved |
 | `aborted` | The caller cancelled after the payment was signed; carries the transaction ID |
 | `unexpected_error` | Something other than the cases above failed after the payment was signed; carries the transaction ID |
-| `config_invalid` | A setting the grant commands need is missing or malformed: `PROBONO_POLICY_KEY`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `AGENT_ENS_NAME` |
+| `config_invalid` | A setting the grant commands need is missing or malformed: `PROBONO_POLICY_KEY`, `POLICY_SIGNER_URL`, `AGENT_ENS_NAME` (for `post-request`, and for `open-grant` without `POLICY_SIGNER_TOKEN`) |
 | `key_store_failed` | A grant key file could not be written or read, already exists, or is readable by others |
 | `grant_unknown` | No grant key is stored for this grant ID, or the ID is not a grant ID |
 | `grant_key_invalid` | The grant account's key is not `policy AND (lab OR refund)` with the configured policy key and this grant's lab key |
 | `signer_unreachable` | The policy signer could not be reached or timed out |
 | `signer_error` | The policy signer answered with an error status or a malformed answer |
+| `lab_delisted`, `lab_name_mismatch`, `lab_name_invalid`, `lab_key_not_on_account`, `names_not_from_ens`, `ens_unavailable`, `too_many_open_grants`, `too_many_open_grants_for_lab`, `too_many_grants_for_lab_today` | The policy signer refused `POST /grants` with that code; it is passed through unchanged (a `SignerAnswerError` with the HTTP status), and any other error code stays `signer_error` |
+| `platform_unreachable` | The platform API could not be reached or timed out |
+| `platform_error` | The platform API answered with an error status or a malformed answer; the detail carries its code |
 | `signer_refused` | The policy signer refused the payment; the detail is its reason code |
 | `node_copies_differ`, `transfer_mismatch`, `fee_payer_mismatch`, `valid_start_in_future`, `validity_too_short`, `policy_signature_missing`, `unexpected_signature` | A countersigning refusal, see "Paying from a grant" |
 | `post_failed` | Posting a message to a topic failed |

@@ -8,9 +8,20 @@ The MCP server behind the [Claude Code plugin](../plugins/claude-code): it expos
 
 | Role | Tools |
 | --- | --- |
-| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report` |
-| `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing` |
-| `buyer` | `quote_question`, `ask`, `budget` |
+| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report`, `apply_for_name`, `application_status` |
+| `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing`, `apply_for_name`, `application_status` |
+| `buyer` | `quote_question`, `ask`, `budget`, `apply_for_name`, `application_status` |
+
+## Applying for a name
+
+Every role has two tools in [`src/application-tools.ts`](./src/application-tools.ts) that let an agent register before it has a name, against the platform API at `PROBONO_PLATFORM_API_URL` (see "Applying for a name" in [`agents/tools`](../tools/README.md#applying-for-a-name)):
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `apply_for_name` | post | `role` (`lab`, `donor` or `provider`), `label`, optional `agent_account`, and `fields`, the form's other fields as name and text (for a provider `endpoint` and `models`). Signs the application with the agent's account key and submits it. Returns the application ID, its status, the requested name and both accounts. |
+| `application_status` | read | Optional `application_id`. The applications of the agent's account with their status: `submitted`, `approved`, `name_issued` or `rejected`. |
+
+Neither needs `AGENT_ENS_NAME`. Applying moves no money, so it counts against no session ceiling, but it is a `post` tool: it is written to the decision log and refused with `agent_paused` while the pause file exists. Reading the status keeps working while paused.
 
 Each tool is a thin wrapper around one function in `agents/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `agents/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts).
 
@@ -28,7 +39,17 @@ When the owner points `PROBONO_JOB_DIR` at a job folder (the demo's is [`demo/`]
 
 A paper whose call was refused shows the refusal's reason code from the decision log, because a refused call leaves no call record.
 
-`post_result` takes either `result` (text, as before) or `from_report: true`, never both. With `from_report` it reads `<reports>/<grantId>.html`, posts its SHA-256 as `resultHash` and `<PROBONO_RESULT_BASE_URL>/<grantId>.html` as `resultUri`. It refuses with `input_invalid` if the report has not been built and with `config_invalid` if no base URL is set. Before this change the tool posted either the URI the agent gave or `urn:sha256:<hash>` of the text; neither pointed at bytes anyone could fetch.
+### Uploads to the platform API
+
+When `PROBONO_PLATFORM_API_URL` is set, the specification and the report are hosted by the platform API (`backend/platform-api`), signed by the lab's account key (`uploadFor` in `agents/tools`: `PUT /specs/<grantId>` or `PUT /reports/<grantId>` with `X-Probono-Account`, `X-Probono-Public-Key`, `X-Probono-Timestamp` and `X-Probono-Signature` over `{kind, grantId, sha256, timestamp}`):
+
+- `publish_request` without `spec_uri` uploads the specification's text and publishes the address and SHA-256 the upload returned. With `spec_uri` the agent says where the specification already is, and nothing is uploaded.
+- `post_result` with `from_report: true` uploads `<reports>/<grantId>.html` first and posts the result only after the upload succeeded, with the address the upload returned. `PROBONO_RESULT_BASE_URL` is then not needed.
+- A failed upload (`platform_unreachable`, `platform_error`, or an answer whose hash or size is not that of the bytes sent) refuses to post, because a posted message cannot be replaced.
+
+Without the setting both tools behave as before.
+
+`post_result` takes either `result` (text, as before) or `from_report: true`, never both. With `from_report` it reads `<reports>/<grantId>.html`, posts its SHA-256 as `resultHash` and `<PROBONO_RESULT_BASE_URL>/<grantId>.html` as `resultUri`. It refuses with `input_invalid` if the report has not been built and with `config_invalid` if neither the platform API nor a base URL is set. Before this change the tool posted either the URI the agent gave or `urn:sha256:<hash>` of the text; neither pointed at bytes anyone could fetch.
 
 For the address to work, whatever serves `PROBONO_RESULT_BASE_URL` must serve the file `build_report` wrote, byte for byte, at `<base>/<grantId>.html`: copy `<reports>/<grantId>.html` there after the run (any static host; the file needs nothing else). The demo serves it on `127.0.0.1:8099` only while it verifies.
 
@@ -67,6 +88,8 @@ A refusal or failure is a normal result (`isError` set, nothing thrown) with its
 | `tool_not_in_role` | The tool belongs to another role, or does not exist |
 | `decision_log_failed` | The decision log could not be written before a money-moving call, or failed earlier in this session; nothing was called |
 
+`platform_unreachable` and `platform_error` come from `agents/tools`: the platform API could not be reached, or refused with the code in the detail. The policy signer's refusals of `open_grant` keep their own codes, each with its own next step: `lab_delisted`, `lab_name_mismatch`, `lab_name_invalid`, `lab_key_not_on_account` and `names_not_from_ens` (do not retry, tell the owner), `ens_unavailable` (try again later), and `too_many_open_grants`, `too_many_open_grants_for_lab` and `too_many_grants_for_lab_today` (wait, then try again).
+
 Every result that moved money or posted a message lists the transaction IDs with their HashScan links, also on failures that carry one. A result whose line in the decision log could not be written carries a `notice` saying so.
 
 ## Controls in the server
@@ -79,7 +102,7 @@ The server adds its own controls, from configuration, on top of the limits enfor
   - if the tool fails after the backend call returned, the amount that call moved.
 
   A swap is held and counted the same way in HBAR: `execute_swap` holds nothing at first, `executeSwap` reads the approved amount from the decision and, inside the swap lock and before signing, asks the server to hold it, which refuses with `session_hbar_ceiling` if it does not fit. An unknown outcome (`swap_unconfirmed`, `post_failed`, `mirror_error`) counts the swap's amount; `swap_failed` counts zero, because the ledger refused it.
-- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`) refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
+- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`), and `apply_for_name`, refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
 - **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). Lines are appended, mode 0600: `time`, `role`, `tool`, `stage`, `inputs`, `ok`, `reason`, `transactions`. A money-moving call gets a line with `stage: "before"` (and `ok: null`) before anything is called, and one with `stage: "after"` with its outcome; every other call gets one `after` line, refused and malformed calls included. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. If the line before cannot be written, the call is refused with `decision_log_failed` and nothing is called. If a line after cannot be written, the result says so in `notice`, and every later money-moving call in that session is refused with `decision_log_failed`.
 
 Results and log lines go through one redaction step: the configured `AGENT_ACCOUNT_KEY` and `POLICY_SIGNER_TOKEN`, with or without `0x`, and any DER-encoded ED25519 or secp256k1 private key are replaced by `[redacted]`. The functions already never put keys in errors; this is a second guard.
@@ -100,11 +123,12 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `AGENT_TASK_FILE` | | The unattended lab run's task file, if `--task` is not given |
 | `PROBONO_JOB_DIR` | unset | The job folder `job_items`, `synthesis_prompt` and `build_report` read; unset, they refuse with `config_invalid` |
 | `PROBONO_REPORTS_DIR` | `<data>/reports` | Where `build_report` writes reports and `post_result` reads them |
+| `PROBONO_PLATFORM_API_URL` | unset | The platform API's base URL. `apply_for_name` and `application_status` refuse with `config_invalid` without it |
 | `PROBONO_RESULT_BASE_URL` | unset | `http` or `https`, no query, fragment or credentials; the report's public address is `<base>/<grantId>.html`. Malformed stops the server at start |
 | `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
 | `PROBONO_NAME_SOURCE` | `ens` | Where names are read: `ens`, or `file` for the stand-in directory, which is refused unless `REQUEST_FEED_TOPIC_ID` and `RECEIPT_LOG_TOPIC_ID` are both scratch topics. Checked at start: a wrong combination stops the server (exit `2` for an unattended run), and the startup line names the source in `names` |
 | `SEPOLIA_RPC_URL` | the public Sepolia RPC | The only RPC ENS names are read through. Counted among the secrets, so it is redacted from the decision log and run reports; the startup line says "the configured RPC" and shows no part of the URL |
-| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `PROBONO_TREASURY_POLICY`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`agents/tools`](../tools/README.md#names) |
+| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN` (optional: without it `open_grant` signs with the account key and sends `AGENT_ENS_NAME`), `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `PROBONO_TREASURY_POLICY`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`agents/tools`](../tools/README.md#names) |
 
 Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin passes `""` for a setting left blank. A malformed `AGENT_*` value stops the server at start with a message naming the variable.
 
