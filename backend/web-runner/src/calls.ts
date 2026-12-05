@@ -12,7 +12,7 @@ import {
   ToolsError,
 } from '@probono/tools'
 import type { CallLog, KeptCall, ReceiptState } from './call-log.ts'
-import { exactFields, HttpError, payloadInvalid } from './errors.ts'
+import { errorMessage, exactFields, HttpError, payloadInvalid } from './errors.ts'
 import type { GrantDesk } from './grants.ts'
 import { providerAndModel } from './quotes.ts'
 import { renderCallReport } from './report.ts'
@@ -34,7 +34,8 @@ export type CallDeskDeps = {
   grants: Pick<GrantDesk, 'ownGrant'>
   tools: GrantCallDeps
   readReceipts: ReceiptReader
-  log: CallLog
+  log: Pick<CallLog, 'list' | 'append' | 'replace'>
+  logError?: (line: string) => void
   runCall?: (input: GrantCallInput) => Promise<GrantCallResult>
   checkReceipt?: ReceiptChecker
   now?: () => number
@@ -47,6 +48,7 @@ export type MadeCall = {
   amount: string
   transactionId: string
   receipt: ReceiptState
+  notice?: string
 }
 
 export type CallDesk = {
@@ -94,6 +96,7 @@ function parseCall(body: unknown) {
 
 export function createCallDesk(deps: CallDeskDeps): CallDesk {
   const now = deps.now ?? Date.now
+  const logError = deps.logError ?? ((line: string) => console.error(line))
   const busy = new Set<string>()
   const admitted = new Map<string, number[]>()
   const runCall = deps.runCall ?? ((input: GrantCallInput) => grantCall(input, deps.tools))
@@ -154,6 +157,18 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
     return left
   }
 
+  async function keep(grantId: string, call: KeptCall): Promise<boolean> {
+    try {
+      await deps.log.append(grantId, call)
+      return true
+    } catch (error) {
+      logError(
+        `grant ${grantId}: the call with transaction ${call.transactionId} was not saved to the call log: ${errorMessage(error)}`,
+      )
+      return false
+    }
+  }
+
   async function run(grantId: string, input: ReturnType<typeof parseCall>): Promise<MadeCall> {
     const callId = (deps.newCallId ?? newCallId)()
     const createdAt = new Date(now()).toISOString()
@@ -181,7 +196,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
         const quoted = paidAs
           ? (error.amount ?? (await recordedAmount(deps.tools.recordsDir, error.transactionId)))
           : 0n
-        await deps.log.append(grantId, {
+        await keep(grantId, {
           ...asked,
           answer: null,
           amount: (quoted ?? 0n).toString(),
@@ -205,13 +220,19 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       createdAt,
       receiptFrom,
     }
-    await deps.log.append(grantId, kept)
+    const saved = await keep(grantId, kept)
     return {
       callId,
       answer: result.answer,
       amount: kept.amount,
       transactionId: result.transactionId,
       receipt,
+      ...(saved
+        ? {}
+        : {
+            notice:
+              'the call was paid and answered, but could not be saved here: keep this answer, it will not be in the call list or the report',
+          }),
     }
   }
 

@@ -377,4 +377,46 @@ describe('call desk', () => {
       ['payment_failed', '0'],
     ])
   })
+
+  it('returns the answer with a notice when the call log cannot be written, and logs it', async () => {
+    const lines: string[] = []
+    const scratch = await scratchDir()
+    const broken = await CallLog.open(join(scratch.dir, 'calls'))
+    broken.append = async () => {
+      throw new Error('disk full')
+    }
+    const { calls, grantId } = await world({ log: broken, logError: (line) => lines.push(line) })
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(made.answer).toBe('Two is the only even prime.')
+    expect(made.notice).toContain('could not be saved')
+    expect(lines.join('\n')).toContain(grantId)
+    expect(lines.join('\n')).toContain(made.transactionId)
+    expect(lines.join('\n')).toContain('disk full')
+    await scratch.remove()
+  })
+
+  it('passes the tools refusal on unchanged when the call log cannot be written', async () => {
+    const lines: string[] = []
+    const scratch = await scratchDir()
+    const broken = await CallLog.open(join(scratch.dir, 'calls'))
+    broken.append = async () => {
+      throw new Error('disk full')
+    }
+    const failure = new ToolsError('paid_but_no_answer', 'paid, but no answer', {
+      transactionId: '0.0.7162784-1796388464-000000005',
+      amount: 10_000n,
+    })
+    const { calls, grantId } = await world({
+      log: broken,
+      logError: (line) => lines.push(line),
+      runCall: async () => {
+        throw failure
+      },
+    })
+    const thrown = await calls.call(LAB_ACCOUNT, grantId, body).catch((error: unknown) => error)
+    expect(thrown).toBe(failure)
+    expect(lines.join('\n')).toContain('disk full')
+    expect(lines.join('\n')).toContain('0.0.7162784-1796388464-000000005')
+    await scratch.remove()
+  })
 })
