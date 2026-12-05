@@ -4,6 +4,7 @@ import { handlers as donor } from '../features/donor/mocks'
 import { handlers as grants } from '../features/grants/mocks'
 import { handlers as labs } from '../features/labs/mocks'
 import { handlers as providers } from '../features/providers/mocks'
+import { handlers as workspace } from '../features/workspace/mocks'
 import { handlers as platform } from '../integrations/mocks'
 
 // Each feature owns its sample responses in features/<name>/mocks.ts.
@@ -15,4 +16,5 @@ export const handlers = [
   ...labs,
   ...donor,
   ...decisions,
+  ...workspace,
 ]
