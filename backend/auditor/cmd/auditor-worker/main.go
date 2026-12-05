@@ -100,7 +100,12 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer db.Close()
-	// The worker never migrates: the schema is the auditor's.
+	// The worker never migrates: the schema is the auditor's. Say so while
+	// waiting, or a worker started before its auditor looks hung.
+	if version, err := db.Version(ctx); err == nil && version < store.SchemaVersion {
+		log.Info("waiting for the auditor to migrate the database", "schema", version, "needed", store.SchemaVersion,
+			"limit", schemaWait.String())
+	}
 	if err := db.WaitForSchema(ctx, schemaWait); err != nil {
 		return err
 	}

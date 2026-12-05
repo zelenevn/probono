@@ -81,7 +81,7 @@ curl -i http://127.0.0.1:8082/audits \
 | `GET /audits/{txId}` | `200` with the audit; `404 audit_not_found`. |
 | `GET /providers` | Every provider of the registry with its score. |
 | `GET /models` | Every model of the registry with its queue and its workers. |
-| `GET /healthz` | `{"status":"ok","unsettledAudits":0,"unpostedMessages":0}`; `503 database_unavailable` when Postgres does not answer. |
+| `GET /healthz` | `{"status":"ok","unsettledAudits":0,"unpostedMessages":0}`, plus `"ensAddress":"0x…"` when ENS delisting is on: the address to fund and to grant the role (see "Delisting"). `503 database_unavailable` when Postgres does not answer. |
 
 The GETs are public and allow any origin. They do not show the request or the answer of an audit: those are the lab's. They are kept in the database only and never logged.
 
@@ -123,7 +123,7 @@ The body of `POST /audits` has exactly `txId`, `request` and `response`. `reques
 }
 ```
 
-`delisting` is `null` for a listed provider. `message` says where the `provider.delisted` is, `queued` or `posted`. An action's `state` is `pending`, `done` or `failed`; a failed one carries `error` and is tried again.
+`delisting` is `null` for a listed provider. `message` says where the `provider.delisted` is, `queued` or `posted`. An action's `state` is `pending`, `done` or `failed`; a failed one carries `error` and is tried again. The `ens` action also carries `txHash`, its Sepolia transaction, once it has sent one; while that is not mined the action is `pending` and `error` says what it waits for.
 
 ### A model
 
@@ -176,7 +176,8 @@ Every error has one shape, with a stable `code`:
 | `422` | `receipt_mismatch` | The request's `model` or `seed` is not the receipt's. |
 | `422` | `provider_unknown` | The receipt's provider is not in the registry. |
 | `422` | `payee_mismatch` | The payment did not go to the registry's account for that provider. This stops anyone from paying themselves and posting a receipt in an honest provider's name. |
-| `422` | `model_unknown` | The receipt's `modelHash` is not in the registry. |
+| `422` | `model_not_audited` | The receipt's `modelHash` is 64 zeros: a call to a private (vendor) model through the adapter. Those are never audited. |
+| `422` | `model_unknown` | Any other `modelHash` that is not in the registry. |
 | `422` | `model_mismatch` | The registry knows that hash under another model name than the receipt's. |
 | `422` | `provider_delisted` | The provider is already delisted. |
 | `500` | `internal_error` | The database could not be read or written. |
@@ -266,13 +267,36 @@ When a `fail` takes a provider below 40, the settle transaction:
 2. appends `provider.delisted`, once per provider, with a reason of at most 120 characters such as `score 20 after failed audit 0.0.7162784-1796402565-237310203`;
 3. creates one row per configured delisting action.
 
-The actions then run until each succeeds, with 2 s to 1 min between tries.
+The actions then run until each succeeds, with 2 s to 1 min between tries (the ENS action: up to 5 min).
 
 | Action | When | What it does |
 | --- | --- | --- |
 | `names-file` | `AUDITOR_NAMES_FILE` is set | Sets `providers[<name>].status` to `"delisted"` in the policy signer's stand-in name file (format in [`provider-resolver.ts`](../policy-signer/src/provider-resolver.ts)). Every other field keeps its value. The file is replaced by a temporary file and a rename; it comes out with two-space indentation and its keys in alphabetical order. A provider the file does not list needs nothing. |
 
-The names file stays a file: it is the signer's. ENS (the `status` record on Sepolia) is not built. It is one more implementation of the `delist.Delister` interface.
+| `ens` | `AUDITOR_ENS_PRIVATE_KEY` is set | Sets the text record `status` to `delisted` on the provider's ENS name on Ethereum Sepolia, in a transaction signed with the auditor's own key. Nothing else is written: the label stays in `agent-index`. |
+
+The names file stays a file: it is the signer's. Without `AUDITOR_ENS_PRIVATE_KEY` there is no ENS action: a delisting then reaches the receipt topic and the names file only.
+
+### The ENS action
+
+It follows the write procedure of [`docs/decisions/0002-ens-v2-records.md`](../../docs/decisions/0002-ens-v2-records.md), as the TypeScript registrar does ([`ens-registrar.ts`](../../packages/shared/scripts/ens-registrar.ts)). One try:
+
+1. Read `status` of the name through the Universal Resolver. If it reads `delisted`, the action is done and nothing is sent.
+2. If the action's row holds a transaction hash, look that transaction up; send nothing new while it may still be mined.
+3. Find the resolver the name uses now with the Universal Resolver's `findResolver`, and check that it is a contract. No resolver address is in the code or the config; only the Universal Resolver's is (`AUDITOR_ENS_UNIVERSAL_RESOLVER`, default viem 2.58.8's `sepolia` value).
+4. Simulate `setText(bytes name, string key, string value)` (selector `0xc7279f88`, the name DNS-encoded) as an `eth_call` from the auditor's address. A revert with the custom error `0x4b27a133` is reported as `missing role`, with the auditor's address, the role and the resolver.
+5. Estimate the gas and set the limit to twice the estimate. Check that the balance covers it; if not, the error says `no funds` and names the address.
+6. Sign for chain ID 11155111 only, save the transaction hash in the action's row, then send.
+7. Wait for the receipt, read `status` back at the transaction's block, and only then call the action done.
+
+A transaction that is sent and not mined leaves the action `pending` with a note, without counting a failure; it is looked up again on the next try, also after a restart. A reverted transaction, one the node refused, and one the RPC has not known for 15 minutes are forgotten, and the next try may send another. Every failure (the RPC down, no funds, missing role, a revert, a read-back that does not say `delisted`) leaves the action `failed` with the reason in `GET /providers` and is retried, from 2 s up to 5 min apart, for as long as it takes.
+
+**What the operator does.** The auditor logs the address of its key once at start (`ens delisting is on`) and shows it as `ensAddress` in `GET /healthz`. That address needs:
+
+- Sepolia ETH for gas. One `setText` used about 100,000 gas in the spike; the auditor wants the balance to cover twice the estimate at twice the current gas price.
+- The role to set text records on the resolver of `providers.probono.eth` (today `0xDc976B182674c836472a8b5cf9E7381115CC0dA6`, a `PermissionedResolver`), granted by the name's operator `0xA166AB3eA874981B6758D110F7640aDa73974824`. The missing-role revert is `EACUnauthorizedAccountRoles(resource, roleBitmap, account)` and its `roleBitmap` for this call is `0x10`; the auditor's error repeats it. Which function of the deployed resolver grants it for the `status` record alone is still open (see the decision's note on T24).
+
+The auditor refuses to start when the RPC answers another chain ID than Sepolia's 11155111. When the RPC does not answer at start, it starts and the action retries. The key is in no log line and no error; the RPC URL is logged by its host only, since a hosted RPC keeps its API key in the path.
 
 A delisted provider stays delisted. There is no way back through the auditor in this version, and no further audit of it is accepted. Audits accepted before the delisting still get their verdicts.
 
@@ -288,7 +312,7 @@ Goose SQL migrations in [`internal/store/migrations`](./internal/store/migration
 | `jobs` | One row per audit, written with it: model hash, state (`ready`, `claimed`, `done`), claimed by, lease end, attempts, last error, due time. |
 | `results` | What a worker found, in the order stored: the runs' hashes and similarities, the worker, whether it was settled or ignored. |
 | `outbox` | Every message of the auditor in posting order: unique key, message bytes, the attempt's transaction ID, failed tries, posted time, topic sequence number, whether it was imported from the topic. |
-| `delisting_actions` | One row per provider and action: state, error, attempts, due time. |
+| `delisting_actions` | One row per provider and action: state, error, attempts, due time, and the hash and time of the transaction it has sent, for an action that sends one. |
 | `workers` | The heartbeat of every worker: its ID, its model hashes, when it was last seen. |
 
 A worker writes only to `jobs`, `results` and `workers`.
@@ -300,16 +324,19 @@ A worker writes only to `jobs`, `results` and `workers`.
 ```json
 {
   "models": {
-    "<64-hex modelHash>": { "name": "llama3.2:3b" }
+    "<64-hex hash of the weights>": { "name": "llama3.2:3b" }
   },
   "providers": {
-    "provider.providers.probono.eth": { "account": "0.0.1234" }
+    "open-models.providers.probono.eth": { "account": "0.0.1234" }
   }
 }
 ```
 
-- `models` is keyed by the `modelHash` receipts carry, 64 lowercase hex characters. `name` is the model name receipts carry. A file that still has `reference` on a model is refused: that name is the worker's now.
-- `providers` is keyed by the provider's ENS name as `packages/shared` defines agent names. `account` is the Hedera account it is paid on, `0.0.n`. Two names cannot share an account.
+The registry holds two things: the real weights hashes of the open models on sale, and the providers' ENS names with their Hedera accounts.
+
+- `models` is keyed by the hash of the model's weights, 64 lowercase hex characters. It is the same value the provider's gateway must write as `modelHash` into its receipts for that model: a receipt is matched to a model by it. `name` is the model name receipts carry. A file that still has `reference` on a model is refused: that name is the worker's now.
+- The hash of 64 zeros is refused, in the registry and in a worker's models file. It is what the adapter to private (vendor) models writes into its receipts, having no weights to hash. Those calls are never audited (`422 model_not_audited`), and the zero hash cannot be registered as a model.
+- `providers` is keyed by the provider's ENS name, `<label>.providers.probono.eth`, as `packages/shared` defines agent names. It is the name the ENS delisting writes to. `account` is the Hedera account it is paid on, `0.0.n`. Two names cannot share an account.
 
 **A worker's models file** (`AUDITOR_WORKER_MODELS_FILE`): the model hashes its reference server has, and what each is called there. Example: [`worker-models.example.json`](./worker-models.example.json).
 
@@ -319,7 +346,7 @@ A worker writes only to `jobs`, `results` and `workers`.
 }
 ```
 
-The provider gateway currently writes 64 zeros as `modelHash`. Until it reports a real hash, no receipt passes the model check (`model_unknown`) unless the registry lists the 64 zeros as a model.
+The provider gateway currently writes 64 zeros as `modelHash` for every model. Until it writes the real hash of each open model, its receipts are refused as `model_not_audited`.
 
 ### Adding a model
 
@@ -346,6 +373,9 @@ Environment variables. Everything is checked at start and all problems are repor
 | `AUDITOR_NETWORK` | `hedera:testnet` | Or `hedera:mainnet`, `hedera:previewnet`. |
 | `AUDITOR_MIRROR_URL` | testnet | The Mirror Node. |
 | `AUDITOR_NAMES_FILE` | none | The policy signer's stand-in name file. |
+| `AUDITOR_ENS_PRIVATE_KEY` | none | The key the auditor writes delistings to ENS with: 64 hex characters, with or without `0x`. Unset: no ENS action. Never logged. |
+| `AUDITOR_ENS_RPC_URL` | `https://ethereum-sepolia-rpc.publicnode.com` | An Ethereum Sepolia JSON-RPC, http or https. The default is the public RPC `packages/shared` reads through. |
+| `AUDITOR_ENS_UNIVERSAL_RESOLVER` | `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe` | The Universal Resolver every resolver is found through. |
 
 `AUDITOR_REFERENCE_URL`, `AUDITOR_REFERENCE_KEY`, `AUDITOR_REFERENCE_TIMEOUT` and `AUDITOR_DATA_DIR` are gone. The auditor refuses to start while one of them is set, and names the setting that replaced it.
 
@@ -362,7 +392,7 @@ Environment variables. Everything is checked at start and all problems are repor
 | `AUDITOR_WORKER_LEASE` | `5m` | Must be longer than two reference timeouts. |
 | `AUDITOR_WORKER_ADDR` | none | Where the worker serves `/healthz`. Unset: it serves none. |
 
-A worker is given none of the auditor's settings. In particular it never gets `AUDITOR_ACCOUNT_KEY`: that is why the two have separate env files.
+A worker is given none of the auditor's settings. In particular it never gets `AUDITOR_ACCOUNT_KEY` or `AUDITOR_ENS_PRIVATE_KEY`: that is why the two have separate env files.
 
 ## Run
 
@@ -405,14 +435,22 @@ make db                         # the compose postgres
 AUDITOR_TEST_DATABASE_URL=postgres://auditor:auditor@127.0.0.1:5433/auditor go test -race -count=1 ./...
 ```
 
-or `make check`. The store, worker, server and end-to-end tests run against a real Postgres, each test in a schema of its own, and are skipped when `AUDITOR_TEST_DATABASE_URL` is not set. Everything else is a stand-in (`internal/fake`): an indexer and a reference server on `httptest`, and a ledger behind the publisher's interface that also serves its topic as a Mirror Node, so the reconciliation goes through the real `shared.ReadTopic`. No test needs a Hedera account, Ollama or Docker. CI ([`.github/workflows/auditor.yml`](../../.github/workflows/auditor.yml)) runs them with a Postgres service.
+or `make check`. The store, worker, server and end-to-end tests run against a real Postgres, each test in a schema of its own, and are skipped when `AUDITOR_TEST_DATABASE_URL` is not set. Everything else is a stand-in (`internal/fake`): an indexer and a reference server on `httptest`, and a ledger behind the publisher's interface that also serves its topic as a Mirror Node, so the reconciliation goes through the real `shared.ReadTopic`. The ENS action runs against a scripted JSON-RPC server. No test needs a Hedera account, Ollama or Docker, and no test sends an Ethereum transaction. CI ([`.github/workflows/auditor.yml`](../../.github/workflows/auditor.yml)) runs them with a Postgres service.
+
+One test reads the live chain and is skipped unless asked for:
+
+```sh
+AUDITOR_TEST_SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com go test -count=1 -run TestLiveSepolia -v ./internal/ens
+```
+
+It finds the resolver of `retired-node.providers.probono.eth` through the Universal Resolver, reads the two test providers' `status`, and simulates the delisting write from the operator's address (passes) and from a throwaway address (reverts with `0x4b27a133`). It is read-only: its key is made on the spot, and its HTTP client refuses any `eth_send` call.
 
 ## Not built yet
 
-- **ENS delisting.** The `status` record on Sepolia is not written; only the name file is.
+- **ENS delisting, live.** The write is built and tested against a scripted chain and simulated on Sepolia; no transaction has been sent yet. The auditor's address needs ETH and the role first (see "The ENS action").
 - **Similarity in the verdict or the score.** It is measured and shown, nothing more. The `audit.result` schema has no field for it.
 - **Wiring.** Nothing sends calls to `POST /audits` yet, the local stack does not start the auditor, the indexer does not read `audit.result` or `provider.delisted`, and the platform does not show scores. The auditor is not in `deploy.yml`.
-- **The gateway's `modelHash`.** It writes 64 zeros, so receipts fail the model check (see "Registry and models file").
+- **The gateway's `modelHash`.** It writes 64 zeros for every model, so its receipts are refused as `model_not_audited` (see "Registry and models file").
 - **The gateway's `maxTokens`.** It does not read the canonical request's `maxTokens` and runs every request with its top tier's limit ([local stack notes](../../deploy/local/README.md#known-mismatches-between-the-parts)). The worker sends the request's `maxTokens` to the reference server, so the two answers differ in length, and the audit fails, whenever the request's limit is not the gateway's top tier.
 - **A way back for a delisted provider.**
 - **`LISTEN/NOTIFY`.** The loops poll once a second.
