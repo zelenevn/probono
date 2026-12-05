@@ -1,5 +1,5 @@
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { PlatformConfig } from '../../integrations/platform'
 import { hashscanTransaction } from '../../shared/explorer'
 import { formatDayTime } from '../../shared/time'
@@ -8,6 +8,7 @@ import { ExtLink } from '../../shared/ui/ExtLink'
 import { type CallRecord, type CallResult, fetchCalls, makeCall, type SignerGrant } from './api'
 import { Problem } from './parts'
 import { formatUsdc, MAX_PROMPT, remaining } from './plan'
+import { rereadReceipts } from './receipts'
 import { useRunnerSession } from './session'
 import s from './Workspace.module.css'
 
@@ -41,6 +42,8 @@ export function CallsPanel({
   const [lineIndex, setLineIndex] = useState(0)
   const [prompt, setPrompt] = useState('')
   const [last, setLast] = useState<CallResult | null>(null)
+  const cancelRereads = useRef<(() => void) | null>(null)
+  useEffect(() => () => cancelRereads.current?.(), [])
 
   const call = useMutation({
     mutationFn: () => {
@@ -59,6 +62,12 @@ export function CallsPanel({
       setPrompt('')
       void client.invalidateQueries({ queryKey: ['workspace', 'calls', grantId] })
       void client.invalidateQueries({ queryKey: ['workspace', 'signer', grantId] })
+      // The receipt lands on the topic a few seconds after the answer: read the history again.
+      cancelRereads.current?.()
+      cancelRereads.current = rereadReceipts(
+        result.callId,
+        async () => (await history.refetch()).data,
+      )
     },
   })
 
@@ -209,7 +218,16 @@ function AnswerCard({
         {model && <span>{model}</span>}
         <span>{formatUsdc(amount)} USDC</span>
         {at && <span>{formatDayTime(Date.parse(at))}</span>}
-        <span>receipt {receipt}</span>
+        <span
+          data-receipt={receipt}
+          title={
+            receipt === 'pending'
+              ? 'The provider posts the receipt a few seconds after the answer.'
+              : undefined
+          }
+        >
+          receipt {receipt}
+        </span>
         <ExtLink href={hashscanTransaction(transactionId)}>{toDisplayTxId(transactionId)}</ExtLink>
       </p>
     </article>
