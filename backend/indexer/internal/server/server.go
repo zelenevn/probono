@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zelenevn/probono/backend/indexer/internal/grant"
 	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
 	"github.com/zelenevn/probono/backend/indexer/internal/store"
 )
@@ -38,6 +39,8 @@ var (
 type Store interface {
 	Payments(ctx context.Context, v store.View, page store.Page) ([]store.PaymentRow, error)
 	Receipts(ctx context.Context, v store.View, page store.Page) ([]store.ReceiptRow, error)
+	Grants(ctx context.Context, v store.GrantView, page store.Page) ([]store.GrantRow, error)
+	Grant(ctx context.Context, v store.GrantView, grantID string) (store.GrantRow, bool, error)
 }
 
 type Config struct {
@@ -52,6 +55,10 @@ type Config struct {
 	ReceiptTopic  string
 	ReceiptWindow time.Duration
 	MirrorLag     time.Duration
+	// RequestFeed is the topic grants are read from; Operator is the policy
+	// signer's operator account, the only one whose grant.closed counts.
+	RequestFeed string
+	Operator    string
 	// CORSOrigins are the origins a browser may read the API from; a single
 	// "*" allows any.
 	CORSOrigins []string
@@ -61,13 +68,15 @@ type Server struct {
 	cfg       Config
 	store     Store
 	indexedAt func() time.Time
-	log       *slog.Logger
+	// now is the clock a grant's liveness is judged by.
+	now func() time.Time
+	log *slog.Logger
 }
 
 // New takes indexedAt from the poller: the time what is stored is complete
-// up to, or the zero time before the first full read.
+// up to, or the zero time before the first pass in which no source failed.
 func New(cfg Config, store Store, indexedAt func() time.Time, log *slog.Logger) *Server {
-	return &Server{cfg: cfg, store: store, indexedAt: indexedAt, log: log}
+	return &Server{cfg: cfg, store: store, indexedAt: indexedAt, now: time.Now, log: log}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -75,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /payments", s.listPayments)
 	mux.HandleFunc("GET /receipts", s.listReceipts)
+	mux.HandleFunc("GET /grants", s.listGrants)
+	mux.HandleFunc("GET /grants/{grantId}", s.getGrant)
 	mux.HandleFunc("GET /openapi.json", serveStatic(contentTypeJSON, openAPISpec))
 	mux.HandleFunc("GET /docs", serveStatic("text/html; charset=utf-8", docsPage))
 	// The bare address is where a person looks first.
@@ -82,7 +93,7 @@ func (s *Server) Handler() http.Handler {
 		http.Redirect(w, r, "/docs", http.StatusFound)
 	})
 	// Without these the catch-all would answer a wrong method with 404.
-	for _, path := range []string{"/healthz", "/payments", "/receipts", "/openapi.json", "/docs"} {
+	for _, path := range []string{"/healthz", "/payments", "/receipts", "/grants", "/grants/{grantId}", "/openapi.json", "/docs"} {
 		mux.HandleFunc(path, methodNotAllowed)
 	}
 	mux.HandleFunc("/", notFound)
@@ -146,22 +157,34 @@ type listHeader struct {
 	Next                 *string `json:"next"`
 	ReceiptTopic         string  `json:"receiptTopic"`
 	ReceiptWindowSeconds int64   `json:"receiptWindowSeconds"`
-	// IndexedAt is the time the list is complete up to, or null until the
-	// indexer has read every source once.
+	// IndexedAt is the time the list is complete up to, or null until a
+	// pass has read every source as far as it could.
 	IndexedAt *string `json:"indexedAt"`
 }
 
 func (s *Server) header(next *string) listHeader {
-	h := listHeader{
+	return listHeader{
 		Next:                 next,
 		ReceiptTopic:         s.cfg.ReceiptTopic,
 		ReceiptWindowSeconds: int64(s.cfg.ReceiptWindow / time.Second),
+		IndexedAt:            s.indexedAtField(),
 	}
-	if at := s.indexedAt(); !at.IsZero() {
-		formatted := formatTime(at.UnixNano())
-		h.IndexedAt = &formatted
+}
+
+// indexedAtField is indexedAt as an answer writes it, null before the first
+// pass in which no source failed.
+func (s *Server) indexedAtField() *string {
+	at := s.indexedAt()
+	if at.IsZero() {
+		return nil
 	}
-	return h
+	formatted := formatTime(at.UnixNano())
+	return &formatted
+}
+
+// amount is an amount of the configured asset; value is in its smallest unit.
+func (s *Server) amount(value string) amountBody {
+	return amountBody{Value: value, Decimals: s.cfg.Decimals, Symbol: s.cfg.Symbol}
 }
 
 type paymentList struct {
@@ -229,7 +252,7 @@ func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 			Payer:              p.Payer,
 			Payee:              p.Payee,
 			Asset:              p.Asset,
-			Amount:             amountBody{Value: strconv.FormatInt(p.Amount, 10), Decimals: s.cfg.Decimals, Symbol: s.cfg.Symbol},
+			Amount:             s.amount(strconv.FormatInt(p.Amount, 10)),
 			Status:             p.Status,
 		}
 		if p.Receipt != nil {
@@ -312,6 +335,190 @@ func (s *Server) listReceipts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// grantView is what a read of grants is about, judged at the time of the
+// request: a grant stops being live with no new fact on the ledger.
+func (s *Server) grantView() store.GrantView {
+	return store.GrantView{Feed: s.cfg.RequestFeed, Operator: s.cfg.Operator, Now: s.now()}
+}
+
+// feedHeader is what an answer about grants carries besides them. Grants are
+// worked out by the feed's rules, not the receipt log's, so the receipt
+// fields are not here.
+type feedHeader struct {
+	// RequestFeed is the topic the grants were read from.
+	RequestFeed string `json:"requestFeed"`
+	// IndexedAt is as in listHeader.
+	IndexedAt *string `json:"indexedAt"`
+}
+
+func (s *Server) feedHeader() feedHeader {
+	return feedHeader{RequestFeed: s.cfg.RequestFeed, IndexedAt: s.indexedAtField()}
+}
+
+type grantList struct {
+	// Grants are newest first.
+	Grants []grantBody `json:"grants"`
+	// Next is as in listHeader.
+	Next *string `json:"next"`
+	feedHeader
+}
+
+type grantAnswer struct {
+	Grant grantBody `json:"grant"`
+	feedHeader
+}
+
+type grantBody struct {
+	// ID counts up in the order grants were stored; pages follow it.
+	ID      int64  `json:"id"`
+	GrantID string `json:"grantId"`
+	// Account is the grant's own account; LabAccount is the lab it was
+	// opened for, which posted the request.
+	Account    string `json:"account"`
+	LabAccount string `json:"labAccount"`
+	// Lab is the ENS name the request gives, not checked.
+	Lab      string         `json:"lab"`
+	Title    string         `json:"title"`
+	SpecURI  string         `json:"specUri"`
+	SpecHash string         `json:"specHash"`
+	Plan     []planLineBody `json:"plan"`
+	Budget   amountBody     `json:"budget"`
+	// FundBy and SpendBy are Unix seconds, as the request states them.
+	FundBy  int64 `json:"fundBy"`
+	SpendBy int64 `json:"spendBy"`
+	// Live is false once the grant is finished.
+	Live            bool            `json:"live"`
+	Request         requestRef      `json:"request"`
+	AccountCreation accountCreation `json:"accountCreation"`
+	// Result and Closed are the notices that count, null while there is
+	// none.
+	Result *noticeRef `json:"result"`
+	Closed *noticeRef `json:"closed"`
+}
+
+type planLineBody struct {
+	Provider  string     `json:"provider"`
+	Model     string     `json:"model"`
+	Calls     int64      `json:"calls"`
+	UnitPrice amountBody `json:"unitPrice"`
+}
+
+// requestRef is the grant.request on the feed.
+type requestRef struct {
+	Sequence           int64  `json:"sequence"`
+	ConsensusTimestamp string `json:"consensusTimestamp"`
+	PostedAt           string `json:"postedAt"`
+	PostedBy           string `json:"postedBy"`
+}
+
+// accountCreation is the transaction that created the grant's account.
+type accountCreation struct {
+	TxID               string `json:"txId"`
+	ConsensusTimestamp string `json:"consensusTimestamp"`
+	CreatedAt          string `json:"createdAt"`
+}
+
+// noticeRef is a grant.result or grant.closed on the feed.
+type noticeRef struct {
+	Sequence           int64  `json:"sequence"`
+	ConsensusTimestamp string `json:"consensusTimestamp"`
+	PostedBy           string `json:"postedBy"`
+}
+
+func (s *Server) listGrants(w http.ResponseWriter, r *http.Request) {
+	page, ok := readPage(w, r)
+	if !ok {
+		return
+	}
+	grants, err := s.store.Grants(r.Context(), s.grantView(), ask(page))
+	if err != nil {
+		s.storeFailed(w, r, "listing grants failed", err)
+		return
+	}
+	var next *string
+	if len(grants) > page.Limit {
+		grants = grants[:page.Limit]
+		next = nextPage(r, page, grants[len(grants)-1].ID)
+	}
+
+	list := grantList{Grants: make([]grantBody, 0, len(grants)), Next: next, feedHeader: s.feedHeader()}
+	for _, g := range grants {
+		list.Grants = append(list.Grants, s.grantBody(g))
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) getGrant(w http.ResponseWriter, r *http.Request) {
+	grantID := r.PathValue("grantId")
+	// An ID that is not one by the schema cannot name a grant, so the store
+	// is not asked.
+	if !grant.ValidID(grantID) {
+		writeError(w, http.StatusBadRequest, "invalid_grant_id", "a grant ID is 4 to 40 of a-z, 0-9 and -")
+		return
+	}
+	g, found, err := s.store.Grant(r.Context(), s.grantView(), grantID)
+	if err != nil {
+		s.storeFailed(w, r, "reading a grant failed", err)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "unknown_grant", "no grant with this ID on the request feed")
+		return
+	}
+	writeJSON(w, http.StatusOK, grantAnswer{Grant: s.grantBody(g), feedHeader: s.feedHeader()})
+}
+
+func (s *Server) grantBody(g store.GrantRow) grantBody {
+	plan := make([]planLineBody, 0, len(g.Plan))
+	for _, line := range g.Plan {
+		plan = append(plan, planLineBody{
+			Provider:  line.Provider,
+			Model:     line.Model,
+			Calls:     line.Calls,
+			UnitPrice: s.amount(line.UnitPrice),
+		})
+	}
+	return grantBody{
+		ID:         g.ID,
+		GrantID:    g.GrantID,
+		Account:    g.Account,
+		LabAccount: g.LabAccount,
+		Lab:        g.Lab,
+		Title:      g.Title,
+		SpecURI:    g.SpecURI,
+		SpecHash:   g.SpecHash,
+		Plan:       plan,
+		Budget:     s.amount(g.Budget),
+		FundBy:     g.FundBy,
+		SpendBy:    g.SpendBy,
+		Live:       g.Live,
+		Request: requestRef{
+			Sequence:           g.Sequence,
+			ConsensusTimestamp: mirror.FormatTimestamp(g.Consensus),
+			PostedAt:           formatTime(g.Consensus),
+			PostedBy:           g.LabAccount,
+		},
+		AccountCreation: accountCreation{
+			TxID:               g.CreationTxID,
+			ConsensusTimestamp: mirror.FormatTimestamp(g.AccountCreated),
+			CreatedAt:          formatTime(g.AccountCreated),
+		},
+		Result: toNoticeRef(g.Result),
+		Closed: toNoticeRef(g.Closed),
+	}
+}
+
+func toNoticeRef(n *store.NoticeRef) *noticeRef {
+	if n == nil {
+		return nil
+	}
+	return &noticeRef{
+		Sequence:           n.Sequence,
+		ConsensusTimestamp: mirror.FormatTimestamp(n.Consensus),
+		PostedBy:           n.PostedBy,
+	}
+}
+
 // readPage reads the page a list request asks for: limit, the page size, 1
 // to maxLimit; before, the ID the page starts below, none for the newest
 // page. It answers 400 when either is not one.
@@ -387,8 +594,8 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 }
 
 // writeJSON answers with v. A receipt's message goes out as it was posted,
-// so <, > and & are not escaped; it carries text anyone could post, so the
-// type is not left for a browser to guess.
+// so <, > and & are not escaped; it and a grant's terms carry text anyone
+// could post, so the type is not left for a browser to guess.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set(headerContentType, contentTypeJSON)
 	w.Header().Set(headerNoSniff, "nosniff")
