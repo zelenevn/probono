@@ -1,65 +1,96 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { APPLICATION_ERRORS, applicationErrorText } from './api'
 import type { ApplicationPayload } from './payload'
 import { applicationsEndpoint, submitApplication } from './submit'
 
 const payload: ApplicationPayload = {
-  role: 'lab',
-  form: { labName: 'Halvorsen Genomics Lab' },
+  role: 'provider',
+  form: { providerName: 'Node A', label: 'node-a' },
   message: 'signed text',
   signatureMap: 'CgQKAhgDEgA=',
   accountId: '0.0.4823001',
 }
 
-const respond = (body: unknown, status: number) =>
-  vi.fn<typeof fetch>(async () =>
+const respond = (body: unknown, status: number) => {
+  const fetchMock = vi.fn<typeof fetch>(async () =>
     typeof body === 'string' ? new Response(body, { status }) : Response.json(body, { status }),
   )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('submitApplication', () => {
   it('defaults to the platform Worker when VITE_PLATFORM_API_URL is empty', () => {
     expect(applicationsEndpoint()).toBe('/api/applications')
   })
 
-  it('POSTs the payload as JSON and reads the 202 answer', async () => {
-    const fetchMock = respond({ status: 'received', id: 'app_1' }, 202)
+  it('POSTs the payload as JSON and reads 201 { id, status }', async () => {
+    const fetchMock = respond({ id: 'app-1', status: 'submitted' }, 201)
     const result = await submitApplication(payload, {
-      fetch: fetchMock,
-      endpoint: 'https://apps.example/x',
+      endpoint: 'https://api.example/applications',
     })
-    expect(result).toEqual({ ok: true, httpStatus: 202, status: 'received', id: 'app_1' })
+    expect(result).toEqual({ ok: true, id: 'app-1', status: 'submitted' })
     const [url, init] = fetchMock.mock.calls[0] ?? []
-    expect(url).toBe('https://apps.example/x')
+    expect(url).toBe('https://api.example/applications')
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('content-type')).toBe('application/json')
     expect(JSON.parse(String(init?.body))).toEqual(payload)
   })
 
-  it('accepts a 2xx without a JSON body', async () => {
-    const result = await submitApplication(payload, { fetch: respond('ok', 200) })
-    expect(result).toEqual({ ok: true, httpStatus: 200, status: 'received', id: null })
+  it('treats a 2xx without the contract body as a failure', async () => {
+    respond('ok', 200)
+    expect(await submitApplication(payload)).toMatchObject({ ok: false, code: 'bad_response' })
   })
 
-  it('reports the server detail on failure', async () => {
-    const result = await submitApplication(payload, {
-      fetch: respond({ error: 'invalid_application', detail: 'role is wrong' }, 400),
-    })
-    expect(result).toEqual({ ok: false, httpStatus: 400, error: 'role is wrong' })
-    const bare = await submitApplication(payload, { fetch: respond('', 503) })
-    expect(bare).toEqual({
+  it.each(Object.entries(APPLICATION_ERRORS))('shows its own text for %s', async (code, text) => {
+    respond({ error: code, detail: 'server words' }, 400)
+    expect(await submitApplication(payload)).toEqual({
       ok: false,
-      httpStatus: 503,
-      error: 'The application service answered 503.',
+      httpStatus: 400,
+      code,
+      error: text,
     })
+  })
+
+  it('gives every contract error code a distinct text', () => {
+    const codes = [
+      'payload_invalid',
+      'message_invalid',
+      'message_expired',
+      'nonce_reused',
+      'account_unknown',
+      'signature_invalid',
+      'name_taken',
+      'too_many_applications',
+    ]
+    expect(Object.keys(APPLICATION_ERRORS).sort()).toEqual(codes.sort())
+    expect(new Set(Object.values(APPLICATION_ERRORS)).size).toBe(codes.length)
+  })
+
+  it('says a 502 is not the applicant’s fault and falls back to the detail otherwise', async () => {
+    respond({ error: 'upstream', detail: 'ENS timed out' }, 502)
+    const failed = await submitApplication(payload)
+    expect(failed.ok).toBe(false)
+    if (!failed.ok) expect(failed.error).toMatch(/not your fault/)
+    respond({ error: 'something_new', detail: 'A new reason.' }, 400)
+    expect(await submitApplication(payload)).toMatchObject({ error: 'A new reason.' })
   })
 
   it('reports a network failure without a status', async () => {
-    const failing = vi.fn<typeof fetch>(async () => {
-      throw new TypeError('Failed to fetch')
-    })
-    expect(await submitApplication(payload, { fetch: failing })).toEqual({
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    expect(await submitApplication(payload)).toEqual({
       ok: false,
       httpStatus: null,
-      error: 'The application service could not be reached.',
+      code: 'unreachable',
+      error: 'The application service could not be reached. Try again.',
     })
+    expect(applicationErrorText(new Error('x'))).toBe('x')
   })
 })

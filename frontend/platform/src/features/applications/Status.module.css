@@ -1,5 +1,5 @@
-/* Lab application status and plugin settings. Screen layout lives in
-   ../applications/Apply.module.css. */
+/* Application status, next steps, plugin settings and agent files. Screen layout lives in
+   ./Apply.module.css. */
 .small {
   margin: 0;
   font-size: var(--text-sm);
@@ -116,4 +116,117 @@ li[data-state="pending"] .stepTitle {
 
 .envComment {
   color: color-mix(in oklab, var(--color-text-inverse) 68%, var(--color-text));
+}
+
+/* Copyable code and files */
+.codeBlock {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.codeHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.codeTitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.codeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Mandate form */
+.fieldset {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-4);
+}
+
+.files {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* Next steps: two paths side by side */
+.paths {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.path {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.subTitle {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+}
+
+.quote {
+  margin: 0;
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--color-border-strong);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.noticeStack {
+  flex-direction: column;
+}
+
+.noticeStack p {
+  margin: 0;
+}
+
+/* Your applications */
+.appList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+}
+
+.appItem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.appName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.appItem[aria-current="true"] .appName {
+  font-weight: var(--weight-semibold);
 }
