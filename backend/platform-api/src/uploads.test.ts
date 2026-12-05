@@ -108,6 +108,7 @@ type WalletUpload = {
   key?: PrivateKey
   account?: string
   nonce?: string
+  mutate?: (message: string) => string
 }
 
 async function walletPost(upload: WalletUpload = {}) {
@@ -120,12 +121,12 @@ async function walletPost(upload: WalletUpload = {}) {
     'SHA-256': sha(bytes),
     Network: 'hedera:testnet',
     Version: '1',
-    Nonce: upload.nonce ?? `uploadnonce${++nonce}`,
+    Nonce: upload.nonce ?? String(++nonce).padStart(32, 'f'),
     'Issued At': new Date(NOW - 60_000).toISOString(),
     'Expiration Time': new Date(NOW + 300_000).toISOString(),
     ...upload.lines,
   }
-  const message = [
+  const built = [
     `${DOMAIN} wants you to sign a Probono upload with your Hedera account:`,
     account,
     '',
@@ -133,6 +134,7 @@ async function walletPost(upload: WalletUpload = {}) {
     '',
     ...Object.entries(values).map(([key, value]) => `${key}: ${value}`),
   ].join('\n')
+  const message = upload.mutate ? upload.mutate(built) : built
   const response = await fetch(`${base}/${kind}s/${GRANT}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: `https://${DOMAIN}` },
@@ -283,10 +285,30 @@ describe('uploads from a wallet', () => {
       (await walletPost({ lines: { 'Expiration Time': new Date(NOW - 1).toISOString() } })).body
         .error,
     ).toBe('message_expired')
-    expect((await walletPost({ nonce: 'reusednonce1' })).status).toBe(201)
-    expect((await walletPost({ nonce: 'reusednonce1' })).body.error).toBe('nonce_reused')
+    expect((await walletPost({ nonce: 'abcdef0123456789abcdef0123456789' })).status).toBe(201)
+    expect((await walletPost({ nonce: 'abcdef0123456789abcdef0123456789' })).body.error).toBe(
+      'nonce_reused',
+    )
     expect((await walletPost({ key: otherKey })).body.error).toBe('signature_invalid')
     expect((await walletPost({ account: OTHER, key: otherKey })).body.error).toBe('not_grant_lab')
+  })
+
+  it('refuses a text that does not match the upload template', async () => {
+    expect((await walletPost({ mutate: (m) => `${m}\nExtra: line` })).body.error).toBe(
+      'message_invalid',
+    )
+    expect((await walletPost({ mutate: (m) => `${m}\n` })).body.error).toBe('message_invalid')
+    expect(
+      (await walletPost({ mutate: (m) => m.replace(/\nNetwork: [^\n]*/, '') })).body.error,
+    ).toBe('message_invalid')
+    expect((await walletPost({ nonce: 'short0001' })).body.error).toBe('message_invalid')
+    expect(
+      (
+        await walletPost({
+          lines: { 'Issued At': new Date(NOW - 60_000).toISOString().replace('.000', '') },
+        })
+      ).body.error,
+    ).toBe('message_invalid')
   })
 
   it('answers 404 for a missing file', async () => {

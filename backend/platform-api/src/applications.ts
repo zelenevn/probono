@@ -10,7 +10,14 @@ import { resolveOrUpstream } from './names.ts'
 import type { NonceBook } from './nonces.ts'
 import type { Route } from './server.ts'
 import { agentSigned, allKeys, sameKey, soloKeys, walletSigned } from './signatures.ts'
-import { CLOCK_SKEW_MS, checkTimes, parseSignedText, readTime } from './signed-text.ts'
+import {
+  applicationTemplate,
+  CLOCK_SKEW_MS,
+  checkTimes,
+  isNonce,
+  parseSignedText,
+  readTime,
+} from './signed-text.ts'
 
 export type ApplicationDeps = {
   accounts: AccountReader
@@ -24,7 +31,6 @@ export type ApplicationDeps = {
 }
 
 export const NETWORK = 'hedera:testnet'
-const MESSAGE_TITLE = 'Probono application'
 const MESSAGE_VERSION = '1'
 const HOUR_MS = 60 * 60 * 1000
 const PER_ACCOUNT_PER_HOUR = 5
@@ -35,7 +41,6 @@ const MAX_LABEL = 40
 const MAX_APPLICATION_BYTES = 256 * 1024
 const accountPattern = new RegExp(defsSchema.$defs.account.pattern)
 const labelPattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/
-const noncePattern = /^[A-Za-z0-9_-]{8,128}$/
 const formHashPattern = /^sha256:[0-9a-f]{64}$/
 const idPattern = /^app-[0-9a-f]{16}$/
 const ensTransactionPattern = /^0x[0-9a-f]{64}$/
@@ -141,13 +146,13 @@ function readString(body: Record<string, unknown>, field: string): string {
 }
 
 function readNonce(value: string): string {
-  if (!noncePattern.test(value)) messageInvalid('the nonce must be 8 to 128 letters or digits')
+  if (!isNonce(value)) messageInvalid('the nonce must be 32 lowercase hex characters')
   return value
 }
 
 function claimTime(value: unknown, field: string): number {
   const time = readTime(value)
-  if (time === null) messageInvalid(`${field} must be an ISO-8601 UTC time or Unix seconds`)
+  if (time === null) messageInvalid(`${field} must be a time like 2026-12-05T18:22:00.000Z`)
   return time
 }
 
@@ -158,14 +163,13 @@ function walletSubmission(body: Record<string, unknown>, deps: ApplicationDeps):
   const signatureMap = readString(body, 'signatureMap')
   const accountId = readString(body, 'accountId')
   if (!accountPattern.test(accountId)) payloadInvalid('accountId must be an account ID')
-  const text = parseSignedText(message)
-  if (!text || text.title !== MESSAGE_TITLE)
-    messageInvalid('the message is not a Probono application')
+  const text = parseSignedText(message, applicationTemplate)
+  if (!text) messageInvalid('the message does not follow the Probono application text')
   if (!deps.allowedDomains.includes(text.domain)) {
     messageInvalid(`the message was signed for ${text.domain}, which is not allowed`)
   }
   if (text.account !== accountId) messageInvalid('the message names another account')
-  const line = (key: string) => text.fields[key] ?? messageInvalid(`the message has no ${key} line`)
+  const line = (key: string) => text.fields[key] ?? ''
   if (line('Version') !== MESSAGE_VERSION) messageInvalid('the message version is not 1')
   return {
     role,

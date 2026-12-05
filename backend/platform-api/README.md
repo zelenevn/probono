@@ -61,13 +61,15 @@ Probono upload
 
 Kind: report
 Grant: grant-0011223344556677
-SHA-256: 3f0a…
+SHA-256: 3f0a5c1e9b7d2a4f6c8e0b1d3f5a7c9e2b4d6f8a0c2e4b6d8f0a1c3e5b7d9f2a
 Network: hedera:testnet
 Version: 1
-Nonce: 6c1d0f2a9b7e4c11
+Nonce: 6c1d0f2a9b7e4c116c1d0f2a9b7e4c11
 Issued At: 2026-12-05T10:00:00.000Z
 Expiration Time: 2026-12-05T10:10:00.000Z
 ```
+
+A text must match its template line for line: lines joined with `\n`, no trailing newline, ASCII only, no line extra, missing or out of order (`message_invalid` otherwise). The domain is the page's host with its port if it has one; the nonce is 32 lowercase hex characters; both times are in the form `Date.prototype.toISOString()` gives, such as `2026-12-05T18:22:00.000Z`. The application text is exactly what `buildApplicationMessage` in `frontend/platform/src/features/applications/message.ts` builds; the upload text is the one above.
 
 It is refused when its domain is not the host of an allowed origin, when it has expired, when its two times are more than 10 minutes apart, or when its nonce was accepted before.
 
@@ -100,7 +102,7 @@ curl https://probono-platform-api.zlnck.dev/config
 Signed. Two forms:
 
 - from a wallet, the body the platform sends (`frontend/platform/src/features/applications/payload.ts`): `{ role, form, message, signatureMap, accountId }`, where `message` is the text titled `Probono application`;
-- from an agent: `{ role, form, application, publicKey, signature }`, where `application` is `{ role, ensName, applicantAccount, agentAccount, network, formHash, nonce, issuedAt, expiresAt }` and `signature` is an agent signature over it. `issuedAt` and `expiresAt` are ISO-8601 UTC times or Unix seconds.
+- from an agent: `{ role, form, application, publicKey, signature }`, where `application` is `{ role, ensName, applicantAccount, agentAccount, network, formHash, nonce, issuedAt, expiresAt }` and `signature` is an agent signature over it. `issuedAt` and `expiresAt` are strings in the `toISOString()` form, `network` is `hedera:testnet`, `formHash` is `sha256:<64 lowercase hex>` and `nonce` is 32 lowercase hex characters, the same values the wallet's text carries; anything else is `message_invalid`.
 
 `role` is `lab`, `donor` or `provider`; the name asked for is `<form.label>.<labs|donors|providers>.probono.eth`; `formHash` is `sha256:<hex>` of the form's canonical JSON. Every form needs `label` and `agentAccount`; a provider's also `endpoint` (an http or https base URL) and `models` (comma-separated).
 

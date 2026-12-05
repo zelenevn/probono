@@ -60,7 +60,7 @@ function formHash(form: Record<string, string>): string {
   return `sha256:${createHash('sha256').update(sortKeys(form)).digest('hex')}`
 }
 
-const nextNonce = () => `nonce${String(++nonceCounter).padStart(12, '0')}`
+const nextNonce = () => String(++nonceCounter).padStart(32, '0')
 
 type WalletDraft = {
   role?: string
@@ -72,6 +72,7 @@ type WalletDraft = {
   issuedAt?: Date
   expiresAt?: Date
   nonce?: string
+  mutate?: (message: string) => string
 }
 
 const labForm = (label = 'amr-lab', agentAccount = AGENT) => ({
@@ -101,7 +102,7 @@ function walletBody(draft: WalletDraft = {}) {
     'Expiration Time': (draft.expiresAt ?? EXPIRES).toISOString(),
     ...draft.lines,
   }
-  const message = [
+  const built = [
     `${draft.domain ?? DOMAIN} wants you to sign a Probono application with your Hedera account:`,
     accountId,
     '',
@@ -109,6 +110,7 @@ function walletBody(draft: WalletDraft = {}) {
     '',
     ...Object.entries(values).map(([key, value]) => `${key}: ${value}`),
   ].join('\n')
+  const message = draft.mutate ? draft.mutate(built) : built
   return {
     role,
     form,
@@ -381,6 +383,41 @@ describe('POST /applications from a wallet', () => {
     await expectRefusal({ ...walletBody(), message: 'hello' }, 400, 'message_invalid')
   })
 
+  it('refuses a text that does not match its template line for line', async () => {
+    await expectRefusal(walletBody({ mutate: (m) => `${m}\nExtra: line` }), 400, 'message_invalid')
+    await expectRefusal(walletBody({ mutate: (m) => `${m}\n` }), 400, 'message_invalid')
+    await expectRefusal(
+      walletBody({ mutate: (m) => m.replace(/\nVersion: 1/, '') }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(
+      walletBody({
+        mutate: (m) => {
+          const lines = m.split('\n')
+          return [...lines.slice(0, 5), lines[6], lines[5], ...lines.slice(7)].join('\n')
+        },
+      }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(
+      walletBody({ mutate: (m) => m.replace('Role: lab', 'Role: läb') }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(
+      walletBody({ nonce: 'ABCDEF0123456789ABCDEF0123456789' }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(
+      walletBody({ lines: { 'Issued At': '2026-12-05T10:00:00Z' } }),
+      400,
+      'message_invalid',
+    )
+  })
+
   it('refuses a text outside its times or with times too far apart', async () => {
     await expectRefusal(
       walletBody({ issuedAt: new Date(NOW - 700_000), expiresAt: new Date(NOW - 100_000) }),
@@ -395,9 +432,9 @@ describe('POST /applications from a wallet', () => {
   })
 
   it('refuses a nonce accepted before', async () => {
-    expect((await post(walletBody({ nonce: 'samenonce0001' }))).status).toBe(201)
+    expect((await post(walletBody({ nonce: 'abcdef0123456789abcdef0123456789' }))).status).toBe(201)
     await expectRefusal(
-      walletBody({ nonce: 'samenonce0001', form: labForm('second-lab') }),
+      walletBody({ nonce: 'abcdef0123456789abcdef0123456789', form: labForm('second-lab') }),
       409,
       'nonce_reused',
     )
@@ -506,13 +543,38 @@ describe('POST /applications from an agent', () => {
     })
   })
 
-  it('accepts times given as Unix seconds', async () => {
-    const answer = await post(
+  it('refuses times given as Unix seconds or in another ISO form', async () => {
+    await expectRefusal(
       agentBody({
         overrides: { issuedAt: ISSUED.getTime() / 1000, expiresAt: EXPIRES.getTime() / 1000 },
       }),
+      400,
+      'message_invalid',
     )
-    expect(answer.status).toBe(201)
+    await expectRefusal(
+      agentBody({ overrides: { issuedAt: '2026-12-05T10:00:00Z' } }),
+      400,
+      'message_invalid',
+    )
+  })
+
+  it('refuses a form hash, network or nonce not in the agreed form', async () => {
+    await expectRefusal(
+      agentBody({ overrides: { formHash: `sha256:${'A'.repeat(64)}` } }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(
+      agentBody({ overrides: { formHash: 'ab'.repeat(32) } }),
+      400,
+      'message_invalid',
+    )
+    await expectRefusal(agentBody({ overrides: { network: 'testnet' } }), 400, 'message_invalid')
+    await expectRefusal(
+      agentBody({ overrides: { nonce: 'nonce-0001-0001' } }),
+      400,
+      'message_invalid',
+    )
   })
 
   it('refuses an application object that disagrees, a stale one, or a wrong signature', async () => {

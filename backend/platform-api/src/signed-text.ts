@@ -1,42 +1,91 @@
 export type SignedText = {
   domain: string
   account: string
-  title: string
   fields: Record<string, string>
+}
+
+export type Template = { title: string; keys: readonly string[] }
+
+export const applicationTemplate: Template = {
+  title: 'Probono application',
+  keys: [
+    'Role',
+    'Requested name',
+    'Applicant account',
+    'Agent account',
+    'Network',
+    'Form hash',
+    'Version',
+    'Nonce',
+    'Issued At',
+    'Expiration Time',
+  ],
+}
+
+export const uploadTemplate: Template = {
+  title: 'Probono upload',
+  keys: ['Kind', 'Grant', 'SHA-256', 'Network', 'Version', 'Nonce', 'Issued At', 'Expiration Time'],
 }
 
 export const MAX_VALIDITY_MS = 10 * 60 * 1000
 export const CLOCK_SKEW_MS = 60 * 1000
 
 const ascii = /^[\x20-\x7e\n]*$/
-const firstLine = /^(\S+) wants you to sign .+ with your Hedera account:$/
-const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
+const domainPattern = /^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/
+const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+const noncePattern = /^[0-9a-f]{32}$/
 
-export function parseSignedText(text: string): SignedText | null {
+function firstLine(template: Template, domain: string): string {
+  return `${domain} wants you to sign a ${template.title} with your Hedera account:`
+}
+
+export function buildSignedText(
+  template: Template,
+  domain: string,
+  account: string,
+  fields: Record<string, string>,
+): string {
+  return [
+    firstLine(template, domain),
+    account,
+    '',
+    template.title,
+    '',
+    ...template.keys.map((key) => `${key}: ${fields[key] ?? ''}`),
+  ].join('\n')
+}
+
+export function parseSignedText(text: string, template: Template): SignedText | null {
   if (!ascii.test(text)) return null
   const lines = text.split('\n')
-  const domain = firstLine.exec(lines[0] ?? '')?.[1]
+  if (lines.length !== 5 + template.keys.length) return null
+  const suffix = ` wants you to sign a ${template.title} with your Hedera account:`
+  const head = lines[0] ?? ''
+  if (!head.endsWith(suffix)) return null
+  const domain = head.slice(0, -suffix.length)
   const account = lines[1] ?? ''
-  const title = lines[3] ?? ''
-  if (!domain || !account || lines[2] !== '' || !title || lines[4] !== '') return null
+  if (!domainPattern.test(domain) || account.length === 0) return null
   const fields: Record<string, string> = {}
-  for (const line of lines.slice(5)) {
-    const at = line.indexOf(': ')
-    if (at <= 0) return null
-    const key = line.slice(0, at)
-    if (Object.hasOwn(fields, key)) return null
-    fields[key] = line.slice(at + 2)
+  for (const [index, key] of template.keys.entries()) {
+    const line = lines[5 + index] ?? ''
+    const prefix = `${key}: `
+    if (!line.startsWith(prefix) || line.length === prefix.length) return null
+    fields[key] = line.slice(prefix.length)
   }
-  return { domain, account, title, fields }
+  return buildSignedText(template, domain, account, fields) === text
+    ? { domain, account, fields }
+    : null
+}
+
+export function isNonce(value: string): boolean {
+  return noncePattern.test(value)
 }
 
 export function readTime(value: unknown): number | null {
-  if (typeof value === 'number') {
-    return Number.isSafeInteger(value) && value >= 0 ? value * 1000 : null
-  }
   if (typeof value !== 'string' || !isoTime.test(value)) return null
   const time = Date.parse(value)
-  return Number.isNaN(time) ? null : time
+  if (Number.isNaN(time) || new Date(time).toISOString() !== value) return null
+  return time
 }
 
 export function checkTimes(issuedAt: number, expiresAt: number, now: number): string | null {

@@ -9,7 +9,14 @@ import type { AccountReader } from './mirror.ts'
 import type { NonceBook } from './nonces.ts'
 import type { Route } from './server.ts'
 import { agentSigned, soloKeys, walletSigned } from './signatures.ts'
-import { CLOCK_SKEW_MS, checkTimes, parseSignedText, readTime } from './signed-text.ts'
+import {
+  CLOCK_SKEW_MS,
+  checkTimes,
+  isNonce,
+  parseSignedText,
+  readTime,
+  uploadTemplate,
+} from './signed-text.ts'
 
 export type Kind = 'spec' | 'report'
 
@@ -29,12 +36,10 @@ export type UploadDeps = {
 export const MAX_UPLOAD_BYTES = 1024 * 1024
 const MAX_WALLET_BODY_BYTES = Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16 * 1024
 const TIMESTAMP_WINDOW_SECONDS = 60
-const UPLOAD_TITLE = 'Probono upload'
 const NETWORK = 'hedera:testnet'
 const accountPattern = new RegExp(defsSchema.$defs.account.pattern)
 const grantIdText = '[a-z0-9-]{4,40}'
 const grantIdPattern = new RegExp(`^${grantIdText}$`)
-const noncePattern = /^[A-Za-z0-9_-]{8,128}$/
 const base64Text = /^[A-Za-z0-9+/]*={0,2}$/
 
 const kinds: Record<Kind, { folder: string; extension: string; contentType: string }> = {
@@ -209,12 +214,12 @@ async function walletUpload(deps: UploadDeps, kind: Kind, grantId: string, body:
   const { accountId, message, signatureMap, bytes } = readWalletBody(body)
   checkSize(bytes)
   const sha = sha256Hex(bytes)
-  const text = parseSignedText(message)
-  if (!text || text.title !== UPLOAD_TITLE) messageInvalid('the message is not a Probono upload')
+  const text = parseSignedText(message, uploadTemplate)
+  if (!text) messageInvalid('the message does not follow the Probono upload text')
   if (!deps.allowedDomains.includes(text.domain)) {
     messageInvalid(`the message was signed for ${text.domain}, which is not allowed`)
   }
-  const line = (key: string) => text.fields[key] ?? messageInvalid(`the message has no ${key} line`)
+  const line = (key: string) => text.fields[key] ?? ''
   if (text.account !== accountId) messageInvalid('the message names another account')
   if (line('Kind') !== kind) messageInvalid(`the message is for a ${line('Kind')}, not a ${kind}`)
   if (line('Grant') !== grantId) messageInvalid(`the message is for another grant`)
@@ -222,7 +227,7 @@ async function walletUpload(deps: UploadDeps, kind: Kind, grantId: string, body:
   if (line('Network') !== NETWORK) messageInvalid(`the signed network is not ${NETWORK}`)
   if (line('Version') !== '1') messageInvalid('the message version is not 1')
   const nonce = line('Nonce')
-  if (!noncePattern.test(nonce)) messageInvalid('the nonce must be 8 to 128 letters or digits')
+  if (!isNonce(nonce)) messageInvalid('the nonce must be 32 lowercase hex characters')
   const issuedAt = readTime(line('Issued At')) ?? messageInvalid('Issued At is not a time')
   const expiresAt =
     readTime(line('Expiration Time')) ?? messageInvalid('Expiration Time is not a time')
