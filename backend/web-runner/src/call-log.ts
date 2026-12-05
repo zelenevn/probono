@@ -20,6 +20,7 @@ export type KeptCall = {
   outcome: string
   receipt: ReceiptState
   createdAt: string
+  receiptFrom?: number
 }
 
 const grantIdForm = /^[a-z0-9-]{4,40}$/

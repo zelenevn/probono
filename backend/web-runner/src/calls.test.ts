@@ -65,6 +65,7 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
   signer.requestPayment = async (body) => policySignedPayment(body, opened.accountId, policyKey)
   const gateway = fakeGateway()
   let receipts: TopicRead = { messages: [], rejected: [], nextSequence: 1 }
+  const reads: number[] = []
   let now = Date.parse('2026-12-05T18:00:00.000Z')
   let ids = 0
   const calls = createCallDesk({
@@ -77,7 +78,10 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
       recordsDir: join(scratch.dir, 'records'),
       fetch: gateway.fetch,
     },
-    readReceipts: async () => receipts,
+    readReceipts: async (fromSequence) => {
+      reads.push(fromSequence)
+      return receipts
+    },
     log: await CallLog.open(join(scratch.dir, 'calls')),
     now: () => now,
     newCallId: () => `call-${String(++ids).padStart(16, '0')}`,
@@ -88,6 +92,7 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
     signer,
     gateway,
     grantId: opened.grantId,
+    reads,
     setReceipts: (read: TopicRead) => {
       receipts = read
     },
@@ -262,5 +267,37 @@ describe('call desk', () => {
     expect(page).toContain('Name the only even prime.')
     expect(await calls.report(LAB_ACCOUNT, grantId)).toBe(page)
     expect(await refusal(calls.report(OTHER_ACCOUNT, grantId))).toBe('403 not_your_grant')
+  })
+
+  it('caps a call at the budget left of the grant', async () => {
+    const caps: bigint[] = []
+    const { calls, grantId } = await world({
+      runCall: async (input) => {
+        caps.push(input.maxAmount)
+        return {
+          answer: 'a',
+          amount: 1n,
+          transactionId: '0.0.2-1796388464-000000001',
+        } as GrantCallResult
+      },
+      checkReceipt: async () => ({ status: 'missing', sequenceNumber: null, mismatches: [] }),
+    })
+    await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(caps).toEqual([100_000n])
+  })
+
+  it('reads the receipt log once per listing, from where it ended before the oldest open call', async () => {
+    const { calls, grantId, reads, setReceipts } = await world()
+    await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(reads).toEqual([1])
+    setReceipts({ messages: [], rejected: [], nextSequence: 7 })
+    await calls.list(LAB_ACCOUNT, grantId)
+    expect(reads).toEqual([1, 1])
+    await calls.call(LAB_ACCOUNT, grantId, { ...body, prompt: 'second' })
+    expect(reads).toEqual([1, 1, 7])
+    await calls.list(LAB_ACCOUNT, grantId)
+    expect(reads).toEqual([1, 1, 7, 1])
+    const listed = await calls.list(LAB_ACCOUNT, grantId)
+    expect(Object.keys(listed.calls[0] ?? {})).not.toContain('receiptFrom')
   })
 })

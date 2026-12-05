@@ -21,12 +21,18 @@ const MINUTE_MS = 60_000
 const NO_LIMIT = 2n ** 63n - 1n
 const settledReceipts: readonly ReceiptState['status'][] = ['matched', 'mismatched']
 
-export type ReceiptChecker = (transactionId: string) => Promise<ReceiptState>
+export type ReceiptReader = (fromSequence: number) => Promise<TopicRead>
+
+export type ReceiptChecker = (
+  transactionId: string,
+  fromSequence: number,
+  read: ReceiptReader,
+) => Promise<ReceiptState>
 
 export type CallDeskDeps = {
   grants: Pick<GrantDesk, 'ownGrant'>
   tools: GrantCallDeps
-  readReceipts: (fromSequence: number) => Promise<TopicRead>
+  readReceipts: ReceiptReader
   log: CallLog
   runCall?: (input: GrantCallInput) => Promise<GrantCallResult>
   checkReceipt?: ReceiptChecker
@@ -73,12 +79,12 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
   const runCall = deps.runCall ?? ((input: GrantCallInput) => grantCall(input, deps.tools))
   const receiptOf: ReceiptChecker =
     deps.checkReceipt ??
-    (async (transactionId) => {
+    (async (transactionId, fromSequence, read) => {
       try {
         const check = await checkReceipt(transactionId, {
           recordsDir: deps.tools.recordsDir,
-          readReceipts: deps.readReceipts,
-          fromSequence: 1,
+          readReceipts: read,
+          fromSequence,
           now,
         })
         return {
@@ -90,6 +96,13 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
         return unchecked
       }
     })
+
+  let logEnd = 1
+  const tracked: ReceiptReader = async (fromSequence) => {
+    const read = await deps.readReceipts(fromSequence)
+    logEnd = Math.max(logEnd, read.nextSequence)
+    return read
+  }
 
   function admit(grantId: string): void {
     const at = now()
@@ -114,7 +127,8 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
   async function run(grantId: string, input: ReturnType<typeof parseCall>): Promise<MadeCall> {
     const callId = (deps.newCallId ?? newCallId)()
     const createdAt = new Date(now()).toISOString()
-    const shown = {
+    const receiptFrom = logEnd
+    const asked = {
       callId,
       providerName: input.providerName,
       model: input.model,
@@ -125,7 +139,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       result = await runCall({
         grantId,
         providerName: input.providerName,
-        maxAmount: deps.runCall ? NO_LIMIT : await maxAmountFor(grantId),
+        maxAmount: await maxAmountFor(grantId),
         request: {
           ...priceProbe(input.model),
           messages: [{ role: 'user', content: input.prompt }],
@@ -134,26 +148,28 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
     } catch (error) {
       if (error instanceof ToolsError && error.transactionId) {
         await deps.log.append(grantId, {
-          ...shown,
+          ...asked,
           answer: null,
           amount: (error.amount ?? 0n).toString(),
           transactionId: error.transactionId,
           outcome: error.reason,
           receipt: unchecked,
           createdAt,
+          receiptFrom,
         })
       }
       throw error
     }
-    const receipt = await receiptOf(result.transactionId)
+    const receipt = await receiptOf(result.transactionId, receiptFrom, tracked)
     const kept: KeptCall = {
-      ...shown,
+      ...asked,
       answer: result.answer,
       amount: result.amount.toString(),
       transactionId: result.transactionId,
       outcome: 'answered',
       receipt,
       createdAt,
+      receiptFrom,
     }
     await deps.log.append(grantId, kept)
     return {
@@ -165,15 +181,27 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
     }
   }
 
+  function awaitsReceipt(call: KeptCall): boolean {
+    return call.outcome === 'answered' && !settledReceipts.includes(call.receipt.status)
+  }
+
   async function refreshed(grantId: string): Promise<KeptCall[]> {
     const calls = await deps.log.list(grantId)
+    const pending = calls.filter(awaitsReceipt)
+    if (pending.length === 0) return calls
+    const from = Math.min(...pending.map((call) => call.receiptFrom ?? 1))
+    let shared: Promise<TopicRead> | undefined
+    const once: ReceiptReader = () => {
+      shared ??= tracked(from)
+      return shared
+    }
     const updated: KeptCall[] = []
     for (const call of calls) {
-      if (call.outcome !== 'answered' || settledReceipts.includes(call.receipt.status)) {
+      if (!awaitsReceipt(call)) {
         updated.push(call)
         continue
       }
-      const receipt = await receiptOf(call.transactionId)
+      const receipt = await receiptOf(call.transactionId, from, once)
       if (receipt.status === 'unchecked' || receipt.status === call.receipt.status) {
         updated.push(call)
         continue
@@ -183,6 +211,10 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       updated.push(next)
     }
     return updated
+  }
+
+  function withoutBookkeeping({ receiptFrom: _from, ...call }: KeptCall): KeptCall {
+    return call
   }
 
   return {
@@ -206,7 +238,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
     },
     async list(accountId, grantId) {
       deps.grants.ownGrant(accountId, grantId)
-      return { grantId, calls: await refreshed(grantId) }
+      return { grantId, calls: (await refreshed(grantId)).map(withoutBookkeeping) }
     },
     refreshed,
     async report(accountId, grantId) {
