@@ -27,6 +27,7 @@ export type PgStoreOptions = {
   logError?: (line: string) => void
   accountWaitMs?: number
   accountTasks?: number
+  redact?: string[]
 }
 
 export type PgStore = {
@@ -442,6 +443,27 @@ export function pgStore(sql: Sql, cipher: KeyCipher, options: PgStoreOptions = {
     logError: options.logError ?? ((line: string) => console.error(line)),
     accountWaitMs: options.accountWaitMs ?? ACCOUNT_WAIT_MS,
     accountTasks: options.accountTasks ?? ACCOUNT_TASKS,
+    redact: options.redact ?? [],
+  }
+  const password = (sql.options as { pass?: unknown } | undefined)?.pass
+  const secrets = [...settled.redact, ...(typeof password === 'string' ? [password] : [])]
+    .filter((secret) => secret.length > 0)
+    .sort((left, right) => right.length - left.length)
+  const redacted = (text: string) =>
+    secrets.reduce((line, secret) => line.split(secret).join('<redacted>'), text)
+  let lastHealthy = true
+  function noteHealth(healthy: boolean, reason: string): boolean {
+    if (healthy !== lastHealthy) {
+      settled.logError(
+        healthy
+          ? 'the database answers again'
+          : `the database does not answer: ${redacted(reason)
+              .replace(/[^\x20-\x7e]/g, '?')
+              .slice(0, 300)}`,
+      )
+      lastHealthy = healthy
+    }
+    return healthy
   }
   return {
     grants: grantIndex(sql, cipher, settled),
@@ -461,13 +483,17 @@ export function pgStore(sql: Sql, cipher: KeyCipher, options: PgStoreOptions = {
     },
     async healthy() {
       let timer: NodeJS.Timeout | undefined
-      const timeout = new Promise<boolean>((done) => {
-        timer = setTimeout(() => done(false), HEALTH_TIMEOUT_MS)
+      const timeout = new Promise<string>((done) => {
+        timer = setTimeout(
+          () => done(`no answer within ${HEALTH_TIMEOUT_MS} ms`),
+          HEALTH_TIMEOUT_MS,
+        )
       })
       try {
-        return await Promise.race([sql`select 1`.then(() => true), timeout])
-      } catch {
-        return false
+        const outcome = await Promise.race([sql`select 1`.then(() => null), timeout])
+        return noteHealth(outcome === null, outcome ?? '')
+      } catch (error) {
+        return noteHealth(false, errorMessage(error))
       } finally {
         clearTimeout(timer)
       }

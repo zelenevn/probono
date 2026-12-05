@@ -124,7 +124,7 @@ Every refused request (any 4xx or 5xx answer) is logged on standard error, one l
 
 | Method and path | Answer |
 | --- | --- |
-| `GET /healthz` | `200 {"status":"ok"}`; `503 {"error":"database_unavailable",…}` while the database does not answer |
+| `GET /healthz` | `200 {"status":"ok"}`; `503 {"error":"database_unavailable",…}` while the database does not answer. The log says why once when the check starts failing (the driver's error, with the database URL and password removed) and once when it answers again |
 | `POST /session` | Body `{accountId, message, signatureMap}`. `201 {token, accountId, expiresAt}` |
 | `POST /quotes` | Body `{providerName, model}`. `200 {providerName, model, unitPrice, payTo, maxOutputTokens}` |
 | `POST /grants` | Body `{labName}`. `201 {grantId, accountId, transactionId}` |

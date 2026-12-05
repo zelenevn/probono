@@ -21,7 +21,7 @@ async function start(): Promise<void> {
   const settings = loadSettings(process.env)
   const cipher = createKeyCipher(settings.keyEncryptionKey)
   const sql = await openDatabase(settings.databaseUrl, (line) => console.log(line))
-  const store = pgStore(sql, cipher)
+  const store = pgStore(sql, cipher, { redact: [settings.databaseUrl] })
   await store.checkEncryptionKey().catch(async (error: unknown) => {
     await sql.end({ timeout: 1 })
     throw error
