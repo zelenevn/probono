@@ -36,6 +36,23 @@ async function start(overrides: Partial<RunnerDeps> = {}) {
       payTo: '0.0.800',
       maxOutputTokens: 256,
     }),
+    grants: {
+      open: async (accountId, body) => {
+        const { labName } = body as { labName: string }
+        if (labName !== 'amr-lab.labs.probono.eth') {
+          throw new HttpError(403, 'name_not_yours', `${labName} resolves to 0.0.6006`)
+        }
+        return {
+          grantId: 'grant-0000000000000001',
+          accountId: '0.0.9001',
+          transactionId: `${accountId}-tx`,
+        }
+      },
+      list: async (accountId) => ({ grants: accountId === ACCOUNT ? [listed] : [] }),
+      ownGrant: () => {
+        throw new HttpError(404, 'unknown_grant', 'none')
+      },
+    },
     log: (line) => logged.push(line),
     ...overrides,
   })
@@ -65,6 +82,22 @@ async function start(overrides: Partial<RunnerDeps> = {}) {
     return { status: response.status, headers: response.headers, body, text }
   }
   return { send, logged }
+}
+
+const listed = {
+  grantId: 'grant-0000000000000001',
+  accountId: '0.0.9001',
+  labName: 'amr-lab.labs.probono.eth',
+  transactionId: '0.0.2-1796388464-000000001',
+  openedAt: '2026-12-05T18:00:00.000Z',
+  signer: {
+    state: 'awaiting_request' as const,
+    budget: null,
+    accepted: '0',
+    spent: '0',
+    fundBy: null,
+    spendBy: null,
+  },
 }
 
 const signedIn = { authorization: `Bearer ${TOKEN}`, origin: ORIGIN }
@@ -187,5 +220,34 @@ describe('web runner server', () => {
     expect(answer.status).toBe(500)
     expect((answer.body as { error: string }).error).toBe('internal_error')
     expect(logged.join('\n')).toContain('boom')
+  })
+
+  it('opens a grant for the signed-in account and lists its grants', async () => {
+    const { send } = await start()
+    const opened = await send('POST', '/grants', {
+      body: { labName: 'amr-lab.labs.probono.eth' },
+      headers: signedIn,
+    })
+    expect(opened.status).toBe(201)
+    expect(opened.body).toEqual({
+      grantId: 'grant-0000000000000001',
+      accountId: '0.0.9001',
+      transactionId: `${ACCOUNT}-tx`,
+    })
+    const listing = await send('GET', '/grants', { headers: signedIn })
+    expect(listing.status).toBe(200)
+    expect(listing.body).toEqual({ grants: [listed] })
+  })
+
+  it('refuses a grant for a name that resolves elsewhere and needs a session', async () => {
+    const { send } = await start()
+    const elsewhere = await send('POST', '/grants', {
+      body: { labName: 'other.labs.probono.eth' },
+      headers: signedIn,
+    })
+    expect(elsewhere.status).toBe(403)
+    expect((elsewhere.body as { error: string }).error).toBe('name_not_yours')
+    expect((await send('GET', '/grants')).status).toBe(401)
+    expect((await send('POST', '/grants', { body: {} })).status).toBe(401)
   })
 })

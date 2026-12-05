@@ -1,5 +1,6 @@
+import { resolve } from 'node:path'
 import { config } from '@probono/shared'
-import { type NameSource, nameSourceFrom, ToolsError } from '@probono/tools'
+import { type NameSource, nameSourceFrom, parsePolicyKeyHex, ToolsError } from '@probono/tools'
 
 export type Settings = {
   host: string
@@ -8,6 +9,10 @@ export type Settings = {
   allowedDomains: string[]
   names: NameSource
   mirrorNodeUrl: string
+  signerUrl: string
+  signerToken: string
+  policyKeyHex: string
+  stateDir: string
 }
 
 export type Env = Record<string, string | undefined>
@@ -17,6 +22,9 @@ export class SettingsError extends Error {
 }
 
 const DEFAULT_LISTEN_URL = 'http://localhost:8088'
+const DEFAULT_SIGNER_URL = 'http://localhost:8081'
+const MIN_TOKEN_LENGTH = 32
+const defaultStateDir = resolve(import.meta.dirname, '..', '.data')
 
 export function optional(env: Env, name: string): string | undefined {
   const value = env[name]?.trim()
@@ -82,6 +90,37 @@ function names(env: Env): NameSource {
   }
 }
 
+function signerUrl(env: Env): string {
+  const text = optional(env, 'POLICY_SIGNER_URL') ?? DEFAULT_SIGNER_URL
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new SettingsError(`POLICY_SIGNER_URL ${text} is not a URL`)
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new SettingsError('POLICY_SIGNER_URL must be an http or https URL')
+  }
+  return text
+}
+
+function signerToken(env: Env): string {
+  const token = required(env, 'POLICY_SIGNER_TOKEN')
+  if (token.length < MIN_TOKEN_LENGTH) {
+    throw new SettingsError(`POLICY_SIGNER_TOKEN must be at least ${MIN_TOKEN_LENGTH} characters`)
+  }
+  return token
+}
+
+function policyKeyHex(env: Env): string {
+  try {
+    return parsePolicyKeyHex(required(env, 'PROBONO_POLICY_KEY'))
+  } catch (error) {
+    if (error instanceof ToolsError) throw new SettingsError(error.detail)
+    throw error
+  }
+}
+
 export function loadSettings(env: Env): Settings {
   checkTestnet(env)
   const allowedOrigins = origins(env)
@@ -91,5 +130,9 @@ export function loadSettings(env: Env): Settings {
     allowedDomains: allowedOrigins.map((origin) => new URL(origin).host),
     names: names(env),
     mirrorNodeUrl: config.mirrorNodeUrl,
+    signerUrl: signerUrl(env),
+    signerToken: signerToken(env),
+    policyKeyHex: policyKeyHex(env),
+    stateDir: resolve(optional(env, 'WEB_RUNNER_STATE_DIR') ?? defaultStateDir),
   }
 }

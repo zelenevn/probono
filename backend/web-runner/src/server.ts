@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { errorMessage, HttpError } from './errors.ts'
+import type { GrantDesk } from './grants.ts'
 import type { QuoteAnswer } from './quotes.ts'
 import type { Sessions } from './sessions.ts'
 import { isToolsError, toolsHttpError } from './tool-errors.ts'
@@ -8,6 +9,7 @@ export type RunnerDeps = {
   allowedOrigins: readonly string[]
   sessions: Sessions
   quote: (body: unknown) => Promise<QuoteAnswer>
+  grants: GrantDesk
   log?: (line: string) => void
 }
 
@@ -100,6 +102,14 @@ async function route(request: IncomingMessage, pathname: string, deps: RunnerDep
     allow(request, 'POST')
     sessionAccount(request, deps.sessions)
     return json(200, await deps.quote(await readJsonBody(request, pathname)))
+  }
+  if (pathname === '/grants' && request.method === 'GET') {
+    return json(200, await deps.grants.list(sessionAccount(request, deps.sessions)))
+  }
+  if (pathname === '/grants') {
+    allow(request, 'POST')
+    const account = sessionAccount(request, deps.sessions)
+    return json(201, await deps.grants.open(account, await readJsonBody(request, pathname)))
   }
   throw new HttpError(404, 'not_found', `nothing at ${pathname}`)
 }
