@@ -41,7 +41,8 @@ permissions:
 
 concurrency:
   group: typescript-${{ github.ref }}
-  cancel-in-progress: true
+  # Only pull requests: every push to main gets its own complete run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The lowest Node the packages support (engines: >=22.18); same version as frontend.yml.
