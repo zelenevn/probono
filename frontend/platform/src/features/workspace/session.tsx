@@ -5,17 +5,44 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import type { PlatformConfig } from '../../integrations/platform'
 import { ServiceError } from '../../integrations/platform'
 import { pageDomain, signInMessage } from '../../shared/signing/message'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import { createSession, type RunnerSession } from './api'
+import { createSession, type RunnerSession, runnerSession } from './api'
 
-// The web runner session. The token lives in this React state only: never in localStorage,
-// sessionStorage or a cookie, so closing or reloading the tab signs the lab out. It lasts two
-// hours; when it ends (by the clock, or a 401 from the runner) the page asks to sign in again.
+// The web runner session. The token is kept in sessionStorage for its two hours, so a reload
+// does not ask for another signature; it is never in localStorage or a cookie, so it does not
+// outlive the tab or reach other tabs. It ends by the clock, a 401 from the runner, Sign out,
+// a wallet disconnect or a different account, and then the page asks to sign in again.
+
+const STORAGE_KEY = 'probono.runner-session'
+
+/** The stored session if it is well formed and not yet expired; otherwise none. */
+export function readStoredSession(now = Date.now()): RunnerSession | null {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const parsed = runnerSession.safeParse(JSON.parse(raw))
+    if (parsed.success && new Date(parsed.data.expiresAt).getTime() > now) return parsed.data
+    window.sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Storage blocked or bad JSON: sign in again.
+  }
+  return null
+}
+
+export function storeSession(session: RunnerSession | null) {
+  try {
+    if (session) window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+    else window.sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Storage blocked: the session lasts until reload.
+  }
+}
 
 type Ended = 'expired' | 'account_changed' | null
 
@@ -41,18 +68,30 @@ export function RunnerSessionProvider({
   children: ReactNode
 }) {
   const wallet = useWallet()
-  const [session, setSession] = useState<RunnerSession | null>(null)
+  const [session, setSessionState] = useState<RunnerSession | null>(() => readStoredSession())
   const [ended, setEnded] = useState<Ended>(null)
   const [signingIn, setSigningIn] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const setSession = useCallback((next: RunnerSession | null) => {
+    storeSession(next)
+    setSessionState(next)
+  }, [])
 
-  // A different wallet account cannot use this token.
+  // A different wallet account cannot use this token; a disconnect ends it too. While the
+  // wallet is still reconnecting after a reload (no account yet), the stored session waits.
+  const lastAccount = useRef(wallet.accountId)
   useEffect(() => {
-    if (session && session.accountId !== wallet.accountId) {
+    const previous = lastAccount.current
+    lastAccount.current = wallet.accountId
+    if (!session) return
+    if (wallet.accountId && session.accountId !== wallet.accountId) {
       setSession(null)
       setEnded('account_changed')
+    } else if (!wallet.accountId && previous) {
+      setSession(null)
+      setEnded(null)
     }
-  }, [session, wallet.accountId])
+  }, [session, wallet.accountId, setSession])
 
   // End the session at expiresAt.
   useEffect(() => {
@@ -66,7 +105,7 @@ export function RunnerSessionProvider({
       Math.max(0, Math.min(left, 2 ** 31 - 1)),
     )
     return () => window.clearTimeout(timer)
-  }, [session])
+  }, [session, setSession])
 
   const signIn = useCallback(async () => {
     const accountId = wallet.accountId
@@ -90,12 +129,12 @@ export function RunnerSessionProvider({
     } finally {
       setSigningIn(false)
     }
-  }, [config, wallet])
+  }, [config, wallet, setSession])
 
   const signOut = useCallback(() => {
     setSession(null)
     setEnded(null)
-  }, [])
+  }, [setSession])
 
   const withToken = useCallback(
     async <T,>(run: (token: string) => Promise<T>): Promise<T> => {
@@ -110,7 +149,7 @@ export function RunnerSessionProvider({
         throw cause
       }
     },
-    [session],
+    [session, setSession],
   )
 
   const value = useMemo(

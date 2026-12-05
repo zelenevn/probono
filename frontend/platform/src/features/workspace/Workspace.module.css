@@ -451,27 +451,35 @@
   margin: 0;
 }
 
+/* The grant picker reads as the page title: the text stays put on hover and when open; only a
+   soft background shows it can be changed. The negative margin keeps the text on the column edge. */
 .picker.picker {
   align-self: flex-start;
   field-sizing: content;
   width: auto;
-  max-width: 100%;
-  padding-block: var(--space-2);
+  max-width: calc(100% + 2 * var(--space-3));
+  margin-inline: calc(-1 * var(--space-3));
+  padding-block: var(--space-1);
+  padding-inline-start: var(--space-3);
   font-family: var(--font-display);
   font-size: var(--text-2xl);
   line-height: 1.2;
   border-color: transparent;
   background-color: transparent;
-  padding-left: 0;
+  box-shadow: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.picker.picker:hover {
-  border-color: var(--color-border);
-  padding-left: var(--space-3);
+.picker.picker:hover,
+.picker.picker:open {
+  border-color: transparent;
+  background-color: var(--color-surface-sunken);
 }
 
 .picker.picker:focus-visible {
-  padding-left: var(--space-3);
+  border-color: transparent;
+  outline: var(--focus-ring);
+  outline-offset: 0;
 }
 
 .newTitle {
@@ -596,9 +604,9 @@
 /* Tabs */
 .tabs {
   display: flex;
-  gap: var(--space-6);
+  flex-wrap: wrap;
+  gap: 0 var(--space-6);
   border-bottom: 1px solid var(--color-border);
-  overflow-x: auto;
 }
 
 .tab {
@@ -834,4 +842,8 @@
 .fresh {
   color: var(--color-accent);
   font-weight: var(--weight-medium);
+}
+
+.picker option {
+  font-family: var(--font-sans);
 }
