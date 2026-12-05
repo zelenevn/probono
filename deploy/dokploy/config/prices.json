@@ -1,0 +1,14 @@
+{
+  "models": {
+    "claude-haiku-5-5": [
+      {"max_output_tokens": 512, "amount": "10000"},
+      {"max_output_tokens": 2048, "amount": "30000"},
+      {"max_output_tokens": 4096, "amount": "50000"}
+    ],
+    "claude-opus-5-5": [
+      {"max_output_tokens": 512, "amount": "50000"},
+      {"max_output_tokens": 2048, "amount": "150000"},
+      {"max_output_tokens": 4096, "amount": "250000"}
+    ]
+  }
+}

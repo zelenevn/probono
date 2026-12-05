@@ -1,5 +1,10 @@
-name: deploy
+name: deploy-netcup (disabled)
 
+# DISABLED: the backend now deploys to Dokploy, see deploy-dokploy.yml and
+# deploy/dokploy/README.md. This workflow no longer runs on push; it is kept
+# for the netcup stack's owner and runs only by hand, with confirm set to
+# "netcup". To turn it back on, restore the push trigger below.
+#
 # Builds the images of the services that run on netcup (Coolify, project
 # probono: the provider gateway, the simple adapter and the indexer), pushes
 # them to GHCR as ghcr.io/zelenevn/probono-<component>:<commit> and has
@@ -13,16 +18,12 @@ name: deploy
 # The repository only allows actions owned by zelenevn, so every step is shell.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - backend/simple-adapter/**
-      - backend/provider-gateway/**
-      - backend/indexer/**
-      # Documentation is not part of any image.
-      - '!**/*.md'
   workflow_dispatch:
     inputs:
+      confirm:
+        description: This workflow is disabled. Type netcup to deploy to netcup anyway
+        type: string
+        required: true
       component:
         description: What to deploy
         type: choice
@@ -44,6 +45,7 @@ env:
 
 jobs:
   plan:
+    if: inputs.confirm == 'netcup'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
