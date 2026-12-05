@@ -1,14 +1,15 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react'
 import { networkFrom, platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
 import { QueryState } from '../../shared/QueryState'
+import { formatDay } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import a from './Apply.module.css'
-import { applicationErrorText } from './api'
+import { type ApplicationRecord, applicationErrorText } from './api'
 import { Field } from './Field'
 import type { ApplicationRole } from './message'
-import { NextSteps, ProviderGatewayNote } from './NextSteps'
+import { KeyFacts, NextSteps, ProviderGatewayNote } from './NextSteps'
 import { useApplication, useMyApplications } from './queries'
 import { emptyForm, type FieldSpec, ROLES } from './roles'
 import s from './Status.module.css'
@@ -152,7 +153,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
   return (
     <Page className={a.page}>
       {app && stage !== 'apply' ? (
-        <StageIntro stage={stage} role={app.role} ensName={app.ensName} />
+        <StageIntro stage={stage} application={app} />
       ) : (
         <header className={a.intro}>
           <h1 className="pb-title">{spec.title}</h1>
@@ -166,6 +167,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
             <NextSteps application={app} walletAccount={wallet.accountId} />
           </div>
           <aside className={a.side} aria-label="Your applications">
+            <KeyFacts application={app} />
             {status}
             {applications}
           </aside>
@@ -233,29 +235,40 @@ const ROLE_NOUN: Record<ApplicationRole, string> = {
 }
 
 /** The page's opening once an application exists: its name first, then what to do now. */
-function StageIntro({
-  stage,
-  role,
-  ensName,
-}: {
-  stage: Stage
-  role: ApplicationRole
-  ensName: string
-}) {
-  const ready = stage === 'ready'
+function StageIntro({ stage, application }: { stage: Stage; application: ApplicationRecord }) {
+  const { role, ensName, label, nameIssuedAt } = application
+  if (stage !== 'ready') {
+    return (
+      <header className={a.intro}>
+        <p className="pb-eyebrow">Under review</p>
+        <h1 className="pb-title">Your application is in</h1>
+        <p className={a.name}>{ensName}</p>
+        <p className={a.lede}>
+          A reviewer checks it next. You can leave this page: it shows the status whenever you come
+          back.
+        </p>
+      </header>
+    )
+  }
+  // The issued name is the headline: the label in full, the parent quieter.
+  const parent = label && ensName.startsWith(`${label}.`) ? ensName.slice(label.length) : ''
   return (
     <header className={a.intro}>
-      <p className="pb-eyebrow">{ready ? 'Name issued' : 'Under review'}</p>
-      <h1 className="pb-title">
-        {ready ? `Your ${ROLE_NOUN[role]} name is ready` : 'Your application is in'}
+      <p className="pb-eyebrow">Name issued{nameIssuedAt ? ` · ${formatDay(nameIssuedAt)}` : ''}</p>
+      <h1 className={`pb-title ${a.nameTitle}`}>
+        {parent ? (
+          <>
+            {label}
+            <span className={a.parent}>{parent}</span>
+          </>
+        ) : (
+          ensName
+        )}
       </h1>
-      <p className={a.name}>{ensName}</p>
       <p className={a.lede}>
-        {!ready
-          ? 'A reviewer checks it next. You can leave this page: it shows the status whenever you come back.'
-          : role === 'provider'
-            ? 'It now appears in the provider directory with the endpoint and models from your application.'
-            : 'Choose how to work with it below. Both ways use the same name, and you can mix them.'}
+        {role === 'provider'
+          ? 'Your provider name is ready. It now appears in the provider directory with the endpoint and models from your application.'
+          : `Your ${ROLE_NOUN[role]} name is ready. Pick how to work with it; both ways use the same name.`}
       </p>
     </header>
   )

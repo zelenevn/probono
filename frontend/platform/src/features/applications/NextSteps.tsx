@@ -1,9 +1,11 @@
-import { useId, useState } from 'react'
+import { type KeyboardEvent, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { ExtLink } from '../../shared/ui/ExtLink'
 import { RunAgent } from '../agent/RunAgent'
 import type { ApplicationRecord } from './api'
 import { ROLES } from './roles'
 import s from './Status.module.css'
+import { ensTransactionHash, etherscanTransaction } from './StatusCard'
 
 const BROWSER_POINTS = {
   lab: [
@@ -19,8 +21,12 @@ const BROWSER_POINTS = {
 } as const
 
 type Path = 'browser' | 'agent'
+const PATHS: { value: Path; label: string }[] = [
+  { value: 'browser', label: 'In the browser' },
+  { value: 'agent', label: 'With an agent' },
+]
 
-/** After the name is issued: pick a way to work, then see only that way's steps. */
+/** After the name is issued: two tabs, one per way to work, with only that way's steps. */
 export function NextSteps({
   application,
   walletAccount,
@@ -28,64 +34,143 @@ export function NextSteps({
   application: ApplicationRecord
   walletAccount: string | null
 }) {
-  const headingId = useId()
+  const baseId = useId()
   const [path, setPath] = useState<Path>('browser')
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
 
   if (application.role === 'provider') return <ProviderNext application={application} />
   const role = application.role
   const spec = ROLES[role]
   const sameAccount = walletAccount !== null && walletAccount === application.agentAccount
+  const tabId = (p: Path) => `${baseId}-tab-${p}`
+  const panelId = `${baseId}-panel`
 
-  const option = (value: Path, title: string, text: string) => (
-    <button
-      type="button"
-      className={s.option}
-      aria-pressed={path === value}
-      onClick={() => setPath(value)}
-    >
-      <span className={s.optionTitle}>{title}</span>
-      <span className={s.optionText}>{text}</span>
-    </button>
-  )
+  // Arrow keys, Home and End move between the tabs and select them (WAI-ARIA tabs pattern).
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = PATHS.findIndex((p) => p.value === path)
+    const next =
+      event.key === 'ArrowRight'
+        ? (index + 1) % PATHS.length
+        : event.key === 'ArrowLeft'
+          ? (index - 1 + PATHS.length) % PATHS.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? PATHS.length - 1
+              : null
+    if (next === null) return
+    event.preventDefault()
+    const target = PATHS[next]
+    if (!target) return
+    setPath(target.value)
+    tabs.current[next]?.focus()
+  }
 
   return (
-    <section className={s.next} aria-labelledby={headingId}>
-      <h2 id={headingId} className="pb-card__title">
-        How do you want to work?
-      </h2>
-      <fieldset className={s.choice} aria-labelledby={headingId}>
-        {option('browser', 'In the browser', 'On this site. Your wallet confirms every step.')}
-        {option('agent', 'With an agent', 'Claude Code works for you from your own machine.')}
-      </fieldset>
+    <section className={s.next} aria-label="How to work with your name">
+      <div className={s.tabs} role="tablist" aria-label="How to work" onKeyDown={onKeyDown}>
+        {PATHS.map((p, i) => (
+          <button
+            key={p.value}
+            ref={(el) => {
+              tabs.current[i] = el
+            }}
+            type="button"
+            role="tab"
+            id={tabId(p.value)}
+            className={s.tab}
+            aria-selected={path === p.value}
+            aria-controls={panelId}
+            tabIndex={path === p.value ? 0 : -1}
+            onClick={() => setPath(p.value)}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
 
-      {path === 'browser' ? (
-        <div className={s.panel}>
-          <ul className={s.points}>
-            {BROWSER_POINTS[role].map((point) => (
-              <li key={point}>{point}</li>
-            ))}
-          </ul>
-          <p className={s.small}>
-            {role === 'lab'
-              ? 'Your wallet signs the request and the result, and the page says what you sign first. The paid calls go through the web runner: one key per grant that moves only that grant’s money, within the plan and with the policy signer’s approval.'
-              : 'Your wallet confirms every payment, and the page says what you sign first.'}
-          </p>
-          {role === 'lab' && !sameAccount && (
-            <p className="pb-notice">
-              The browser workspace needs your name to point to the connected wallet’s account.
-              {` ${application.ensName}`} points to {application.agentAccount}
-              {walletAccount ? `, your wallet is ${walletAccount}` : ''}.
+      <div className={s.panel} role="tabpanel" id={panelId} aria-labelledby={tabId(path)}>
+        {path === 'browser' ? (
+          <>
+            <p className={s.small}>
+              {role === 'lab'
+                ? 'Work on this site with your wallet. It confirms every step, and the page says what you sign first.'
+                : 'Give from this site with your wallet. It confirms every payment, and the page says what you sign first.'}
             </p>
-          )}
-          <p>
-            <Link className="pb-btn pb-btn--primary" to={spec.browserPath}>
-              {role === 'lab' ? 'Open the lab workspace' : 'Find a grant to fund'}
-            </Link>
-          </p>
+            <ul className={s.points}>
+              {BROWSER_POINTS[role].map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ul>
+            {role === 'lab' && (
+              <p className={s.small}>
+                The paid calls go through the web runner: one key per grant that moves only that
+                grant’s money, within the plan and with the policy signer’s approval.
+              </p>
+            )}
+            {role === 'lab' && !sameAccount && (
+              <p className="pb-notice">
+                The browser workspace needs your name to point to the connected wallet’s account.
+                {` ${application.ensName}`} points to {application.agentAccount}
+                {walletAccount ? `, your wallet is ${walletAccount}` : ''}.
+              </p>
+            )}
+            <p>
+              <Link className="pb-btn pb-btn--primary" to={spec.browserPath}>
+                {role === 'lab' ? 'Open the lab workspace' : 'Find a grant to fund'}
+              </Link>
+            </p>
+          </>
+        ) : (
+          <RunAgent
+            role={role}
+            accountId={application.agentAccount}
+            ensName={application.ensName}
+          />
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** Beside the tabs: the few things worth knowing whichever way is picked. */
+export function KeyFacts({ application }: { application: ApplicationRecord }) {
+  const headingId = useId()
+  if (application.role === 'provider') return null
+  const tx = ensTransactionHash(application.ensTransaction)
+  return (
+    <section className={s.facts} aria-labelledby={headingId}>
+      <h2 id={headingId} className="pb-visually-hidden">
+        Good to know
+      </h2>
+      <dl className={s.factList}>
+        <div>
+          <dt>Your key stays with you</dt>
+          <dd>
+            The wallet and the agent sign on your side. The platform only knows the account ID.
+          </dd>
         </div>
-      ) : (
-        <RunAgent role={role} accountId={application.agentAccount} ensName={application.ensName} />
-      )}
+        <div>
+          <dt>Change agent settings later</dt>
+          <dd>
+            <span className="mono">/plugin configure probono@probono</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Mix both ways</dt>
+          <dd>Both act for {application.ensName}, so you can switch whenever you like.</dd>
+        </div>
+        {tx && (
+          <div>
+            <dt>On-chain proof</dt>
+            <dd>
+              <ExtLink href={etherscanTransaction(tx)}>
+                ENS transaction on Sepolia Etherscan
+              </ExtLink>
+            </dd>
+          </div>
+        )}
+      </dl>
     </section>
   )
 }

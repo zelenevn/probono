@@ -18,6 +18,14 @@
   color: var(--color-text);
 }
 
+.nameTitle {
+  overflow-wrap: anywhere;
+}
+
+.parent {
+  color: var(--color-text-subtle);
+}
+
 .lede {
   margin: 0;
   max-width: 62ch;

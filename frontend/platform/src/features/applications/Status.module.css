@@ -171,54 +171,65 @@ li[data-state="pending"] .stepTitle {
   min-width: 0;
 }
 
-.choice {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: var(--space-3);
+/* Tabs: a hairline with the picked tab underlined in the accent. */
+.tabs {
+  display: flex;
+  gap: var(--space-8);
+  border-bottom: 1px solid var(--color-border);
 }
 
-.option {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  color: var(--color-text);
+.tab {
+  margin-bottom: -1px;
+  padding: var(--space-3) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
   font: inherit;
-  text-align: left;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
-    border-color var(--duration-fast) var(--ease-out),
-    background-color var(--duration-fast) var(--ease-out);
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
 }
 
-.option:hover {
-  border-color: var(--color-text-muted);
+.tab:hover {
+  color: var(--color-text);
 }
 
-.option:focus-visible {
+.tab[aria-selected="true"] {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+}
+
+.tab:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-focus);
-  outline-offset: 2px;
+  outline-offset: 4px;
 }
 
-.option[aria-pressed="true"] {
-  border-color: var(--color-accent);
-  background: var(--color-accent-subtle);
-  box-shadow: inset 0 0 0 1px var(--color-accent);
+/* Good to know: a sunken panel of short facts beside the tabs */
+.facts {
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
 }
 
-.optionTitle {
+.factList {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.factList dt {
   font-weight: var(--weight-semibold);
 }
 
-.optionText {
-  font-size: var(--text-sm);
+.factList dd {
+  margin: var(--space-0-5) 0 0;
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .panel {
