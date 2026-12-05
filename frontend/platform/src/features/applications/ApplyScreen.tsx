@@ -1,14 +1,15 @@
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react'
 import { networkFrom, platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
 import { QueryState } from '../../shared/QueryState'
+import { formatDay } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import a from './Apply.module.css'
-import { applicationErrorText } from './api'
+import { type ApplicationRecord, applicationErrorText } from './api'
 import { Field } from './Field'
 import type { ApplicationRole } from './message'
-import { NextSteps, ProviderGatewayNote } from './NextSteps'
+import { KeyFacts, NextSteps, ProviderGatewayNote } from './NextSteps'
 import { useApplication, useMyApplications } from './queries'
 import { emptyForm, type FieldSpec, ROLES } from './roles'
 import s from './Status.module.css'
@@ -33,10 +34,11 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
   const parent = networkFrom(config.data).ens[spec.parent]
   const ensName = (label: string) => `${label}.${parent}`
   const fieldOrder = spec.fields.map((f) => f.name)
-  const { form, setForm, shown, control, check, formRef, id } = useApplicationForm(
+  const { form, setForm, shown, control, check, formRef, id, discardDraft } = useApplicationForm(
     emptyForm(spec),
     (values) => validateForm(role, values),
     fieldOrder,
+    `probono.apply.${role}`,
   )
   const setAgent = useCallback(
     (agentAccount: string) => setForm((f) => ({ ...f, agentAccount })),
@@ -66,6 +68,9 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
   const mine = useMyApplications(connected ? wallet.accountId : null)
   const [remembered] = useState(rememberedApplications)
   const justSent = flow.result?.ok ? flow.result.id : null
+  useEffect(() => {
+    if (justSent) discardDraft()
+  }, [justSent, discardDraft])
   const activeId =
     picked ??
     justSent ??
@@ -74,88 +79,226 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
     null
   const active = useApplication(activeId)
 
+  // What the page leads with: the form, the application under review, or the issued name and
+  // how to work with it. Past the form, it stays one click away for another name.
+  const app = active.data
+  const stage: Stage =
+    app?.status === 'name_issued'
+      ? 'ready'
+      : app?.status === 'submitted' || app?.status === 'approved'
+        ? 'review'
+        : 'apply'
+  const [formOpen, setFormOpen] = useState(false)
+  const showForm = stage === 'apply' || formOpen || flow.busy || flow.phase === 'submitted'
+
   const submitNote = connected ? null : 'Connect your wallet to submit.'
   const field = (f: FieldSpec) => renderField(f, { form, shown, control, id, ensName, parent })
 
+  const formSteps = (
+    <div className={a.main}>
+      <WalletStep body="You sign the application with your own Hedera account, for example in HashPack, Kabila or Dropp. Probono never holds your keys." />
+
+      <section className="pb-card pb-card--boxed" aria-labelledby={id('apply')}>
+        <div className={a.stepHead}>
+          <span className={a.step} aria-hidden="true">
+            2
+          </span>
+          <h2 id={id('apply')} className="pb-card__title">
+            {spec.formTitle}
+          </h2>
+        </div>
+        <form ref={formRef} className={a.form} noValidate onSubmit={onSubmit}>
+          <fieldset className={a.fieldset} disabled={locked}>
+            <legend className="pb-visually-hidden">{spec.title}</legend>
+            {pairUp(spec.fields).map((group) =>
+              group.length === 2 ? (
+                <div className={a.grid2} key={group[0]?.name}>
+                  {group.map(field)}
+                </div>
+              ) : (
+                group.map(field)
+              ),
+            )}
+            <AgentAccountHelp role={role} />
+          </fieldset>
+          <div className={a.actions}>
+            <button
+              type="submit"
+              className="pb-btn pb-btn--primary"
+              disabled={!connected || locked}
+              aria-busy={flow.busy || undefined}
+              aria-describedby={submitNote ? id('submit-note') : undefined}
+            >
+              Sign and submit
+            </button>
+            {submitNote && (
+              <span className={a.note} id={id('submit-note')} role="status">
+                {submitNote}
+              </span>
+            )}
+          </div>
+          <SubmitStatus flow={flow} onRetry={flow.reset} />
+        </form>
+      </section>
+    </div>
+  )
+
+  const applications = connected && platformApiConfigured() && (
+    <MyApplications query={mine} activeId={activeId} onPick={setPicked} />
+  )
+  const status = activeId && (
+    <QueryState query={active}>{(record) => <StatusCard application={record} />}</QueryState>
+  )
+
   return (
     <Page className={a.page}>
-      <header className={a.intro}>
-        <h1 className="pb-title">{spec.title}</h1>
-        <p className={a.lede}>{spec.lede(parent)}</p>
-      </header>
+      {app && stage !== 'apply' ? (
+        <StageIntro stage={stage} application={app} />
+      ) : (
+        <header className={a.intro}>
+          <h1 className="pb-title">{spec.title}</h1>
+          <p className={a.lede}>{spec.lede(parent)}</p>
+        </header>
+      )}
 
-      <div className={a.cols}>
-        <div className={a.main}>
-          <WalletStep body="You sign the application with your own Hedera account, for example in HashPack, Kabila or Dropp. Probono never holds your keys." />
-
-          <section className="pb-card pb-card--boxed" aria-labelledby={id('apply')}>
-            <div className={a.stepHead}>
-              <span className={a.step} aria-hidden="true">
-                2
-              </span>
-              <h2 id={id('apply')} className="pb-card__title">
-                {spec.formTitle}
-              </h2>
-            </div>
-            <form ref={formRef} className={a.form} noValidate onSubmit={onSubmit}>
-              <fieldset className={a.fieldset} disabled={locked}>
-                <legend className="pb-visually-hidden">{spec.title}</legend>
-                {pairUp(spec.fields).map((group) =>
-                  group.length === 2 ? (
-                    <div className={a.grid2} key={group[0]?.name}>
-                      {group.map(field)}
-                    </div>
-                  ) : (
-                    group.map(field)
-                  ),
-                )}
-                <AgentAccountHelp role={role} />
-              </fieldset>
-              <div className={a.actions}>
-                <button
-                  type="submit"
-                  className="pb-btn pb-btn--primary"
-                  disabled={!connected || locked}
-                  aria-busy={flow.busy || undefined}
-                  aria-describedby={submitNote ? id('submit-note') : undefined}
-                >
-                  Sign and submit
-                </button>
-                {submitNote && (
-                  <span className={a.note} id={id('submit-note')} role="status">
-                    {submitNote}
-                  </span>
-                )}
-              </div>
-              <SubmitStatus flow={flow} onRetry={flow.reset} />
-            </form>
-          </section>
+      {stage === 'ready' && app ? (
+        <div className={a.cols}>
+          <div className={a.main}>
+            <NextSteps application={app} walletAccount={wallet.accountId} />
+          </div>
+          <aside className={a.side} aria-label="Your applications">
+            <KeyFacts application={app} />
+            {status}
+            {applications}
+          </aside>
         </div>
+      ) : stage === 'review' ? (
+        <div className={a.cols}>
+          <div className={a.main}>
+            {status}
+            <p className={a.body}>
+              A reviewer checks the application. This page follows it live: once the name is issued,
+              it shows how to work with it, in the browser or with an agent.
+            </p>
+          </div>
+          <aside className={a.side} aria-label="Your applications">
+            {applications}
+            {role === 'provider' && <ProviderGatewayNote />}
+          </aside>
+        </div>
+      ) : (
+        <div className={a.cols}>
+          {formSteps}
+          <aside className={a.side} aria-label="Your applications">
+            {applications}
+            {status || <AfterYouApply parent={parent} />}
+            {role === 'provider' && <ProviderGatewayNote />}
+          </aside>
+        </div>
+      )}
 
-        <aside className={a.side} aria-label="Your applications">
-          {connected && platformApiConfigured() && (
-            <MyApplications query={mine} activeId={activeId} onPick={setPicked} />
-          )}
-          {activeId ? (
-            <QueryState query={active}>{(app) => <StatusCard application={app} />}</QueryState>
+      {stage !== 'apply' && (
+        <section className={a.another} aria-labelledby={id('another')}>
+          <div className={a.anotherHead}>
+            <h2 id={id('another')} className="pb-card__title">
+              Apply for another name
+            </h2>
+            {!showForm && (
+              <button
+                type="button"
+                className="pb-btn pb-btn--secondary pb-btn--sm"
+                onClick={() => setFormOpen(true)}
+              >
+                Open the form
+              </button>
+            )}
+          </div>
+          {showForm ? (
+            formSteps
           ) : (
-            <section className="pb-card">
-              <h2 className="pb-card__title">After you apply</h2>
-              <p className={a.small}>
-                A reviewer checks your application and issues your name under {parent}. This page
-                follows the status and, once the name exists, shows how to work with it: in the
-                browser or with an agent.
-              </p>
-            </section>
+            <p className={a.small}>
+              One wallet can hold several names, for example one for each lab or project.
+            </p>
           )}
-          {role === 'provider' && <ProviderGatewayNote />}
-        </aside>
-      </div>
-
-      {active.data?.status === 'name_issued' && (
-        <NextSteps application={active.data} walletAccount={wallet.accountId} />
+        </section>
       )}
     </Page>
+  )
+}
+
+type Stage = 'apply' | 'review' | 'ready'
+
+const ROLE_NOUN: Record<ApplicationRole, string> = {
+  lab: 'lab',
+  donor: 'donor',
+  provider: 'provider',
+}
+
+/** The page's opening once an application exists: its name first, then what to do now. */
+function StageIntro({ stage, application }: { stage: Stage; application: ApplicationRecord }) {
+  const { role, ensName, label, nameIssuedAt } = application
+  if (stage !== 'ready') {
+    return (
+      <header className={a.intro}>
+        <p className="pb-eyebrow">Under review</p>
+        <h1 className="pb-title">Your application is in</h1>
+        <p className={a.name}>{ensName}</p>
+        <p className={a.lede}>
+          A reviewer checks it next. You can leave this page: it shows the status whenever you come
+          back.
+        </p>
+      </header>
+    )
+  }
+  // The issued name is the headline: the label in full, the parent quieter.
+  const parent = label && ensName.startsWith(`${label}.`) ? ensName.slice(label.length) : ''
+  return (
+    <header className={a.intro}>
+      <p className="pb-eyebrow">Name issued{nameIssuedAt ? ` · ${formatDay(nameIssuedAt)}` : ''}</p>
+      <h1 className={`pb-title ${a.nameTitle}`}>
+        {parent ? (
+          <>
+            {label}
+            <span className={a.parent}>{parent}</span>
+          </>
+        ) : (
+          ensName
+        )}
+      </h1>
+      <p className={a.lede}>
+        {role === 'provider'
+          ? 'Your provider name is ready. It now appears in the provider directory with the endpoint and models from your application.'
+          : `Your ${ROLE_NOUN[role]} name is ready. Pick how to work with it; both ways use the same name.`}
+      </p>
+    </header>
+  )
+}
+
+/** Before the first application: the road ahead, in the same marks as the status timeline. */
+function AfterYouApply({ parent }: { parent: string }) {
+  const headingId = useId()
+  return (
+    <section className="pb-card" aria-labelledby={headingId}>
+      <h2 id={headingId} className="pb-card__title">
+        After you apply
+      </h2>
+      <ol className={s.timeline}>
+        {[
+          ['Submitted', 'Signed by your wallet and public from the start.'],
+          ['Approved', 'A reviewer checks the application.'],
+          ['Name issued', `Your name under ${parent} points to your account.`],
+          ['Start working', 'In the browser or with an agent. This page shows both.'],
+        ].map(([title, detail]) => (
+          <li key={title} data-state="pending">
+            <span className={s.dot} aria-hidden="true" />
+            <div className={s.stepBody}>
+              <p className={s.stepTitle}>{title}</p>
+              <p className={s.stepDetail}>{detail}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 

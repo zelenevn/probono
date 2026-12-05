@@ -9,14 +9,32 @@ import (
 )
 
 // chatRequest is the subset of the OpenAI chat completions request that the
-// canonical inference request uses. Any other field is rejected.
+// canonical inference request uses, plus the canonical request's own
+// template and maxTokens. Any other field is rejected.
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	MaxTokens   *int64        `json:"max_tokens"`
-	Seed        *int64        `json:"seed"`
-	Temperature *float64      `json:"temperature"`
-	Stream      bool          `json:"stream"`
+	Model              string        `json:"model"`
+	Messages           []chatMessage `json:"messages"`
+	MaxTokens          *int64        `json:"max_tokens"`
+	CanonicalMaxTokens *int64        `json:"maxTokens"`
+	Template           *string       `json:"template"`
+	Seed               *int64        `json:"seed"`
+	Temperature        *float64      `json:"temperature"`
+	Stream             bool          `json:"stream"`
+}
+
+const canonicalTemplate = "chatml"
+
+func (r chatRequest) tokenLimit() *int64 {
+	switch {
+	case r.MaxTokens == nil:
+		return r.CanonicalMaxTokens
+	case r.CanonicalMaxTokens == nil:
+		return r.MaxTokens
+	case *r.CanonicalMaxTokens < *r.MaxTokens:
+		return r.CanonicalMaxTokens
+	default:
+		return r.MaxTokens
+	}
 }
 
 type chatMessage struct {
@@ -75,16 +93,20 @@ func (r chatRequest) toUpstream(routes map[string]Route, maxTokens int64) (Route
 	if !ok {
 		return Route{}, upstream.Request{}, fmt.Errorf("model %q is not available", r.Model)
 	}
-	if r.MaxTokens == nil {
+	if r.Template != nil && *r.Template != canonicalTemplate {
+		return Route{}, upstream.Request{}, fmt.Errorf("template %q is not supported; only %q is", *r.Template, canonicalTemplate)
+	}
+	limit := r.tokenLimit()
+	if limit == nil {
 		return Route{}, upstream.Request{}, errors.New("max_tokens is required")
 	}
-	if *r.MaxTokens < 1 || *r.MaxTokens > maxTokens {
+	if *limit < 1 || *limit > maxTokens {
 		return Route{}, upstream.Request{}, fmt.Errorf("max_tokens must be between 1 and %d", maxTokens)
 	}
 
 	req := upstream.Request{
 		Model:       route.Model,
-		MaxTokens:   *r.MaxTokens,
+		MaxTokens:   *limit,
 		Seed:        r.Seed,
 		Temperature: r.Temperature,
 	}

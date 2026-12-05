@@ -9,7 +9,7 @@ import {
   mandateFile,
   treasuryPolicyFile,
   validateFiles,
-} from './mandateFiles'
+} from './mandateFileSet'
 import { MANDATE_FILE, TREASURY_POLICY_FILE } from './pluginSettings'
 
 type TextField = Exclude<DraftField, 'verifiedGrantsOnly'>

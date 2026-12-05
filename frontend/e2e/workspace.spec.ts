@@ -8,11 +8,11 @@ test.skip(Boolean(process.env.PLATFORM_URL), 'needs the local sample-data platfo
 test.beforeEach(async ({ page }) => {
   await page.goto(`${platform}/lab/workspace`)
   await expect(page.getByRole('heading', { name: 'Run a grant in the browser' })).toBeVisible()
-  await expect(page.getByText('How this works')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'How the web runner works' })).toBeVisible()
   await page.getByRole('button', { name: 'Connect wallet' }).click()
   await expect(page.getByTestId('lab-check')).toContainText('genomics-lab.labs.probono.eth')
   await page.getByRole('button', { name: 'Sign in with wallet' }).click()
-  await expect(page.getByText('Signed in as 0.0.4823001')).toBeVisible()
+  await expect(page.getByText(/Signed in until/)).toBeVisible()
 })
 
 test('a lab signs in, opens a grant, uploads the spec and publishes the request', async ({
@@ -28,22 +28,28 @@ test('a lab signs in, opens a grant, uploads the spec and publishes the request'
   await expect(page.getByTestId('budget')).toContainText('0.025 USDC')
   await page.getByRole('button', { name: 'Open the grant' }).click()
 
-  await expect(page.getByRole('heading', { name: 'PKD1 variant literature sweep' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Grant', exact: true })).toHaveValue(/^grant-/)
+  await expect(
+    page.getByRole('combobox', { name: 'Grant', exact: true }).locator('option:checked'),
+  ).toHaveText('PKD1 variant literature sweep')
   await page.getByRole('button', { name: 'Sign and upload the specification' }).click()
-  await expect(page.getByText(/Uploaded \d+ bytes/)).toBeVisible()
 
   const confirm = page.getByTestId('confirm-transaction')
   await expect(confirm).toContainText('grant.request for grant-')
   await expect(confirm).toContainText('0.0.11726411')
   await page.getByRole('button', { name: 'Publish the request' }).click()
-  await expect(confirm.getByText('Sent:')).toBeVisible()
-  await expect(page.getByTestId('signer-state')).toContainText('open')
+  // Once sent, the signing card gives way to the grant's funding.
+  await expect(page.getByTestId('signer-state')).toHaveAttribute('data-state', 'open')
+  await expect(page.getByRole('tab', { name: 'Funding' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('link', { name: /\/grants\/grant-/ })).toBeVisible()
 })
 
 test('an active grant pays a call, then publishes its result and closes', async ({ page }) => {
-  await page.getByRole('button', { name: /Variant effect summaries for PKD1/ }).click()
-  await expect(page.getByTestId('signer-state')).toContainText('active')
+  await page
+    .getByRole('combobox', { name: 'Grant', exact: true })
+    .selectOption({ label: 'Variant effect summaries for PKD1' })
+  await expect(page.getByTestId('signer-state')).toHaveAttribute('data-state', 'active')
+  await expect(page.getByRole('tab', { name: /Calls/ })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('remaining')).toContainText('0.1055 USDC')
 
   await page.getByLabel('Prompt').fill('List the PKD1 exon 15 variants with functional evidence.')
@@ -51,6 +57,7 @@ test('an active grant pays a call, then publishes its result and closes', async 
   await expect(page.getByTestId('call-answer')).toContainText('Sample answer from llama-3.3-70b')
   await expect(page.getByTestId('remaining')).toContainText('0.103 USDC')
 
+  await page.getByRole('button', { name: 'Go to the result' }).click()
   await page.getByRole('button', { name: 'Prepare the report' }).click()
   await page.getByRole('button', { name: 'Sign and upload the report' }).click()
   await page.getByRole('button', { name: 'Publish the result' }).click()
