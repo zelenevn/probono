@@ -5,39 +5,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/zelenevn/probono/backend/indexer/internal/defs"
+	"github.com/zelenevn/probono/backend/indexer/internal/fixtures"
 	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
 )
 
-// shared is the folder of the schema's own fixtures.
-const shared = "../../../../packages/shared/fixtures"
-
-// expected reads the canonical form of every valid fixture, by fixture name.
-func expected(t *testing.T) map[string]string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(shared, "expected-canonical.json"))
-	if err != nil {
-		t.Skipf("shared fixtures are not here (the indexer was copied out of the repo): %v", err)
-	}
-	var index map[string]struct {
-		Canonical string `json:"canonical"`
-	}
-	if err := json.Unmarshal(raw, &index); err != nil {
-		t.Fatal(err)
-	}
-	out := make(map[string]string, len(index))
-	for name, entry := range index {
-		out[name] = entry.Canonical
-	}
-	return out
-}
-
 func TestParseAcceptsTheSharedFixtures(t *testing.T) {
 	seen := 0
-	for name, canonical := range expected(t) {
+	for name, canonical := range fixtures.Canonical(t) {
 		if !strings.HasPrefix(name, "usage.receipt/valid/") {
 			continue
 		}
@@ -66,7 +44,7 @@ func TestParseAcceptsTheSharedFixtures(t *testing.T) {
 // Other message types share the receipt log; none of them is a receipt.
 func TestParseRefusesOtherMessageTypes(t *testing.T) {
 	seen := 0
-	for name, canonical := range expected(t) {
+	for name, canonical := range fixtures.Canonical(t) {
 		if strings.HasPrefix(name, "usage.receipt/") {
 			continue
 		}
@@ -84,7 +62,7 @@ func TestParseRefusesOtherMessageTypes(t *testing.T) {
 // written canonically here, so it is refused for what it holds, not for its
 // layout.
 func TestParseRefusesTheSharedInvalidFixtures(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join(shared, "usage.receipt", "invalid", "*", "*.json"))
+	paths, err := filepath.Glob(filepath.Join(fixtures.Dir, "usage.receipt", "invalid", "*", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +74,7 @@ func TestParseRefusesTheSharedInvalidFixtures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload := canonicalize(t, raw)
+		payload := fixtures.Canonicalize(t, raw)
 		_, err = Parse(payload)
 		if err == nil {
 			t.Errorf("%s was accepted: %s", filepath.Base(path), payload)
@@ -106,48 +84,6 @@ func TestParseRefusesTheSharedInvalidFixtures(t *testing.T) {
 			t.Errorf("%s was refused only for its layout", filepath.Base(path))
 		}
 	}
-}
-
-// canonicalize writes any JSON value with sorted keys and no whitespace. The
-// fixtures' keys are ASCII, so byte order is the order RFC 8785 asks for.
-func canonicalize(t *testing.T, raw []byte) []byte {
-	t.Helper()
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		t.Fatal(err)
-	}
-	var b bytes.Buffer
-	var write func(v any)
-	write = func(v any) {
-		switch v := v.(type) {
-		case map[string]any:
-			keys := make([]string, 0, len(v))
-			for k := range v {
-				keys = append(keys, k)
-			}
-			slices.Sort(keys)
-			b.WriteByte('{')
-			for i, k := range keys {
-				if i > 0 {
-					b.WriteByte(',')
-				}
-				writeString(&b, k)
-				b.WriteByte(':')
-				write(v[k])
-			}
-			b.WriteByte('}')
-		case string:
-			writeString(&b, v)
-		case json.Number:
-			b.WriteString(string(v))
-		default:
-			t.Fatalf("unexpected value %T in a fixture", v)
-		}
-	}
-	write(value)
-	return b.Bytes()
 }
 
 // valid is a receipt as the gateway posts it.
@@ -281,7 +217,7 @@ func TestParseLimits(t *testing.T) {
 	withTxID := func(account string) string {
 		return strings.Replace(valid, `"txId":"0.0.7162784-`, `"txId":"0.0.`+account+`-`, 1)
 	}
-	room := maxMessageBytes - len(withTxID(""))
+	room := defs.MaxMessageBytes - len(withTxID(""))
 	account := "1" + strings.Repeat("0", room-1)
 	if payload := withTxID(account); len(payload) != 1024 {
 		t.Fatalf("built %d bytes", len(payload))

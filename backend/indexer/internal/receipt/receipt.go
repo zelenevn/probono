@@ -3,7 +3,8 @@
 // The message format is packages/shared/schemas/messages/usage.receipt.json.
 // This package reads that one message itself rather than depend on the
 // shared module, so the indexer still builds from its own folder; a test
-// checks it against the shared fixtures.
+// checks it against the shared fixtures. What it shares with the other
+// readers of messages is in package defs.
 package receipt
 
 import (
@@ -11,31 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"regexp"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/zelenevn/probono/backend/indexer/internal/defs"
+	"github.com/zelenevn/probono/backend/indexer/internal/jcs"
 	"github.com/zelenevn/probono/backend/indexer/internal/mirror"
-)
-
-const (
-	// maxMessageBytes is the size limit of one message on the topic.
-	maxMessageBytes = 1024
-	// maxCount is the largest integer JavaScript and Go agree on.
-	maxCount = 1<<53 - 1
-	// maxModelLength is the schema's limit, in code points.
-	maxModelLength = 64
-)
-
-var (
-	providerPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+eth$`)
-	txIDPattern     = regexp.MustCompile(`^(0\.0\.[1-9][0-9]*)-([0-9]{1,19})-([0-9]{9})$`)
-	grantIDPattern  = regexp.MustCompile(`^[a-z0-9-]{4,40}$`)
-	amountPattern   = regexp.MustCompile(`^(0|[1-9][0-9]{0,18})$`)
-	hashPattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	countPattern    = regexp.MustCompile(`^(0|[1-9][0-9]{0,15})$`)
 )
 
 // Receipt is a usage.receipt as it was posted on the receipt log.
@@ -104,21 +85,9 @@ type wire struct {
 // by the schema, and the canonical JSON (RFC 8785) of that receipt byte for
 // byte.
 func Parse(payload []byte) (Fields, error) {
-	if len(payload) > maxMessageBytes {
-		return Fields{}, errors.New("over 1024 bytes")
-	}
-	if !utf8.Valid(payload) {
-		return Fields{}, errors.New("not UTF-8")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.UseNumber()
-	decoder.DisallowUnknownFields()
 	var w wire
-	if err := decoder.Decode(&w); err != nil {
-		return Fields{}, errors.New("not a usage.receipt object")
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return Fields{}, errors.New("data after the JSON value")
+	if err := defs.Decode(payload, &w, "usage.receipt"); err != nil {
+		return Fields{}, err
 	}
 
 	switch {
@@ -129,25 +98,22 @@ func Parse(payload []byte) (Fields, error) {
 	case w.Provider == nil || w.TxID == nil || w.Model == nil || w.ModelHash == nil || w.Seed == nil ||
 		w.TokensIn == nil || w.TokensOut == nil || w.Amount == nil || w.ReqHash == nil || w.ResHash == nil:
 		return Fields{}, errors.New("a required field is missing")
-	case w.GrantID != nil && !grantIDPattern.MatchString(*w.GrantID):
+	case w.GrantID != nil && !defs.IsID(*w.GrantID):
 		return Fields{}, errors.New("malformed grant ID")
-	case len(*w.Provider) > 80 || !providerPattern.MatchString(*w.Provider):
+	case !defs.IsName(*w.Provider):
 		return Fields{}, errors.New("provider is not an ENS name")
-	case !txIDPattern.MatchString(*w.TxID):
+	case !defs.IsTxID(*w.TxID):
 		return Fields{}, errors.New("malformed transaction ID")
-	case *w.Model == "" || utf8.RuneCountInString(*w.Model) > maxModelLength:
+	case !defs.IsModel(*w.Model):
 		return Fields{}, errors.New("model name is empty or over 64 characters")
-	case !hashPattern.MatchString(*w.ModelHash) || !hashPattern.MatchString(*w.ReqHash) || !hashPattern.MatchString(*w.ResHash):
+	case !defs.IsHash(*w.ModelHash) || !defs.IsHash(*w.ReqHash) || !defs.IsHash(*w.ResHash):
 		return Fields{}, errors.New("malformed hash")
-	case !amountPattern.MatchString(*w.Amount):
+	case !defs.IsAmount(*w.Amount):
 		return Fields{}, errors.New("malformed amount")
 	}
 	for _, n := range []json.Number{*w.Seed, *w.TokensIn, *w.TokensOut} {
-		if !countPattern.MatchString(string(n)) {
-			return Fields{}, errors.New("a count is not a non-negative integer")
-		}
-		if v, err := strconv.ParseInt(string(n), 10, 64); err != nil || v > maxCount {
-			return Fields{}, errors.New("a count is out of range")
+		if _, ok := defs.Integer([]byte(n), 0); !ok {
+			return Fields{}, errors.New("a count is not an integer from 0 to 2^53-1")
 		}
 	}
 	if !bytes.Equal(canonical(w), payload) {
@@ -160,12 +126,12 @@ func Parse(payload []byte) (Fields, error) {
 // leading zeros, as the Mirror Node prints them, so it compares with a
 // payment's ID as a string.
 func mirrorTxID(id string) string {
-	m := txIDPattern.FindStringSubmatch(id)
-	seconds := strings.TrimLeft(m[2], "0")
+	account, seconds, nanos, _ := defs.SplitTxID(id)
+	seconds = strings.TrimLeft(seconds, "0")
 	if seconds == "" {
 		seconds = "0"
 	}
-	return m[1] + "-" + seconds + "-" + m[3]
+	return account + "-" + seconds + "-" + nanos
 }
 
 // canonical writes a checked receipt the way the gateway does
@@ -174,56 +140,23 @@ func mirrorTxID(id string) string {
 func canonical(w wire) []byte {
 	var b bytes.Buffer
 	b.WriteString(`{"amount":`)
-	writeString(&b, *w.Amount)
+	jcs.WriteString(&b, *w.Amount)
 	if w.GrantID != nil {
 		b.WriteString(`,"grantId":`)
-		writeString(&b, *w.GrantID)
+		jcs.WriteString(&b, *w.GrantID)
 	}
 	b.WriteString(`,"model":`)
-	writeString(&b, *w.Model)
+	jcs.WriteString(&b, *w.Model)
 	b.WriteString(`,"modelHash":`)
-	writeString(&b, *w.ModelHash)
+	jcs.WriteString(&b, *w.ModelHash)
 	b.WriteString(`,"provider":`)
-	writeString(&b, *w.Provider)
+	jcs.WriteString(&b, *w.Provider)
 	b.WriteString(`,"reqHash":`)
-	writeString(&b, *w.ReqHash)
+	jcs.WriteString(&b, *w.ReqHash)
 	b.WriteString(`,"resHash":`)
-	writeString(&b, *w.ResHash)
+	jcs.WriteString(&b, *w.ResHash)
 	fmt.Fprintf(&b, `,"seed":%s,"tokensIn":%s,"tokensOut":%s,"txId":`, *w.Seed, *w.TokensIn, *w.TokensOut)
-	writeString(&b, *w.TxID)
+	jcs.WriteString(&b, *w.TxID)
 	b.WriteString(`,"type":"usage.receipt","v":1}`)
 	return b.Bytes()
-}
-
-// writeString writes a JSON string the RFC 8785 way: only the quote, the
-// backslash and control characters are escaped. encoding/json also escapes
-// <, > and &, which would change the bytes.
-func writeString(b *bytes.Buffer, s string) {
-	const hexDigits = "0123456789abcdef"
-	b.WriteByte('"')
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '"':
-			b.WriteString(`\"`)
-		case c == '\\':
-			b.WriteString(`\\`)
-		case c == '\b':
-			b.WriteString(`\b`)
-		case c == '\f':
-			b.WriteString(`\f`)
-		case c == '\n':
-			b.WriteString(`\n`)
-		case c == '\r':
-			b.WriteString(`\r`)
-		case c == '\t':
-			b.WriteString(`\t`)
-		case c < 0x20:
-			b.WriteString(`\u00`)
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&0xf])
-		default:
-			b.WriteByte(c)
-		}
-	}
-	b.WriteByte('"')
 }
