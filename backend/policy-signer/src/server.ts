@@ -161,7 +161,9 @@ function allow(request: IncomingMessage, method: string): void {
 const publicPaths = /^\/(?:healthz|policy-key|grants|grants\/[^/]+)$/
 
 function isPublicRead(request: IncomingMessage, pathname: string): boolean {
-  return (request.method === 'GET' || request.method === 'OPTIONS') && publicPaths.test(pathname)
+  if (!publicPaths.test(pathname)) return false
+  if (request.method === 'GET') return true
+  return request.method === 'OPTIONS' && request.headers['access-control-request-method'] === 'GET'
 }
 
 async function route(request: IncomingMessage, response: ServerResponse, deps: ServerDeps) {

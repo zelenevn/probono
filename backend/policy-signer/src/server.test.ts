@@ -562,6 +562,29 @@ describe('reads from a browser', () => {
     expect(response.headers.get('access-control-allow-origin')).toBeNull()
   })
 
+  it.each([['POST'], ['PUT'], ['DELETE']])(
+    'sends no CORS headers on a preflight for %s /grants',
+    async (method) => {
+      const { port } = await startRaw()
+      const response = await fetch(`http://127.0.0.1:${port}/grants`, {
+        method: 'OPTIONS',
+        headers: { ...origin, 'access-control-request-method': method },
+      })
+      expect(response.headers.get('access-control-allow-origin')).toBeNull()
+      expect(response.headers.get('access-control-allow-methods')).toBeNull()
+      expect(response.status).not.toBe(204)
+    },
+  )
+
+  it('sends no CORS headers on a preflight that names no method', async () => {
+    const { port } = await startRaw()
+    const response = await fetch(`http://127.0.0.1:${port}/grants`, {
+      method: 'OPTIONS',
+      headers: origin,
+    })
+    expect(response.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
   it('sends no CORS headers on a preflight for POST /payments', async () => {
     const { port } = await startRaw()
     const response = await fetch(`http://127.0.0.1:${port}/payments`, {
