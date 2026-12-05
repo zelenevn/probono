@@ -53,6 +53,17 @@ async function start(overrides: Partial<RunnerDeps> = {}) {
         throw new HttpError(404, 'unknown_grant', 'none')
       },
     },
+    calls: {
+      call: async (accountId, grantId, body) => {
+        if (accountId !== ACCOUNT) throw new HttpError(403, 'not_your_grant', 'another account')
+        const { prompt } = body as { prompt: string }
+        if (prompt === 'outside the plan') throw new ToolsError('signer_refused', 'not_in_plan')
+        if (prompt === 'again') throw new HttpError(429, 'too_many_calls', 'wait')
+        return { ...made, callId: `${grantId}-call` }
+      },
+      list: async (_accountId, grantId) => ({ grantId, calls: [] }),
+      refreshed: async () => [],
+    },
     log: (line) => logged.push(line),
     ...overrides,
   })
@@ -98,6 +109,14 @@ const listed = {
     fundBy: null,
     spendBy: null,
   },
+}
+
+const made = {
+  callId: 'call-0000000000000001',
+  answer: 'Two.',
+  amount: '10000',
+  transactionId: '0.0.7162784-1796388464-000000001',
+  receipt: { status: 'missing' as const, sequenceNumber: null, mismatches: [] },
 }
 
 const signedIn = { authorization: `Bearer ${TOKEN}`, origin: ORIGIN }
@@ -249,5 +268,43 @@ describe('web runner server', () => {
     expect((elsewhere.body as { error: string }).error).toBe('name_not_yours')
     expect((await send('GET', '/grants')).status).toBe(401)
     expect((await send('POST', '/grants', { body: {} })).status).toBe(401)
+  })
+
+  it('makes a paid call on the session’s grant and lists the calls', async () => {
+    const { send } = await start()
+    const path = '/grants/grant-0000000000000001/calls'
+    const answer = await send('POST', path, {
+      body: { providerName: 'gw.providers.probono.eth', model: 'm', prompt: 'two?' },
+      headers: signedIn,
+    })
+    expect(answer.status).toBe(201)
+    expect(answer.body).toEqual({ ...made, callId: 'grant-0000000000000001-call' })
+    const listing = await send('GET', path, { headers: signedIn })
+    expect(listing.body).toEqual({ grantId: 'grant-0000000000000001', calls: [] })
+    expect((await send('GET', path)).status).toBe(401)
+  })
+
+  it('passes the signer’s refusal and the rate limit through', async () => {
+    const { send } = await start()
+    const path = '/grants/grant-0000000000000001/calls'
+    const refused = await send('POST', path, {
+      body: { prompt: 'outside the plan' },
+      headers: signedIn,
+    })
+    expect([refused.status, (refused.body as { error: string }).error]).toEqual([
+      403,
+      'not_in_plan',
+    ])
+    const limited = await send('POST', path, { body: { prompt: 'again' }, headers: signedIn })
+    expect([limited.status, (limited.body as { error: string }).error]).toEqual([
+      429,
+      'too_many_calls',
+    ])
+  })
+
+  it('refuses a call path that is not a grant ID', async () => {
+    const { send } = await start()
+    const answer = await send('GET', '/grants/..%2Fx/calls', { headers: signedIn })
+    expect(answer.status).toBe(404)
   })
 })

@@ -1,0 +1,256 @@
+import { join } from 'node:path'
+import type { TopicRead } from '@probono/shared'
+import { type GrantCallResult, ToolsError } from '@probono/tools'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  fakeNames,
+  fakeSigner,
+  grantView,
+  LAB_ACCOUNT,
+  LAB_NAME,
+  OTHER_ACCOUNT,
+  POLICY_KEY_HEX,
+  policyKey,
+  scratchDir,
+} from '../test/support/fakes.ts'
+import {
+  ENDPOINT,
+  fakeGateway,
+  PROVIDER_ACCOUNT,
+  PROVIDER_NAME,
+  policySignedPayment,
+  receiptLog,
+} from '../test/support/payments.ts'
+import { CallLog } from './call-log.ts'
+import { CALLS_PER_MINUTE, type CallDeskDeps, createCallDesk, MAX_PROMPT_LENGTH } from './calls.ts'
+import { HttpError } from './errors.ts'
+import { GrantIndex } from './grant-index.ts'
+import { createGrantDesk } from './grants.ts'
+
+let remove: (() => Promise<void>) | undefined
+
+afterEach(async () => {
+  await remove?.()
+  remove = undefined
+})
+
+const names = fakeNames({
+  [LAB_NAME]: { account: LAB_ACCOUNT, status: 'active' },
+  [PROVIDER_NAME]: { account: PROVIDER_ACCOUNT, status: 'active', endpoint: ENDPOINT },
+})
+
+async function world(overrides: Partial<CallDeskDeps> = {}) {
+  const scratch = await scratchDir()
+  remove = scratch.remove
+  const signer = fakeSigner()
+  const keysDir = join(scratch.dir, 'grant-keys')
+  const grants = createGrantDesk({
+    index: await GrantIndex.open(join(scratch.dir, 'grants.json')),
+    signer,
+    resolve: names,
+    keysDir,
+    policyKeyHex: POLICY_KEY_HEX,
+    mirror: { fetch: signer.mirrorFetch },
+  })
+  const opened = await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
+  signer.views.set(
+    opened.grantId,
+    grantView(opened.grantId, {
+      account: opened.accountId,
+      state: 'active',
+      accepted: 100_000n,
+      terms: { budget: 100_000n, fundBy: 1, spendBy: 2 },
+    }),
+  )
+  signer.requestPayment = async (body) => policySignedPayment(body, opened.accountId, policyKey)
+  const gateway = fakeGateway()
+  let receipts: TopicRead = { messages: [], rejected: [], nextSequence: 1 }
+  let now = Date.parse('2026-12-05T18:00:00.000Z')
+  let ids = 0
+  const calls = createCallDesk({
+    grants,
+    tools: {
+      signer,
+      keysDir,
+      resolve: names,
+      policyKey: policyKey.publicKey,
+      recordsDir: join(scratch.dir, 'records'),
+      fetch: gateway.fetch,
+    },
+    readReceipts: async () => receipts,
+    log: await CallLog.open(join(scratch.dir, 'calls')),
+    now: () => now,
+    newCallId: () => `call-${String(++ids).padStart(16, '0')}`,
+    ...overrides,
+  })
+  return {
+    calls,
+    signer,
+    gateway,
+    grantId: opened.grantId,
+    setReceipts: (read: TopicRead) => {
+      receipts = read
+    },
+    advance: (ms: number) => {
+      now += ms
+    },
+  }
+}
+
+const body = { providerName: PROVIDER_NAME, model: 'm-1', prompt: 'Name the only even prime.' }
+
+async function refusal(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise
+  } catch (error) {
+    if (error instanceof HttpError) return `${error.status} ${error.code}`
+    if (error instanceof ToolsError) return `tools ${error.reason} ${error.detail}`
+    throw error
+  }
+  return 'accepted'
+}
+
+describe('call desk', () => {
+  it('runs one grant-funded call as the lab agent does and keeps it with its receipt', async () => {
+    const { calls, gateway, grantId, setReceipts } = await world()
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(made).toEqual({
+      callId: 'call-0000000000000001',
+      answer: 'Two is the only even prime.',
+      amount: '10000',
+      transactionId: expect.stringMatching(/^0\.0\.\d+-\d+-\d+$/),
+      receipt: { status: 'missing', sequenceNumber: null, mismatches: [] },
+    })
+    expect([gateway.quoted, gateway.paid]).toEqual([1, 1])
+    const request = {
+      model: 'm-1',
+      template: 'chatml',
+      messages: [{ role: 'user' as const, content: body.prompt }],
+      seed: 0,
+      temperature: 0 as const,
+      maxTokens: 256,
+    }
+    setReceipts(
+      receiptLog([{ txId: made.transactionId, request, answer: made.answer, amount: '10000' }]),
+    )
+    const listed = await calls.list(LAB_ACCOUNT, grantId)
+    expect(listed).toEqual({
+      grantId,
+      calls: [
+        {
+          callId: made.callId,
+          providerName: PROVIDER_NAME,
+          model: 'm-1',
+          prompt: body.prompt,
+          answer: made.answer,
+          amount: '10000',
+          transactionId: made.transactionId,
+          outcome: 'answered',
+          receipt: { status: 'matched', sequenceNumber: 1, mismatches: [] },
+          createdAt: '2026-12-05T18:00:00.000Z',
+        },
+      ],
+    })
+  })
+
+  it('passes a signer refusal through with the signer’s reason and keeps no call', async () => {
+    const { calls, signer, gateway, grantId } = await world()
+    signer.requestPayment = async () => ({ approved: false, reason: 'not_in_plan' })
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe(
+      'tools signer_refused not_in_plan',
+    )
+    expect(gateway.paid).toBe(0)
+    expect((await calls.list(LAB_ACCOUNT, grantId)).calls).toEqual([])
+  })
+
+  it('refuses a call on another account’s grant and on a grant not opened here', async () => {
+    const { calls, grantId } = await world()
+    expect(await refusal(calls.call(OTHER_ACCOUNT, grantId, body))).toBe('403 not_your_grant')
+    expect(await refusal(calls.list(OTHER_ACCOUNT, grantId))).toBe('403 not_your_grant')
+    expect(await refusal(calls.call(LAB_ACCOUNT, 'grant-ffffffffffffffff', body))).toBe(
+      '404 unknown_grant',
+    )
+  })
+
+  it('refuses a malformed body and a prompt over the limit', async () => {
+    const { calls, grantId } = await world()
+    expect(MAX_PROMPT_LENGTH).toBe(16_000)
+    for (const bad of [
+      null,
+      { ...body, prompt: '' },
+      { ...body, prompt: 'x'.repeat(MAX_PROMPT_LENGTH + 1) },
+      { ...body, extra: true },
+    ]) {
+      expect(await refusal(calls.call(LAB_ACCOUNT, grantId, bad))).toBe('400 payload_invalid')
+    }
+  })
+
+  it(`allows ${CALLS_PER_MINUTE} calls a minute per grant`, async () => {
+    const result = { answer: 'a', amount: 1n, transactionId: '0.0.2-1796388464-000000001' }
+    const { calls, grantId, advance } = await world({
+      runCall: async () => result as GrantCallResult,
+      checkReceipt: async () => ({ status: 'missing', sequenceNumber: null, mismatches: [] }),
+    })
+    for (let at = 0; at < CALLS_PER_MINUTE; at += 1) await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('429 too_many_calls')
+    advance(60_000)
+    expect((await calls.call(LAB_ACCOUNT, grantId, body)).answer).toBe('a')
+  })
+
+  it('runs one call at a time per grant', async () => {
+    let release: () => void = () => undefined
+    const { calls, grantId } = await world({
+      runCall: () =>
+        new Promise((done) => {
+          release = () =>
+            done({
+              answer: 'a',
+              amount: 1n,
+              transactionId: '0.0.2-1796388464-000000001',
+            } as GrantCallResult)
+        }),
+      checkReceipt: async () => ({ status: 'missing', sequenceNumber: null, mismatches: [] }),
+    })
+    const first = calls.call(LAB_ACCOUNT, grantId, body)
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('409 call_in_progress')
+    release()
+    expect((await first).answer).toBe('a')
+    const next = calls.call(LAB_ACCOUNT, grantId, body)
+    await new Promise((done) => setTimeout(done, 10))
+    release()
+    expect((await next).answer).toBe('a')
+  })
+
+  it('keeps a call that was paid but not answered, and passes the refusal on', async () => {
+    const { calls, grantId } = await world({
+      runCall: async () => {
+        throw new ToolsError('paid_but_no_answer', 'paid, but no answer: HTTP 500', {
+          transactionId: '0.0.2-1796388464-000000009',
+          amount: 10_000n,
+        })
+      },
+    })
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe(
+      'tools paid_but_no_answer paid, but no answer: HTTP 500',
+    )
+    const [kept] = (await calls.list(LAB_ACCOUNT, grantId)).calls
+    expect(kept).toMatchObject({
+      answer: null,
+      amount: '10000',
+      transactionId: '0.0.2-1796388464-000000009',
+      outcome: 'paid_but_no_answer',
+      receipt: { status: 'unchecked', sequenceNumber: null, mismatches: [] },
+    })
+  })
+
+  it('keeps the receipt state when the receipt log cannot be read', async () => {
+    const { calls, grantId } = await world({
+      readReceipts: async () => {
+        throw new ToolsError('mirror_error', 'down')
+      },
+    })
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(made.receipt.status).toBe('unchecked')
+    expect((await calls.list(LAB_ACCOUNT, grantId)).calls[0]?.receipt.status).toBe('unchecked')
+  })
+})

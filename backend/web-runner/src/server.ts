@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { CallDesk } from './calls.ts'
 import { errorMessage, HttpError } from './errors.ts'
 import type { GrantDesk } from './grants.ts'
 import type { QuoteAnswer } from './quotes.ts'
@@ -10,6 +11,7 @@ export type RunnerDeps = {
   sessions: Sessions
   quote: (body: unknown) => Promise<QuoteAnswer>
   grants: GrantDesk
+  calls: CallDesk
   log?: (line: string) => void
 }
 
@@ -21,6 +23,7 @@ export type Reply = {
 }
 
 const MAX_BODY_BYTES = 64 * 1024
+const grantPath = /^\/grants\/(grant-[a-z0-9-]{1,34})\/(calls|report)$/
 const PREFLIGHT_SECONDS = 600
 
 function json(status: number, body: unknown): Reply {
@@ -110,6 +113,14 @@ async function route(request: IncomingMessage, pathname: string, deps: RunnerDep
     allow(request, 'POST')
     const account = sessionAccount(request, deps.sessions)
     return json(201, await deps.grants.open(account, await readJsonBody(request, pathname)))
+  }
+  const nested = grantPath.exec(pathname)
+  if (nested?.[1] && nested[2] === 'calls') {
+    const grantId = nested[1]
+    const account = sessionAccount(request, deps.sessions)
+    if (request.method === 'GET') return json(200, await deps.calls.list(account, grantId))
+    allow(request, 'POST')
+    return json(201, await deps.calls.call(account, grantId, await readJsonBody(request, pathname)))
   }
   throw new HttpError(404, 'not_found', `nothing at ${pathname}`)
 }

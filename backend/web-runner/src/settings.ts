@@ -13,6 +13,7 @@ export type Settings = {
   signerToken: string
   policyKeyHex: string
   stateDir: string
+  receiptTopicId: string
 }
 
 export type Env = Record<string, string | undefined>
@@ -121,6 +122,14 @@ function policyKeyHex(env: Env): string {
   }
 }
 
+function receiptTopic(env: Env): string {
+  const value = optional(env, 'RECEIPT_LOG_TOPIC_ID') ?? config.topics.receipts.id
+  if (!/^0\.0\.[1-9][0-9]*$/.test(value)) {
+    throw new SettingsError(`RECEIPT_LOG_TOPIC_ID ${value} is not a topic ID like 0.0.1234`)
+  }
+  return value
+}
+
 export function loadSettings(env: Env): Settings {
   checkTestnet(env)
   const allowedOrigins = origins(env)
@@ -134,5 +143,6 @@ export function loadSettings(env: Env): Settings {
     signerToken: signerToken(env),
     policyKeyHex: policyKeyHex(env),
     stateDir: resolve(optional(env, 'WEB_RUNNER_STATE_DIR') ?? defaultStateDir),
+    receiptTopicId: receiptTopic(env),
   }
 }

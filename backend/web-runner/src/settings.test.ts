@@ -74,4 +74,12 @@ describe('loadSettings', () => {
     expect(refusal({ ...base, PROBONO_POLICY_KEY: 'zz' })).toContain('PROBONO_POLICY_KEY')
     expect(refusal({ ...base, POLICY_SIGNER_URL: 'ftp://signer' })).toContain('POLICY_SIGNER_URL')
   })
+
+  it('reads receipts from the shared receipt log unless told otherwise', () => {
+    expect(loadSettings(base).receiptTopicId).toBe('0.0.11726414')
+    expect(loadSettings({ ...base, RECEIPT_LOG_TOPIC_ID: '0.0.9002' }).receiptTopicId).toBe(
+      '0.0.9002',
+    )
+    expect(refusal({ ...base, RECEIPT_LOG_TOPIC_ID: 'topic' })).toContain('RECEIPT_LOG_TOPIC_ID')
+  })
 })

@@ -1,5 +1,9 @@
 import { join } from 'node:path'
+import { PublicKey } from '@hiero-ledger/sdk'
+import { readTopic } from '@probono/shared'
 import { describeNames, nameResolverFrom, signerClient } from '@probono/tools'
+import { CallLog } from './call-log.ts'
+import { createCallDesk } from './calls.ts'
 import { errorMessage } from './errors.ts'
 import { GrantIndex } from './grant-index.ts'
 import { createGrantDesk } from './grants.ts'
@@ -26,11 +30,33 @@ async function start(): Promise<void> {
     policyKeyHex: settings.policyKeyHex,
     mirror: { mirrorNodeUrl: settings.mirrorNodeUrl },
   })
+  const policyKey =
+    settings.policyKeyHex.length === 64
+      ? PublicKey.fromStringED25519(settings.policyKeyHex)
+      : PublicKey.fromStringECDSA(settings.policyKeyHex)
+  const calls = createCallDesk({
+    grants,
+    tools: {
+      signer,
+      keysDir: join(settings.stateDir, 'grant-keys'),
+      resolve,
+      policyKey,
+      recordsDir: join(settings.stateDir, 'records'),
+    },
+    readReceipts: (fromSequence) =>
+      readTopic({
+        topicId: settings.receiptTopicId,
+        fromSequence,
+        mirrorNodeUrl: settings.mirrorNodeUrl,
+      }),
+    log: await CallLog.open(join(settings.stateDir, 'calls')),
+  })
   const server = createRunnerServer({
     allowedOrigins: settings.allowedOrigins,
     sessions,
     quote: createQuoter({ resolve }),
     grants,
+    calls,
   })
   server.listen(settings.port, settings.host, () => {
     console.log(
