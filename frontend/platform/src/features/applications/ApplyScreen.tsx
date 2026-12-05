@@ -89,7 +89,11 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
         ? 'review'
         : 'apply'
   const [formOpen, setFormOpen] = useState(false)
-  const showForm = stage === 'apply' || formOpen || flow.busy || flow.phase === 'submitted'
+  const formInUse = formOpen || flow.busy || flow.phase === 'submitted'
+  const showForm = stage === 'apply' || formInUse
+  // Until the wallet's applications are read, the stage is unknown: say so instead of flashing
+  // the form and then swapping it for the issued name.
+  const deciding = !formInUse && picked === null && (mine.isLoading || active.isLoading)
 
   const submitNote = connected ? null : 'Connect your wallet to submit.'
   const field = (f: FieldSpec) => renderField(f, { form, shown, control, id, ensName, parent })
@@ -161,7 +165,11 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
         </header>
       )}
 
-      {stage === 'ready' && app ? (
+      {deciding ? (
+        <p className="pb-hint" role="status">
+          Reading your applications…
+        </p>
+      ) : stage === 'ready' && app ? (
         <div className={a.cols}>
           <div className={a.main}>
             <NextSteps application={app} walletAccount={wallet.accountId} />
@@ -197,7 +205,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
         </div>
       )}
 
-      {stage !== 'apply' && (
+      {stage !== 'apply' && !deciding && (
         <section className={a.another} aria-labelledby={id('another')}>
           <div className={a.anotherHead}>
             <h2 id={id('another')} className="pb-card__title">
