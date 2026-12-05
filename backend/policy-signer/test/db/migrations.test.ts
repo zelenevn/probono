@@ -25,21 +25,23 @@ async function tables(on: Database): Promise<string[]> {
 }
 
 describe('the login the signer runs as', () => {
-  it('is the policy_signer role, not a superuser, working in its own schema', async () => {
+  it('is the policy_signer role as db-setup makes it: no superuser, no inherit, its own schema, no create on public', async () => {
     const db = await database()
     const [who] = await run<Record<string, unknown>>(
       db.pool,
       `SELECT current_user AS login, current_schema() AS schema,
               (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
               has_schema_privilege('public', 'CREATE') AS creates_in_public,
-              has_schema_privilege('public', 'USAGE') AS uses_public`,
+              has_schema_privilege('public', 'USAGE') AS uses_public,
+              (SELECT rolinherit FROM pg_roles WHERE rolname = current_user) AS inherits`,
     )
     expect(who).toEqual({
       login: 'policy_signer',
       schema: 'policy_signer',
       superuser: false,
       creates_in_public: false,
-      uses_public: false,
+      uses_public: true,
+      inherits: false,
     })
   })
 

@@ -112,7 +112,10 @@ services:
     volumes:
       # The old registry file, read once into an empty database; remove after one release.
       - signer-registry:/var/lib/policy-signer:ro
-    networks: [default, dokploy-network]
+    networks: [default, probono-db]
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
 
   indexer-db:
     <<: *hardened
@@ -308,5 +311,5 @@ volumes:
   web-runner-state:
 
 networks:
-  dokploy-network:
+  probono-db:
     external: true

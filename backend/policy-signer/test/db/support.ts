@@ -19,10 +19,9 @@ export async function freshDatabaseUrl(): Promise<string> {
   await asAdmin(admin, [`CREATE DATABASE ${name}`])
   admin.pathname = `/${name}`
   await asAdmin(admin, [
-    `REVOKE ALL ON DATABASE ${name} FROM PUBLIC`,
-    `GRANT CONNECT ON DATABASE ${name} TO policy_signer`,
-    'REVOKE ALL ON SCHEMA public FROM PUBLIC',
-    'CREATE SCHEMA policy_signer AUTHORIZATION policy_signer',
+    'REVOKE CREATE ON SCHEMA public FROM PUBLIC',
+    'CREATE SCHEMA IF NOT EXISTS policy_signer AUTHORIZATION policy_signer',
+    'REVOKE ALL ON SCHEMA policy_signer FROM PUBLIC',
   ])
   const signer = new URL(admin)
   signer.username = 'policy_signer'

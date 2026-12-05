@@ -65,8 +65,9 @@ export default async function setup(project: TestProject): Promise<() => void> {
     const admin = new pg.Client({ connectionString: url })
     await admin.connect()
     try {
+      await admin.query('CREATE ROLE policy_signer LOGIN')
       await admin.query(
-        `CREATE ROLE policy_signer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${signerPassword}'`,
+        `ALTER ROLE policy_signer WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '${signerPassword}'`,
       )
       await admin.query('ALTER ROLE policy_signer SET search_path = policy_signer')
     } finally {
