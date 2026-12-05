@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { TopicRead } from '@probono/shared'
-import { MirrorNodeError } from '@probono/shared'
+import { MirrorNodeError, type TopicRead } from '@probono/shared'
 import {
   checkReceipt,
   type GrantCallDeps,
@@ -17,6 +16,7 @@ import { errorMessage, exactFields, HttpError, payloadInvalid } from './errors.t
 import type { GrantDesk } from './grants.ts'
 import { providerAndModel } from './quotes.ts'
 import { renderCallReport } from './report.ts'
+import { toolsHttpError } from './tool-errors.ts'
 
 export const MAX_PROMPT_LENGTH = 16_000
 export const CALLS_PER_MINUTE = 30
@@ -216,6 +216,12 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       })
     } catch (error) {
       if (error instanceof ToolsError && error.transactionId) {
+        const mapped = toolsHttpError(error)
+        if (mapped.status === 502) {
+          logError(
+            `grant ${grantId}: transaction ${error.transactionId} ended in ${error.reason} (502): ${error.detail}`,
+          )
+        }
         const paidAs = possiblyPaid[error.reason]
         const quoted = paidAs
           ? (error.amount ?? (await recordedAmount(deps.tools.recordsDir, error.transactionId)))

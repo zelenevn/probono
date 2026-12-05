@@ -441,4 +441,26 @@ describe('call desk', () => {
     expect(logged).toContain(made.transactionId)
     expect(logged).toContain('mirror_error')
   })
+
+  it('logs every 502 after a payment was signed with the grant and the transaction', async () => {
+    const lines: string[] = []
+    const errors = [
+      new ToolsError('paid_but_no_answer', 'paid, but no answer: HTTP 400', {
+        transactionId: '0.0.7162784-1796388464-000000011',
+        amount: 10_000n,
+      }),
+      new ToolsError('signer_refused', 'not_in_plan'),
+    ]
+    const { calls, grantId } = await world({
+      logError: (line) => lines.push(line),
+      runCall: async () => {
+        throw errors.shift()
+      },
+    })
+    await refusal(calls.call(LAB_ACCOUNT, grantId, body))
+    await refusal(calls.call(LAB_ACCOUNT, grantId, body))
+    expect(lines).toEqual([
+      `grant ${grantId}: transaction 0.0.7162784-1796388464-000000011 ended in paid_but_no_answer (502): paid, but no answer: HTTP 400`,
+    ])
+  })
 })
