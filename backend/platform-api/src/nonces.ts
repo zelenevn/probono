@@ -14,11 +14,14 @@ export class NonceBook {
     return Object.hasOwn(await this.#file.read(), nonce)
   }
 
-  spend(nonce: string, keepUntil: number, now: number): Promise<void> {
+  async refuseSeen(nonce: string): Promise<void> {
+    if (await this.seen(nonce)) {
+      throw new HttpError(409, 'nonce_reused', 'this nonce was accepted before')
+    }
+  }
+
+  record(nonce: string, keepUntil: number, now: number): Promise<void> {
     return this.#file.update((document) => {
-      if (Object.hasOwn(document, nonce)) {
-        throw new HttpError(409, 'nonce_reused', 'this nonce was accepted before')
-      }
       const kept: NonceDocument = {}
       for (const [entry, until] of Object.entries(document)) if (until > now) kept[entry] = until
       kept[nonce] = keepUntil

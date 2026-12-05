@@ -172,13 +172,30 @@ afterEach(async () => {
   close = undefined
 })
 
+let failingSaves = 0
+
+class FailingStore extends ApplicationStore {
+  override add(
+    record: Parameters<ApplicationStore['add']>[0],
+    admit: Parameters<ApplicationStore['add']>[1],
+  ) {
+    return super.add(record, async (existing) => {
+      await admit(existing)
+      if (failingSaves > 0) {
+        failingSaves -= 1
+        throw new Error('disk full')
+      }
+    })
+  }
+}
+
 async function startServer() {
   await close?.()
   const server = createPlatformServer({
     routes: applicationRoutes({
       accounts: async (id) => accounts.get(id) ?? null,
       resolveName: (name, namespace) => resolveName(name, namespace),
-      store: new ApplicationStore(join(dir, 'applications.json')),
+      store: new FailingStore(join(dir, 'applications.json')),
       nonces: new NonceBook(join(dir, 'nonces.json')),
       allowedDomains: [DOMAIN],
       adminToken: ADMIN,
@@ -429,6 +446,13 @@ describe('POST /applications from a wallet', () => {
       400,
       'message_expired',
     )
+  })
+
+  it('counts a nonce as used only once the application was saved', async () => {
+    const body = walletBody({ nonce: '1234567890abcdef1234567890abcdef' })
+    failingSaves = 1
+    expect((await post(body)).status).toBe(500)
+    expect((await post(body)).status).toBe(201)
   })
 
   it('refuses a nonce accepted before', async () => {

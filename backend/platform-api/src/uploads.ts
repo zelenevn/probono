@@ -242,8 +242,9 @@ async function walletUpload(deps: UploadDeps, kind: Kind, grantId: string, body:
   }
   await checkUploader(deps, grantId, accountId)
   await checkPosted(deps, kind, grantId, accountId, sha)
-  await deps.nonces.spend(nonce, expiresAt + CLOCK_SKEW_MS, now)
-  return store(deps, kind, grantId, bytes, sha)
+  const answer = await store(deps, kind, grantId, bytes, sha)
+  await deps.nonces.record(nonce, expiresAt + CLOCK_SKEW_MS, now)
+  return answer
 }
 
 function kindRoutes(deps: UploadDeps, kind: Kind): Route[] {

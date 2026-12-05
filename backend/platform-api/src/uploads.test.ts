@@ -39,6 +39,18 @@ let nonce = 0
 
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
 
+let failingWrites = 0
+
+class FailingUploadStore extends UploadStore {
+  override write(kind: 'spec' | 'report', grantId: string, bytes: Uint8Array) {
+    if (failingWrites > 0) {
+      failingWrites -= 1
+      return Promise.reject(new Error('disk full'))
+    }
+    return super.write(kind, grantId, bytes)
+  }
+}
+
 beforeEach(async () => {
   feedMessages = []
   accounts = new Map([
@@ -50,7 +62,7 @@ beforeEach(async () => {
   const feed: Feed = { messages: async () => feedMessages }
   const server = createPlatformServer({
     routes: uploadRoutes({
-      store: new UploadStore(dir),
+      store: new FailingUploadStore(dir),
       nonces: new NonceBook(join(dir, 'nonces.json')),
       accounts: async (id) => accounts.get(id) ?? null,
       grants: (grantId) => grants(grantId),
@@ -309,6 +321,12 @@ describe('uploads from a wallet', () => {
         })
       ).body.error,
     ).toBe('message_invalid')
+  })
+
+  it('counts a nonce as used only once the upload was saved', async () => {
+    failingWrites = 1
+    expect((await walletPost({ nonce: '00112233445566778899aabbccddeeff' })).status).toBe(500)
+    expect((await walletPost({ nonce: '00112233445566778899aabbccddeeff' })).status).toBe(201)
   })
 
   it('answers 404 for a missing file', async () => {

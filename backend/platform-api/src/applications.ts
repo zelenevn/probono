@@ -332,10 +332,12 @@ async function submit(body: unknown, deps: ApplicationDeps): Promise<Application
     ensTransaction: null,
     signedWith: submission.signedWith,
   }
-  return deps.store.add(record, async (existing) => {
+  const saved = await deps.store.add(record, async (existing) => {
     admit(record, now)(existing)
-    await deps.nonces.spend(claim.nonce, claim.expiresAt + CLOCK_SKEW_MS, now)
+    await deps.nonces.refuseSeen(claim.nonce)
   })
+  await deps.nonces.record(claim.nonce, claim.expiresAt + CLOCK_SKEW_MS, now)
+  return saved
 }
 
 export function publicView(record: ApplicationRecord) {

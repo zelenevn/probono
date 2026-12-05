@@ -8,7 +8,7 @@ A small HTTP service for the public platform and for agents: registration for la
 - **The admin token** (`PLATFORM_ADMIN_TOKEN`), which only lets the admin decide applications.
 - **A folder of files** under `PLATFORM_STATE_DIR`, each written atomically (a temporary file, then a rename):
   - `applications.json`: every application with its form, status and times;
-  - `nonces.json`: the nonces of accepted signed texts, kept until their texts expire;
+  - `nonces.json`: the nonces of signed texts whose application or upload was saved, kept until their texts expire; a nonce counts as used only after the save;
   - `specs/<grantId>.md` and `reports/<grantId>.html`: the uploaded bytes, exactly as sent.
 
 Everything in it was written by strangers. Downloads are served with `X-Content-Type-Options: nosniff`, and reports with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`, so nothing in them runs on this origin.
