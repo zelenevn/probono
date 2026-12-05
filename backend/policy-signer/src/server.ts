@@ -36,6 +36,7 @@ const openGrantStatus: Record<OpenGrantRefusal, number> = {
   invalid_request: 400,
   too_many_open_grants: 409,
   too_many_open_grants_for_lab: 409,
+  too_many_grants_for_lab_today: 429,
   unauthorized: 401,
   names_not_from_ens: 403,
   lab_name_invalid: 400,

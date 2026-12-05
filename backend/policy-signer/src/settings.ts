@@ -15,6 +15,7 @@ export type Settings = {
   registryPath: string
   maxOpenGrants: number
   maxOpenGrantsPerLab: number
+  maxGrantsPerLabPerDay: number
   host: string
   port: number
   mirrorNodeUrl: string
@@ -40,6 +41,7 @@ export class SettingsError extends Error {
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_MAX_OPEN_GRANTS = 50
 const DEFAULT_MAX_OPEN_GRANTS_PER_LAB = 3
+const DEFAULT_MAX_GRANTS_PER_LAB_PER_DAY = 10
 const MIN_TOKEN_LENGTH = 32
 const RAW_KEY_HEX_LENGTH = 64
 const DEFAULT_CLOSING_INTERVAL_SECONDS = 30
@@ -270,6 +272,11 @@ export async function loadSettings(env: Env, mirror: MirrorOptions = {}): Promis
       env,
       'MAX_OPEN_GRANTS_PER_LAB',
       DEFAULT_MAX_OPEN_GRANTS_PER_LAB,
+    ),
+    maxGrantsPerLabPerDay: positiveInteger(
+      env,
+      'MAX_GRANTS_PER_LAB_PER_DAY',
+      DEFAULT_MAX_GRANTS_PER_LAB_PER_DAY,
     ),
     names: nameSource(env, topics),
     perCallCap: perCallCap(env),

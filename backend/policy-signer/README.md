@@ -28,6 +28,7 @@ npm start
 | `GRANT_REGISTRY_PATH` | no, new | Registry file, default `backend/policy-signer/.data/grants.json` (git-ignored) |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
 | `MAX_OPEN_GRANTS_PER_LAB` | no | Most grants one lab account may have open at once, on both paths of `POST /grants`, default 3 |
+| `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open in any 24 hours, on both paths of `POST /grants`, default 10 |
 | `PROBONO_NAME_SOURCE` | no, new | Where provider names are read: `ens` (default) or `file`, see "Resolving the provider's name". Any other value refuses to start |
 | `SEPOLIA_RPC_URL` | no, new | The Sepolia RPC that ENS names are read through, `http` or `https`. Unset: `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used. The startup line says "the configured RPC" and shows no part of the URL, which can carry an API key |
 | `PROVIDER_DIRECTORY_PATH` | with `file` | The stand-in provider directory. Needed with `PROBONO_NAME_SOURCE=file`; set while names come from ENS, it refuses to start |
@@ -66,6 +67,7 @@ Errors are `{"error":"<code>","detail":"<text>"}`:
 | 403 | `lab_delisted` | A signed `POST /grants` for a lab whose ENS `status` is `delisted` |
 | 403 | `lab_key_not_on_account` | A signed `POST /grants` whose key is not a key of `labAccountId` that may sign alone |
 | 409 | `nonce_reused` | A signed `POST /grants` whose `nonce` was seen in the last 5 minutes |
+| 429 | `too_many_grants_for_lab_today` | `labAccountId` already opened `MAX_GRANTS_PER_LAB_PER_DAY` grants whose accounts were created in the last 24 hours, on either path |
 | 409 | `too_many_open_grants_for_lab` | `labAccountId` already has `MAX_OPEN_GRANTS_PER_LAB` grants that count as open, on either path |
 | 502 | `ens_unavailable` | A signed `POST /grants` for which ENS could not be read |
 | 401 | `unauthorized` | `POST /grants` with neither a bearer token nor both lab signature headers, with a wrong token, or with a lab key header that is not a public key; `POST /payments` without a valid signature by the grant's lab key, or for a grant this service did not open (the same answer, so it does not reveal whether the grant exists) |
@@ -116,6 +118,8 @@ Before creating an account the service counts, from the ledger, the grants that 
 - `active` and `spendBy` has not passed.
 
 The same count, over the grants of one `labAccountId` only, must stay below `MAX_OPEN_GRANTS_PER_LAB` (default 3), on both paths, or the request is refused with 409 `too_many_open_grants_for_lab`. The operator pays about 1.5 HBAR for each account, so one registered lab must not be able to drain it.
+
+Grants that close quickly do not count as open, so a lab could still open and abandon accounts in a loop. A second limit therefore counts, over the grants of one `labAccountId`, those whose accounts were created in the last 24 hours, and refuses with 429 `too_many_grants_for_lab_today` at `MAX_GRANTS_PER_LAB_PER_DAY` (default 10), on both paths. The creation time is read from the Mirror Node (`created_timestamp` of the grant account), not from the registry: the registry holds no time and is rebuilt from the ledger, while the ledger's creation time cannot be changed. Each time read is kept in memory, since it never changes. An account whose time cannot be read counts as created in the last 24 hours, so a Mirror Node failure never lets more through. The check runs in the same one-at-a-time turn as the open-grant limit.
 
 It does not count when it is `awaiting_request` and older than 30 minutes, `expired`, `closed`, or `active` past `spendBy`. A grant whose state cannot be read (any Mirror Node failure) counts as open, and the count goes on with the next grant; if the request feed cannot be read, every grant counts as open. A read failure therefore never lets more grants through. Requests are handled one at a time, so concurrent requests cannot slip past the limit.
 

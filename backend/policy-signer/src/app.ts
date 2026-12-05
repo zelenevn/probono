@@ -6,6 +6,7 @@ import { type PublishDecision, restoreReservations } from './decision-log.ts'
 import { publicKeyType } from './grant-key.ts'
 import { cachedListing, LIST_CACHE_MS, listGrants } from './grant-list.ts'
 import {
+  countCreatedSince,
   countOpenGrants,
   grantView,
   type LedgerSources,
@@ -37,6 +38,7 @@ export type AppSettings = Pick<
   | 'refundKey'
   | 'maxOpenGrants'
   | 'maxOpenGrantsPerLab'
+  | 'maxGrantsPerLabPerDay'
   | 'operatorAccountId'
   | 'facilitatorFeePayer'
   | 'usdcTokenId'
@@ -49,6 +51,7 @@ export type AppSettings = Pick<
 >
 
 const unixNow = () => Math.floor(Date.now() / 1000)
+const DAY_SECONDS = 86_400
 
 function mirrorOptions(settings: AppSettings, mirror: MirrorOptions = {}): MirrorOptions {
   return { baseUrl: settings.mirrorNodeUrl, ...mirror }
@@ -137,12 +140,16 @@ export function signerDeps(args: SignerArgs): ServerDeps {
   const { settings, registry, reservations, createAccount } = args
   const sources = ledgerSources(settings, args.mirror)
   const policyKey = settings.policyKey.publicKey
+  const creationTimes = new Map<string, number>()
   const openGrant = grantOpener({
     registry,
     policyKey,
     refundKey: settings.refundKey.publicKey,
     maxOpenGrants: settings.maxOpenGrants,
     maxOpenGrantsPerLab: settings.maxOpenGrantsPerLab,
+    maxGrantsPerLabPerDay: settings.maxGrantsPerLabPerDay,
+    countCreatedToday: (records) =>
+      countCreatedSince(records, sources.now() - DAY_SECONDS, sources, creationTimes),
     countOpenGrants: (records) => countOpenGrants(records, sources),
     createAccount,
   })

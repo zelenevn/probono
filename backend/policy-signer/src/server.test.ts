@@ -329,6 +329,7 @@ describe('POST /grants signed by the lab', () => {
     ['stale_request', 400],
     ['nonce_reused', 409],
     ['too_many_open_grants_for_lab', 409],
+    ['too_many_grants_for_lab_today', 429],
   ] as const)('maps %s to HTTP %i', async (reason, status) => {
     const { send } = await start({
       openSignedGrant: async () => {

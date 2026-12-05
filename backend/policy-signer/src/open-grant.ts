@@ -12,6 +12,7 @@ export type OpenGrantRefusal =
   | 'invalid_request'
   | 'too_many_open_grants'
   | 'too_many_open_grants_for_lab'
+  | 'too_many_grants_for_lab_today'
   | 'unauthorized'
   | 'names_not_from_ens'
   | 'lab_name_invalid'
@@ -42,6 +43,8 @@ export type GrantOpenerDeps = {
   refundKey: PublicKey
   maxOpenGrants: number
   maxOpenGrantsPerLab: number
+  maxGrantsPerLabPerDay: number
+  countCreatedToday: (records: GrantRecord[]) => Promise<number>
   countOpenGrants: (records: GrantRecord[]) => Promise<number>
   createAccount: (creation: AccountCreation) => Promise<CreatedGrantAccount>
   newGrantId?: () => string
@@ -123,6 +126,13 @@ async function openOne(body: unknown, deps: GrantOpenerDeps): Promise<OpenedGran
     throw new OpenGrantError(
       'too_many_open_grants_for_lab',
       `lab ${labAccountId} has ${openOfLab} grants still open; the limit per lab is ${deps.maxOpenGrantsPerLab}`,
+    )
+  }
+  const today = await deps.countCreatedToday(ofLab)
+  if (today >= deps.maxGrantsPerLabPerDay) {
+    throw new OpenGrantError(
+      'too_many_grants_for_lab_today',
+      `lab ${labAccountId} opened ${today} grants in the last 24 hours; the limit per lab is ${deps.maxGrantsPerLabPerDay} a day`,
     )
   }
   const grantId = nextUnusedGrantId(deps)

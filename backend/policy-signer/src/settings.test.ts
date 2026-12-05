@@ -40,6 +40,7 @@ describe('loadSettings', () => {
     expect(settings.host).toBe('localhost')
     expect(settings.maxOpenGrants).toBe(50)
     expect(settings.maxOpenGrantsPerLab).toBe(3)
+    expect(settings.maxGrantsPerLabPerDay).toBe(10)
     expect(settings.grantsToken).toBe(env.POLICY_SIGNER_TOKEN)
     expect(settings.registryPath).toBe(resolve(import.meta.dirname, '..', '.data', 'grants.json'))
     expect(settings.facilitatorFeePayer).toBe(config.facilitator.feePayer)
@@ -189,8 +190,10 @@ describe('loadSettings', () => {
       GRANT_REGISTRY_PATH: '/tmp/signer/grants.json',
       MAX_OPEN_GRANTS: '2',
       MAX_OPEN_GRANTS_PER_LAB: '1',
+      MAX_GRANTS_PER_LAB_PER_DAY: '4',
     })
     expect(settings).toMatchObject({
+      maxGrantsPerLabPerDay: 4,
       maxOpenGrantsPerLab: 1,
       host: '127.0.0.1',
       port: 9191,
@@ -272,6 +275,11 @@ describe('loadSettings', () => {
       'a per-lab limit that is not a positive integer',
       { MAX_OPEN_GRANTS_PER_LAB: '-1' },
       /MAX_OPEN_GRANTS_PER_LAB/,
+    ],
+    [
+      'a daily limit that is not a positive integer',
+      { MAX_GRANTS_PER_LAB_PER_DAY: '0' },
+      /MAX_GRANTS_PER_LAB_PER_DAY/,
     ],
     ['a cap with more than six decimals', { PER_CALL_CAP_USDC: '0.0000001' }, /PER_CALL_CAP_USDC/],
     ['a cap that is not a number', { PER_CALL_CAP_USDC: 'one' }, /PER_CALL_CAP_USDC/],

@@ -33,6 +33,8 @@ function deps(overrides: Partial<GrantOpenerDeps> = {}): GrantOpenerDeps {
     refundKey: refund,
     maxOpenGrants: 3,
     maxOpenGrantsPerLab: 3,
+    maxGrantsPerLabPerDay: 10,
+    countCreatedToday: async (records) => records.length,
     countOpenGrants: async (records) => records.length,
     createAccount: async (creation) => {
       creations.push(creation)
@@ -124,6 +126,36 @@ describe('grantOpener', () => {
       accountId: '0.0.9003',
     })
     expect(creations).toHaveLength(3)
+  })
+
+  it('refuses a lab that opened the configured number of grants in the last day', async () => {
+    const open = grantOpener(
+      deps({
+        maxOpenGrantsPerLab: 10,
+        maxGrantsPerLabPerDay: 2,
+        countOpenGrants: async () => 0,
+      }),
+    )
+    await open(body)
+    await open(body)
+    await expect(open(body)).rejects.toMatchObject({ reason: 'too_many_grants_for_lab_today' })
+    await expect(open({ ...body, labAccountId: '0.0.601' })).resolves.toBeDefined()
+    expect(creations).toHaveLength(3)
+  })
+
+  it('counts the day only over the asking lab’s grants', async () => {
+    const counted: string[][] = []
+    const open = grantOpener(
+      deps({
+        countCreatedToday: async (records) => {
+          counted.push(records.map((record) => record.labAccountId))
+          return 0
+        },
+      }),
+    )
+    await open({ ...body, labAccountId: '0.0.601' })
+    await open(body)
+    expect(counted.at(-1)).toEqual([])
   })
 
   it('counts only the open grants of the asking lab', async () => {

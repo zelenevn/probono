@@ -57,6 +57,7 @@ const settings: AppSettings = {
   refundKey: PrivateKey.generateED25519(),
   maxOpenGrants: 1,
   maxOpenGrantsPerLab: 3,
+  maxGrantsPerLabPerDay: 10,
   operatorAccountId: OPERATOR,
   facilitatorFeePayer: config.facilitator.feePayer,
   usdcTokenId: USDC,
@@ -501,6 +502,35 @@ describe('a grant opened with the lab signature, names from a faked ENS', () => 
     })
     expect(response).toMatchObject({ status: 409, body: { error: 'too_many_open_grants_for_lab' } })
     expect(created()).toBe(0)
+  })
+
+  it('refuses a lab past its grants for the day on both paths, counting an unreadable new account as created', async () => {
+    const daily = {
+      ...settings,
+      maxOpenGrants: 10,
+      maxOpenGrantsPerLab: 10,
+      maxGrantsPerLabPerDay: 1,
+    }
+    const { call, openSigned, created } = await start(
+      mirrorWithLabs(),
+      new ReservationStore(),
+      daily,
+      labResolver(ens),
+    )
+    const first = await call('POST', '/grants', {
+      labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
+      labAccountId: LAB,
+    })
+    expect(first.status).toBe(201)
+    const second = await call('POST', '/grants', {
+      labGrantKey: PrivateKey.generateED25519().publicKey.toStringRaw(),
+      labAccountId: LAB,
+    })
+    expect(second).toMatchObject({ status: 429, body: { error: 'too_many_grants_for_lab_today' } })
+    await expect(
+      openSigned(signedBody(LAB, 'lab-a.labs.probono.eth'), labAccountKey),
+    ).resolves.toMatchObject({ status: 429, body: { error: 'too_many_grants_for_lab_today' } })
+    expect(created()).toBe(1)
   })
 
   it('refuses a delisted lab and a name that resolves to another account', async () => {
