@@ -81,14 +81,12 @@ describe('migrations', () => {
     const [me] = await sql`
       select current_user as name, current_schema() as schema,
         (select rolsuper from pg_roles where rolname = current_user) as superuser,
-        has_schema_privilege('public', 'CREATE') as public_create,
-        has_schema_privilege('public', 'USAGE') as public_usage`
+        has_schema_privilege('public', 'CREATE') as public_create`
     expect(me).toEqual({
       name: database.role,
       schema: 'web_runner',
       superuser: false,
       public_create: false,
-      public_usage: false,
     })
     const placed = await sql<{ schema: string; name: string }[]>`
       select table_schema as schema, table_name as name from information_schema.tables

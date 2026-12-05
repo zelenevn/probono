@@ -12,7 +12,7 @@ TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet on
 - **The signer's token for opening grants** (`POLICY_SIGNER_TOKEN`), as a setting.
 - It never holds a user's account key. Sign-in proves the account with one wallet signature; the lab's account key stays in the wallet.
 
-Its state is in PostgreSQL (`WEB_RUNNER_DB_URL`); the only folder it needs is a small one for the tools' call records until they are saved (`WEB_RUNNER_RECORDS_DIR`). In Dokploy that is the shared instance `probono-db-hr40lv`, database `probono`, reached over the external network `probono-db`. The login `web_runner` (password `PROBONO_DB_WEB_RUNNER_PASSWORD`) owns the schema `web_runner` and has `search_path = web_runner` set on the role, so the migrations and every query land in that schema with no schema name in the code. It needs no superuser right and no right on `public`. The login and schema are made by the `db-setup` service of the compose file. The tables:
+Its state is in PostgreSQL (`WEB_RUNNER_DB_URL`); the only folder it needs is a small one for the tools' call records until they are saved (`WEB_RUNNER_RECORDS_DIR`). In Dokploy that is the shared instance `probono-db-hr40lv`, database `probono`, reached over the external network `probono-db`. The login `web_runner` (password `PROBONO_DB_WEB_RUNNER_PASSWORD`) owns the schema `web_runner` and has `search_path = web_runner` set on the role, so the migrations and every query land in that schema with no schema name in the code. It needs no superuser right and no create right on `public`. The login and schema are made by the `db-setup` service of the compose file. The tables:
 
 | Table | What |
 | --- | --- |
@@ -98,10 +98,11 @@ npm start
 docker run -d --name probono-db -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=probono \
   -p 127.0.0.1:5432:5432 postgres:17-alpine
 docker exec -i probono-db psql -U postgres -d probono <<'SQL'
-create role web_runner login password 'web_runner';
+create role web_runner login password 'web_runner' nosuperuser nocreatedb nocreaterole noinherit;
 alter role web_runner set search_path = web_runner;
-revoke all on schema public from public;
+revoke create on schema public from public;
 create schema web_runner authorization web_runner;
+revoke all on schema web_runner from public;
 SQL
 ```
 
@@ -299,7 +300,7 @@ npm run check
 npm run test:db
 ```
 
-`npm run check` needs no Docker: the unit tests run the desks against in-memory stores (`test/support/memory-stores.ts`) with the same rules. `npm run test:db` starts a throwaway `postgres:17-alpine` container (label `probono.test=web-runner-db`), gives each test a database prepared like production (a non-superuser login of its own that owns the schema `web_runner`, has it as `search_path`, and has no right on `public`), connects as that login, and removes the container at the end. It covers the migrations from empty and run again (also by two copies at once), every rule above with concurrent attempts from two copies of the store, the encryption round trip, a wrong encryption key refused, no key in clear in any table, pending grants settled after a restart, `/healthz`'s database check, a started call that never ended shown after a restart, the account lock released after a failing task or a failed unlock, `account_busy` when another copy holds an account too long, a pool that stays usable under many concurrent account requests, the connection timeouts, and that every table, `schema_migrations` included, is in `web_runner`. The advisory locks and `pg_terminate_backend` work for that login: a role may signal backends of its own role, and the account lock only ever closes its own connection.
+`npm run check` needs no Docker: the unit tests run the desks against in-memory stores (`test/support/memory-stores.ts`) with the same rules. `npm run test:db` starts a throwaway `postgres:17-alpine` container (label `probono.test=web-runner-db`), gives each test a database prepared like production the way `db-setup` does it (`deploy/dokploy/db-setup/setup.sh` of the platform API branch): a login of its own with `nosuperuser nocreatedb nocreaterole noinherit` that owns the schema `web_runner` and has it as `search_path`, `create` on `public` revoked from everyone, and every right on `web_runner` revoked from everyone else, connects as that login, and removes the container at the end. It covers the migrations from empty and run again (also by two copies at once), every rule above with concurrent attempts from two copies of the store, the encryption round trip, a wrong encryption key refused, no key in clear in any table, pending grants settled after a restart, `/healthz`'s database check, a started call that never ended shown after a restart, the account lock released after a failing task or a failed unlock, `account_busy` when another copy holds an account too long, a pool that stays usable under many concurrent account requests, the connection timeouts, and that every table, `schema_migrations` included, is in `web_runner`. The advisory locks and `pg_terminate_backend` work for that login: a role may signal backends of its own role, and the account lock only ever closes its own connection.
 
 Unit tests fake the signer, the gateway, ENS and the Mirror Node. The paid-call tests run the real `grantCall` of `@probono/tools` against a fake gateway and a fake signer that signs a real transfer with a test policy key. Wallet signatures are made in the tests with ED25519 and ECDSA keys through the wallet's prefix rule. `npm run test:network` has no suite yet.
 

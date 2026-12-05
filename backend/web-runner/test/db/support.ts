@@ -21,14 +21,15 @@ export async function freshDatabase(): Promise<TestDatabase> {
   const root = postgres(admin, { max: 1, onnotice: () => undefined })
   await root.unsafe(`create database ${name}`)
   await root.unsafe(
-    `create role ${role} login password '${password}' nosuperuser nocreatedb nocreaterole`,
+    `create role ${role} login password '${password}' nosuperuser nocreatedb nocreaterole noinherit`,
   )
   await root.unsafe(`alter role ${role} set search_path = web_runner`)
   const adminUrl = new URL(admin)
   adminUrl.pathname = `/${name}`
   const inside = postgres(adminUrl.toString(), { max: 1, onnotice: () => undefined })
-  await inside.unsafe('revoke all on schema public from public')
-  await inside.unsafe(`create schema web_runner authorization ${role}`)
+  await inside.unsafe('revoke create on schema public from public')
+  await inside.unsafe(`create schema if not exists web_runner authorization ${role}`)
+  await inside.unsafe('revoke all on schema web_runner from public')
   await inside.end({ timeout: 1 })
   const url = new URL(admin)
   url.username = role
