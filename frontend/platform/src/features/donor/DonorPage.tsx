@@ -49,6 +49,9 @@ export function DonorPage() {
           Set your mandate, fund your agent with HBAR, and review the five checks it runs before it
           funds a request.
         </p>
+        <p className={s.muted}>
+          New donor? <Link to="/donor/apply">Apply for a donor name</Link> with your Hedera wallet.
+        </p>
         {query.data && (
           <div className={s.meta}>
             <span className={s.metaItem}>

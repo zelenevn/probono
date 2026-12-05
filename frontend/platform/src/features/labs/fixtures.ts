@@ -1,10 +1,12 @@
+import { MOCK_ACCOUNT } from '../../shared/wallet/mockDriver'
 import type { LabApplication, PluginNetwork } from './api'
 
 // Sample data for the walkable /lab flow in previews (VITE_MOCKS=1). Live mode never shows
 // it. Hedera IDs are testnet-shaped but not real accounts. Usage samples live in
 // ./usageFixtures.ts so the grant samples stay out of the /lab bundle.
 
-export const SAMPLE_OWNER_ACCOUNT = '0.0.4823001'
+/** The sample wallet's account (VITE_MOCKS=1). */
+export const SAMPLE_OWNER_ACCOUNT = MOCK_ACCOUNT
 
 export const sampleApplication: LabApplication = {
   id: 'app_01JDX4K7Q2',

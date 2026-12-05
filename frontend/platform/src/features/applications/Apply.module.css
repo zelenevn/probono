@@ -1,0 +1,190 @@
+/* Application screens (lab and donor). Layout from the Lab board (design/project/Lab.dc.html). */
+.page {
+  gap: var(--space-12);
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.lede {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 1.125rem;
+  color: var(--color-text-muted);
+}
+
+.cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--space-12) + var(--space-2));
+  align-items: flex-start;
+}
+
+.main {
+  flex: 999 1 35rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+.side {
+  flex: 1 1 22.5rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+.sideHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.stepHead {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.step {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+}
+
+.body {
+  margin: 0;
+  max-width: 60ch;
+  font-size: 0.9375rem;
+  color: var(--color-text-muted);
+}
+
+.small,
+.note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.connected {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.form,
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.grid2 {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (min-width: 700px) {
+  .grid2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Signing and submission status */
+.status {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.status[data-tone="success"] {
+  border-color: var(--tone-success-border);
+  background: var(--tone-success-bg);
+}
+
+.status[data-tone="danger"] {
+  border-color: var(--tone-danger-border);
+  background: var(--tone-danger-bg);
+}
+
+.statusTitle {
+  margin: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.statusTitle:focus {
+  outline: none;
+}
+
+.statusFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.copy svg {
+  width: 14px;
+  height: 14px;
+}
+
+.message {
+  margin: 0;
+  padding: var(--space-3);
+  max-height: 14rem;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.disclosure summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-link);
+}
+
+.disclosure[open] summary {
+  margin-bottom: var(--space-2);
+}

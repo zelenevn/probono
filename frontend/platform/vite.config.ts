@@ -1,7 +1,12 @@
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
-import { minifyHtml, productionBuild, sharedAssets } from '../vite.shared.config.ts'
+import {
+  isolateWalletDeps,
+  minifyHtml,
+  productionBuild,
+  sharedAssets,
+} from '../vite.shared.config.ts'
 
 const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 // The shared network config (Mirror Node URL, topic and token IDs), imported as JSON.
@@ -10,7 +15,7 @@ const sharedConfigDir = fileURLToPath(new URL('../../packages/shared/config', im
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   envDir: frontendDir,
-  plugins: [react(), sharedAssets(frontendDir), minifyHtml()],
+  plugins: [react(), sharedAssets(frontendDir), minifyHtml(), isolateWalletDeps()],
   // Pre-bundle every dependency the lazy screens use, so the dev server never re-optimizes and
   // reloads mid-visit (which broke lazy imports in CI when tests ran in parallel).
   optimizeDeps: {

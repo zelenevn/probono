@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import planet from '../../../docs/design/assets/planet-160.webp'
 import { env } from '../integrations/env'
+import { WalletMenu } from '../shared/wallet/WalletMenu'
 import s from './Layout.module.css'
 import { ScreenBoundary } from './ScreenBoundary'
 
@@ -11,7 +12,7 @@ const nav = [
   { to: '/payments', label: 'Payments', match: [] },
   { to: '/providers', label: 'Providers', match: [] },
   { to: '/lab', label: 'Lab', match: ['/labs/'] },
-  { to: '/donor', label: 'Donor', match: ['/decisions/'] },
+  { to: '/donor', label: 'Donor', match: ['/donor/', '/decisions/'] },
 ]
 
 const isCurrent = (pathname: string, item: (typeof nav)[number]) =>
@@ -48,6 +49,7 @@ export function Layout() {
           </nav>
           <div className="pb-nav__actions">
             <span className="pb-nav__network">Hedera testnet</span>
+            <WalletMenu />
           </div>
         </div>
       </header>

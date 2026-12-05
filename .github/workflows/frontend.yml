@@ -50,6 +50,11 @@ env:
   PUBLIC_MOCKS: '0'
   VITE_SEPOLIA_RPC_URL: ''
   VITE_PROVIDER_NAMES: ''
+  # Public Reown project ID for Hedera wallet connection (a repository variable, not a secret).
+  # Unset: the platform builds and the Connect button stays disabled with a note.
+  # Public Reown project ID (it ships in the bundle). Read from the repository variable or
+  # secret REOWN_PROJECT_ID, else the team's project `probono` on cloud.reown.com.
+  VITE_REOWN_PROJECT_ID: ${{ vars.REOWN_PROJECT_ID || secrets.REOWN_PROJECT_ID || '970c9f584e186699604a8e5b5b5978b5' }}
 
 jobs:
   check:
