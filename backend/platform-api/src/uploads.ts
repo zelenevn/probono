@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
-import { join } from 'node:path'
 import { defsSchema } from '@probono/shared'
 import type { Feed } from './feed.ts'
-import { readIfPresent, writeAtomically } from './files.ts'
 import { HttpError, header, isRecord } from './http.ts'
 import type { AccountReader } from './mirror.ts'
-import type { NonceBook } from './nonces.ts'
+import type { NonceBook, SpentNonce } from './nonces.ts'
 import type { Route } from './server.ts'
 import { agentSigned, soloKeys, walletSigned } from './signatures.ts'
 import {
@@ -17,8 +15,9 @@ import {
   readTime,
   uploadTemplate,
 } from './signed-text.ts'
+import { type Kind, MAX_UPLOAD_BYTES, type UploadStore } from './upload-store.ts'
 
-export type Kind = 'spec' | 'report'
+export { MAX_UPLOAD_BYTES } from './upload-store.ts'
 
 export type GrantReader = (grantId: string) => Promise<{ labAccountId: string } | null>
 
@@ -33,7 +32,6 @@ export type UploadDeps = {
   now?: () => number
 }
 
-export const MAX_UPLOAD_BYTES = 1024 * 1024
 const MAX_WALLET_BODY_BYTES = Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16 * 1024
 const TIMESTAMP_WINDOW_SECONDS = 60
 const NETWORK = 'hedera:testnet'
@@ -48,27 +46,6 @@ const kinds: Record<Kind, { folder: string; extension: string; contentType: stri
 }
 
 const REPORT_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
-
-export class UploadStore {
-  readonly #dir: string
-
-  constructor(dir: string) {
-    this.#dir = dir
-  }
-
-  #path(kind: Kind, grantId: string): string {
-    const { folder, extension } = kinds[kind]
-    return join(this.#dir, folder, `${grantId}.${extension}`)
-  }
-
-  write(kind: Kind, grantId: string, bytes: Uint8Array): Promise<void> {
-    return writeAtomically(this.#path(kind, grantId), bytes)
-  }
-
-  read(kind: Kind, grantId: string): Promise<Buffer | null> {
-    return readIfPresent(this.#path(kind, grantId))
-  }
-}
 
 function payloadInvalid(detail: string): never {
   throw new HttpError(400, 'payload_invalid', detail)
@@ -135,8 +112,9 @@ async function store(
   grantId: string,
   bytes: Uint8Array,
   sha: string,
+  spent?: SpentNonce,
 ) {
-  await deps.store.write(kind, grantId, bytes)
+  await deps.store.write(kind, grantId, bytes, spent)
   const { folder, extension } = kinds[kind]
   return {
     status: 201,
@@ -242,9 +220,11 @@ async function walletUpload(deps: UploadDeps, kind: Kind, grantId: string, body:
   }
   await checkUploader(deps, grantId, accountId)
   await checkPosted(deps, kind, grantId, accountId, sha)
-  const answer = await store(deps, kind, grantId, bytes, sha)
-  await deps.nonces.record(nonce, expiresAt + CLOCK_SKEW_MS, now)
-  return answer
+  return store(deps, kind, grantId, bytes, sha, {
+    nonce,
+    keepUntil: expiresAt + CLOCK_SKEW_MS,
+    now,
+  })
 }
 
 function kindRoutes(deps: UploadDeps, kind: Kind): Route[] {

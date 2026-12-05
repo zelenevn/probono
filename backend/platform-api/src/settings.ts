@@ -1,4 +1,3 @@
-import { resolve } from 'node:path'
 import { config, entityIdPattern } from '@probono/shared'
 
 export type Env = Record<string, string | undefined>
@@ -12,7 +11,6 @@ export type Settings = {
   webRunnerUrl: string
   allowedOrigins: string[]
   adminToken: string
-  stateDir: string
   requestTopicId: string
   receiptTopicId: string
   pluginVersion: string
@@ -28,7 +26,6 @@ const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_WEB_RUNNER_URL = 'http://localhost:8088'
 const DEFAULT_PLUGIN_VERSION = '0.5.0'
 const MIN_TOKEN_LENGTH = 32
-const defaultStateDir = resolve(import.meta.dirname, '..', '.data')
 
 function optional(env: Env, name: string): string | undefined {
   const value = env[name]?.trim()
@@ -114,10 +111,28 @@ export function loadSettings(env: Env): Settings {
     webRunnerUrl: baseUrl(env, 'WEB_RUNNER_URL', DEFAULT_WEB_RUNNER_URL),
     allowedOrigins: origins(env),
     adminToken: adminToken(env),
-    stateDir: optional(env, 'PLATFORM_STATE_DIR') ?? defaultStateDir,
     requestTopicId: topicId(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id),
     receiptTopicId: topicId(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id),
     pluginVersion: optional(env, 'PROBONO_PLUGIN_VERSION') ?? DEFAULT_PLUGIN_VERSION,
     env,
   }
+}
+
+export function databaseUrl(env: Env): string {
+  const text = optional(env, 'PLATFORM_DB_URL')
+  if (!text) {
+    throw new SettingsError(
+      'environment variable PLATFORM_DB_URL is not set: name the Postgres database, like postgres://user:password@host:5432/platform',
+    )
+  }
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    throw new SettingsError('PLATFORM_DB_URL is not a URL')
+  }
+  if ((url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') || url.hostname === '') {
+    throw new SettingsError('PLATFORM_DB_URL must be a postgres:// URL with a host')
+  }
+  return text
 }

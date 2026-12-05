@@ -1,8 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { PrivateKey } from '@hiero-ledger/sdk'
 import type { NameResolver } from '@probono/tools'
 import { ToolsError } from '@probono/tools'
@@ -15,10 +12,10 @@ import {
   mirrorListKey,
   walletSignatureMap,
 } from '../test/support/keys.ts'
-import { ApplicationStore } from './application-store.ts'
+import type { ApplicationRecord } from './application-store.ts'
 import { applicationRoutes } from './applications.ts'
+import { MemoryApplicationStore, MemoryNonceBook } from './memory-store.ts'
 import type { MirrorAccount } from './mirror.ts'
-import { NonceBook } from './nonces.ts'
 import { createPlatformServer } from './server.ts'
 import { UpstreamError } from './upstream.ts'
 
@@ -41,7 +38,7 @@ const SHARED_AGENT = '0.0.1005'
 
 let accounts: Map<string, MirrorAccount>
 let resolveName: NameResolver
-let dir: string
+let stored: ApplicationRecord[]
 let close: (() => Promise<void>) | undefined
 let base: string
 let nonceCounter = 0
@@ -154,7 +151,7 @@ function agentBody(draft: AgentDraft = {}) {
 }
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'platform-api-'))
+  stored = []
   accounts = new Map([
     [APPLICANT, { key: mirrorKeyOf(applicantKey.publicKey) }],
     [AGENT, { key: mirrorKeyOf(agentKey.publicKey) }],
@@ -174,29 +171,25 @@ afterEach(async () => {
 
 let failingSaves = 0
 
-class FailingStore extends ApplicationStore {
-  override add(
-    record: Parameters<ApplicationStore['add']>[0],
-    admit: Parameters<ApplicationStore['add']>[1],
-  ) {
-    return super.add(record, async (existing) => {
-      await admit(existing)
-      if (failingSaves > 0) {
-        failingSaves -= 1
-        throw new Error('disk full')
-      }
-    })
+class FailingStore extends MemoryApplicationStore {
+  override add(...args: Parameters<MemoryApplicationStore['add']>) {
+    if (failingSaves > 0) {
+      failingSaves -= 1
+      return Promise.reject(new Error('disk full'))
+    }
+    return super.add(...args)
   }
 }
 
 async function startServer() {
   await close?.()
+  const nonces = new MemoryNonceBook()
   const server = createPlatformServer({
     routes: applicationRoutes({
       accounts: async (id) => accounts.get(id) ?? null,
       resolveName: (name, namespace) => resolveName(name, namespace),
-      store: new FailingStore(join(dir, 'applications.json')),
-      nonces: new NonceBook(join(dir, 'nonces.json')),
+      store: new FailingStore(nonces, stored),
+      nonces,
       allowedDomains: [DOMAIN],
       adminToken: ADMIN,
       now: () => NOW,
@@ -589,7 +582,7 @@ describe('POST /applications from a wallet', () => {
       ensTransaction: null,
       signedWith: 'wallet',
     }))
-    await writeFile(join(dir, 'applications.json'), JSON.stringify({ applications: seeded }))
+    stored = seeded as ApplicationRecord[]
     await startServer()
     await expectRefusal(
       walletBody({ form: labForm('one-more'), accountId: ECDSA_APPLICANT, key: ecdsaApplicantKey }),
@@ -760,6 +753,19 @@ describe('the admin route', () => {
     const rejected = await decide(id, { decision: 'reject', reason: 'not a lab' })
     expect(rejected.body).toMatchObject({ status: 'rejected', rejectionReason: 'not a lab' })
     expect((await decide('app-0000000000000000', { decision: 'approve' })).status).toBe(404)
+  })
+
+  it('refuses a reason with a NUL, a lone surrogate or more than 2000 characters', async () => {
+    const id = await submitted()
+    for (const reason of ['not\u0000a lab', 'not a lab \ud800', 'x'.repeat(2001)]) {
+      const answer = await decide(id, { decision: 'reject', reason })
+      expect(answer.status).toBe(400)
+      expect(answer.body.error).toBe('payload_invalid')
+    }
+    expect((await get(`/applications/${id}`)).body.status).toBe('submitted')
+    const longest = await decide(id, { decision: 'reject', reason: ` ${'x'.repeat(2000)} ` })
+    expect(longest.status).toBe(200)
+    expect(longest.body.rejectionReason).toBe('x'.repeat(2000))
   })
 
   it('cannot move a rejected application', async () => {

@@ -1,8 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { PrivateKey } from '@hiero-ledger/sdk'
 import type { TopicMessage } from '@probono/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -14,10 +11,10 @@ import {
   walletSignatureMap,
 } from '../test/support/keys.ts'
 import type { Feed } from './feed.ts'
+import { MemoryNonceBook, MemoryUploadStore } from './memory-store.ts'
 import type { MirrorAccount } from './mirror.ts'
-import { NonceBook } from './nonces.ts'
 import { createPlatformServer } from './server.ts'
-import { MAX_UPLOAD_BYTES, UploadStore, uploadRoutes } from './uploads.ts'
+import { MAX_UPLOAD_BYTES, uploadRoutes } from './uploads.ts'
 import { UpstreamError } from './upstream.ts'
 
 const GRANT = 'grant-0011223344556677'
@@ -41,13 +38,13 @@ const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).d
 
 let failingWrites = 0
 
-class FailingUploadStore extends UploadStore {
-  override write(kind: 'spec' | 'report', grantId: string, bytes: Uint8Array) {
+class FailingUploadStore extends MemoryUploadStore {
+  override write(...args: Parameters<MemoryUploadStore['write']>) {
     if (failingWrites > 0) {
       failingWrites -= 1
       return Promise.reject(new Error('disk full'))
     }
-    return super.write(kind, grantId, bytes)
+    return super.write(...args)
   }
 }
 
@@ -58,12 +55,12 @@ beforeEach(async () => {
     [OTHER, { key: mirrorKeyOf(otherKey.publicKey) }],
   ])
   grants = async (grantId) => (grantId === GRANT ? { labAccountId: LAB } : null)
-  const dir = await mkdtemp(join(tmpdir(), 'platform-uploads-'))
+  const nonces = new MemoryNonceBook()
   const feed: Feed = { messages: async () => feedMessages }
   const server = createPlatformServer({
     routes: uploadRoutes({
-      store: new FailingUploadStore(dir),
-      nonces: new NonceBook(join(dir, 'nonces.json')),
+      store: new FailingUploadStore(nonces),
+      nonces,
       accounts: async (id) => accounts.get(id) ?? null,
       grants: (grantId) => grants(grantId),
       feed,

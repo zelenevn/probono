@@ -32,12 +32,10 @@ export type ApplicationDeps = {
 
 export const NETWORK = 'hedera:testnet'
 const MESSAGE_VERSION = '1'
-const HOUR_MS = 60 * 60 * 1000
-const PER_ACCOUNT_PER_HOUR = 5
-const ALL_PER_HOUR = 30
 const MAX_FORM_FIELDS = 40
 const MAX_FORM_VALUE = 4_000
 const MAX_LABEL = 40
+const MAX_REASON = 2_000
 const MAX_APPLICATION_BYTES = 256 * 1024
 const accountPattern = new RegExp(defsSchema.$defs.account.pattern)
 const labelPattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/
@@ -266,30 +264,6 @@ function ownerKeyOn(applicantKey: unknown, agentKey: unknown, same: boolean): bo
   return allKeys(applicantKey).some((key) => agentKeys.some((other) => sameKey(key, other)))
 }
 
-function admit(record: ApplicationRecord, now: number) {
-  return (existing: ApplicationRecord[]) => {
-    const open = existing.find(
-      (other) => other.ensName === record.ensName && other.status !== 'rejected',
-    )
-    if (open) {
-      throw new HttpError(
-        409,
-        'name_taken',
-        `application ${open.id} already asks for ${record.ensName}`,
-      )
-    }
-    const recent = existing.filter((other) => now - Date.parse(other.submittedAt) < HOUR_MS)
-    const fromAccount = recent.filter((other) => other.ownerAccount === record.ownerAccount)
-    if (fromAccount.length >= PER_ACCOUNT_PER_HOUR || recent.length >= ALL_PER_HOUR) {
-      throw new HttpError(
-        429,
-        'too_many_applications',
-        `at most ${PER_ACCOUNT_PER_HOUR} applications from one account and ${ALL_PER_HOUR} in all in an hour`,
-      )
-    }
-  }
-}
-
 async function submit(body: unknown, deps: ApplicationDeps): Promise<ApplicationRecord> {
   const now = (deps.now ?? Date.now)()
   const submission = readSubmission(body, deps)
@@ -335,12 +309,11 @@ async function submit(body: unknown, deps: ApplicationDeps): Promise<Application
     ensTransaction: null,
     signedWith: submission.signedWith,
   }
-  const saved = await deps.store.add(record, async (existing) => {
-    admit(record, now)(existing)
-    await deps.nonces.refuseSeen(claim.nonce)
+  return deps.store.add(record, {
+    nonce: claim.nonce,
+    keepUntil: claim.expiresAt + CLOCK_SKEW_MS,
+    now,
   })
-  await deps.nonces.record(claim.nonce, claim.expiresAt + CLOCK_SKEW_MS, now)
-  return saved
 }
 
 export function publicView(record: ApplicationRecord) {
@@ -366,7 +339,14 @@ function readDecision(body: unknown): Decision {
     if (typeof body.reason !== 'string' || body.reason.trim().length === 0) {
       payloadInvalid('reject needs a reason')
     }
-    return { decision: 'reject', reason: body.reason.trim() }
+    const reason = body.reason.trim()
+    if (!reason.isWellFormed() || reason.includes('\u0000')) {
+      payloadInvalid('the reason holds an invalid character')
+    }
+    if (reason.length > MAX_REASON) {
+      payloadInvalid(`the reason must be at most ${MAX_REASON} characters`)
+    }
+    return { decision: 'reject', reason }
   }
   if (body.decision === 'ens_transaction') {
     if (
@@ -420,7 +400,7 @@ export function applicationRoutes(deps: ApplicationDeps): Route[] {
         const account = url.searchParams.get('account') ?? ''
         if (!accountPattern.test(account))
           payloadInvalid('account must be an account ID like 0.0.1234')
-        const mine = (await deps.store.all()).filter((record) => record.ownerAccount === account)
+        const mine = await deps.store.ownedBy(account)
         return {
           status: 200,
           body: {

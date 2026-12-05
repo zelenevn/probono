@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${PROBONO_DB_ADMIN_PASSWORD:-}" ]; then
+  echo "db-setup: PROBONO_DB_ADMIN_PASSWORD is not set; set it in Dokploy (the password of probono_admin)" >&2
+  exit 1
+fi
+
+export PGHOST="${PROBONO_DB_HOST:-probono-db-hr40lv}"
+export PGPORT="${PROBONO_DB_PORT:-5432}"
+export PGDATABASE="${PROBONO_DB_NAME:-probono}"
+export PGUSER="${PROBONO_DB_ADMIN_USER:-probono_admin}"
+export PGPASSWORD="$PROBONO_DB_ADMIN_PASSWORD"
+export PGCONNECT_TIMEOUT=10
+
+tries=0
+until pg_isready -q; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 30 ]; then
+    echo "db-setup: $PGHOST:$PGPORT/$PGDATABASE does not answer" >&2
+    exit 1
+  fi
+  sleep 2
+done
+
+psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse -c 'revoke create on schema public from public'
+
+for name in indexer auditor policy_signer platform_api web_runner provider_gateway; do
+  variable="PROBONO_DB_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_PASSWORD"
+  eval "value=\${$variable:-}"
+  if [ -z "$value" ]; then
+    echo "db-setup: $variable is empty; skipping login $name"
+    continue
+  fi
+  psql -X -q -v ON_ERROR_STOP=1 -v login="$name" -v source="$variable" <<'SQL'
+\set VERBOSITY terse
+set client_min_messages = warning;
+\getenv secret :source
+select format('create role %I login', :'login')
+where not exists (select from pg_roles where rolname = :'login') \gexec
+select format('alter role %I with login nosuperuser nocreatedb nocreaterole noinherit password %L', :'login', :'secret') \gexec
+\unset secret
+select format('create schema if not exists %I authorization %I', :'login', :'login') \gexec
+select format('alter schema %I owner to %I', :'login', :'login') \gexec
+select format('revoke all on schema %I from public', :'login') \gexec
+select format('alter role %I set search_path = %I', :'login', :'login') \gexec
+SQL
+  echo "db-setup: login $name and schema $name are ready"
+done
+
+echo "db-setup: done"

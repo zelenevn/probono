@@ -1,5 +1,5 @@
-import { JsonFile } from './files.ts'
 import { HttpError } from './http.ts'
+import type { SpentNonce } from './nonces.ts'
 
 export type Role = 'lab' | 'donor' | 'provider'
 export type ApplicationStatus = 'submitted' | 'approved' | 'name_issued' | 'rejected'
@@ -29,7 +29,17 @@ export type Decision =
   | { decision: 'ens_transaction'; ensTransaction: string }
   | { decision: 'name_issued'; ensTransaction: string | null }
 
-type Document = { applications: ApplicationRecord[] }
+export type ApplicationStore = {
+  all(): Promise<ApplicationRecord[]>
+  ownedBy(account: string): Promise<ApplicationRecord[]>
+  get(id: string): Promise<ApplicationRecord | null>
+  add(record: ApplicationRecord, spent: SpentNonce): Promise<ApplicationRecord>
+  decide(id: string, decision: Decision, now: number): Promise<ApplicationRecord>
+}
+
+export const HOUR_MS = 60 * 60 * 1000
+export const PER_ACCOUNT_PER_HOUR = 5
+export const ALL_PER_HOUR = 30
 
 const moves: Record<Decision['decision'], { from: ApplicationStatus[]; to: ApplicationStatus }> = {
   approve: { from: ['submitted'], to: 'approved' },
@@ -38,56 +48,46 @@ const moves: Record<Decision['decision'], { from: ApplicationStatus[]; to: Appli
   name_issued: { from: ['approved'], to: 'name_issued' },
 }
 
-export class ApplicationStore {
-  readonly #file: JsonFile<Document>
+export function nameTaken(openId: string, ensName: string): HttpError {
+  return new HttpError(409, 'name_taken', `application ${openId} already asks for ${ensName}`)
+}
 
-  constructor(path: string) {
-    this.#file = new JsonFile<Document>(path, () => ({ applications: [] }))
-  }
+export function tooManyApplications(): HttpError {
+  return new HttpError(
+    429,
+    'too_many_applications',
+    `at most ${PER_ACCOUNT_PER_HOUR} applications from one account and ${ALL_PER_HOUR} in all in an hour`,
+  )
+}
 
-  async all(): Promise<ApplicationRecord[]> {
-    return (await this.#file.read()).applications
-  }
+export function unknownApplication(id: string): HttpError {
+  return new HttpError(404, 'unknown_application', `no application ${id}`)
+}
 
-  async get(id: string): Promise<ApplicationRecord | null> {
-    return (await this.all()).find((record) => record.id === id) ?? null
+export function decided(
+  record: ApplicationRecord,
+  decision: Decision,
+  now: number,
+): ApplicationRecord {
+  const move = moves[decision.decision]
+  if (!move.from.includes(record.status)) {
+    throw new HttpError(
+      409,
+      'invalid_transition',
+      `application ${record.id} is ${record.status}; ${decision.decision} needs ${move.from.join(' or ')}`,
+    )
   }
-
-  add(
-    record: ApplicationRecord,
-    admit: (existing: ApplicationRecord[]) => Promise<void> | void,
-  ): Promise<ApplicationRecord> {
-    return this.#file.update(async (document) => {
-      await admit(document.applications)
-      return { value: { applications: [...document.applications, record] }, result: record }
-    })
+  const at = new Date(now).toISOString()
+  const next: ApplicationRecord = { ...record, status: move.to }
+  if (decision.decision === 'approve') next.approvedAt = at
+  if (decision.decision === 'reject') {
+    next.rejectedAt = at
+    next.rejectionReason = decision.reason
   }
-
-  decide(id: string, decision: Decision, now: number): Promise<ApplicationRecord> {
-    return this.#file.update((document) => {
-      const record = document.applications.find((candidate) => candidate.id === id)
-      if (!record) throw new HttpError(404, 'unknown_application', `no application ${id}`)
-      const move = moves[decision.decision]
-      if (!move.from.includes(record.status)) {
-        throw new HttpError(
-          409,
-          'invalid_transition',
-          `application ${id} is ${record.status}; ${decision.decision} needs ${move.from.join(' or ')}`,
-        )
-      }
-      const at = new Date(now).toISOString()
-      record.status = move.to
-      if (decision.decision === 'approve') record.approvedAt = at
-      if (decision.decision === 'reject') {
-        record.rejectedAt = at
-        record.rejectionReason = decision.reason
-      }
-      if (decision.decision === 'ens_transaction') record.ensTransaction = decision.ensTransaction
-      if (decision.decision === 'name_issued') {
-        record.nameIssuedAt = at
-        record.ensTransaction = decision.ensTransaction ?? record.ensTransaction
-      }
-      return { value: document, result: record }
-    })
+  if (decision.decision === 'ens_transaction') next.ensTransaction = decision.ensTransaction
+  if (decision.decision === 'name_issued') {
+    next.nameIssuedAt = at
+    next.ensTransaction = decision.ensTransaction ?? record.ensTransaction
   }
+  return next
 }

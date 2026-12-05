@@ -1,5 +1,6 @@
 import { config } from '@probono/shared'
 import { saucerswapTestnet } from '@probono/tools'
+import { errorMessage } from './http.ts'
 import type { PolicyKeySource } from './policy-key.ts'
 import type { Route } from './server.ts'
 import type { Settings } from './settings.ts'
@@ -13,13 +14,41 @@ function ensNames(): Record<string, string> {
   )
 }
 
-export function configRoutes(settings: Settings, policyKey: PolicyKeySource): Route[] {
+export function watchedHealth(
+  check: () => Promise<void>,
+  log: (line: string) => void,
+): () => Promise<boolean> {
+  let wasHealthy = true
+  return async () => {
+    try {
+      await check()
+      if (!wasHealthy) log('healthz: the database answers again')
+      wasHealthy = true
+    } catch (error) {
+      if (wasHealthy) log(`healthz: the database does not answer: ${errorMessage(error)}`)
+      wasHealthy = false
+    }
+    return wasHealthy
+  }
+}
+
+export function configRoutes(
+  settings: Settings,
+  policyKey: PolicyKeySource,
+  healthy: () => Promise<boolean> = async () => true,
+): Route[] {
   return [
     {
       method: 'GET',
       pattern: /^\/healthz$/,
       access: 'public',
-      handle: async () => ({ status: 200, body: { status: 'ok' } }),
+      handle: async () => {
+        if (await healthy().catch(() => false)) return { status: 200, body: { status: 'ok' } }
+        return {
+          status: 503,
+          body: { error: 'database_unavailable', detail: 'the database does not answer' },
+        }
+      },
     },
     {
       method: 'GET',

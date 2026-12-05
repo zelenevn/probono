@@ -6,20 +6,36 @@ A small HTTP service for the public platform and for agents: registration for la
 
 - **No key.** No Hedera key, no ENS key, no signer token. It verifies signatures; it never makes one.
 - **The admin token** (`PLATFORM_ADMIN_TOKEN`), which only lets the admin decide applications.
-- **A folder of files** under `PLATFORM_STATE_DIR`, each written atomically (a temporary file, then a rename):
-  - `applications.json`: every application with its form, status and times;
-  - `nonces.json`: the nonces of signed texts whose application or upload was saved, kept until their texts expire; a nonce counts as used only after the save;
-  - `specs/<grantId>.md` and `reports/<grantId>.html`: the uploaded bytes, exactly as sent.
+- **Its own Postgres database** (`PLATFORM_DB_URL`), and nothing on disk:
+  - `applications`: every application with its form, status and times;
+  - `spent_nonces`: the nonces of signed texts whose application or upload was saved, kept until their texts expire; a nonce counts as used only after the save;
+  - `uploads`: the uploaded specifications and reports, their bytes exactly as sent, with their SHA-256, size and time.
+
+See [The database](#the-database) for the schema and the rules it enforces.
 
 Everything in it was written by strangers. Downloads are served with `X-Content-Type-Options: nosniff`, and reports with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`, so nothing in them runs on this origin.
 
 ## Run it
 
+Locally, one Postgres with the same layout as on Dokploy (database `probono`, admin `probono_admin`, one login and schema per service) is prepared by the same setup image the deployment uses, `deploy/dokploy/db-setup`. From the repository root, with hex passwords of your own:
+
+```sh
+docker network create probono-local
+docker run -d --name probono-db --network probono-local -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=probono_admin -e POSTGRES_PASSWORD="$PROBONO_DB_ADMIN_PASSWORD" -e POSTGRES_DB=probono postgres:17-alpine
+docker build -t probono/db-setup deploy/dokploy/db-setup
+docker run --rm --network probono-local -e PROBONO_DB_HOST=probono-db \
+  -e PROBONO_DB_ADMIN_PASSWORD -e PROBONO_DB_PLATFORM_API_PASSWORD probono/db-setup
+```
+
+Then set `PLATFORM_DB_URL=postgres://platform_api:<PROBONO_DB_PLATFORM_API_PASSWORD>@127.0.0.1:5432/probono` in the root `.env`, and:
+
 ```sh
 cd backend/platform-api
 npm install
 npm start          # reads ../../.env when it exists
-npm run check      # typecheck, Biome, unit tests
+npm run check      # typecheck, Biome, unit tests; no Docker
+npm run test:db    # the store against a real Postgres in a throwaway container; needs Docker
 ```
 
 The image is built from the repository root, because it installs `packages/shared` and `agents/tools`:
@@ -28,7 +44,7 @@ The image is built from the repository root, because it installs `packages/share
 docker build -f backend/platform-api/Dockerfile -t probono/platform-api .
 ```
 
-It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api`, and has a health check on `/healthz`.
+It runs as the `node` user, needs no volume (its state is in Postgres; the image carries the migrations in `migrations/`), and has a health check on `/healthz`.
 
 ## Settings
 
@@ -36,9 +52,9 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | --- | --- | --- |
 | `PLATFORM_ADMIN_TOKEN` | required | Bearer token of the admin routes and the admin's command, at least 32 characters |
 | `PLATFORM_ALLOWED_ORIGINS` | required | Comma-separated origins, such as `https://probono-platform.example`, whose pages may call the signed routes. Their hosts are also the domains a signed text may name |
+| `PLATFORM_DB_URL` | required | The Postgres database as the `platform_api` login, `postgres://platform_api:<password>@host:5432/probono`. On Dokploy compose builds it from `PROBONO_DB_PLATFORM_API_PASSWORD`, which is hex (`openssl rand -hex 32`) so it needs no escaping in the URL |
 | `PLATFORM_API_URL` | `http://localhost:8087` | The address to listen on; the image sets `http://0.0.0.0:8087` |
 | `PLATFORM_API_PUBLIC_URL` | the listen address | The public address, used in the `url` of an upload |
-| `PLATFORM_STATE_DIR` | `.data` in this folder | The state folder; the image sets `/var/lib/platform-api` |
 | `POLICY_SIGNER_URL` | `http://localhost:8081` | Where the service reaches the signer for `/policy-key` and `/grants/{id}` |
 | `POLICY_SIGNER_PUBLIC_URL` | `POLICY_SIGNER_URL` | The signer's address shown in `/config` |
 | `WEB_RUNNER_URL` | `http://localhost:8088` | The web runner's address shown in `/config` |
@@ -47,7 +63,48 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | `PROBONO_PLUGIN_VERSION` | `0.5.0` | The plugin version shown in `/config` |
 | `PROBONO_PLATFORM_API_URL` | `http://localhost:8087` | Read by the admin's command only: the service it talks to |
 
-Values like `0.0.xxxxx` count as unset. Without `PLATFORM_ADMIN_TOKEN` or `PLATFORM_ALLOWED_ORIGINS` the service refuses to start and names the setting. When the signer's policy key cannot be read, the service logs why, once each time that changes, and never logs the key.
+Values like `0.0.xxxxx` count as unset. Without `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` or `PLATFORM_DB_URL` the service refuses to start and names the setting. It also refuses to start when the database cannot be reached (`cannot reach the database <host>:<port>/<name> (PLATFORM_DB_URL): <reason>`, never the password) or cannot be migrated. When the signer's policy key cannot be read, the service logs why, once each time that changes, and never logs the key.
+
+## The database
+
+The schema `platform_api` in the backend's shared Postgres 17 instance (on Dokploy `probono-db-hr40lv`, database `probono`; see `deploy/dokploy/README.md`). The service logs in as `platform_api`, which owns that schema, has no rights on any other, and has `search_path = platform_api`, so the migrations and queries name no schema and every table, `schema_migrations` included, lands in `platform_api`. The login and schema are made by `db-setup` before the service starts. Every piece of state is in it, uploads included: they are at most 1 MB, which `bytea` holds well, and one store means one backup and one transaction for an upload and its nonce. Backups are Dokploy's backups of the whole instance.
+
+**Migrations.** The service creates and migrates the schema itself at startup, before it listens. The migrations are the numbered SQL files in `migrations/` (`0001_initial.sql`, …), applied in order in one transaction under an advisory lock, each recorded in `schema_migrations`; a rerun applies nothing, and two instances starting at once apply each file once. A new change is a new file with the next number; an applied file is never edited.
+
+**Schema** (`migrations/0001_initial.sql`):
+
+| Table | Columns | Constraints |
+| --- | --- | --- |
+| `applications` | `seq` (insertion order), `id`, `role`, `status`, `ens_name`, `label`, `agent_account`, `owner_account`, `owner_key_on_agent_account`, `form` (`json`, kept as sent, key order included), `submitted_at`, `approved_at`, `name_issued_at`, `rejected_at` (`timestamptz`), `rejection_reason`, `ens_transaction`, `signed_with` | primary key `id`; `role`, `status`, `signed_with` checked against their values; partial unique index `applications_open_name` on `ens_name` where `status <> 'rejected'` |
+| `spent_nonces` | `nonce`, `keep_until` | primary key `nonce` |
+| `uploads` | `kind` (`spec` or `report`), `grant_id`, `bytes` (`bytea`), `sha256` and `size` (computed by Postgres from the bytes), `updated_at` | primary key `(kind, grant_id)`; `bytes` at most 1 048 576 bytes |
+
+**Rules under concurrent requests.** The checks are made in the same order as the routes describe, and the database makes them hold when requests arrive at once:
+
+| Rule | Guarded by |
+| --- | --- |
+| A nonce is used once, by an application or an upload | The primary key of `spent_nonces`. The nonce is inserted (`on conflict do nothing`) in the same transaction as the application or the upload; when the insert finds it, the request is `409 nonce_reused` and the transaction rolls back. A save that fails rolls the nonce back with it, so it stays unspent. Expired nonces are deleted in the same transaction, skipping rows another transaction holds |
+| At most one application that is not rejected asks for a name | Every new application is admitted under a transaction-level advisory lock (`pg_advisory_xact_lock`), so admissions run one at a time, as the file version's queue did; the open application is looked up under it (`409 name_taken`, naming it). The partial unique index `applications_open_name` is the last line: no second open application can exist even outside the lock |
+| At most 5 applications from one account and 30 in all in an hour | Counted under the same advisory lock, so two requests can never both see room for one more (`429 too_many_applications`) |
+| The allowed state moves | A decision reads the application with `select … for update`, checks the move against the rules, and updates it in the same transaction, so two decisions on one application are applied one after the other and the second sees the first (`409 invalid_transition`) |
+| Upload replace until posted, then locked | Unchanged: the lock comes from the request feed (`already_posted`); the store replaces the row with an upsert on `(kind, grant_id)` |
+
+**Timeouts.** Every connection is opened with:
+
+| Setting | Value | Why this value |
+| --- | --- | --- |
+| `statement_timeout` | 10 s | The largest statement is the upsert of a 1 MB upload, which takes milliseconds; a statement still running after 10 s is a stalled database |
+| `lock_timeout` | 5 s | Admissions hold the advisory lock for a few milliseconds and a decision holds its row lock as briefly, so waiting 5 s means the holder is stuck; it also covers the migration lock at startup |
+| `idle_in_transaction_session_timeout` | 15 s | No transaction waits on anything outside the database, so a session idle inside one has lost its client; Postgres ends it and frees its locks |
+| TCP keepalive | every 30 s | A connection whose peer vanished is noticed and dropped instead of waited on |
+
+A connection attempt gives up after 5 s. A request that hits any of these limits fails with `500 internal_error` in bounded time and never holds the advisory lock beyond them.
+
+**Failures.** A query that fails during a request is `500 internal_error` and is logged; it is never a refusal of the caller. `GET /healthz` answers `503 { "error": "database_unavailable" }` while the database does not answer within 3 seconds, and logs why (`healthz: the database does not answer: <reason>`) once when it goes down and once when it answers again, never the URL or the password.
+
+**Existing data.** The production volume `platform-api-state` was empty when the service moved to Postgres, so nothing was imported and there is no importer; the volume is no longer used and can be removed.
+
+**Tests.** `npm test` runs the routes and the store rules against the in-memory store (`src/memory-store.ts`), with no Docker. `npm run test:db` starts a throwaway `postgres:17-alpine` container on a random local port with the instance's layout (`test/db/global-setup.ts`: database `probono`, admin `probono_admin`), prepares it with `deploy/dokploy/db-setup/setup.sh` exactly as on Dokploy, gives each test a fresh copy of that database (`create database … template probono`) and connects as `platform_api`; it checks that every table lands in `platform_api` and none in `public`, and then runs the same store rules against Postgres (`test/support/store-contract.ts`), the migrations, the schema's constraints, the upload routes and `/healthz` on Postgres, and removes the container at the end.
 
 ## Signatures
 
@@ -87,6 +144,8 @@ Every answer is JSON unless stated; errors are `{ "error": "<code>", "detail": "
 curl https://probono-platform-api.zlnck.dev/healthz
 {"status":"ok"}
 ```
+
+`503 database_unavailable` while the database does not answer.
 
 ### `GET /config`
 
@@ -136,7 +195,7 @@ curl 'https://probono-platform-api.zlnck.dev/applications?account=0.0.11749487'
 Admin. Bearer `PLATFORM_ADMIN_TOKEN`, compared in constant time. Body one of:
 
 - `{ "decision": "approve" }`: submitted to approved;
-- `{ "decision": "reject", "reason": "…" }`: submitted or approved to rejected;
+- `{ "decision": "reject", "reason": "…" }`: submitted or approved to rejected. The reason is trimmed and must be valid Unicode without a NUL character and at most 2,000 characters (`400 payload_invalid` otherwise);
 - `{ "decision": "ens_transaction", "ensTransaction": "0x…" }`: saves the ENS transaction on an approved application, which stays approved; the admin's command sends it as soon as the ENS write returns its hash;
 - `{ "decision": "name_issued" }`, with `"ensTransaction": "0x…"` or with the hash missing or `null`: approved to name_issued. A missing or `null` hash keeps the hash already saved; `ensTransaction` stays `null` only for a name issued outside the command.
 

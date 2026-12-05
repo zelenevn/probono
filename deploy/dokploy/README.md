@@ -9,8 +9,9 @@ The whole backend runs on Dokploy at https://dokploy.zlnck.dev, project `probono
 | `policy-signer` | https://probono-signer.zlnck.dev | Opens grants and decides payments; names from ENS on Sepolia (`probono.eth`) |
 | `auditor` | https://probono-auditor.zlnck.dev | Audits receipts; Postgres `auditor-db`, `auditor-worker` with Ollama (`llama3.2:3b`) as the reference. Registry in [`config/auditor-registry.json`](./config/auditor-registry.json) |
 | `simple-adapter`, `indexer-db`, `auditor-db`, `auditor-worker`, `ollama` | not public | Only on the stack's own network |
-| `platform-api` | https://probono-platform-api.zlnck.dev | Registration, `/config`, request checks, specifications and reports; holds no key. State in the volume `platform-api-state` |
+| `platform-api` | https://probono-platform-api.zlnck.dev | Registration, `/config`, request checks, specifications and reports; holds no key. State in the shared Postgres, schema `platform_api` |
 | `web-runner` | https://probono-web-runner.zlnck.dev | Opens grants and runs paid calls for labs signed in with a wallet; opens grants at `policy-signer` with its token; volume `web-runner-state` holds those grants' lab keys |
+| `db-setup` | not public | Runs once per deploy and exits: creates or updates the logins and schemas on the shared Postgres (see [Shared Postgres](#shared-postgres)); the services that use the database start after it succeeds |
 
 Topology: the shared request feed `0.0.11726411`, provider names from ENS, receipts on `RECEIPT_TOPIC` (default: the scratch topic `0.0.11730527`, as the netcup stack; `0.0.11726414` is the shared log). The indexer trusts grants opened by `HEDERA_OPERATOR_ID`, the signer's operator.
 
@@ -45,8 +46,26 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 | `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` | for the platform API | The admin token (32+ characters) and the frontend's origins, comma-separated; without either only the platform API fails to start. `PLATFORM_API_PUBLIC_URL`, `POLICY_SIGNER_PUBLIC_URL` and `WEB_RUNNER_URL` have defaults in `compose.yaml` |
 | `WEB_RUNNER_ALLOWED_ORIGINS`, `PROBONO_POLICY_KEY` | for the web runner | The platform's origins, comma-separated, and the policy public key as raw hex (the signer's `GET /policy-key`); it also uses `POLICY_SIGNER_TOKEN`. Without them only the web runner fails to start |
+| `PROBONO_DB_ADMIN_PASSWORD` | for the database | The password of `probono_admin` on the shared Postgres, as set in Dokploy's Postgres service. Without it `db-setup` stops with a clear message, and the services that use the database do not start |
+| `PROBONO_DB_INDEXER_PASSWORD`, `PROBONO_DB_AUDITOR_PASSWORD`, `PROBONO_DB_POLICY_SIGNER_PASSWORD`, `PROBONO_DB_PLATFORM_API_PASSWORD`, `PROBONO_DB_WEB_RUNNER_PASSWORD`, `PROBONO_DB_PROVIDER_GATEWAY_PASSWORD` | each for its service | The password of each service's login, hex only (`openssl rand -hex 32`), because compose writes it into the service's database URL. An empty one makes `db-setup` skip that login; the platform API needs `PROBONO_DB_PLATFORM_API_PASSWORD` |
 
 A change to a variable takes effect at the next deploy (Dokploy → Deploy, or run the workflow).
+
+## Shared Postgres
+
+Every backend service that keeps state in Postgres uses one instance managed by Dokploy, not part of this compose file: the Postgres service `probono-db-hr40lv` (port 5432, database `probono`, admin `probono_admin`). The compose services reach it over the external Docker network `dokploy-network`, so each one that uses it lists `networks: [default, dokploy-network]`.
+
+**One login and one schema per service:** `indexer`, `auditor`, `policy_signer`, `platform_api`, `web_runner`, `provider_gateway`. Each login owns the schema of the same name and has `search_path` set to it, so a service connects with a plain URL, `postgres://<login>:<password>@probono-db-hr40lv:5432/probono`, and its migrations create their tables in its own schema without naming it. No login has any right on another login's schema, and `CREATE` on `public` is revoked from `PUBLIC`.
+
+**`db-setup`** ([`db-setup/`](./db-setup)) is a one-shot service (`restart: "no"`) built from `postgres:17-alpine`. At every deploy it connects as `probono_admin` and, for each login whose `PROBONO_DB_<NAME>_PASSWORD` is set: creates the role if it is missing, sets its password (so changing the variable and redeploying rotates it), creates the schema `AUTHORIZATION` the role if it is missing, sets the role's `search_path`, and revokes `PUBLIC`'s rights on the schema. A login whose variable is empty is skipped with a log line, so the logins can be filled in one at a time. It never prints a password: the script reads each one with psql's `\getenv`. Without `PROBONO_DB_ADMIN_PASSWORD` it exits non-zero, and the services that depend on it (`condition: service_completed_successfully`) do not start. `./db-setup/test.sh` checks all of this against a throwaway Postgres container (two runs, isolation, rotation, no password in the output).
+
+**Setup order:**
+
+1. Create the Postgres service in Dokploy (done: `probono-db-hr40lv`) and note its admin password.
+2. Set `PROBONO_DB_ADMIN_PASSWORD` and each service's `PROBONO_DB_<NAME>_PASSWORD` (hex) in the compose service's environment.
+3. Deploy. `db-setup` runs first; the services that use the database start once it has succeeded and migrate their own schemas.
+
+**Backups:** Dokploy's Postgres backups of `probono-db-hr40lv` (Dokploy → the Postgres service → Backups) cover every service's schema at once.
 
 ## One-time setup
 

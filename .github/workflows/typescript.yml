@@ -3,7 +3,8 @@ name: typescript
 # Typecheck, Biome and unit tests of the TypeScript packages outside frontend/ and spikes/.
 # Offline only: the network suites (npm run test:network) need testnet accounts and are not
 # run, but the typecheck covers their files. Lint and tests also run when an earlier check
-# failed, so one push shows every failure.
+# failed, so one push shows every failure. backend/platform-api also runs its database tests
+# (npm run test:db), which start a throwaway postgres:17-alpine container with the runner's Docker.
 #
 # The packages depend on each other through file: links, so one change can break another:
 #   packages/shared        built to dist/, which the others import
@@ -30,6 +31,7 @@ on:
       - .github/scripts/install-node.sh
       - backend/platform-api/**
       - backend/web-runner/**
+      - deploy/dokploy/db-setup/**
   pull_request:
     paths:
       - packages/shared/**
@@ -40,6 +42,7 @@ on:
       - .github/scripts/install-node.sh
       - backend/platform-api/**
       - backend/web-runner/**
+      - deploy/dokploy/db-setup/**
   workflow_dispatch:
 
 permissions:
@@ -128,3 +131,8 @@ jobs:
         if: ${{ !cancelled() && (success() || steps.typecheck.outcome == 'failure' || steps.lint.outcome == 'failure') }}
         working-directory: ${{ matrix.package }}
         run: npm test
+
+      - name: Database tests
+        if: ${{ !cancelled() && matrix.package == 'backend/platform-api' }}
+        working-directory: ${{ matrix.package }}
+        run: npm run test:db

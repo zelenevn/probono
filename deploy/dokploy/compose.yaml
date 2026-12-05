@@ -244,6 +244,25 @@ services:
       retries: 3
       start_period: 15m
 
+  db-setup:
+    build:
+      context: ./db-setup
+    image: probono/db-setup:latest
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PROBONO_DB_ADMIN_PASSWORD: ${PROBONO_DB_ADMIN_PASSWORD:-}
+      PROBONO_DB_INDEXER_PASSWORD: ${PROBONO_DB_INDEXER_PASSWORD:-}
+      PROBONO_DB_AUDITOR_PASSWORD: ${PROBONO_DB_AUDITOR_PASSWORD:-}
+      PROBONO_DB_POLICY_SIGNER_PASSWORD: ${PROBONO_DB_POLICY_SIGNER_PASSWORD:-}
+      PROBONO_DB_PLATFORM_API_PASSWORD: ${PROBONO_DB_PLATFORM_API_PASSWORD:-}
+      PROBONO_DB_WEB_RUNNER_PASSWORD: ${PROBONO_DB_WEB_RUNNER_PASSWORD:-}
+      PROBONO_DB_PROVIDER_GATEWAY_PASSWORD: ${PROBONO_DB_PROVIDER_GATEWAY_PASSWORD:-}
+    networks: [default, dokploy-network]
+
   platform-api:
     <<: *hardened
     build:
@@ -257,7 +276,7 @@ services:
       PLATFORM_API_PUBLIC_URL: ${PLATFORM_API_PUBLIC_URL:-https://probono-platform-api.zlnck.dev}
       PLATFORM_ADMIN_TOKEN: ${PLATFORM_ADMIN_TOKEN:-}
       PLATFORM_ALLOWED_ORIGINS: ${PLATFORM_ALLOWED_ORIGINS:-}
-      PLATFORM_STATE_DIR: /var/lib/platform-api
+      PLATFORM_DB_URL: postgres://platform_api:${PROBONO_DB_PLATFORM_API_PASSWORD:-}@probono-db-hr40lv:5432/probono
       POLICY_SIGNER_URL: http://policy-signer:8081
       POLICY_SIGNER_PUBLIC_URL: ${POLICY_SIGNER_PUBLIC_URL:-https://probono-signer.zlnck.dev}
       WEB_RUNNER_URL: ${WEB_RUNNER_URL:-https://probono-web-runner.zlnck.dev}
@@ -265,8 +284,10 @@ services:
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
-    volumes:
-      - platform-api-state:/var/lib/platform-api
+    networks: [default, dokploy-network]
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
 
   web-runner:
     <<: *hardened
@@ -300,5 +321,8 @@ volumes:
   indexer-pgdata:
   auditor-pgdata:
   ollama:
-  platform-api-state:
   web-runner-state:
+
+networks:
+  dokploy-network:
+    external: true

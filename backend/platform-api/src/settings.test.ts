@@ -1,7 +1,6 @@
-import { resolve } from 'node:path'
 import { config } from '@probono/shared'
 import { describe, expect, it } from 'vitest'
-import { loadSettings, SettingsError } from './settings.ts'
+import { databaseUrl, loadSettings, SettingsError } from './settings.ts'
 
 const TOKEN = 'admin-token-0123456789abcdef0123456789'
 const ORIGIN = 'https://platform.example'
@@ -22,7 +21,6 @@ describe('loadSettings', () => {
       receiptTopicId: config.topics.receipts.id,
       pluginVersion: '0.5.0',
     })
-    expect(settings.stateDir).toBe(resolve(import.meta.dirname, '..', '.data'))
   })
 
   it('reads every setting', () => {
@@ -34,7 +32,6 @@ describe('loadSettings', () => {
       POLICY_SIGNER_PUBLIC_URL: 'https://probono-signer.zlnck.dev',
       WEB_RUNNER_URL: 'https://probono-web-runner.zlnck.dev',
       PLATFORM_ALLOWED_ORIGINS: 'https://a.example, http://localhost:5173',
-      PLATFORM_STATE_DIR: '/var/lib/platform-api',
       REQUEST_FEED_TOPIC_ID: '0.0.5001',
       RECEIPT_LOG_TOPIC_ID: '0.0.5002',
       PROBONO_PLUGIN_VERSION: '0.6.1',
@@ -47,7 +44,6 @@ describe('loadSettings', () => {
       signerPublicUrl: 'https://probono-signer.zlnck.dev',
       webRunnerUrl: 'https://probono-web-runner.zlnck.dev',
       allowedOrigins: ['https://a.example', 'http://localhost:5173'],
-      stateDir: '/var/lib/platform-api',
       requestTopicId: '0.0.5001',
       receiptTopicId: '0.0.5002',
       pluginVersion: '0.6.1',
@@ -76,5 +72,35 @@ describe('loadSettings', () => {
       loadSettings({ ...base, PLATFORM_ALLOWED_ORIGINS: 'https://a.example/path' }),
     ).toThrow(/origin/)
     expect(() => loadSettings({ ...base, REQUEST_FEED_TOPIC_ID: 'topic' })).toThrow(SettingsError)
+  })
+
+  it('reads the database URL and refuses to start without one, naming the setting', () => {
+    expect(
+      databaseUrl({
+        PLATFORM_DB_URL: ' postgres://platform_api:p@probono-db-hr40lv:5432/probono ',
+      }),
+    ).toBe('postgres://platform_api:p@probono-db-hr40lv:5432/probono')
+    expect(databaseUrl({ PLATFORM_DB_URL: 'postgresql://localhost/platform' })).toBe(
+      'postgresql://localhost/platform',
+    )
+    expect(() => databaseUrl({})).toThrow(SettingsError)
+    expect(() => databaseUrl({})).toThrow(/PLATFORM_DB_URL is not set/)
+    expect(() => databaseUrl({ PLATFORM_DB_URL: '  ' })).toThrow(/PLATFORM_DB_URL is not set/)
+  })
+
+  it('refuses a database URL that is not a Postgres URL, without repeating it', () => {
+    for (const value of ['http://u:secret@db/x', 'secret', 'postgres://u:secret@/x']) {
+      const error = (() => {
+        try {
+          databaseUrl({ PLATFORM_DB_URL: value })
+        } catch (caught) {
+          return caught as Error
+        }
+        return null
+      })()
+      expect(error).toBeInstanceOf(SettingsError)
+      expect(error?.message).toMatch(/PLATFORM_DB_URL/)
+      expect(error?.message).not.toContain('secret')
+    }
   })
 })
