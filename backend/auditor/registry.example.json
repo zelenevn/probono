@@ -1,0 +1,13 @@
+{
+  "models": {
+    "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6": {
+      "name": "llama3.2:3b",
+      "reference": "llama3.2:3b"
+    }
+  },
+  "providers": {
+    "open-models.providers.probono.eth": {
+      "account": "0.0.1234"
+    }
+  }
+}

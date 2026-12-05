@@ -1,0 +1,3 @@
+# local registry, audits and outbox
+/registry.json
+/data/
