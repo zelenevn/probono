@@ -12,6 +12,7 @@ const nav = [
   { to: '/payments', label: 'Payments', match: [] },
   { to: '/providers', label: 'Providers', match: [] },
   { to: '/lab', label: 'Lab', match: ['/labs/'] },
+  { to: '/lab/workspace', label: 'Workspace', match: [] },
   { to: '/donor', label: 'Donor', match: ['/donor/', '/decisions/'] },
 ]
 

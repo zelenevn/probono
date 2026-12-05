@@ -38,6 +38,9 @@ const MyContributionsPage = lazy(() =>
     default: m.MyContributionsPage,
   })),
 )
+const WorkspacePage = lazy(() =>
+  import('../features/workspace/WorkspacePage').then((m) => ({ default: m.WorkspacePage })),
+)
 const DecisionPage = lazy(() =>
   import('../features/decisions/DecisionPage').then((m) => ({ default: m.DecisionPage })),
 )
@@ -56,6 +59,7 @@ export function App() {
               <Route path="providers" element={<ProvidersPage />} />
               <Route path="providers/apply" element={<ProviderApplyPage />} />
               <Route path="lab" element={<LabPage />} />
+              <Route path="lab/workspace" element={<WorkspacePage />} />
               <Route path="labs/:ensName" element={<LabUsagePage />} />
               <Route path="donor" element={<DonorPage />} />
               <Route path="donor/apply" element={<DonorApplyPage />} />
