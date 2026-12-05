@@ -1,20 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  configQueryKey,
-  loadConfig,
   type PlatformConfig,
   platformApiConfigured,
+  usePlatformConfig,
 } from '../../integrations/platform'
-import { mocksReady } from '../../mocks/ready'
 import { formatDayTime } from '../../shared/time'
 import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { WalletStep } from '../applications/WalletStep'
 import { fetchIssuedLabs, fetchRunnerGrants, type LabApplication } from './api'
 import { GrantPanel } from './GrantPanel'
-import { NewGrantForm } from './NewGrantForm'
 import { Problem, SignCard, Step } from './parts'
 import { useProgress } from './progress'
 import { RunnerSessionProvider, useRunnerSession } from './session'
@@ -24,17 +21,12 @@ import s from './Workspace.module.css'
 // signs five things per grant (sign-in, spec, request, report, result); the web runner holds the
 // grant key and runs the paid calls.
 
+// The form resolves provider names in ENS (viem): loaded only when a lab starts a new grant.
+const NewGrantForm = lazy(() => import('./NewGrantForm').then((m) => ({ default: m.NewGrantForm })))
+
 export function WorkspacePage() {
   const wallet = useWallet()
-  // Same cache entry as usePlatformConfig; waits for the sample service worker in mock mode.
-  const config = useQuery({
-    queryKey: configQueryKey,
-    queryFn: () => mocksReady.then(loadConfig),
-    enabled: platformApiConfigured(),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: Number.POSITIVE_INFINITY,
-    retry: 1,
-  })
+  const config = usePlatformConfig()
 
   return (
     <Page className={s.page}>
@@ -235,17 +227,19 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
       </section>
 
       {creating && (
-        <NewGrantForm
-          config={config}
-          labName={labName}
-          onCancel={() => setCreating(false)}
-          onOpened={(grant, draft) => {
-            save(grant.grantId, { accountId: grant.accountId, draft })
-            setCreating(false)
-            setSelected(grant.grantId)
-            void client.invalidateQueries({ queryKey: ['workspace', 'runner-grants'] })
-          }}
-        />
+        <Suspense fallback={<p className="pb-hint">Loading the form…</p>}>
+          <NewGrantForm
+            config={config}
+            labName={labName}
+            onCancel={() => setCreating(false)}
+            onOpened={(grant, draft) => {
+              save(grant.grantId, { accountId: grant.accountId, draft })
+              setCreating(false)
+              setSelected(grant.grantId)
+              void client.invalidateQueries({ queryKey: ['workspace', 'runner-grants'] })
+            }}
+          />
+        </Suspense>
       )}
       {selected && !creating && (
         <GrantPanel

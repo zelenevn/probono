@@ -1,15 +1,8 @@
+import type { SignerGrant } from '../../integrations/signer'
 import type { SampleGrant } from '../grants/fixtures'
-import type { SignerGrant } from './signer'
 
 // The policy signer's view of a sample grant (VITE_MOCKS=1 and tests). Figures come from the
 // grant samples, so the lab page and the grant page agree.
-
-const STATE: Record<string, SignerGrant['state']> = {
-  open: 'open',
-  active: 'active',
-  closed: 'closed',
-  refunded: 'expired',
-}
 
 export function sampleSignerGrant(g: SampleGrant): SignerGrant {
   const v = (a: { value: string }) => a.value
@@ -18,7 +11,7 @@ export function sampleSignerGrant(g: SampleGrant): SignerGrant {
   return {
     grantId: g.id,
     account: g.grantAccount,
-    state: STATE[g.status] ?? 'open',
+    state: g.status as SignerGrant['state'],
     terms: {
       budget: v(g.budget),
       fundBy: Math.floor(Date.parse(g.fundingDeadline) / 1000),
@@ -48,5 +41,6 @@ export function sampleSignerGrant(g: SampleGrant): SignerGrant {
         credited: [p.provider.account],
       })),
     refunds: [],
+    returns: [],
   }
 }

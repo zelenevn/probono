@@ -13,13 +13,12 @@ export const handlers: HttpHandler[] = [
   http.get(`${sampleConfig.policySigner.url}/grants/:grantId`, ({ params }) => {
     const id = String(params.grantId)
     const g = sampleGrantDetail(id)
-    // Other grants (the lab workspace's) are answered by later handlers.
-    if (!g && !UNKNOWN.has(id)) return undefined
-    if (!g || UNKNOWN.has(id))
+    if (UNKNOWN.has(id))
       return HttpResponse.json(
         { error: 'unknown_grant', detail: `This signer did not open grant ${id}.` },
         { status: 404 },
       )
-    return HttpResponse.json(sampleSignerGrant(g))
+    // Other grants (the lab workspace's) are answered by later handlers.
+    return g ? HttpResponse.json(sampleSignerGrant(g)) : undefined
   }),
 ]

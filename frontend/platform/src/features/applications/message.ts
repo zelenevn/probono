@@ -5,20 +5,13 @@
 // expiry, a fresh nonce, and the signature against the account key on the Mirror Node.
 
 import { canonicalJson, sha256Hex } from '../../shared/canonical'
-import {
-  buildSignedMessage,
-  newNonce,
-  parseSignedMessage,
-  SIGNED_MESSAGE_TTL_MS,
-} from '../../shared/signing/message'
+import { buildSignedMessage, newNonce, parseSignedMessage } from '../../shared/signing/message'
 
 export { canonicalJson, newNonce, sha256Hex }
 
 export type ApplicationRole = 'lab' | 'donor' | 'provider'
 
 export const MESSAGE_TITLE = 'Probono application'
-/** How long a signed application stays valid. */
-export const MESSAGE_TTL_MS = SIGNED_MESSAGE_TTL_MS
 
 export type MessageFields = {
   /** Host the applicant is on, e.g. probono-platform.dadlidursl.workers.dev. */

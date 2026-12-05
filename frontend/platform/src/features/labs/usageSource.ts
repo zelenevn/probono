@@ -1,9 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { env } from '../../integrations/env'
 import { loadConfig, platformApiConfigured } from '../../integrations/platform'
-import { mocksReady } from '../../mocks/ready'
+import { findSignerGrant } from '../../integrations/signer'
 import { ensAccounts, fetchGrantList } from '../grants/source'
-import { fetchSignerGrant } from './signer'
 import { deriveLabUsage, type LabUsage, type SignerRead } from './usage'
 
 export type LabUsagePage = LabUsage & {
@@ -40,8 +39,6 @@ export async function fetchLabUsage(
   lab: string,
   signal?: AbortSignal,
 ): Promise<LabUsagePage> {
-  // The sample signer and /config are answered by MSW (VITE_MOCKS=1): wait for it.
-  await mocksReady
   const [list, signer] = await Promise.all([fetchGrantList(client, signal), signerUrl()])
   const mine = list.grants.filter((g) => g.lab.ensName === lab)
 
@@ -49,7 +46,7 @@ export async function fetchLabUsage(
   let signerProblem = signer.problem
   if (signer.url !== null && mine.length > 0) {
     const url = signer.url
-    const settled = await Promise.allSettled(mine.map((g) => fetchSignerGrant(url, g.id, signal)))
+    const settled = await Promise.allSettled(mine.map((g) => findSignerGrant(url, g.id, signal)))
     reads = new Map(
       settled.map((r, i): [string, SignerRead] => [
         mine[i]?.id ?? '',

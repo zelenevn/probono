@@ -1,15 +1,14 @@
 import { useMutation } from '@tanstack/react-query'
 import type { PlatformConfig } from '../../integrations/platform'
 import { sha256Hex } from '../../shared/canonical'
-import { pageDomain, uploadMessage } from '../../shared/signing/message'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { TopicMessageIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import { checkStored, fetchReport, type SignerGrant, uploadFile } from './api'
+import { fetchReport, type SignerGrant, signAndUpload } from './api'
 import { Problem, SignCard, Step } from './parts'
-import { buildGrantResult, formatUsdc, MAX_UPLOAD_BYTES, toBase64 } from './plan'
+import { buildGrantResult, formatUsdc, MAX_UPLOAD_BYTES } from './plan'
 import type { GrantProgress } from './progress'
 import { useRunnerSession } from './session'
 import s from './Workspace.module.css'
@@ -43,25 +42,9 @@ export function ResultSteps({
   })
   const upload = useMutation({
     mutationFn: async () => {
-      const accountId = wallet.accountId
       const ready = report.data
-      if (!accountId || !ready) throw new Error('Prepare the report first.')
-      const message = uploadMessage({
-        domain: pageDomain(),
-        accountId,
-        kind: 'report',
-        grantId,
-        sha256: ready.sha256,
-      })
-      const { signatureMap } = await wallet.signMessage(message)
-      const uploaded = await uploadFile('report', grantId, {
-        accountId,
-        message,
-        signatureMap,
-        contentBase64: toBase64(ready.bytes),
-      })
-      // Publish only a hash of the bytes this browser hashed and signed.
-      return checkStored(uploaded, ready.sha256, ready.bytes.length)
+      if (!ready) throw new Error('Prepare the report first.')
+      return signAndUpload(wallet, 'report', grantId, ready.bytes, ready.sha256)
     },
     onSuccess: (uploaded) => save(grantId, { report: uploaded }),
   })

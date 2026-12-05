@@ -5,7 +5,10 @@ import {
   ServiceError,
   serviceJson,
 } from '../../integrations/platform'
-import type { SignedBody } from '../../shared/signing/message'
+import { fetchSignerGrant as fetchSigner } from '../../integrations/signer'
+import { pageDomain, type SignedBody, uploadMessage } from '../../shared/signing/message'
+import type { Wallet } from '../../shared/wallet/types'
+import { MAX_UPLOAD_BYTES, toBase64 } from './plan'
 
 // Every request of the lab workspace: the web runner (session, quotes, grants, calls, report),
 // the policy signer (grant state) and the platform API (lab name, spec and report uploads).
@@ -16,8 +19,6 @@ const amount = z.string().regex(/^\d+$/)
 const base = (url: string) => url.replace(/\/$/, '')
 export const runnerUrl = (config: PlatformConfig, path: string) =>
   `${base(config.webRunner.url)}${path}`
-export const signerUrl = (config: PlatformConfig, path: string) =>
-  `${base(config.policySigner.url)}${path}`
 
 // ---------- Lab name (platform API applications) ----------
 
@@ -213,59 +214,10 @@ export const uploadFile = (
 
 // ---------- Policy signer ----------
 
-export const GRANT_STATES = ['awaiting_request', 'open', 'active', 'closed', 'expired'] as const
-export type SignerState = (typeof GRANT_STATES)[number]
-
-const credit = z.object({ account: z.string(), amount })
-const signerGrant = z.looseObject({
-  grantId: z.string(),
-  account: account,
-  state: z.enum(GRANT_STATES),
-  terms: z
-    .looseObject({
-      budget: amount,
-      fundBy: z.number(),
-      spendBy: z.number(),
-      title: z.string(),
-      plan: z.array(
-        z.object({
-          provider: z.string(),
-          model: z.string(),
-          calls: z.number(),
-          unitPrice: amount,
-        }),
-      ),
-    })
-    .nullable(),
-  accepted: amount,
-  spent: amount,
-  refunded: amount,
-  balance: amount,
-  contributions: z.array(
-    z.looseObject({
-      contributor: z.string(),
-      amount,
-      accepted: amount,
-      returned: amount.optional(),
-      transactionId: z.string(),
-      consensusTimestamp: z.string(),
-    }),
-  ),
-  returns: z
-    .array(
-      z.looseObject({
-        transactionId: z.string(),
-        consensusTimestamp: z.string(),
-        kind: z.string().nullable(),
-        credits: z.array(credit),
-      }),
-    )
-    .default([]),
-})
-export type SignerGrant = z.infer<typeof signerGrant>
+export type { SignerGrant, SignerState } from '../../integrations/signer'
 
 export const fetchSignerGrant = (config: PlatformConfig, grantId: string, signal?: AbortSignal) =>
-  serviceJson(signerUrl(config, `/grants/${encodeURIComponent(grantId)}`), signerGrant, { signal })
+  fetchSigner(config.policySigner.url, grantId, signal)
 
 /** The upload as stored, only when the service kept exactly the bytes that were hashed and signed. */
 export function checkStored<T extends { sha256: string; bytes: number }>(
@@ -279,4 +231,31 @@ export function checkStored<T extends { sha256: string; bytes: number }>(
     )
   }
   return uploaded
+}
+
+/**
+ * Steps 4 and 8: the wallet signs a Probono upload for the file's SHA-256, the platform stores the
+ * bytes, and the stored copy is checked against what this browser hashed and signed.
+ */
+export async function signAndUpload(
+  wallet: Pick<Wallet, 'accountId' | 'signMessage'>,
+  kind: 'spec' | 'report',
+  grantId: string,
+  bytes: Uint8Array,
+  sha256: string,
+): Promise<Uploaded> {
+  const accountId = wallet.accountId
+  if (!accountId) throw new Error('Connect your wallet first.')
+  if (bytes.length > MAX_UPLOAD_BYTES)
+    throw new Error(`The ${kind === 'spec' ? 'specification' : 'report'} is larger than 1 MB.`)
+  const message = uploadMessage({ domain: pageDomain(), accountId, kind, grantId, sha256 })
+  const { signatureMap } = await wallet.signMessage(message)
+  const uploaded = await uploadFile(kind, grantId, {
+    accountId,
+    message,
+    signatureMap,
+    contentBase64: toBase64(bytes),
+  })
+  // Publish only a hash of the bytes this browser hashed and signed.
+  return checkStored(uploaded, sha256, bytes.length)
 }

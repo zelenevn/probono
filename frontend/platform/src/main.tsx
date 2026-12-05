@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
-import './mocks/ready'
+import { mocksReady } from './mocks/ready'
 
 /** The first visit in a tab session keeps the breathing planet up for at least this long. */
 const FIRST_VISIT_MIN_MS = 2000
@@ -49,11 +49,13 @@ function dismissLoader() {
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root')
 
-// Render right away. With sample data on, MSW starts in parallel (mocks/ready.ts) and indexer
-// requests wait for it.
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
-dismissLoader()
+// With sample data on (VITE_MOCKS=1), render once MSW is up, so no request can reach the live
+// services first; otherwise mocksReady is already resolved.
+void mocksReady.then(() => {
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+  dismissLoader()
+})

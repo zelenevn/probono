@@ -1,10 +1,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type { PlatformConfig } from '../../integrations/platform'
 import { sha256Hex } from '../../shared/canonical'
 import { hashscanAccount, hashscanTransaction } from '../../shared/explorer'
-import { pageDomain, uploadMessage } from '../../shared/signing/message'
 import { formatDayTime } from '../../shared/time'
 import { toDisplayTxId } from '../../shared/txid'
 import { ExtLink } from '../../shared/ui/ExtLink'
@@ -12,23 +11,10 @@ import { HashId } from '../../shared/ui/HashId'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { TopicMessageIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import {
-  checkStored,
-  fetchSignerGrant,
-  type SignerGrant,
-  type SignerState,
-  uploadFile,
-} from './api'
+import { fetchSignerGrant, type SignerGrant, type SignerState, signAndUpload } from './api'
 import { CallsPanel } from './CallsPanel'
 import { Problem, SignCard, Step } from './parts'
-import {
-  buildGrantRequest,
-  formatUsdc,
-  type GrantDraft,
-  MAX_UPLOAD_BYTES,
-  toBase64,
-  utf8Bytes,
-} from './plan'
+import { buildGrantRequest, formatUsdc, type GrantDraft, utf8Bytes } from './plan'
 import type { GrantProgress } from './progress'
 import { ResultSteps } from './ResultSteps'
 import s from './Workspace.module.css'
@@ -239,38 +225,19 @@ function SpecStep({
   save: (grantId: string, patch: Partial<GrantProgress>) => void
 }) {
   const wallet = useWallet()
-  const bytes = utf8Bytes(draft.spec)
+  // Encoded once per spec text, not on every poll re-render.
+  const bytes = useMemo(() => utf8Bytes(draft.spec), [draft.spec])
   const [digest, setDigest] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    void sha256Hex(utf8Bytes(draft.spec)).then((h) => live && setDigest(h))
+    void sha256Hex(bytes).then((h) => live && setDigest(h))
     return () => {
       live = false
     }
-  }, [draft.spec])
+  }, [bytes])
   const upload = useMutation({
-    mutationFn: async () => {
-      const accountId = wallet.accountId
-      if (!accountId) throw new Error('Connect your wallet first.')
-      if (bytes.length > MAX_UPLOAD_BYTES) throw new Error('The specification is larger than 1 MB.')
-      const sha256 = await sha256Hex(bytes)
-      const message = uploadMessage({
-        domain: pageDomain(),
-        accountId,
-        kind: 'spec',
-        grantId,
-        sha256,
-      })
-      const { signatureMap } = await wallet.signMessage(message)
-      const uploaded = await uploadFile('spec', grantId, {
-        accountId,
-        message,
-        signatureMap,
-        contentBase64: toBase64(bytes),
-      })
-      // Publish only a hash of the bytes this browser hashed and signed.
-      return checkStored(uploaded, sha256, bytes.length)
-    },
+    mutationFn: async () =>
+      signAndUpload(wallet, 'spec', grantId, bytes, digest ?? (await sha256Hex(bytes))),
     onSuccess: (spec) => save(grantId, { spec }),
   })
 

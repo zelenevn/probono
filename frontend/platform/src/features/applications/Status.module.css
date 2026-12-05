@@ -114,10 +114,6 @@ li[data-state="pending"] .stepTitle {
   white-space: pre;
 }
 
-.envComment {
-  color: color-mix(in oklab, var(--color-text-inverse) 68%, var(--color-text));
-}
-
 /* Copyable code and files */
 .codeBlock {
   display: grid;

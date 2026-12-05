@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { SignerGrant } from '../../integrations/signer'
 import type { GrantSummary } from '../grants/api'
 import { sampleGrantDetail } from '../grants/fixtures'
-import type { SignerGrant } from './signer'
 import { sampleSignerGrant } from './signerSample'
 import { attributePayment, deriveLabUsage, type SignerRead } from './usage'
 
@@ -64,6 +64,7 @@ const signerGrant = (id: string, over: Partial<SignerGrant> = {}): SignerGrant =
     },
   ],
   refunds: [],
+  returns: [],
   ...over,
 })
 

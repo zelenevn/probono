@@ -1,5 +1,5 @@
+import type { SignerGrant, SignerState } from '../../integrations/signer'
 import type { GrantSummary } from '../grants/api'
-import type { SignerGrant, SignerState } from './signer'
 
 /**
  * A lab's usage, as pure functions: its grants from the grant list (read from the request feed and

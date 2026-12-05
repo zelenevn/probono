@@ -1,10 +1,9 @@
 import { type HttpHandler, HttpResponse, http } from 'msw'
 import { probono } from '../../integrations/probono'
-import { MOCK_ACCOUNT } from '../../shared/wallet/mockDriver'
 import { encodeOneOfTwo } from './key'
 
 // Mirror Node account reads for sample accounts only, replayed by MSW when VITE_MOCKS=1. Every
-// other account is read live.
+// other account is read live. The sample wallet itself is answered by funding/mocks.ts.
 
 /** The sample wallet's public key (ED25519) and a sample agent key. */
 export const SAMPLE_OWNER_KEY = '5f2b7e0c9a14d3b8e6f1a2c4d7e9b0a3c5f8e1d2b4a6c9e0f3d5b7a1c8e2f4d6'
@@ -47,10 +46,3 @@ export function mirrorAccountHandlers({
     ),
   ]
 }
-
-export const handlers: HttpHandler[] = mirrorAccountHandlers({
-  accountId: MOCK_ACCOUNT,
-  tinybars: '250000000000',
-  usdc: '0',
-  key: { _type: 'ED25519', key: SAMPLE_OWNER_KEY },
-})

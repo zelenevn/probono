@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { probono } from '../../integrations/probono'
-import { mocksReady } from '../../mocks/ready'
 import { mirrorGet } from '../grants/source'
 
 /**
@@ -51,8 +50,6 @@ export async function readAgentAccount(
   /** USDC's token ID: from GET /config when it loaded. */
   tokenId: string = probono.usdc.tokenId,
 ): Promise<AgentAccount> {
-  // Sample accounts are answered by MSW (VITE_MOCKS=1): wait for it, as indexer reads do.
-  await mocksReady
   const [info, tokens] = await Promise.all([
     mirrorGet(`/api/v1/accounts/${accountId}`, accountBody, signal),
     mirrorGet(`/api/v1/accounts/${accountId}/tokens?token.id=${tokenId}`, tokenRows, signal),

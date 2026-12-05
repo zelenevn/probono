@@ -110,6 +110,7 @@ function signerView(g: MockGrant) {
             title: g.title,
             plan: g.plan,
           },
+    received: accepted.toString(),
     accepted: accepted.toString(),
     spent: spent.toString(),
     refunded: refunded.toString(),
@@ -138,6 +139,8 @@ function signerView(g: MockGrant) {
             },
           ]
         : [],
+    payments: [],
+    refunds: [],
   }
 }
 
