@@ -109,27 +109,41 @@ func (c *Client) Transfers(ctx context.Context, account string, after int64) (Pa
 
 // get returns the body of a 200 answer to path.
 func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
+	body, found, err := c.find(ctx, path)
+	if err == nil && !found {
+		return nil, fmt.Errorf("HTTP %d", http.StatusNotFound)
+	}
+	return body, err
+}
+
+// find is get for one thing that may not exist: a 404 is an answer, found
+// false, not a failure. Any other status but 200 is no answer.
+func (c *Client) find(ctx context.Context, path string) (body []byte, found bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return nil, false, nil
+	default:
+		return nil, false, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(body) > maxBodyBytes {
-		return nil, errors.New("body too large")
+		return nil, false, errors.New("body too large")
 	}
-	return body, nil
+	return body, true, nil
 }
 
 type txList struct {
