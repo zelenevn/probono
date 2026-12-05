@@ -1007,6 +1007,21 @@ func TestMigrationLockIsOurOwn(t *testing.T) {
 	}
 }
 
+// The pool has maxConns connections, 5, as deploy/dokploy/README.md says;
+// a URL that cannot be read gives an error without its password.
+func TestPoolConfig(t *testing.T) {
+	cfg, err := poolConfig("postgres://u:secret@127.0.0.1:5432/d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxConns != 5 {
+		t.Errorf("MaxConns = %d, want 5", cfg.MaxConns)
+	}
+	if _, err := poolConfig("postgres://u:secret@127.0.0.1:port/d"); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("poolConfig of a bad URL: %v", err)
+	}
+}
+
 // Every migration can be undone and done again.
 func TestMigrationsGoDownAndUp(t *testing.T) {
 	s, ctx := open(t)

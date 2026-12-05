@@ -78,12 +78,27 @@ type Store struct {
 	applied []string
 }
 
-// Open connects to the database and applies the migrations it has not had
-// yet. Errors do not carry the URL, which holds the password.
-func Open(ctx context.Context, databaseURL string) (*Store, error) {
+// maxConns caps the pool. The indexer shares its Postgres instance with the
+// other services, and a pass reads its sources one after the other.
+const maxConns = 5
+
+// poolConfig reads the database URL into the pool's settings, with the pool
+// capped at maxConns. Errors do not carry the URL, which holds the password.
+func poolConfig(databaseURL string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, errors.New("store: the database URL cannot be read")
+	}
+	cfg.MaxConns = maxConns
+	return cfg, nil
+}
+
+// Open connects to the database and applies the migrations it has not had
+// yet. Errors do not carry the URL, which holds the password.
+func Open(ctx context.Context, databaseURL string) (*Store, error) {
+	cfg, err := poolConfig(databaseURL)
+	if err != nil {
+		return nil, err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

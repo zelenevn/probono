@@ -66,7 +66,7 @@ The netcup stack (Coolify, [`deploy/netcup`](../netcup/README.md)) belongs to an
 
 ## Indexer and auditor: moving to the shared Postgres
 
-The indexer and the auditor (with its worker) used to have a Postgres container each, `indexer-db` and `auditor-db`. They now use the shared instance `probono-db-hr40lv` (database `probono`) over `dokploy-network`, as the logins `indexer` and `auditor`; each login owns the schema of its name and has it as its `search_path`, so goose's `goose_db_version` and every table land there. `db-setup` creates the logins and schemas. The old volumes `indexer-pgdata` and `auditor-pgdata` stay declared in `compose.yaml` but are no longer mounted, so the old data stays on the server until it is removed by hand (step 5).
+The indexer and the auditor (with its worker) used to have a Postgres container each, `indexer-db` and `auditor-db`. They now use the shared instance `probono-db-hr40lv` (database `probono`) over `dokploy-network`, as the logins `indexer` and `auditor`; each login owns the schema of its name and has it as its `search_path`, so goose's `goose_db_version` and every table land there. `db-setup` creates the logins and schemas. Each of the three holds at most 5 connections (its pgx pool's `MaxConns`), 15 in all. The old volumes `indexer-pgdata` and `auditor-pgdata` stay declared in `compose.yaml` but are no longer mounted, so the old data stays on the server until it is removed by hand (step 5).
 
 | Table | Rebuildable | If it is lost |
 | --- | --- | --- |

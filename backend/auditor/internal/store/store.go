@@ -47,12 +47,28 @@ type Store struct {
 	failpoint func(step string) error
 }
 
-// Connect opens the pool and checks that the database answers. It does not
-// migrate. Errors do not carry the URL, which holds the password.
-func Connect(ctx context.Context, databaseURL string) (*Store, error) {
+// maxConns caps the pool of the auditor and of each worker. They share their
+// Postgres instance with the other services; the auditor keeps one of its
+// connections for its lock.
+const maxConns = 5
+
+// poolConfig reads the database URL into the pool's settings, with the pool
+// capped at maxConns. Errors do not carry the URL, which holds the password.
+func poolConfig(databaseURL string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, errors.New("store: the database URL cannot be read")
+	}
+	cfg.MaxConns = maxConns
+	return cfg, nil
+}
+
+// Connect opens the pool and checks that the database answers. It does not
+// migrate. Errors do not carry the URL, which holds the password.
+func Connect(ctx context.Context, databaseURL string) (*Store, error) {
+	cfg, err := poolConfig(databaseURL)
+	if err != nil {
+		return nil, err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
