@@ -39,10 +39,14 @@ const SAMPLES: ApplicationRecord[] = [
     website: 'https://halvorsen-lab.example.org',
     description: 'We study inherited kidney disease with language models.',
   }),
-  issued('app-sample-donor', 'donor', 'northwind', {
-    donorName: 'Northwind Science Fund',
-    website: 'https://northwind.example.org',
-  }),
+  // Issued, but the service has no ENS transaction hash for it: the name shows without a link.
+  {
+    ...issued('app-sample-donor', 'donor', 'northwind', {
+      donorName: 'Northwind Science Fund',
+      website: 'https://northwind.example.org',
+    }),
+    ensTransaction: null,
+  },
   {
     ...issued('app-sample-provider', 'provider', 'node-a', {
       providerName: 'Node A Compute',

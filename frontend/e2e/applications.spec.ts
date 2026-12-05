@@ -63,6 +63,11 @@ test('a donor sees field errors, applies, and gets the two agent files', async (
   await expect(page.getByText('Role: donor')).toBeVisible()
 
   await page.getByRole('button', { name: 'Show northwind.donors.probono.eth' }).click()
+  // Issued without an ENS transaction hash: the name, but no Etherscan link.
+  await expect(page.getByText('Name issued').first()).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: /ENS transaction on Sepolia Etherscan/ }),
+  ).toHaveCount(0)
   const mandate = page.locator('pre', { hasText: 'maxSharePercent' })
   await expect(mandate).toContainText('"maxPerGrantUsdc": "0.05"')
   await page.getByLabel('Most of one grant’s budget').fill('150')

@@ -49,14 +49,15 @@ function steps(app: ApplicationRecord): Step[] {
     app.approvedAt
       ? { key: 'approved', title: 'Approved', state: 'done', detail: formatDayTime(app.approvedAt) }
       : { key: 'approved', title: 'Approval', state: 'pending', detail: 'Waiting for a reviewer.' },
-    app.nameIssuedAt
+    app.status === 'name_issued' || app.nameIssuedAt
       ? {
           key: 'issued',
           title: 'Name issued',
           state: 'done',
-          detail: formatDayTime(app.nameIssuedAt),
+          detail: app.nameIssuedAt ? formatDayTime(app.nameIssuedAt) : '',
           ens: app.ensName,
-          tx: app.ensTransaction,
+          // ensTransaction may be null even for an issued name: then the name shows without a link.
+          tx: ensTransactionHash(app.ensTransaction),
         }
       : {
           key: 'issued',
@@ -66,6 +67,10 @@ function steps(app: ApplicationRecord): Step[] {
         },
   ]
 }
+
+/** The ENS transaction hash when it is one (0x + 64 hex), else null: no Etherscan link. */
+export const ensTransactionHash = (tx: string | null): string | null =>
+  tx && /^0x[0-9a-fA-F]{64}$/.test(tx) ? tx : null
 
 const DotIcon = ({ state }: { state: StepState }) =>
   state === 'done' ? (
@@ -119,7 +124,7 @@ export function StatusCard({ application }: { application: ApplicationRecord }) 
                 {step.title}
                 <span className="pb-visually-hidden"> ({STATE_TEXT[step.state]})</span>
               </p>
-              <p className={s.stepDetail}>{step.detail}</p>
+              {step.detail && <p className={s.stepDetail}>{step.detail}</p>}
               {step.ens && (
                 <span className={s.stepEns}>
                   <EnsName name={step.ens} to={namePage(application)} />
