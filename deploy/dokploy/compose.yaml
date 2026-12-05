@@ -7,6 +7,7 @@
 #   indexer           https://probono-indexer.zlnck.dev  :8084
 #   policy-signer     https://probono-signer.zlnck.dev   :8081
 #   auditor           https://probono-auditor.zlnck.dev  :8082
+#   platform-api      https://probono-platform-api.zlnck.dev  :8087
 # Private, on the stack's own network only: simple-adapter (holds the vendor
 # key, takes no payment), both Postgres databases, the auditor worker and
 # Ollama (the auditor's reference model server).
@@ -242,9 +243,34 @@ services:
       retries: 3
       start_period: 15m
 
+  platform-api:
+    <<: *hardened
+    build:
+      context: ../..
+      dockerfile: backend/platform-api/Dockerfile
+    image: probono/platform-api:latest
+    read_only: true
+    cap_drop: [ALL]
+    environment:
+      PLATFORM_API_URL: http://0.0.0.0:8087
+      PLATFORM_API_PUBLIC_URL: ${PLATFORM_API_PUBLIC_URL:-https://probono-platform-api.zlnck.dev}
+      PLATFORM_ADMIN_TOKEN: ${PLATFORM_ADMIN_TOKEN:-}
+      PLATFORM_ALLOWED_ORIGINS: ${PLATFORM_ALLOWED_ORIGINS:-}
+      PLATFORM_STATE_DIR: /var/lib/platform-api
+      POLICY_SIGNER_URL: http://policy-signer:8081
+      POLICY_SIGNER_PUBLIC_URL: ${POLICY_SIGNER_PUBLIC_URL:-https://probono-signer.zlnck.dev}
+      WEB_RUNNER_URL: ${WEB_RUNNER_URL:-https://probono-web-runner.zlnck.dev}
+      PROBONO_NAME_SOURCE: ens
+      SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
+      REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
+      RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
+    volumes:
+      - platform-api-state:/var/lib/platform-api
+
 volumes:
   receipts:
   signer-registry:
   indexer-pgdata:
   auditor-pgdata:
   ollama:
+  platform-api-state:

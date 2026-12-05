@@ -1,0 +1,31 @@
+{
+  "name": "@probono/platform-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts",
+    "admin": "node --env-file-if-exists=../../.env scripts/admin.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:network": "node --env-file-if-exists=../../.env ./node_modules/vitest/vitest.mjs run --config vitest.network.config.ts --passWithNoTests",
+    "check": "npm run typecheck && npm run lint && npm run test"
+  },
+  "dependencies": {
+    "@hiero-ledger/proto": "2.32.0",
+    "@hiero-ledger/sdk": "2.90.1",
+    "@probono/shared": "file:../../packages/shared",
+    "@probono/tools": "file:../../agents/tools"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
