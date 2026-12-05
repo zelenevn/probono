@@ -54,3 +54,44 @@ export const productionBuild = {
   // Keep every image a separate, cacheable file instead of inlining small ones as base64.
   assetsInlineLimit: 0,
 } as const
+
+/**
+ * Production builds only: give the lazy wallet stack (Reown AppKit, WalletConnect,
+ * hedera-wallet-connect, @hiero-ledger/sdk) its own copies of the libraries it shares with the
+ * screens (viem, ox, abitype, @noble/*, @scure/*, ENS normalize). Shared modules would otherwise
+ * be compiled with every export the wallet needs and split into extra chunks, so every screen
+ * that reads ENS or formats an amount would download more. The copies only load with the wallet.
+ * Only those libraries are copied: the wallet packages themselves stay single instances.
+ */
+export function isolateWalletDeps(): Plugin {
+  const TAG = '?pb-wallet'
+  const WALLET =
+    /node_modules[\\/](@reown|@walletconnect|@hashgraph|@hiero-ledger|@base-org|@coinbase|@safe-global|@lit|lit|ethers)[\\/]/
+  const SHARED =
+    /node_modules[\\/](viem|ox|abitype|@noble[\\/]\w+|@scure[\\/]\w+|@adraffy[\\/]\w+)[\\/]/
+  return {
+    name: 'probono-isolate-wallet-deps',
+    apply: 'build',
+    enforce: 'pre',
+    async resolveId(source, importer, options) {
+      if (!importer || source.startsWith('\0')) return null
+      const tagged = importer.endsWith(TAG)
+      if (!tagged && !WALLET.test(importer)) return null
+      const resolved = await this.resolve(
+        source,
+        tagged ? importer.slice(0, -TAG.length) : importer,
+        {
+          ...options,
+          skipSelf: true,
+        },
+      )
+      if (!resolved || resolved.external || resolved.id.includes('?')) return resolved
+      return SHARED.test(resolved.id) ? { ...resolved, id: resolved.id + TAG } : resolved
+    },
+    async load(id) {
+      if (!id.endsWith(TAG)) return null
+      const { readFile } = await import('node:fs/promises')
+      return { code: await readFile(id.slice(0, -TAG.length), 'utf8'), moduleType: 'js' }
+    },
+  }
+}

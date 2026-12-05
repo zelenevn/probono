@@ -28,6 +28,7 @@ Write all project documentation, task descriptions, demo materials and user-faci
 | Platform | `/lab` | Sign in with a Hedera wallet, apply for a lab name, and follow the application from submission to an issued ENS name. Once the name exists, copy the plugin settings. Describe a task and copy it into the plugin. |
 | Platform | `/labs/:ensName` | See a lab's grants, reserved, spent and refunded amounts, and calls per provider and model. The page is public, and a signed-in owner lands here. |
 | Platform | `/donor` | Set research fields, a per-grant cap and a total budget. Find the agent account to fund with HBAR, inspect funded requests, and review the agent's five checks. Explain alongside the checks that the agent cannot assess scientific merit. |
+| Platform | `/donor/apply` | Connect a Hedera wallet and apply for a donor name under `donors.probono.eth`. The application is signed with the wallet like a lab's. |
 | Platform | `/decisions/:decisionId` | Inspect an HBAR-to-USDC swap proposal on one screen. Show the amount, quote, slippage limit, reason and verdict. Link the HCS decision record and any executed swap to HashScan. For a rejected proposal, name the rule that failed. |
 
 The donor view displays the agent's recorded result for each check:

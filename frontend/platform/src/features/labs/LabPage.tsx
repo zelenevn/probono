@@ -1,26 +1,31 @@
-import { type ChangeEvent, type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { type FormEvent, useCallback, useEffect } from 'react'
 import { env } from '../../integrations/env'
-import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
+import { useWallet } from '../../shared/wallet/WalletProvider'
+import a from '../applications/Apply.module.css'
+import { Field } from '../applications/Field'
+import { SubmitStatus } from '../applications/SubmitStatus'
+import { useApplicationFlow } from '../applications/useApplicationFlow'
+import { useApplicationForm } from '../applications/useApplicationForm'
+import { usePrefillAccount } from '../applications/usePrefillAccount'
+import { WalletStep } from '../applications/WalletStep'
 import { ApplicationStatusCard } from './ApplicationStatusCard'
 import type { LabApplication } from './api'
-import { SAMPLE_OWNER_ACCOUNT, sampleApplication, samplePluginNetwork } from './fixtures'
-import s from './Lab.module.css'
+import { sampleApplication, samplePluginNetwork } from './fixtures'
 import { PluginSettings } from './PluginSettings'
 import {
   type ApplicationForm,
   DESCRIPTION_MAX,
-  type FieldErrors,
   isValidLabel,
   LAB_PARENT,
   labEnsName,
   validateApplication,
 } from './validation'
 
-// Lab sign-in (Hedera wallet) and applications are stretch work pending team approval;
-// the Worker answers 501 for /api/auth/* and /api/applications. Outside previews the
-// buttons stay disabled. With VITE_MOCKS=1 the flow is walkable: a fake wallet connects
-// and submitting shows the issued state from fixtures. No wallet library is loaded.
+// Lab application: connect a Hedera wallet, fill the form, sign it (HIP-820 hedera_signMessage)
+// and submit it through features/applications/submit.ts. Where it goes and how it is reviewed
+// waits for the backend decision; until then the Worker acknowledges without storing.
+// With VITE_MOCKS=1 a sample wallet connects and the side column shows the sample review.
 
 const EMPTY: ApplicationForm = {
   labName: '',
@@ -31,222 +36,85 @@ const EMPTY: ApplicationForm = {
   description: '',
 }
 
-const FIELD_ORDER: (keyof ApplicationForm)[] = [
-  'labName',
-  'website',
-  'email',
-  'label',
-  'agentAccount',
-  'description',
-]
-
-const SOON = 'Wallet sign-in opens soon.'
-
-const WalletIcon = () => (
-  <svg viewBox="0 0 18 18" aria-hidden="true">
-    <rect
-      x="2"
-      y="4.5"
-      width="14"
-      height="10"
-      rx="2"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-    />
-    <path
-      d="M12 9.5h2M4.5 4.5l7-2.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-    />
-  </svg>
-)
-
-const ErrorIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true">
-    <circle cx="8" cy="8" r="7" fill="currentColor" />
-    <path
-      d="M8 4.5v4.2M8 11.2v.1"
-      fill="none"
-      stroke="var(--color-surface)"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
-  </svg>
-)
-
-const describedBy = (controlId: string, error: string | undefined, hinted: boolean) =>
-  [hinted ? `${controlId}-hint` : null, error ? `${controlId}-error` : null]
-    .filter(Boolean)
-    .join(' ') || undefined
-
-/** Label, hint and error around one native control whose id is `id`. */
-function Field({
-  id,
-  label,
-  hint,
-  error,
-  children,
-}: {
-  id: string
-  label: string
-  hint?: ReactNode
-  error: string | undefined
-  children: ReactNode
-}) {
-  return (
-    <div className="pb-field">
-      <label className="pb-label" htmlFor={id}>
-        {label}
-      </label>
-      {children}
-      {hint && (
-        <p className="pb-hint" id={`${id}-hint`}>
-          {hint}
-        </p>
-      )}
-      {error && (
-        <p className="pb-error" id={`${id}-error`}>
-          <ErrorIcon />
-          {error}
-        </p>
-      )}
-    </div>
-  )
-}
+const FIELD_ORDER = ['labName', 'website', 'email', 'label', 'agentAccount', 'description'] as const
 
 export function LabPage() {
-  const [account, setAccount] = useState<string | null>(null)
-  const [form, setForm] = useState<ApplicationForm>(EMPTY)
-  const [submitAttempted, setSubmitAttempted] = useState(false)
-  const [application, setApplication] = useState<LabApplication | null>(null)
-  const formRef = useRef<HTMLFormElement>(null)
-  const uid = useId()
-  const id = (name: string) => `${uid}-${name}`
+  const wallet = useWallet()
+  const flow = useApplicationFlow('lab')
+  const { form, setForm, shown, control, check, formRef, id } = useApplicationForm(
+    EMPTY,
+    validateApplication,
+    FIELD_ORDER,
+  )
+  const setAgent = useCallback(
+    (agentAccount: string) => setForm((f) => ({ ...f, agentAccount })),
+    [setForm],
+  )
+  usePrefillAccount(wallet.accountId, form.agentAccount, setAgent)
 
-  const errors: FieldErrors = validateApplication(form)
-  const shown = (name: keyof ApplicationForm) =>
-    submitAttempted && errors[name] ? errors[name] : undefined
+  const { preload } = wallet
+  useEffect(preload, [preload])
 
-  const canConnect = env.mocks && !account
-  const canSubmit = env.mocks && account !== null && application === null
-
-  /** Props for a native control: id, value, change handler and ARIA state. `hinted` when its Field has a hint. */
-  const control = (name: keyof ApplicationForm, hinted = false) => ({
-    id: id(name),
-    value: form[name],
-    'aria-invalid': Boolean(shown(name)),
-    'aria-describedby': describedBy(id(name), shown(name), hinted),
-    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setForm((f) => ({ ...f, [name]: e.target.value })),
-  })
+  const connected = wallet.status === 'connected' && wallet.accountId !== null
+  const locked = flow.busy || flow.phase === 'submitted'
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!canSubmit || !account) return
-    setSubmitAttempted(true)
-    const firstInvalid = FIELD_ORDER.find((name) => errors[name])
-    if (firstInvalid) {
-      formRef.current?.querySelector<HTMLElement>(`#${CSS.escape(id(firstInvalid))}`)?.focus()
-      return
-    }
-    // Sample review: the fixture's timeline, with what the user typed.
-    setApplication({
-      ...sampleApplication,
-      labName: form.labName.trim(),
-      website: form.website.trim(),
-      label: form.label,
+    if (!connected || locked || !check()) return
+    void flow.submit({
+      form,
       ensName: labEnsName(form.label),
-      agentAccount: form.agentAccount.trim(),
-      ownerAccount: account,
-      description: form.description.trim(),
+      agentAccount: form.agentAccount,
     })
   }
 
-  const shownApplication = application ?? sampleApplication
-  const submitNote = !env.mocks
-    ? SOON
-    : application
-      ? 'Submitted. In this preview the review completes at once.'
-      : account
-        ? null
-        : 'Connect your wallet to submit.'
+  // Sample review in mock mode: the fixture's timeline, with what the user submitted.
+  const submitted = flow.phase === 'submitted'
+  const shownApplication: LabApplication =
+    submitted && flow.payload
+      ? {
+          ...sampleApplication,
+          labName: form.labName.trim(),
+          website: form.website.trim(),
+          label: form.label,
+          ensName: labEnsName(form.label),
+          agentAccount: form.agentAccount.trim(),
+          ownerAccount: flow.payload.accountId,
+          description: form.description.trim(),
+        }
+      : sampleApplication
+
+  const submitNote = connected ? null : 'Connect your wallet to submit.'
 
   return (
-    <Page className={s.page}>
-      <header className={s.intro}>
+    <Page className={a.page}>
+      <header className={a.intro}>
         <h1 className="pb-title">Apply as a lab</h1>
-        <p className={s.lede}>
+        <p className={a.lede}>
           Get a name under {LAB_PARENT} so donors can fund your compute. Your application and its
           review are public.
         </p>
       </header>
 
-      <div className={s.cols}>
-        <div className={s.main}>
-          <p className="pb-eyebrow">{application ? 'Your application' : 'Before submitting'}</p>
+      <div className={a.cols}>
+        <div className={a.main}>
+          <p className="pb-eyebrow">{submitted ? 'Your application' : 'Before submitting'}</p>
 
-          <section className="pb-card" aria-labelledby={id('wallet')}>
-            <div className={s.stepHead}>
-              <span className={s.step} aria-hidden="true">
-                1
-              </span>
-              <h2 id={id('wallet')} className="pb-card__title">
-                Connect your Hedera wallet
-              </h2>
-            </div>
-            <p className={s.body}>
-              You sign the application with your lab's Hedera account. Probono never holds your
-              keys.
-            </p>
-            {account ? (
-              <p className={s.connected} role="status">
-                Connected as <HashId value={account} label="connected account ID" />
-              </p>
-            ) : (
-              <div className={s.actions}>
-                <button
-                  type="button"
-                  className="pb-btn pb-btn--primary"
-                  disabled={!canConnect}
-                  aria-describedby={env.mocks ? undefined : id('soon')}
-                  onClick={() => setAccount(SAMPLE_OWNER_ACCOUNT)}
-                >
-                  <WalletIcon />
-                  Connect HashPack
-                </button>
-                <a
-                  className={`pb-ext ${s.small}`}
-                  href="https://www.hashpack.app/"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Get HashPack
-                </a>
-                {!env.mocks && (
-                  <span className={s.note} id={id('soon')}>
-                    {SOON}
-                  </span>
-                )}
-              </div>
-            )}
-          </section>
+          <WalletStep body="You sign the application with your own Hedera account, for example in HashPack, Kabila or Dropp. Probono never holds your keys." />
 
           <section className="pb-card pb-card--boxed" aria-labelledby={id('apply')}>
-            <div className={s.stepHead}>
-              <span className={s.step} aria-hidden="true">
+            <div className={a.stepHead}>
+              <span className={a.step} aria-hidden="true">
                 2
               </span>
               <h2 id={id('apply')} className="pb-card__title">
                 Tell us about your lab
               </h2>
             </div>
-            <form ref={formRef} className={s.form} noValidate onSubmit={onSubmit}>
-              <fieldset className={s.fieldset} disabled={application !== null}>
+            <form ref={formRef} className={a.form} noValidate onSubmit={onSubmit}>
+              <fieldset className={a.fieldset} disabled={locked}>
                 <legend className="pb-visually-hidden">Lab application</legend>
-                <div className={s.grid2}>
+                <div className={a.grid2}>
                   <Field id={id('labName')} label="Lab name" error={shown('labName')}>
                     <input
                       className="pb-input"
@@ -308,7 +176,7 @@ export function LabPage() {
                 <Field
                   id={id('agentAccount')}
                   label="Agent account ID"
-                  hint="The Hedera account your research agent pays providers from. Format 0.0.123456."
+                  hint="The Hedera account your research agent pays providers from, format 0.0.123456. Filled in with your wallet account; change it if your agent has its own."
                   error={shown('agentAccount')}
                 >
                   <input
@@ -328,29 +196,31 @@ export function LabPage() {
                   <textarea className="pb-input" rows={5} {...control('description', true)} />
                 </Field>
               </fieldset>
-              <div className={s.actions}>
+              <div className={a.actions}>
                 <button
                   type="submit"
                   className="pb-btn pb-btn--primary"
-                  disabled={!canSubmit}
+                  disabled={!connected || locked}
+                  aria-busy={flow.busy || undefined}
                   aria-describedby={submitNote ? id('submit-note') : undefined}
                 >
-                  Submit application
+                  Sign and submit
                 </button>
                 {submitNote && (
-                  <span className={s.note} id={id('submit-note')} role="status">
+                  <span className={a.note} id={id('submit-note')} role="status">
                     {submitNote}
                   </span>
                 )}
               </div>
+              <SubmitStatus flow={flow} onRetry={flow.reset} />
             </form>
           </section>
         </div>
 
         {env.mocks ? (
-          <aside className={s.side} aria-label={application ? 'Your application' : 'Example'}>
-            <p className={`pb-eyebrow ${s.sideHead}`}>
-              {application ? 'After the name is issued' : 'Example: after the name is issued'}
+          <aside className={a.side} aria-label={submitted ? 'Your application' : 'Example'}>
+            <p className={`pb-eyebrow ${a.sideHead}`}>
+              {submitted ? 'After the name is issued' : 'Example: after the name is issued'}
               <span className="pb-sample">Sample data</span>
             </p>
             <ApplicationStatusCard application={shownApplication} />
@@ -363,17 +233,17 @@ export function LabPage() {
             )}
           </aside>
         ) : (
-          <aside className={s.side} aria-labelledby={id('after')}>
+          <aside className={a.side} aria-labelledby={id('after')}>
             <p className="pb-eyebrow">After the name is issued</p>
             <section className="pb-card">
               <h2 id={id('after')} className="pb-card__title">
                 What your lab receives
               </h2>
-              <p className={s.small}>
+              <p className={a.small}>
                 A reviewer checks your application and issues your name under {LAB_PARENT}. The name
                 points to your agent's Hedera account.
               </p>
-              <p className={s.small}>
+              <p className={a.small}>
                 This page then shows the plugin settings for your agent: your lab name, your agent
                 account, the Hedera network and topic IDs, and the indexer address. They contain no
                 keys. Your agent key stays on your machine.
