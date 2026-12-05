@@ -276,12 +276,10 @@ services:
     image: probono/web-runner:latest
     read_only: true
     cap_drop: [ALL]
-    tmpfs:
-      # Scratch for the call record the tools write per paid call; the runner deletes it at once.
-      - /tmp:size=64m,mode=1777
     environment:
       HEDERA_NETWORK: testnet
       WEB_RUNNER_URL: http://0.0.0.0:8088
+      WEB_RUNNER_RECORDS_DIR: /var/lib/web-runner/records
       # Until these five are set the web runner refuses to start (and restarts); the rest runs.
       WEB_RUNNER_ALLOWED_ORIGINS: ${WEB_RUNNER_ALLOWED_ORIGINS:-}
       POLICY_SIGNER_TOKEN: ${POLICY_SIGNER_TOKEN:-}
@@ -293,6 +291,9 @@ services:
       PROBONO_NAME_SOURCE: ens
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
+    volumes:
+      # The call record of each paid call until it is saved in the database; small.
+      - web-runner-records:/var/lib/web-runner/records
     networks: [default, probono-db]
     depends_on:
       policy-signer:
@@ -308,6 +309,7 @@ volumes:
   auditor-pgdata:
   ollama:
   platform-api-state:
+  web-runner-records:
 
 networks:
   probono-db:

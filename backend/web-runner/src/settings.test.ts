@@ -118,4 +118,11 @@ describe('loadSettings', () => {
     )
     expect(refusal({ ...base, RECEIPT_LOG_TOPIC_ID: 'topic' })).toContain('RECEIPT_LOG_TOPIC_ID')
   })
+
+  it('keeps the tools call records in a lasting folder, by default under the system temporary folder', () => {
+    expect(loadSettings(base).recordsDir).toMatch(/web-runner-records$/)
+    expect(
+      loadSettings({ ...base, WEB_RUNNER_RECORDS_DIR: '/var/lib/web-runner/records' }).recordsDir,
+    ).toBe('/var/lib/web-runner/records')
+  })
 })

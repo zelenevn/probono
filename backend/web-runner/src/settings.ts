@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { config } from '@probono/shared'
 import { type NameSource, nameSourceFrom, parsePolicyKeyHex, ToolsError } from '@probono/tools'
 import { SettingsError } from './errors.ts'
@@ -18,6 +20,7 @@ export type Settings = {
   receiptTopicId: string
   databaseUrl: string
   keyEncryptionKey: Buffer
+  recordsDir: string
 }
 
 export type Env = Record<string, string | undefined>
@@ -163,5 +166,8 @@ export function loadSettings(env: Env): Settings {
     receiptTopicId: receiptTopic(env),
     databaseUrl: databaseUrl(env),
     keyEncryptionKey: parseKeyEncryptionKey(env[KEY_ENCRYPTION_KEY_ENV]),
+    recordsDir: resolve(
+      optional(env, 'WEB_RUNNER_RECORDS_DIR') ?? join(tmpdir(), 'web-runner-records'),
+    ),
   }
 }

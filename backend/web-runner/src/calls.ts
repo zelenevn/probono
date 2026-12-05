@@ -209,7 +209,7 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       await deps.log.append(grantId, call)
     } catch (error) {
       logError(
-        `grant ${grantId}: call ${call.callId} was not saved to the call log, keep these facts to rebuild it: transaction ${call.transactionId}, amount ${call.amount} (${call.amountBasis ?? 'confirmed'}), outcome ${call.outcome}, request hash ${call.reqHash ?? 'unknown'}, response hash ${call.resHash ?? 'none'}; its scratch record stays in ${deps.tools.recordsDir}: ${errorMessage(error)}`,
+        `grant ${grantId}: call ${call.callId} was not saved to the call log, keep these facts to rebuild it: transaction ${call.transactionId}, amount ${call.amount} (${call.amountBasis ?? 'confirmed'}), outcome ${call.outcome}, request hash ${call.reqHash ?? 'unknown'}, response hash ${call.resHash ?? 'none'}; its call record stays at ${recordPath(deps.tools.recordsDir, call.transactionId) ?? 'no path (no transaction)'}: ${errorMessage(error)}`,
       )
       return false
     }

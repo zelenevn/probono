@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { PublicKey } from '@hiero-ledger/sdk'
 import { readTopic } from '@probono/shared'
 import { describeNames, nameResolverFrom, signerClient } from '@probono/tools'
@@ -12,6 +9,7 @@ import { createKeyCipher } from './key-cipher.ts'
 import { mirrorAccountKeyReader } from './mirror-account.ts'
 import { pgStore } from './pg-store.ts'
 import { createQuoter } from './quotes.ts'
+import { closeRecordsDir, openRecordsDir } from './records-dir.ts'
 import { createRunnerServer } from './server.ts'
 import { createSessions } from './sessions.ts'
 import { loadSettings } from './settings.ts'
@@ -26,7 +24,7 @@ async function start(): Promise<void> {
     await sql.end({ timeout: 1 })
     throw error
   })
-  const recordsDir = await mkdtemp(join(tmpdir(), 'web-runner-records-'))
+  const recordsDir = await openRecordsDir(settings.recordsDir, (line) => console.error(line))
   const resolve = nameResolverFrom(process.env)
   const sessions = createSessions({
     allowedDomains: settings.allowedDomains,
@@ -80,7 +78,7 @@ async function start(): Promise<void> {
     server.close(() => {
       void Promise.allSettled([
         sql.end({ timeout: 5 }),
-        rm(recordsDir, { recursive: true, force: true }),
+        closeRecordsDir(recordsDir, (line) => console.error(line)),
       ])
     })
   }

@@ -614,6 +614,9 @@ describe('call desk', () => {
     const made = await calls.call(LAB_ACCOUNT, grantId, body)
     expect(await readdir(recordsDir)).toEqual([`${made.transactionId}.json`])
     const logged = lines.join('\n')
+    expect(logged).toContain(
+      `its call record stays at ${join(recordsDir, `${made.transactionId}.json`)}`,
+    )
     for (const part of [grantId, made.callId, made.transactionId, '10000', 'answered']) {
       expect(logged).toContain(part)
     }

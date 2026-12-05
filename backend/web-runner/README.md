@@ -12,7 +12,7 @@ TypeScript on Node 22.18 or later, no framework (`node:http`). Hedera testnet on
 - **The signer's token for opening grants** (`POLICY_SIGNER_TOKEN`), as a setting.
 - It never holds a user's account key. Sign-in proves the account with one wallet signature; the lab's account key stays in the wallet.
 
-Its state is in PostgreSQL (`WEB_RUNNER_DB_URL`); it needs no volume of its own. In Dokploy that is the shared instance `probono-db-hr40lv`, database `probono`, reached over the external network `probono-db`. The login `web_runner` (password `PROBONO_DB_WEB_RUNNER_PASSWORD`) owns the schema `web_runner` and has `search_path = web_runner` set on the role, so the migrations and every query land in that schema with no schema name in the code. It needs no superuser right and no right on `public`. The login and schema are made by the `db-setup` service of the compose file. The tables:
+Its state is in PostgreSQL (`WEB_RUNNER_DB_URL`); the only folder it needs is a small one for the tools' call records until they are saved (`WEB_RUNNER_RECORDS_DIR`). In Dokploy that is the shared instance `probono-db-hr40lv`, database `probono`, reached over the external network `probono-db`. The login `web_runner` (password `PROBONO_DB_WEB_RUNNER_PASSWORD`) owns the schema `web_runner` and has `search_path = web_runner` set on the role, so the migrations and every query land in that schema with no schema name in the code. It needs no superuser right and no right on `public`. The login and schema are made by the `db-setup` service of the compose file. The tables:
 
 | Table | What |
 | --- | --- |
@@ -59,7 +59,11 @@ Before a paid call is sent to the signer, the runner writes the call's row with 
 
 A call that may be paid (`paid_but_no_answer`, `payment_unknown`) whose amount is not in the tools' error or record is kept at the quoted amount, with amount basis `quoted`. Never at 0.
 
-The tools write a call record per paid call to a folder (`recordsDir`). The runner gives them a private folder made at start with `mkdtemp` in the system temporary folder (mode 0700), and in Docker that folder is on a `tmpfs` at `/tmp`. The runner reads the amount from a record when a paid call failed without saying it. It deletes the record only after the call is saved in the database. When the save fails, it keeps the record and logs, at error level, the grant, call ID, transaction, amount, outcome, request hash and response hash, so the row can be rebuilt by hand.
+The tools write a call record per paid call to a folder: `WEB_RUNNER_RECORDS_DIR`, mode 0700. It is the same folder at every start, by default `web-runner-records` in the system temporary folder; in Docker it is `/var/lib/web-runner/records` on the named volume `web-runner-records`.
+- The runner reads the amount from a record when a paid call failed without saying it.
+- It deletes the record only after the call is saved in the database.
+- When the save fails, it keeps the record and logs, at error level, the grant, call ID, transaction, amount, outcome, request hash, response hash and the record's path, so the row can be rebuilt by hand.
+- The folder is never deleted. At start and at shutdown, the runner logs the path of every record still in it.
 
 `src/grant-call.ts` holds a copy of the tools' `payableProvider` (name resolved, provider active, endpoint present, same reason codes and texts), because `@probono/tools` does not export it. Exporting it from `@probono/tools` would remove the copy.
 
@@ -113,6 +117,7 @@ SQL
 | `RECEIPT_LOG_TOPIC_ID` | no | The receipt log the receipt check reads, default the shared log of `@probono/shared` |
 | `PROBONO_NAME_SOURCE`, `SEPOLIA_RPC_URL`, `PROBONO_NAME_DIRECTORY` | no | Where names are read, as the tools read them: ENS on Sepolia by default; the stand-in directory only on scratch topics |
 | `HEDERA_NETWORK` | no | If set, it must be `testnet` |
+| `WEB_RUNNER_RECORDS_DIR` | no | Where the tools' call records wait until their call is saved, default `web-runner-records` in the system temporary folder; the image sets `/var/lib/web-runner/records`, a volume |
 | `WEB_RUNNER_DB_URL` | yes | The Postgres login, like `postgres://web_runner:<PROBONO_DB_WEB_RUNNER_PASSWORD>@probono-db-hr40lv:5432/probono`; the login owns the schema `web_runner` and has it as `search_path`. The runner migrates it at start. Without it, or when the database cannot be reached, it refuses to start and says why |
 | `WEB_RUNNER_KEY_ENCRYPTION_KEY` | yes | The key that encrypts the grant keys, 32 bytes as 64 hex characters: `openssl rand -hex 32`. Without it, or malformed, the runner refuses to start and names the setting. Losing it makes the stored keys useless |
 
@@ -304,4 +309,4 @@ Unit tests fake the signer, the gateway, ENS and the Mirror Node. The paid-call 
 docker build -f backend/web-runner/Dockerfile -t web-runner .
 ```
 
-Built from the repository root (it copies `packages/shared` and `agents/tools`), runs as the `node` user, keeps its state in Postgres and needs no volume, and checks `/healthz`. With a read-only root filesystem, mount a `tmpfs` at `/tmp` for the tools' call records, as `deploy/dokploy/compose.yaml` does.
+Built from the repository root (it copies `packages/shared` and `agents/tools`), runs as the `node` user, keeps its state in Postgres, keeps the tools' call records in the volume `/var/lib/web-runner/records` until they are saved, and checks `/healthz`.
