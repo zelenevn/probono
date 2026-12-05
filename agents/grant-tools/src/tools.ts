@@ -97,6 +97,8 @@ export function usdcInput(text: string, field: string): bigint {
   return units
 }
 
+export const PAID_CALL_SEED = 0
+
 export type PromptInput = { model: string; prompt: string; template: string; max_tokens: number }
 
 export function promptRequest(input: PromptInput) {
@@ -104,7 +106,7 @@ export function promptRequest(input: PromptInput) {
     model: input.model,
     template: input.template,
     messages: [{ role: 'user' as const, content: input.prompt }],
-    seed: 0,
+    seed: PAID_CALL_SEED,
     temperature: 0 as const,
     maxTokens: input.max_tokens,
   }

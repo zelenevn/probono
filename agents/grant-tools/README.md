@@ -8,13 +8,29 @@ The MCP server behind the [Claude Code plugin](../plugins/claude-code): it expos
 
 | Role | Tools |
 | --- | --- |
-| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt` |
+| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report` |
 | `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing` |
 | `buyer` | `quote_question`, `ask`, `budget` |
 
 Each tool is a thin wrapper around one function in `agents/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `agents/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts).
 
-Inputs are plain values: IDs, names, amounts as USDC or HBAR strings, text. No tool takes a key, a file path or the result of a check. `fund_grant` takes a grant ID and runs the checks itself; `execute_swap` takes a decision ID and nothing else. `publish_request` and `post_result` take the specification and result as text, store them under the data folder and compute their SHA-256, so the agent never supplies a hash.
+Inputs are plain values: IDs, names, amounts as USDC or HBAR strings, text. No tool takes a key, a file path or the result of a check. `fund_grant` takes a grant ID and runs the checks itself; `execute_swap` takes a decision ID and nothing else. `publish_request` and `post_result` take the specification and result as text, store them under the data folder and compute their SHA-256, so the agent never supplies a hash. `post_result` with `from_report: true` publishes the report `build_report` wrote instead (see "The lab's job and its report").
+
+## The lab's job and its report
+
+When the owner points `PROBONO_JOB_DIR` at a job folder (the demo's is [`demo/`](../../demo)), three read-only lab tools carry the job, so the agent never retypes a prompt and never computes a hash:
+
+| Tool | What it does |
+| --- | --- |
+| `job_items` | Loads the job with `loadJob` from `agents/tools`: the title and specification to publish, the plan (one line: papers + 1 calls of the job's model from the job's provider), the dataset's SHA-256, and one item per paper with its prompt assembled from the fixed extraction prompt and the dataset. Refuses with `config_invalid` if the folder is not set, a file is missing, the specification does not name the dataset's hash, or the job's seed is not the seed `paid_call` sends (0). |
+| `synthesis_prompt` | `grant_id`. Finds this grant's paid calls (the decision log's `paid_call` lines for the grant, plus the payments the signer lists), loads their call records, keeps the extractions that follow the four labelled lines, and assembles the synthesis prompt from them in dataset order. Returns the prompt, the papers included and excluded (with why), and the unit price to use as `max_usdc`. Refuses with `request_invalid` if no extraction parses or the prompt would be longer than 14,000 characters, which keeps it inside the local model's 4,096-token context (about 2,800 tokens at the measured 5 characters per token, 3,500 at a pessimistic 4). |
+| `build_report` | `grant_id`. Waits until the signer has counted every payment the decision log names and holds no reservation (up to about 100 s), checks the receipt of every payment whose record is not yet matched (up to six rounds, 5 s apart), then renders the report with `renderReport` and writes `<reports>/<grantId>.html` and `<grantId>.inputs.json` (the signer state and attempts it was built from, for a byte-identical rebuild). Returns the path, the SHA-256 of the file, its public address when `PROBONO_RESULT_BASE_URL` is set, and a summary: papers extracted, unparsed and without an answer, the synthesis, paid and planned calls, budget, spent, unspent and receipt counts. |
+
+A paper whose call was refused shows the refusal's reason code from the decision log, because a refused call leaves no call record.
+
+`post_result` takes either `result` (text, as before) or `from_report: true`, never both. With `from_report` it reads `<reports>/<grantId>.html`, posts its SHA-256 as `resultHash` and `<PROBONO_RESULT_BASE_URL>/<grantId>.html` as `resultUri`. It refuses with `input_invalid` if the report has not been built and with `config_invalid` if no base URL is set. Before this change the tool posted either the URI the agent gave or `urn:sha256:<hash>` of the text; neither pointed at bytes anyone could fetch.
+
+For the address to work, whatever serves `PROBONO_RESULT_BASE_URL` must serve the file `build_report` wrote, byte for byte, at `<base>/<grantId>.html`: copy `<reports>/<grantId>.html` there after the run (any static host; the file needs nothing else). The demo serves it on `127.0.0.1:8099` only while it verifies.
 
 ## The donor's swap
 
@@ -81,6 +97,10 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `AGENT_SESSION_MAX_CALLS` | `10` | Whole number, 0 allowed |
 | `AGENT_WAIT_MAX_SECONDS` | `600` | The cap on one `wait_for_funding` call |
 | `AGENT_MAX_TURNS`, `AGENT_RUN_TIMEOUT_SECONDS`, `AGENT_KILL_GRACE_SECONDS` | `40`, `1800`, `10` | Unattended runs only: the agent's turn limit, how long a run may take, and how long a stopped `claude` gets after SIGTERM before SIGKILL. Whole numbers; a malformed value exits `2` |
+| `AGENT_TASK_FILE` | | The unattended lab run's task file, if `--task` is not given |
+| `PROBONO_JOB_DIR` | unset | The job folder `job_items`, `synthesis_prompt` and `build_report` read; unset, they refuse with `config_invalid` |
+| `PROBONO_REPORTS_DIR` | `<data>/reports` | Where `build_report` writes reports and `post_result` reads them |
+| `PROBONO_RESULT_BASE_URL` | unset | `http` or `https`, no query, fragment or credentials; the report's public address is `<base>/<grantId>.html`. Malformed stops the server at start |
 | `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
 | `PROBONO_NAME_SOURCE` | `ens` | Where names are read: `ens`, or `file` for the stand-in directory, which is refused unless `REQUEST_FEED_TOPIC_ID` and `RECEIPT_LOG_TOPIC_ID` are both scratch topics. Checked at start: a wrong combination stops the server (exit `2` for an unattended run), and the startup line names the source in `names` |
 | `SEPOLIA_RPC_URL` | the public Sepolia RPC | The only RPC ENS names are read through. Counted among the secrets, so it is redacted from the decision log and run reports; the startup line says "the configured RPC" and shows no part of the URL |
@@ -109,7 +129,23 @@ Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin
 | `5` | Timed out |
 | `130`, `143` | Stopped by SIGINT or SIGTERM |
 
-[`src/headless.ts`](./src/headless.ts) holds the part that does not depend on the role; the proof run uses it for the lab too.
+[`src/headless.ts`](./src/headless.ts) holds the part that does not depend on the role; the proof run uses it for the lab too. [`src/unattended.ts`](./src/unattended.ts) holds the settings, run lock, signal handling and exit codes both unattended runs share.
+
+## The unattended lab
+
+[`src/run-lab.ts`](./src/run-lab.ts), bundled as `dist/run-lab.mjs`, runs one lab task headless, the same way as the donor run:
+
+```sh
+node src/run-lab.ts --task ../../demo/task.md      # or AGENT_TASK_FILE=...
+```
+
+1. reads the task file (`--task <file>` or `AGENT_TASK_FILE`); a missing or empty file exits `2`. Reads the configuration above with the role forced to `lab`; a malformed value exits `2`;
+2. takes the run lock `<data>/lab-run.lock` (exit `3` while a running lab holds it; a stale lock is taken over);
+3. starts `claude -p` with the task file's text, followed by one sentence saying no person is available, as the prompt; the lab instruction file as the appended system prompt; this server as the only MCP server; no built-in tools; only the lab tools allowed; `--permission-mode dontAsk`;
+4. writes `lab-<time>-report.md` and `lab-<time>-run.json` next to the decision log and prints a summary: completed, tool calls, paid calls, the reasons of refused paid calls, whether the report was built and the result posted, turns and cost;
+5. exits with the donor's scheme: `0` completed and the result was posted, `4` completed without posting a result, `1` did not complete, `2` a setting or the task file is wrong, `3` locked, `5` timed out, `130`/`143` stopped by a signal.
+
+The session's ceilings come from configuration: a job of N calls needs `AGENT_SESSION_MAX_CALLS` and `AGENT_SESSION_MAX_USDC` of at least N calls and N × the unit price, and `AGENT_MAX_TURNS` above the number of tool calls (the demo uses 21, 0.021 and 80; see [`demo/README.md`](../../demo/README.md)). The defaults are unchanged.
 
 ## Develop
 
@@ -118,7 +154,7 @@ cd packages/shared && npm install && npm run build
 cd ../../agents/tools && npm install
 cd ../grant-tools && npm install
 npm run check                     # type-check, Biome, unit tests (offline)
-npm run bundle                    # ../plugins/claude-code/dist: probono-mcp.mjs and run-donor.mjs
+npm run bundle                    # ../plugins/claude-code/dist: probono-mcp.mjs, run-donor.mjs and run-lab.mjs
 npm run try -- --role donor       # start the server from source and list the tools
 npm run try -- --role lab --call grant_status --args '{"grant_id":"grant-0123456789abcdef"}'
 ```

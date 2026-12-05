@@ -28,10 +28,14 @@ export function setting(env: Env, name: string): string {
   return value
 }
 
+export function signerUrlOf(env: Env): string {
+  return configured(env, SIGNER_URL_ENV) ?? DEFAULT_SIGNER_URL
+}
+
 export function signerFrom(context: ToolsContext): SignerClient {
   if (context.signer) return context.signer
   return signerClient({
-    url: configured(context.env, SIGNER_URL_ENV) ?? DEFAULT_SIGNER_URL,
+    url: signerUrlOf(context.env),
     token: configured(context.env, SIGNER_TOKEN_ENV),
     fetch: context.fetch,
   })

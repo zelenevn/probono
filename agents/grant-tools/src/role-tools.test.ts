@@ -348,6 +348,9 @@ describe('roles', () => {
       'paid_call',
       'post_result',
       'check_receipt',
+      'job_items',
+      'synthesis_prompt',
+      'build_report',
     ],
     donor: [
       'list_requests',

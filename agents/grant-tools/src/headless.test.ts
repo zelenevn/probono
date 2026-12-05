@@ -286,3 +286,94 @@ describe('run-donor', () => {
     expect(existsSync(lock)).toBe(false)
   }, 20_000)
 })
+
+const labScript = resolve(import.meta.dirname, 'run-lab.ts')
+
+function runLab(
+  dir: string,
+  behaviour: Behaviour,
+  args: string[] = [],
+  extra: Record<string, string> = {},
+) {
+  const claude = fakeClaude(dir, behaviour)
+  return spawnSync(process.execPath, [labScript, ...args], {
+    env: donorEnv(dir, claude, extra),
+    encoding: 'utf8',
+  })
+}
+
+function taskFile(dir: string, text = 'Run the literature summary job.'): string {
+  const path = join(dir, 'task.md')
+  writeFileSync(path, text)
+  return path
+}
+
+const finished = [
+  { tool: 'job_items', ok: true },
+  { tool: 'paid_call', ok: true },
+  { tool: 'paid_call', ok: false },
+  { tool: 'build_report', ok: true },
+  { tool: 'post_result', ok: true },
+]
+
+describe('run-lab', () => {
+  it('exits 0 when the run completed and posted its result, with the task file as the prompt', () => {
+    const dir = fresh()
+    const run = runLab(dir, { decisions: finished }, ['--task', taskFile(dir)])
+    expect(run.status).toBe(0)
+    expect(JSON.parse(run.stdout)).toMatchObject({
+      completed: true,
+      paidCalls: 1,
+      reportBuilt: true,
+      resultPosted: true,
+    })
+    const args: string[] = JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'))
+    expect(args[1]?.startsWith('Run the literature summary job.')).toBe(true)
+    expect(args[args.indexOf('--allowedTools') + 1]).toBe(allowedToolNames('lab').join(','))
+    expect(existsSync(join(dir, 'data', 'lab-run.lock'))).toBe(false)
+  })
+
+  it('takes the task file from AGENT_TASK_FILE too', () => {
+    const dir = fresh()
+    const run = runLab(dir, { decisions: finished }, [], { AGENT_TASK_FILE: taskFile(dir) })
+    expect(run.status).toBe(0)
+  })
+
+  it('exits 4 when the run completed without posting a result', () => {
+    const dir = fresh()
+    const run = runLab(dir, { decisions: [{ tool: 'job_items', ok: true }] }, [
+      '--task',
+      taskFile(dir),
+    ])
+    expect(run.status).toBe(4)
+    expect(JSON.parse(run.stdout)).toMatchObject({ completed: true, resultPosted: false })
+  })
+
+  it('exits 2 without starting the agent when the task file is missing or empty', () => {
+    const dir = fresh()
+    expect(runLab(dir, { decisions: finished }).status).toBe(2)
+    expect(runLab(dir, { decisions: finished }, ['--task', join(dir, 'none.md')]).status).toBe(2)
+    expect(runLab(dir, { decisions: finished }, ['--task', taskFile(dir, '  \n')]).status).toBe(2)
+    expect(existsSync(join(dir, 'args.json'))).toBe(false)
+  })
+
+  it('fails fast with exit 3 while a running lab holds the run lock', () => {
+    const dir = fresh()
+    mkdirSync(join(dir, 'data'))
+    writeFileSync(join(dir, 'data', 'lab-run.lock'), `${process.pid}\n`)
+    const run = runLab(dir, { decisions: finished }, ['--task', taskFile(dir)])
+    expect(run.status).toBe(3)
+    expect(existsSync(join(dir, 'args.json'))).toBe(false)
+  })
+
+  it('records a timeout as exit 5', () => {
+    const dir = fresh()
+    const run = runLab(
+      dir,
+      { decisions: finished, sleepMs: 60_000, ignoreTerm: true },
+      ['--task', taskFile(dir)],
+      { AGENT_RUN_TIMEOUT_SECONDS: '1', AGENT_KILL_GRACE_SECONDS: '1' },
+    )
+    expect(run.status).toBe(5)
+  }, 20_000)
+})

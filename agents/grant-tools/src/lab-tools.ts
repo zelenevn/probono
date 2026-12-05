@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { formatUsdc, type GrantView } from '@probono/tools'
+import { formatUsdc, type GrantView, readReport, ToolsError } from '@probono/tools'
 import { z } from 'zod'
+import type { Backend } from './backend.ts'
+import type { ServerConfig } from './config.ts'
 import {
   afterSequence,
   grantId,
@@ -15,8 +17,9 @@ import {
   REFUSALS_ARE_RESULTS,
   warningText,
 } from './fields.ts'
+import { jobTools } from './job-tools.ts'
 import { transaction } from './results.ts'
-import { defineTool, promptRequest, type ToolSpec, usdcInput } from './tools.ts'
+import { defineTool, InputError, promptRequest, type ToolSpec, usdcInput } from './tools.ts'
 
 function viewData(view: GrantView) {
   const budget = view.terms?.budget ?? 0n
@@ -213,34 +216,79 @@ const paidCall = defineTool({
   },
 })
 
+async function reportResult(config: ServerConfig, grant: string) {
+  if (!config.resultBaseUrl) {
+    throw new ToolsError(
+      'config_invalid',
+      'PROBONO_RESULT_BASE_URL is not set, so the report has no public address',
+    )
+  }
+  let report: Awaited<ReturnType<typeof readReport>>
+  try {
+    report = await readReport(config.reportsDir, grant)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    throw new InputError(`there is no report for ${grant} yet; call build_report first`)
+  }
+  return { hash: report.sha256, uri: `${config.resultBaseUrl}/${grant}.html`, bytes: report.bytes }
+}
+
 const postResult = defineTool({
   name: 'post_result',
   title: 'Publish the grant’s result',
-  description: `Publish the finished result of the work for a grant this lab opened, so donors can see what their money bought. Give the result as text; its hash is computed here. After this the grant can no longer spend, so call it once, at the end. Posts one message from the lab’s account (a small HBAR fee) and moves no USDC. ${REFUSALS_ARE_RESULTS}`,
+  description: `Publish the finished result of the work for a grant this lab opened, so donors can see what their money bought. Either set from_report true to publish the report that build_report wrote for this grant (its address is built from the owner's base URL and the grant ID, and its hash is the hash of the report's bytes), or give the result as text, whose hash is computed here. After this the grant can no longer spend, so call it once, at the end. Posts one message from the lab’s account (a small HBAR fee) and moves no USDC. ${REFUSALS_ARE_RESULTS}`,
   kind: 'post',
   input: z.object({
     grant_id: grantId,
-    result: z.string().min(1).max(50_000).describe('The result of the work, as text'),
+    result: z
+      .string()
+      .min(1)
+      .max(50_000)
+      .optional()
+      .describe('The result of the work, as text; leave out when from_report is true'),
     result_uri: z
       .string()
       .min(1)
       .max(200)
       .optional()
-      .describe('Where the result is published, if it is; otherwise one is made from its hash'),
+      .describe('Where a text result is published, if it is; otherwise one is made from its hash'),
+    from_report: z
+      .boolean()
+      .optional()
+      .describe('Publish the report build_report wrote for this grant instead of a text result'),
   }),
   textFields: ['result'],
   run: async (input, { backend, config }) => {
-    const stored = await storedText(config.dataDir, input.result)
-    const published = await backend.postResult({
-      grantId: input.grant_id,
-      resultUri: input.result_uri ?? stored.uri,
-      resultHash: stored.hash,
-    })
+    if (
+      input.from_report === true &&
+      (input.result !== undefined || input.result_uri !== undefined)
+    )
+      throw new InputError('give either from_report or a result, not both')
+    let published: Awaited<ReturnType<Backend['postResult']>>
+    let bytes: number | null = null
+    if (input.from_report === true) {
+      const report = await reportResult(config, input.grant_id)
+      bytes = report.bytes
+      published = await backend.postResult({
+        grantId: input.grant_id,
+        resultUri: report.uri,
+        resultHash: report.hash,
+      })
+    } else {
+      if (input.result === undefined) throw new InputError('give a result, or set from_report true')
+      const stored = await storedText(config.dataDir, input.result)
+      published = await backend.postResult({
+        grantId: input.grant_id,
+        resultUri: input.result_uri ?? stored.uri,
+        resultHash: stored.hash,
+      })
+    }
     return {
       data: {
         grantId: published.message.grantId,
         resultUri: published.message.resultUri,
         resultHash: published.message.resultHash,
+        ...(bytes === null ? {} : { reportBytes: bytes }),
         sequenceNumber: published.sequenceNumber,
       },
       transactions: [transaction('grant.result message', published.txId)],
@@ -285,4 +333,5 @@ export const labTools: readonly ToolSpec[] = [
   paidCall,
   postResult,
   checkReceipt,
+  ...jobTools,
 ]

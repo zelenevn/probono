@@ -7,7 +7,7 @@ import { donorTools } from './donor-tools.ts'
 import { labTools } from './lab-tools.ts'
 import { callTool, type Runtime, type ToolSpec } from './tools.ts'
 
-export const SERVER_VERSION = '0.3.0'
+export const SERVER_VERSION = '0.4.0'
 
 export const toolsByRole: Record<Role, readonly ToolSpec[]> = {
   lab: labTools,
