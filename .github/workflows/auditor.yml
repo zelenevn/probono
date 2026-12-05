@@ -1,0 +1,88 @@
+name: auditor
+
+# The repository only allows actions owned by zelenevn, so this workflow uses
+# plain shell steps: git for the checkout and GOTOOLCHAIN for the Go version.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/auditor/**
+      - .github/workflows/auditor.yml
+      # The auditor builds against the shared Go package and its embedded
+      # schemas and config; its tests read the message fixtures.
+      - packages/shared/*.go
+      - packages/shared/go.mod
+      - packages/shared/go.sum
+      - packages/shared/schemas/**
+      - packages/shared/config/**
+      - packages/shared/fixtures/**
+  pull_request:
+    paths:
+      - backend/auditor/**
+      - .github/workflows/auditor.yml
+      - packages/shared/*.go
+      - packages/shared/go.mod
+      - packages/shared/go.sum
+      - packages/shared/schemas/**
+      - packages/shared/config/**
+      - packages/shared/fixtures/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auditor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Same version as the provider gateway's workflow. The runner's
+      # preinstalled Go downloads it and checks it against the Go checksum
+      # database.
+      GOTOOLCHAIN: go1.26.11
+    defaults:
+      run:
+        working-directory: backend/auditor
+    steps:
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Go version
+        run: go version
+
+      - name: gofmt
+        run: |
+          unformatted=$("$(go env GOROOT)/bin/gofmt" -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt on:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          changed=$(git status --porcelain -- go.mod go.sum)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            git diff -- go.mod go.sum
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race -count=1 ./...

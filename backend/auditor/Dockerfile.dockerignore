@@ -1,0 +1,21 @@
+# The build context is the repository root. Send only the two Go modules: the
+# auditor's sources and the shared package with the files it embeds. Secret
+# files, the registry, the data directory and notes stay out (secret patterns
+# as in the repo's .gitignore).
+*
+!backend/auditor/go.mod
+!backend/auditor/go.sum
+!backend/auditor/*.go
+!backend/auditor/internal/
+!backend/auditor/rating/
+!packages/shared/go.mod
+!packages/shared/go.sum
+!packages/shared/*.go
+!packages/shared/schemas/
+!packages/shared/config/
+**/.env*
+**/*.pem
+**/*.key
+**/keys
+**/*.md
+**/*_test.go
