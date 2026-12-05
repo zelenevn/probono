@@ -314,6 +314,24 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
   })
 
+  it('ends with payment_expired after a 409 on every attempt when the payment never lands', async () => {
+    world.defaultProviderReply = () =>
+      json(
+        { error: { message: 'this payment was already presented', code: 'payment_replayed' } },
+        409,
+      )
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
+    )
+    expect(error.reason).toBe('payment_expired')
+    expect(error.detail).toContain('payment_replayed')
+    expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(signer.signed).toHaveLength(1)
+    expect(world.unpaid).toHaveLength(1)
+    const validStartMs = Number(error.transactionId?.split('-')[1]) * 1000
+    expect(world.nowMs).toBeGreaterThanOrEqual(validStartMs + 120_000 + 15_000)
+  })
+
   it('names the code and message of an OpenAI-shaped error from the provider', async () => {
     world.defaultProviderReply = () =>
       json(

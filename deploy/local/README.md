@@ -8,8 +8,8 @@ Everything it creates on the ledger is throwaway. It never uses the live policy 
 
 - Docker with Compose v2, and about 6 GB of disk for the images and the model (`llama3.2:3b` is a 2 GB download, kept in the `probono-local_ollama` volume across runs).
 - Node 22.18 or later.
-- The repo-root `.env` with `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY`. The operator needs at least 30 HBAR and 0.008 USDC. Nothing else in the root `.env` is read.
-- Ports 8081, 8083 and 8084 free on 127.0.0.1.
+- The repo-root `.env` with `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY`. The operator needs at least 30 HBAR and 0.008 USDC. Of the rest of the root `.env`, setup reads only `LOCAL_MODEL`, if it is set there; the stack and the run never read the root `.env`.
+- Ports 8081, 8083 and 8084 free on 127.0.0.1. `LOCAL_SIGNER_PORT`, `LOCAL_GATEWAY_PORT` and `LOCAL_INDEXER_PORT` move the published ports in Compose only: the run script and the name file always use 8081, 8083 and 8084, so keep the defaults to run the script.
 
 ## Run it
 
@@ -37,9 +37,10 @@ Setup refuses to run while `.env` or `.state/` exists, so it can never leave fun
 2. removes the volumes that belong to this environment (receipt outbox, signer registry, database) and keeps the model;
 3. sends any USDC left in a grant account back to the operator (signed with the throwaway policy and refund keys);
 4. sends the lab's, donor's and provider's USDC back to the operator, then deletes the three accounts with the operator as the beneficiary, which returns every remaining tinybar;
-5. removes `.env` and `.state/`. If anything could not be returned, it keeps both and says so, so it can be run again.
+5. checks again: every balance is read until two Mirror Node reads a few seconds apart agree, so a lagging zero is never taken as an answer. Every grant account must hold no USDC and the three throwaway accounts must be deleted;
+6. removes `.env` and `.state/` only if all of that holds. Otherwise, or if a grant key file cannot be read, it keeps both, with every key, lists what is left, and can be run again.
 
-Topics and grant accounts stay on the ledger, empty.
+Topics and grant accounts stay on the ledger; grant accounts never hold HBAR (the signer creates them with none) and teardown empties their USDC.
 
 ## The services
 

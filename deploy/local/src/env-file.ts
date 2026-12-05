@@ -19,7 +19,7 @@ export function renderEnvFile(entries: readonly EnvEntry[]): string {
 
 export function parseEnvFile(text: string): Record<string, string> {
   const values: Record<string, string> = {}
-  text.split('\n').forEach((line, index) => {
+  text.split(/\r?\n/).forEach((line, index) => {
     if (line.trim() === '' || line.startsWith('#')) return
     const equals = line.indexOf('=')
     const name = line.slice(0, equals)

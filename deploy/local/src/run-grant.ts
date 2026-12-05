@@ -12,7 +12,14 @@ import {
   usdcCredit,
   waitFor,
 } from './mirror.ts'
-import { BUDGET_UNITS, GRANT_CALLS, gatewayEndpoint, PORTS, UNIT_PRICE_UNITS } from './plan.ts'
+import {
+  BUDGET_UNITS,
+  GRANT_CALLS,
+  gatewayEndpoint,
+  PER_CALL_CAP_USDC,
+  PORTS,
+  UNIT_PRICE_UNITS,
+} from './plan.ts'
 import { repoRoot, stackPaths } from './state.ts'
 import { Blocked, type Evidence, runSteps, type Step, type StepReport } from './steps.ts'
 import { formatHbar, formatUsdc, parseUsdcText } from './usdc.ts'
@@ -176,7 +183,7 @@ async function paidByLab(env: Env, prompt: string, seed: string, evidence: Evide
     '--seed',
     seed,
     '--max-usdc',
-    '0.01',
+    PER_CALL_CAP_USDC,
   ])
   const answer = checkAnswer(answerOf(output, 'paid'))
   const transactionId = fieldOf(output, 'transaction')
@@ -326,7 +333,7 @@ function steps(env: Env, shared: Evidence): Step[] {
           '--template',
           'chatml',
           '--max-usdc',
-          '0.01',
+          PER_CALL_CAP_USDC,
         ])
         const answer = checkAnswer(answerOf(output, 'grant'))
         const transactionId = fieldOf(output, 'transaction')

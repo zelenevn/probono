@@ -14,7 +14,7 @@ import {
   operatorFrom,
   transferUsdc,
 } from './hedera.ts'
-import { balancesOf, waitFor } from './mirror.ts'
+import { balancesOf, successfulTransaction } from './mirror.ts'
 import {
   BUDGET_UNITS,
   DEFAULT_MODEL,
@@ -174,16 +174,11 @@ async function main(): Promise<void> {
     `${JSON.stringify(mandateDocument({ perGrantUnits: BUDGET_UNITS, totalUnits: DONOR_USDC_UNITS }), null, 2)}\n`,
   )
 
-  const after = await waitFor(
-    'the Mirror Node to show the last transfer',
-    async () => {
-      const balances = await balancesOf(operator.accountId)
-      return before.usdc - balances.usdc === LAB_USDC_UNITS + DONOR_USDC_UNITS
-        ? balances
-        : undefined
-    },
-    { timeoutMs: 60_000 },
-  )
+  for (const role of ['lab', 'donor'] as const) {
+    const funded = ledger.accounts[role]?.funded
+    if (funded) await successfulTransaction(funded)
+  }
+  const after = await balancesOf(operator.accountId)
   const spent = spentBetween(before, after)
   say('')
   say(`model       ${model}, ${formatUsdc(UNIT_PRICE_UNITS)} USDC per call`)
