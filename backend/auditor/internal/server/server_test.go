@@ -367,9 +367,16 @@ func TestRefusals(t *testing.T) {
 				return c.Body(t)
 			},
 			status: 422, code: "payee_mismatch"},
-		{name: "the model hash is not registered (the gateway's 64 zeros)",
+		{name: "a private model's receipt (64 zeros) is not audited",
 			edit: func(h *harness, c *fake.Call) string {
 				c.Receipt.ModelHash = strings.Repeat("0", 64)
+				h.indexer.Payment(t, *c, "matched", fake.Topic)
+				return c.Body(t)
+			},
+			status: 422, code: "model_not_audited"},
+		{name: "the model hash is not registered",
+			edit: func(h *harness, c *fake.Call) string {
+				c.Receipt.ModelHash = strings.Repeat("9e", 32)
 				h.indexer.Payment(t, *c, "matched", fake.Topic)
 				return c.Body(t)
 			},

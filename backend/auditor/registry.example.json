@@ -2,11 +2,17 @@
   "models": {
     "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6": {
       "name": "llama3.2:3b"
+    },
+    "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3": {
+      "name": "qwen2.5:7b"
     }
   },
   "providers": {
     "open-models.providers.probono.eth": {
       "account": "0.0.1234"
+    },
+    "second-node.providers.probono.eth": {
+      "account": "0.0.5678"
     }
   }
 }

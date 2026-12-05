@@ -20,7 +20,7 @@ func TestExampleLoads(t *testing.T) {
 	if got := r.Providers["open-models.providers.probono.eth"].Account; got != "0.0.1234" {
 		t.Errorf("account = %q", got)
 	}
-	if names := r.ProviderNames(); len(names) != 1 {
+	if names := r.ProviderNames(); len(names) != 2 {
 		t.Errorf("names = %v", names)
 	}
 }
@@ -47,6 +47,8 @@ func TestParseRefusals(t *testing.T) {
 		{"trailing data", `{"models":{},"providers":{}} {}`, []string{"data after"}},
 		{"missing sections", `{}`, []string{"models is missing", "providers is missing"}},
 		{"bad hash", `{"models":{"F6":{"name":"m"}},"providers":{}}`, []string{"64 lowercase hex"}},
+		{"the hash of private models", `{"models":{"` + strings.Repeat("0", 64) + `":{"name":"m"}},"providers":{}}`,
+			[]string{"private (vendor) models, which are never audited"}},
 		{"model without a name", `{"models":{"` + hash + `":{}},"providers":{}}`,
 			[]string{"name must have"}},
 		{"a model with the reference name the worker now holds", `{"models":{"` + hash + `":{"name":"m","reference":"m"}},"providers":{}}`,

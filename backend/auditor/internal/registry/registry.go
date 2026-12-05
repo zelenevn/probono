@@ -43,6 +43,11 @@ const (
 	maxModelLength = 64
 )
 
+// PrivateModelHash is the modelHash of a receipt from the adapter to private
+// (vendor) models: 64 zeros, since there are no weights to hash. Such calls
+// are never audited, and it is never a registered model.
+const PrivateModelHash = "0000000000000000000000000000000000000000000000000000000000000000"
+
 // Load reads and checks the file. Every problem is reported, not only the
 // first.
 func Load(path string) (*Registry, error) {
@@ -78,6 +83,9 @@ func Parse(raw []byte) (*Registry, error) {
 		model := r.Models[hash]
 		if !hashPattern.MatchString(hash) {
 			errs = append(errs, fmt.Errorf("model %q: the key must be 64 lowercase hex characters", hash))
+		}
+		if hash == PrivateModelHash {
+			errs = append(errs, errors.New("model 64 zeros: the all-zero hash marks receipts of private (vendor) models, which are never audited; register the real hash of the open model's weights"))
 		}
 		if model.Name == "" || len([]rune(model.Name)) > maxModelLength {
 			errs = append(errs, fmt.Errorf("model %q: name must have 1 to %d characters", hash, maxModelLength))
@@ -172,6 +180,9 @@ func ParseWorkerModels(raw []byte) (map[string]string, error) {
 	for _, hash := range sorted(file) {
 		if !hashPattern.MatchString(hash) {
 			errs = append(errs, fmt.Errorf("model %q: the key must be 64 lowercase hex characters", hash))
+		}
+		if hash == PrivateModelHash {
+			errs = append(errs, errors.New("model 64 zeros: the all-zero hash marks receipts of private (vendor) models, which are never audited"))
 		}
 		if file[hash].Reference == "" {
 			errs = append(errs, fmt.Errorf("model %q: reference is missing", hash))

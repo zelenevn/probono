@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zelenevn/probono/backend/auditor/internal/indexer"
+	"github.com/zelenevn/probono/backend/auditor/internal/registry"
 	"github.com/zelenevn/probono/backend/auditor/internal/store"
 	"github.com/zelenevn/probono/packages/shared"
 )
@@ -143,6 +144,11 @@ func (s *Service) Accept(ctx context.Context, sub Submission) (a store.Audit, cr
 	}
 	if provider.Account != payment.Payee {
 		return a, false, refuse(http.StatusUnprocessableEntity, "payee_mismatch", "the payment went to %s, not to the account of %s", clip(payment.Payee), receipt.Provider)
+	}
+	// The adapter to private (vendor) models writes 64 zeros: there is no
+	// reference to re-run such a call against.
+	if receipt.ModelHash == registry.PrivateModelHash {
+		return a, false, refuse(http.StatusUnprocessableEntity, "model_not_audited", "the receipt's modelHash is all zeros: a call to a private model, which is not audited")
 	}
 	model, known := s.opt.Registry.Models[receipt.ModelHash]
 	if !known {
