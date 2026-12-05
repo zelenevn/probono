@@ -111,7 +111,7 @@
             }
           },
           "409": {
-            "description": "`payment_replayed`: the payment is in flight or was already presented, or its settled transaction was already used here.",
+            "description": "`payment_replayed`: the payment is in flight, was already presented without being served, or was served for another request body; or its settled transaction was already used here. A served payment sent again with the same body gets its 200 again instead.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }

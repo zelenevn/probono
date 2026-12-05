@@ -1,40 +1,49 @@
 import { Link, useParams } from 'react-router'
-import { type Amount, formatAmount } from '../../shared/amount'
-import { hashscanTopic, hashscanTransaction } from '../../shared/explorer'
+import { formatAmount } from '../../shared/amount'
+import { hashscanAccount, hashscanTopic, hashscanTransaction } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
-import { formatDayTime, formatTime } from '../../shared/time'
+import { formatDayTime } from '../../shared/time'
 import { toDisplayTxId } from '../../shared/txid'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
-import type { Decision } from './api'
 import { CheckList } from './CheckList'
+import { DecisionChip } from './DecisionChip'
 import s from './DecisionPage.module.css'
 import { ACTION_LABELS, formatBps, ruleLabel, shortfallPercent } from './format'
 import l from './layout.module.css'
 import { isNotFound, useDecision } from './queries'
+import { type DecisionView, type HcsRef, isSwapAction } from './source'
 
 const donorLink = (ensName: string) => `/donor?donor=${encodeURIComponent(ensName)}`
 
-const isSwap = (d: Decision) => d.action === 'swap_full' || d.action === 'swap_part'
-
-function title(d: Decision) {
-  if (isSwap(d)) return `Swap ${formatAmount(d.amount)} to USDC`
+function title(d: DecisionView) {
+  if (isSwapAction(d.action)) return `Swap ${formatAmount(d.amount)} to USDC`
   return d.action === 'wait' ? 'Wait before swapping' : 'Skip the swap'
 }
 
-/** Expected output less the slippage limit, rounded down. */
-const minimumOut = (expected: Amount, bps: number): Amount => ({
-  ...expected,
-  value: (expected.value * BigInt(10_000 - bps)) / 10_000n,
-})
-
-function StatusChip({ d }: { d: Decision }) {
-  if (d.verdict === 'rejected') return <Chip status="rejected" />
-  if (d.swap) return <Chip tone="success">Executed</Chip>
-  return <Chip status="approved" />
+/** Where a block's numbers come from: the HCS message, with a HashScan link to its topic. */
+function Source({ refs }: { refs: (HcsRef | null)[] }) {
+  const shown = refs.filter((r): r is HcsRef => r !== null)
+  if (shown.length === 0) return null
+  return (
+    <ul className={s.sources} aria-label="Source records">
+      {shown.map((r) => (
+        <li key={`${r.topicId}/${r.sequence}`}>
+          <span>
+            From <span className={`pb-hash ${s.type}`}>{r.label}</span> · HCS{' '}
+            <span className="pb-hash">
+              #{r.sequence} on {r.topicId}
+            </span>{' '}
+            · {formatDayTime(r.at, true)}
+          </span>
+          <ExtLink href={hashscanTopic(r.topicId)}>View topic</ExtLink>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 export function DecisionPage() {
@@ -49,19 +58,45 @@ export function DecisionPage() {
         <header className={s.header}>
           <h1 className="pb-title">Decision not found</h1>
           <p className={s.meta}>
-            The indexer has no treasury decision with the ID{' '}
-            <span className="pb-hash">{decisionId}</span>.
+            The request feed has no treasury decision with the ID{' '}
+            <span className="pb-hash">{decisionId}</span>. Decisions appear here once a donor's
+            agent posts a <span className={`pb-hash ${s.type}`}>treasury.decision</span> record.
+            This page checks again every 10 seconds.
           </p>
         </header>
       ) : (
-        <QueryState query={query}>{(d) => <DecisionView d={d} />}</QueryState>
+        <QueryState query={query}>{(d) => <DecisionBody d={d} />}</QueryState>
       )}
     </Page>
   )
 }
 
-function DecisionView({ d }: { d: Decision }) {
+function Notices({ d }: { d: DecisionView }) {
+  const unverified = d.verification.state === 'unverified' ? d.verification : null
+  if (!unverified && d.notes.length === 0) return null
+  return (
+    <div className={s.notices}>
+      {unverified && (
+        <div className={s.notice} role="note">
+          <strong>Unverified decision.</strong> {unverified.reason}. Anyone can post on the request
+          feed; a decision counts only when it comes from the Hedera account in the donor's name
+          under donors.probono.eth. Swaps are not matched to unverified decisions.
+        </div>
+      )}
+      {d.notes.map((n) => (
+        <div key={n} className={s.notice} role="note">
+          {n}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function DecisionBody({ d }: { d: DecisionView }) {
   const failed = d.failedRule ? d.rules.find((r) => r.rule === d.failedRule) : undefined
+  const swap = d.swap
+  const ledger = swap?.ledger
+  const swapRef = swap?.record ?? null
 
   return (
     <>
@@ -79,11 +114,54 @@ function DecisionView({ d }: { d: Decision }) {
         </nav>
         <h1 className="pb-title">{title(d)}</h1>
         <div className={s.meta}>
-          <StatusChip d={d} />
-          <span>Proposed {formatDayTime(d.proposedAt)} by the agent of</span>
+          <DecisionChip d={d} />
+          {d.sample && <span className="pb-sample">Sample</span>}
+          {d.verification.state === 'unverified' && <Chip tone="warning">Unverified</Chip>}
+          <span>Proposed {formatDayTime(d.proposedAt, true)} by the agent of</span>
           <EnsName name={d.donor} to={donorLink(d.donor)} />
         </div>
       </header>
+
+      <Notices d={d} />
+
+      {/* The verdict and the four numbers a judge checks first. */}
+      <section className={`pb-card ${s.verdictCard}`} aria-labelledby="verdict">
+        <div className="pb-card__header">
+          <h2 id="verdict" className="pb-card__title">
+            Verdict
+          </h2>
+          <Chip status={d.verdict} />
+        </div>
+        {d.verdict === 'rejected' && (
+          <p className={s.failed}>
+            Failed rule: <strong>{ruleLabel(d.failedRule ?? 'not recorded')}</strong>
+            {d.failedRule && <span className={s.failedKey}> {d.failedRule}</span>}
+            {failed?.detail ? `. ${failed.detail}` : ''}
+          </p>
+        )}
+        <dl className={s.figures}>
+          <div>
+            <dt>Proposed amount</dt>
+            <dd>{formatAmount(d.amount)}</dd>
+          </div>
+          <div>
+            <dt>Quote</dt>
+            <dd>{formatAmount(d.quote.usdcOut)}</dd>
+            <dd className={s.figureSub}>for {formatAmount(d.quote.hbarIn)}</dd>
+          </div>
+          <div>
+            <dt>Slippage limit</dt>
+            <dd>{formatBps(d.slippageLimitBps)}</dd>
+            <dd className={s.figureSub}>at least {formatAmount(d.minOutFloor)}</dd>
+          </div>
+          <div>
+            <dt>{swap ? 'Received' : 'Swapped'}</dt>
+            <dd>{swap ? formatAmount(swap.usdcOut) : 'Nothing'}</dd>
+            {swap && <dd className={s.figureSub}>for {formatAmount(swap.hbarIn)}</dd>}
+          </div>
+        </dl>
+        <Source refs={[d.record, swapRef]} />
+      </section>
 
       <div className={l.cols}>
         <div className={l.main}>
@@ -91,7 +169,7 @@ function DecisionView({ d }: { d: Decision }) {
             <h2 id="proposal" className="pb-card__title">
               Proposal
             </h2>
-            <dl className={l.rows}>
+            <dl className={`${l.rows} ${s.rows}`}>
               <div>
                 <dt>Action</dt>
                 <dd>{ACTION_LABELS[d.action]}</dd>
@@ -103,31 +181,73 @@ function DecisionView({ d }: { d: Decision }) {
               <div>
                 <dt>Quote</dt>
                 <dd>
-                  1 HBAR = {d.quote.usdcPerHbar} USDC
+                  {formatAmount(d.quote.hbarIn)} → {formatAmount(d.quote.usdcOut)}
                   <span className={s.sub}>
-                    {d.quote.venue}, {formatTime(d.quote.quotedAt, true)}
+                    {d.quote.venue ? `${d.quote.venue}, ` : ''}quoted{' '}
+                    {formatDayTime(d.quote.at, true)}
+                    {d.quote.ageSec !== null && `, ${d.quote.ageSec} s before the decision record`}
                   </span>
                 </dd>
               </div>
               <div>
-                <dt>Expected</dt>
-                <dd>{formatAmount(d.quote.expectedOut)}</dd>
+                <dt>Quoted rate</dt>
+                <dd>
+                  {d.quote.rate ? `1 HBAR = ${d.quote.rate} USDC` : '—'}
+                  <span className={s.sub}>USDC out ÷ HBAR in of the quote</span>
+                </dd>
               </div>
               <div>
-                <dt>Slippage limit</dt>
+                <dt>Reference price</dt>
                 <dd>
-                  {formatBps(d.slippageLimitBps)}, so at least{' '}
-                  {formatAmount(
-                    d.swap?.minOut ?? minimumOut(d.quote.expectedOut, d.slippageLimitBps),
-                  )}
+                  Not in the record
+                  <span className={s.sub}>Part of the inputs committed by the inputs hash</span>
                 </dd>
               </div>
             </dl>
+            <Source refs={[d.record]} />
+          </section>
+
+          <section className="pb-card" aria-labelledby="limits">
+            <h2 id="limits" className="pb-card__title">
+              Policy limits
+            </h2>
+            <dl className={`${l.rows} ${s.rows}`}>
+              <div>
+                <dt>Slippage limit</dt>
+                <dd>
+                  {formatBps(d.slippageLimitBps)}{' '}
+                  <span className="pb-hash">({d.slippageLimitBps} bps)</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Minimum out at that limit</dt>
+                <dd>{formatAmount(d.minOutFloor)}</dd>
+              </div>
+            </dl>
+            {d.rules.length > 0 ? (
+              <CheckList
+                label="Policy rules"
+                checks={d.rules}
+                keyOf={(r) => r.rule}
+                title={(r) => (
+                  <>
+                    {ruleLabel(r.rule)} <span className={s.ruleKey}>{r.rule}</span>
+                  </>
+                )}
+              />
+            ) : (
+              <p className={`${s.note} ${s.muted}`}>
+                The record carries the slippage limit. The donor's other limits (swap size, daily
+                cap, reserve, quote age) are committed by the policy hash, not published in the
+                record.
+              </p>
+            )}
+            <Source refs={[d.record]} />
           </section>
 
           <section className="pb-card" aria-labelledby="reason">
             <h2 id="reason" className="pb-card__title">
-              Reason
+              Agent's reason
             </h2>
             <p className={s.reason}>{d.reason}</p>
             {d.grantId && (
@@ -135,67 +255,93 @@ function DecisionView({ d }: { d: Decision }) {
                 See the five checks for grant {d.grantId}
               </Link>
             )}
-          </section>
-
-          <section className="pb-card" aria-labelledby="verdict">
-            <div className="pb-card__header">
-              <h2 id="verdict" className="pb-card__title">
-                Verdict
-              </h2>
-              <Chip status={d.verdict} />
-            </div>
-            {d.verdict === 'rejected' && (
-              <p className={s.failed}>
-                Failed rule: <strong>{ruleLabel(d.failedRule ?? 'not recorded')}</strong>
-                {d.failedRule && <span className={s.failedKey}> {d.failedRule}</span>}
-                {failed?.detail ? `. ${failed.detail}` : ''}
-              </p>
-            )}
-            <CheckList
-              label="Policy rules"
-              checks={d.rules}
-              keyOf={(r) => r.rule}
-              title={(r) => (
-                <>
-                  {ruleLabel(r.rule)} <span className={s.ruleKey}>{r.rule}</span>
-                </>
-              )}
-            />
+            <Source refs={[d.record]} />
           </section>
 
           <section className="pb-card" aria-labelledby="result">
             <h2 id="result" className="pb-card__title">
-              Result
+              Final transaction
             </h2>
-            {d.swap ? (
-              <dl className={l.rows}>
+            {swap ? (
+              <dl className={`${l.rows} ${s.rows}`}>
                 <div>
                   <dt>Sent</dt>
-                  <dd>{formatAmount(d.swap.hbarIn)}</dd>
+                  <dd>{formatAmount(swap.hbarIn)}</dd>
                 </div>
                 <div>
                   <dt>Received</dt>
-                  <dd className={s.strong}>{formatAmount(d.swap.usdcOut)}</dd>
+                  <dd className={s.strong}>{formatAmount(swap.usdcOut)}</dd>
+                </div>
+                <div>
+                  <dt>Minimum out</dt>
+                  <dd>{formatAmount(swap.minOut)}</dd>
                 </div>
                 <div>
                   <dt>Below the quote</dt>
-                  <dd>{shortfallPercent(d.quote.expectedOut.value, d.swap.usdcOut.value)}</dd>
+                  <dd>{shortfallPercent(d.quote.usdcOut.value, swap.usdcOut.value)}</dd>
                 </div>
-                <div>
-                  <dt>Executed</dt>
-                  <dd>{formatDayTime(d.swap.executedAt, true)}</dd>
-                </div>
+                {ledger?.state === 'found' && (
+                  <>
+                    <div>
+                      <dt>Ledger result</dt>
+                      <dd>
+                        <Chip tone={ledger.result === 'SUCCESS' ? 'success' : 'danger'}>
+                          {ledger.result}
+                        </Chip>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Ledger: USDC credited</dt>
+                      <dd>{formatAmount(ledger.usdcIn)}</dd>
+                    </div>
+                    <div>
+                      <dt>Ledger: HBAR debited, fee excluded</dt>
+                      <dd>{formatAmount(ledger.hbarOut)}</dd>
+                    </div>
+                    <div>
+                      <dt>Executed</dt>
+                      <dd>{formatDayTime(ledger.at, true)}</dd>
+                    </div>
+                  </>
+                )}
+                {ledger?.state === 'sample' && (
+                  <div>
+                    <dt>Executed</dt>
+                    <dd>{formatDayTime(ledger.at, true)}</dd>
+                  </div>
+                )}
+                {(ledger?.state === 'missing' || ledger?.state === 'unreadable') && (
+                  <div>
+                    <dt>Ledger result</dt>
+                    <dd>
+                      <Chip tone="warning">
+                        {ledger.state === 'missing' ? 'Not found' : 'Not read'}
+                      </Chip>
+                    </dd>
+                  </div>
+                )}
               </dl>
             ) : (
               <p className={s.note}>
                 {d.verdict === 'rejected'
-                  ? `Nothing was swapped. The ${formatAmount(d.amount)} stay in the agent account.`
-                  : isSwap(d)
-                    ? 'The swap is approved. Its result appears here once the agent records it.'
+                  ? `Nothing was swapped. The ${formatAmount(d.amount)} stay in the donor's agent account.`
+                  : isSwapAction(d.action)
+                    ? "The swap is approved. Its result appears here once the donor's agent posts treasury.swap."
                     : 'No swap was proposed.'}
               </p>
             )}
             <dl className="pb-facts">
+              {swap && (
+                <div className="pb-facts__wide">
+                  <dt>Swap transaction</dt>
+                  <dd>
+                    <HashId value={toDisplayTxId(swap.txId)} label="swap transaction ID" />
+                    <ExtLink href={hashscanTransaction(swap.txId)}>
+                      Swap transaction on HashScan
+                    </ExtLink>
+                  </dd>
+                </div>
+              )}
               <div className="pb-facts__wide">
                 <dt>Decision record</dt>
                 <dd>
@@ -205,16 +351,8 @@ function DecisionView({ d }: { d: Decision }) {
                   <ExtLink href={hashscanTopic(d.record.topicId)}>HCS record on HashScan</ExtLink>
                 </dd>
               </div>
-              {d.swap && (
-                <div className="pb-facts__wide">
-                  <dt>Swap transaction</dt>
-                  <dd>
-                    <HashId value={toDisplayTxId(d.swap.txId)} label="swap transaction ID" />
-                    <ExtLink href={hashscanTransaction(d.swap.txId)}>View on HashScan</ExtLink>
-                  </dd>
-                </div>
-              )}
             </dl>
+            <Source refs={[swapRef]} />
           </section>
         </div>
 
@@ -224,15 +362,42 @@ function DecisionView({ d }: { d: Decision }) {
               Record inputs
             </h2>
             <p className={`${s.note} ${s.muted}`}>
-              The hashes tie this decision to the donor's mandate and to the inputs the agent saw.
+              The hashes tie this decision to the donor's policy and to the inputs the agent saw,
+              including the reference price.
             </p>
             <dl className="pb-facts">
               <div className="pb-facts__wide">
                 <dt>Donor</dt>
                 <dd>
-                  <EnsName name={d.donor} to={donorLink(d.donor)} />
+                  <EnsName
+                    name={d.donor}
+                    to={donorLink(d.donor)}
+                    unresolved={d.verification.state === 'unverified'}
+                  />
                 </dd>
               </div>
+              {d.verification.state !== 'sample' && (
+                <div className="pb-facts__wide">
+                  <dt>Account in the donor's name</dt>
+                  <dd>
+                    {d.verification.donorAccount ? (
+                      <ExtLink href={hashscanAccount(d.verification.donorAccount)}>
+                        <span className="pb-hash">{d.verification.donorAccount}</span>
+                      </ExtLink>
+                    ) : (
+                      'None'
+                    )}
+                  </dd>
+                </div>
+              )}
+              {d.postedBy && (
+                <div className="pb-facts__wide">
+                  <dt>Posted by</dt>
+                  <dd>
+                    <span className="pb-hash">{d.postedBy}</span>
+                  </dd>
+                </div>
+              )}
               <div className="pb-facts__wide">
                 <dt>Policy hash</dt>
                 <dd>

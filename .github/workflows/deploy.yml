@@ -1,8 +1,9 @@
 name: deploy
 
 # Builds the images of the services that run on netcup (Coolify, project
-# probono: the provider gateway and the simple adapter), pushes them to GHCR as ghcr.io/zelenevn/probono-<component>:<commit>
-# and has netcup switch its Coolify services to them.
+# probono: the provider gateway, the simple adapter and the indexer), pushes
+# them to GHCR as ghcr.io/zelenevn/probono-<component>:<commit> and has
+# netcup switch its Coolify services to them.
 #
 # Push to main: only the components whose files changed.
 # Any branch, by hand: Actions -> deploy -> Run workflow, pick the branch and
@@ -17,6 +18,7 @@ on:
     paths:
       - backend/simple-adapter/**
       - backend/provider-gateway/**
+      - backend/indexer/**
       # Documentation is not part of any image.
       - '!**/*.md'
   workflow_dispatch:
@@ -24,7 +26,7 @@ on:
       component:
         description: What to deploy
         type: choice
-        options: [all, provider-gateway, simple-adapter]
+        options: [all, provider-gateway, simple-adapter, indexer]
         default: all
 
 permissions:
@@ -55,7 +57,7 @@ jobs:
           CHOICE: ${{ inputs.component }}
           BEFORE: ${{ github.event.before }}
         run: |
-          all='["simple-adapter","provider-gateway"]'
+          all='["simple-adapter","provider-gateway","indexer"]'
           if [ "$EVENT" = workflow_dispatch ]; then
             if [ "$CHOICE" = all ]; then components=$all; else components="[\"$CHOICE\"]"; fi
           else
@@ -67,7 +69,7 @@ jobs:
               changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
               components=$(printf '%s\n' "$changed" | python3 -c '
           import json, sys
-          dirs = {"backend/simple-adapter/": "simple-adapter", "backend/provider-gateway/": "provider-gateway"}
+          dirs = {"backend/simple-adapter/": "simple-adapter", "backend/provider-gateway/": "provider-gateway", "backend/indexer/": "indexer"}
           paths = sys.stdin.read().split()
           paths = [p for p in paths if not p.endswith(".md")]
           print(json.dumps([c for d, c in dirs.items() if any(p.startswith(d) for p in paths)]))')
@@ -107,6 +109,7 @@ jobs:
           case $COMPONENT in
             simple-adapter) echo "DIR=backend/simple-adapter" >> "$GITHUB_ENV" ;;
             provider-gateway) echo "DIR=backend/provider-gateway" >> "$GITHUB_ENV" ;;
+            indexer) echo "DIR=backend/indexer" >> "$GITHUB_ENV" ;;
             *) echo "unknown component $COMPONENT"; exit 1 ;;
           esac
 

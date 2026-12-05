@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/mirror"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/pricing"
+	"github.com/zelenevn/probono/backend/provider-gateway/internal/receipt"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/upstream"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/x402"
 )
@@ -120,6 +122,12 @@ type Upstream interface {
 	ChatCompletions(ctx context.Context, body []byte) (upstream.Result, error)
 }
 
+// Receipts takes the receipt of a served call. It must not block on the
+// network: the caller is waiting for its answer.
+type Receipts interface {
+	Record(call receipt.Call) error
+}
+
 type Config struct {
 	Network, Asset, PayTo, FeePayer string
 	PublicURL                       string // for Resource.URL
@@ -140,6 +148,8 @@ type Server struct {
 	u      Upstream
 	log    *slog.Logger
 	now    func() time.Time
+	// receipts is nil when the gateway posts no receipts.
+	receipts Receipts
 
 	catalog catalog
 	guard   guard
@@ -157,10 +167,16 @@ func New(cfg Config, prices pricing.Table, f Facilitator, m Confirmer, u Upstrea
 		cfg:   cfg, prices: prices, f: f, m: m, u: u, log: log,
 		now: time.Now,
 		guard: guard{
-			claims: make(map[string]time.Time),
+			claims: make(map[string]claim),
 			txs:    make(map[string]time.Time),
 		},
 	}
+}
+
+// PostReceipts makes the server hand a receipt to r for every call it serves.
+// Call it before Handler.
+func (s *Server) PostReceipts(r Receipts) {
+	s.receipts = r
 }
 
 func (s *Server) Handler() http.Handler {
@@ -296,12 +312,27 @@ func (s *Server) listedModels(ctx context.Context) (models []upstream.Model, ids
 // guard is the in-memory replay guard.
 type guard struct {
 	mu sync.Mutex
-	// claims maps a payment fingerprint to the time its entry expires. The
-	// zero time marks a request in flight, which does not expire.
-	claims map[string]time.Time
+	// claims maps a payment fingerprint to its entry.
+	claims map[string]claim
 	// txs maps a settled transaction ID to the time its entry expires.
 	txs       map[string]time.Time
 	nextSweep time.Time
+}
+
+// claim is one payment's entry in the guard.
+type claim struct {
+	// expires is the zero time for a request in flight, which does not expire.
+	expires time.Time
+	// served is the answer this payment bought, nil unless it was served.
+	served *served
+}
+
+// served is a paid answer kept for a caller that sends its payment again.
+type served struct {
+	// request is the SHA-256 of the request body the payment was served for.
+	request  [sha256.Size]byte
+	response string
+	answer   upstream.Result
 }
 
 // sweep drops expired entries, at most once per sweepInterval, so the maps
@@ -311,8 +342,8 @@ func (g *guard) sweep(now time.Time) {
 		return
 	}
 	g.nextSweep = now.Add(sweepInterval)
-	for k, exp := range g.claims {
-		if !exp.IsZero() && !now.Before(exp) {
+	for k, c := range g.claims {
+		if !c.expires.IsZero() && !now.Before(c.expires) {
 			delete(g.claims, k)
 		}
 	}
@@ -329,11 +360,22 @@ func (g *guard) claim(fingerprint string, now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sweep(now)
-	if exp, held := g.claims[fingerprint]; held && (exp.IsZero() || now.Before(exp)) {
+	if c, held := g.claims[fingerprint]; held && (c.expires.IsZero() || now.Before(c.expires)) {
 		return false
 	}
-	g.claims[fingerprint] = time.Time{}
+	g.claims[fingerprint] = claim{}
 	return true
+}
+
+// answer returns what the payment was served, or nil when it was not served
+// or its entry has expired.
+func (g *guard) answer(fingerprint string, now time.Time) *served {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c, held := g.claims[fingerprint]; held && !c.expires.IsZero() && now.Before(c.expires) {
+		return c.served
+	}
+	return nil
 }
 
 // release frees a claim whose payment was not sent to settle.
@@ -347,7 +389,17 @@ func (g *guard) release(fingerprint string) {
 func (g *guard) keep(fingerprint string, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.claims[fingerprint] = now.Add(claimRetention)
+	g.claims[fingerprint] = claim{expires: now.Add(claimRetention)}
+}
+
+// serve attaches the served answer to a kept claim, until that claim expires.
+func (g *guard) serve(fingerprint string, answer *served) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c, held := g.claims[fingerprint]; held {
+		c.served = answer
+		g.claims[fingerprint] = c
+	}
 }
 
 // recordTx records a settled transaction. It reports false when the
@@ -556,6 +608,21 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		return
 	}
 
+	fingerprint := payload.Fingerprint()
+	x.add("payment", clip(fingerprint, 12))
+	// A caller that lost the answer sends the same payment with the same
+	// request and gets the same answer; nothing is charged or asked again.
+	requestSum := sha256.Sum256(body)
+	if again := s.guard.answer(fingerprint, s.now()); again != nil && again.request == requestSum {
+		x.done(slog.LevelInfo, "served_again", again.answer.Status)
+		if again.response != "" {
+			x.w.Header().Set(x402.HeaderResponse, again.response)
+		}
+		x.w.Header().Set(headerCacheControl, "private")
+		writeUpstream(x.w, again.answer)
+		return
+	}
+
 	// Checked only now, so that an unpaid caller cannot use up the slots.
 	if s.slots != nil {
 		select {
@@ -568,8 +635,6 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		}
 	}
 
-	fingerprint := payload.Fingerprint()
-	x.add("payment", clip(fingerprint, 12))
 	if !s.guard.claim(fingerprint, s.now()) {
 		x.fail(slog.LevelInfo, "replay", http.StatusConflict, typeInvalidRequest, codePaymentReplayed, "this payment was already presented")
 		return
@@ -660,7 +725,8 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		return
 	}
 	x.add("transaction", clip(settled.Transaction, maxLogValue))
-	if response, ok := paymentResponse(settled); ok {
+	response, ok := paymentResponse(settled)
+	if ok {
 		x.w.Header().Set(x402.HeaderResponse, response)
 	}
 
@@ -700,7 +766,28 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		return
 	}
 
-	x.done(slog.LevelInfo, "served", answer.Status)
+	// Queued before the answer is sent, so a served call always has its
+	// receipt on disk. A failure here does not withhold a paid answer.
+	level := slog.LevelInfo
+	if s.receipts != nil {
+		err := s.receipts.Record(receipt.Call{
+			Transaction: settled.Transaction,
+			Model:       req.Model,
+			Amount:      quote.Amount,
+			Request:     body,
+			Answer:      answer.Body,
+			ContentType: answer.ContentType,
+		})
+		if err != nil {
+			level = slog.LevelError
+			x.add("receipt_err", clip(err.Error(), maxLogError))
+		} else {
+			x.add("receipt", "queued")
+		}
+	}
+
+	s.guard.serve(fingerprint, &served{request: requestSum, response: response, answer: answer})
+	x.done(level, "served", answer.Status)
 	x.w.Header().Set(headerCacheControl, "private")
 	writeUpstream(x.w, answer)
 }

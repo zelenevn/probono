@@ -1,0 +1,523 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Probono indexer",
+    "version": "0.1.0",
+    "description": "Links what the Hedera ledger keeps apart: payments out of the escrow account and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nThe indexer reads the Mirror Node once a minute, so a new payment or receipt can take up to a minute to appear.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [],
+  "paths": {
+    "/payments": {
+      "get": {
+        "operationId": "listPayments",
+        "summary": "Payments out of the escrow, newest first, each with its state",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/before"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidLimit"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/receipts": {
+      "get": {
+        "operationId": "listReceipts",
+        "summary": "Receipts on the receipt log, newest first, valid or not",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/limit"
+          },
+          {
+            "$ref": "#/components/parameters/before"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest receipts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidLimit"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "summary": "Liveness check",
+        "description": "Answers while the process serves requests. It does not check the database or the Mirror Node.",
+        "responses": {
+          "200": {
+            "description": "The indexer is up.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "examples": [
+                    "ok\n"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "The page size: how many entries a page holds at most.",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 100
+        }
+      },
+      "before": {
+        "name": "before",
+        "in": "query",
+        "description": "The page holds entries with an `id` below this one. Leave it out for the newest page; `next` in an answer carries it.",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "responses": {
+      "InvalidLimit": {
+        "description": "`limit` is not an integer from 1 to 1000 (code `invalid_limit`), or `before` is not a positive integer (code `invalid_before`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "StoreUnavailable": {
+        "description": "The indexer's database cannot be read; retry later (code `store_unavailable`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "PaymentList": {
+        "type": "object",
+        "required": [
+          "next",
+          "payments",
+          "receiptTopic",
+          "receiptWindowSeconds",
+          "indexedAt"
+        ],
+        "properties": {
+          "next": {
+            "$ref": "#/components/schemas/Next"
+          },
+          "payments": {
+            "type": "array",
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          },
+          "receiptTopic": {
+            "$ref": "#/components/schemas/ReceiptTopic"
+          },
+          "receiptWindowSeconds": {
+            "$ref": "#/components/schemas/ReceiptWindowSeconds"
+          },
+          "indexedAt": {
+            "$ref": "#/components/schemas/IndexedAt"
+          }
+        }
+      },
+      "Payment": {
+        "type": "object",
+        "required": [
+          "id",
+          "txId",
+          "consensusTimestamp",
+          "settledAt",
+          "payer",
+          "payee",
+          "asset",
+          "amount",
+          "status",
+          "receipt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "txId": {
+            "type": "string",
+            "description": "Hedera transaction ID in the Mirror Node form; HashScan takes it as it is.",
+            "examples": [
+              "0.0.7162784-1796375115-679673756"
+            ]
+          },
+          "consensusTimestamp": {
+            "$ref": "#/components/schemas/ConsensusTimestamp"
+          },
+          "settledAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The consensus time in UTC.",
+            "examples": [
+              "2026-12-04T09:05:20.948916470Z"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "description": "The escrow account the payment went out of.",
+            "examples": [
+              "0.0.11719024"
+            ]
+          },
+          "payee": {
+            "type": "string",
+            "description": "The account paid, a provider's.",
+            "examples": [
+              "0.0.11718303"
+            ]
+          },
+          "asset": {
+            "type": "string",
+            "description": "The token paid in; 0.0.0 is HBAR.",
+            "examples": [
+              "0.0.429274"
+            ]
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "settled",
+              "matched",
+              "unmatched"
+            ],
+            "description": "`settled`: the transfer is on the ledger and its receipt may still come. `matched`: a valid receipt names it. `unmatched`: no valid receipt came within the receipt window; final while the receipt topic and window stay as they are."
+          },
+          "receipt": {
+            "description": "The receipt that matched, `null` unless `status` is `matched`.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Amount": {
+        "type": "object",
+        "required": [
+          "value",
+          "decimals",
+          "symbol"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "An integer in the asset's smallest unit, as a string so no digit is lost.",
+            "examples": [
+              "10000"
+            ]
+          },
+          "decimals": {
+            "type": "integer",
+            "description": "Divide by 10 to this power for whole units.",
+            "examples": [
+              6
+            ]
+          },
+          "symbol": {
+            "type": "string",
+            "examples": [
+              "USDC"
+            ]
+          }
+        }
+      },
+      "ReceiptRef": {
+        "type": "object",
+        "required": [
+          "sequence",
+          "consensusTimestamp",
+          "postedBy"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "description": "The receipt's sequence number on the receipt log.",
+            "examples": [
+              5
+            ]
+          },
+          "consensusTimestamp": {
+            "$ref": "#/components/schemas/ConsensusTimestamp"
+          },
+          "postedBy": {
+            "$ref": "#/components/schemas/PostedBy"
+          }
+        }
+      },
+      "ReceiptList": {
+        "type": "object",
+        "required": [
+          "next",
+          "receipts",
+          "receiptTopic",
+          "receiptWindowSeconds",
+          "indexedAt"
+        ],
+        "properties": {
+          "next": {
+            "$ref": "#/components/schemas/Next"
+          },
+          "receipts": {
+            "type": "array",
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Receipt"
+            }
+          },
+          "receiptTopic": {
+            "$ref": "#/components/schemas/ReceiptTopic"
+          },
+          "receiptWindowSeconds": {
+            "$ref": "#/components/schemas/ReceiptWindowSeconds"
+          },
+          "indexedAt": {
+            "$ref": "#/components/schemas/IndexedAt"
+          }
+        }
+      },
+      "Receipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "sequence",
+          "consensusTimestamp",
+          "postedAt",
+          "postedBy",
+          "txId",
+          "amount",
+          "state",
+          "reason",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sequence": {
+            "type": "integer",
+            "description": "Sequence number on the receipt log.",
+            "examples": [
+              5
+            ]
+          },
+          "consensusTimestamp": {
+            "$ref": "#/components/schemas/ConsensusTimestamp"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The consensus time in UTC.",
+            "examples": [
+              "2026-12-04T16:43:00.373057825Z"
+            ]
+          },
+          "postedBy": {
+            "$ref": "#/components/schemas/PostedBy"
+          },
+          "txId": {
+            "type": "string",
+            "description": "The payment the receipt names, with the seconds written as the Mirror Node writes them.",
+            "examples": [
+              "0.0.7162784-1796402565-237310203"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "What the receipt says was paid, in the smallest unit.",
+            "examples": [
+              "10000"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "invalid"
+            ]
+          },
+          "reason": {
+            "description": "Why the receipt is not valid, the first that applies; `null` when it is valid. `no_transfer`: no payment out of the escrow has its transaction ID (also while its payment is not read yet). `not_from_payee`: posted by an account other than the payee. `amount_mismatch`: states another amount than was paid. `duplicate`: an earlier receipt from the payee names the same payment and amount. `late`: reached consensus after the receipt window.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_transfer",
+                  "not_from_payee",
+                  "amount_mismatch",
+                  "duplicate",
+                  "late"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "object",
+            "description": "The usage.receipt byte for byte as posted (packages/shared/schemas/messages/usage.receipt.json). It holds text anyone can post.",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ConsensusTimestamp": {
+        "type": "string",
+        "pattern": "^[0-9]+\\.[0-9]{9}$",
+        "description": "The Mirror Node's consensus timestamp, seconds.nanoseconds.",
+        "examples": [
+          "1796375120.948916470"
+        ]
+      },
+      "PostedBy": {
+        "type": "string",
+        "description": "The account that paid for the message. The network sets it, so it says who posted the receipt, whatever the receipt claims.",
+        "examples": [
+          "0.0.11716993"
+        ]
+      },
+      "ReceiptTopic": {
+        "type": "string",
+        "description": "The HCS topic receipts are read from.",
+        "examples": [
+          "0.0.11730527"
+        ]
+      },
+      "ReceiptWindowSeconds": {
+        "type": "integer",
+        "description": "How long after its payment a receipt still counts.",
+        "examples": [
+          300
+        ]
+      },
+      "IndexedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time",
+        "description": "Everything the Mirror Node showed at this time is in the list; `null` until the indexer has read every source once after a start.",
+        "examples": [
+          "2026-12-04T20:24:26.409506486Z"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "message",
+              "code"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_limit",
+                  "invalid_before",
+                  "store_unavailable",
+                  "not_found",
+                  "method_not_allowed"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "Next": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The path of the next page, older entries; `null` on the last page.",
+        "examples": [
+          "/payments?before=101&limit=100"
+        ]
+      },
+      "Id": {
+        "type": "integer",
+        "description": "Counts up in the order the indexer stored the entries; pages follow it.",
+        "examples": [
+          101
+        ]
+      }
+    }
+  }
+}

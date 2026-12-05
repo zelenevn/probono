@@ -1,6 +1,13 @@
 export { CanonicalError, canonicalBytes, canonicalize } from './canonical.ts'
 export { type Config, config, type EnsConfig, type TopicConfig } from './config.ts'
 export * from './generated.ts'
+export {
+  checkGrantKey,
+  type GrantKeyCheck,
+  type GrantKeyMember,
+  type GrantKeyRefusal,
+  type SimpleKeyType,
+} from './grant-key-check.ts'
 export { sha256Hex } from './hash.ts'
 export {
   type ChatMessage,

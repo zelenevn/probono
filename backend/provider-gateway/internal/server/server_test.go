@@ -788,8 +788,9 @@ func TestReplaySequentialAndExpiry(t *testing.T) {
 	if rec := r.post(smallBody, header); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
-	rec := r.post(smallBody, header)
-	wantError(t, rec, http.StatusConflict, codePaymentReplayed)
+	// Another request under the same payment is refused.
+	const otherBody = smallBody + "\n"
+	wantError(t, r.post(otherBody, header), http.StatusConflict, codePaymentReplayed)
 	r.wantCalls(1, 1, 1, 1)
 
 	// The unpadded spelling of the same transaction is the same payment.
@@ -798,10 +799,10 @@ func TestReplaySequentialAndExpiry(t *testing.T) {
 	if respelled == header {
 		t.Fatal("the respelled header equals the original")
 	}
-	wantError(t, r.post(smallBody, respelled), http.StatusConflict, codePaymentReplayed)
+	wantError(t, r.post(otherBody, respelled), http.StatusConflict, codePaymentReplayed)
 
 	r.clock.Advance(4*time.Minute + 59*time.Second)
-	wantError(t, r.post(smallBody, header), http.StatusConflict, codePaymentReplayed)
+	wantError(t, r.post(otherBody, header), http.StatusConflict, codePaymentReplayed)
 	r.wantCalls(1, 1, 1, 1)
 
 	// After expiry the claim is free again; the fake settles a new transaction.
@@ -810,6 +811,46 @@ func TestReplaySequentialAndExpiry(t *testing.T) {
 		t.Errorf("after expiry: status = %d, body = %s", rec.Code, rec.Body)
 	}
 	r.wantCalls(2, 2, 2, 2)
+}
+
+// The same payment with the same request gets the stored answer and its
+// receipt header again, without a second charge, model call or receipt.
+func TestServedAgain(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.MaxInFlight = 1 })
+	header := r.pay(smallAmount)
+	first := r.post(smallBody, header)
+	if first.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", first.Code, first.Body)
+	}
+	// A changed upstream answer shows that the model is not asked again.
+	r.u.set(upstream.Result{Status: 200, Body: []byte(`{"id":"chatcmpl-2"}`)}, nil)
+	// A full gateway still answers: nothing is in progress for this request.
+	r.s.slots <- struct{}{}
+
+	inner, _ := json.Marshal(map[string]string{"transaction": base64.RawStdEncoding.EncodeToString([]byte("signed transaction 1"))})
+	respelled, _ := x402.EncodeHeader(x402.Payload{X402Version: 2, Accepted: r.requirements(smallAmount), Payload: inner})
+	r.clock.Advance(claimRetention - time.Second)
+	for _, again := range []string{header, respelled} {
+		rec := r.post(smallBody, again)
+		if rec.Code != http.StatusOK || rec.Body.String() != first.Body.String() {
+			t.Errorf("status = %d, body = %s, want the first answer", rec.Code, rec.Body)
+		}
+		if got := rec.Header().Get(x402.HeaderResponse); got == "" || got != first.Header().Get(x402.HeaderResponse) {
+			t.Errorf("PAYMENT-RESPONSE = %q, want the first one", got)
+		}
+	}
+	r.wantCalls(1, 1, 1, 1)
+}
+
+// A payment that was charged without an answer has nothing stored to repeat.
+func TestWithheldAnswerIsNotServedAgain(t *testing.T) {
+	r := newRig(t)
+	r.m.err = mirror.ErrNotConfirmed
+	header := r.pay(smallAmount)
+	wantError(t, r.post(smallBody, header), http.StatusBadGateway, codePaymentUnconfirmed)
+	r.m.err = nil
+	wantError(t, r.post(smallBody, header), http.StatusConflict, codePaymentReplayed)
+	r.wantCalls(1, 1, 1, 1)
 }
 
 // With every slot taken, a paid request is turned away before the facilitator
@@ -1153,7 +1194,7 @@ func TestLogging(t *testing.T) {
 	}
 	wantOutcomes := []string{
 		"payment_required", "invalid_request", "unknown_model", "payment_mismatch", "verify_failed",
-		"upstream_auth", "upstream_error", "served", "replay", "confirm_failed", "settle_failed",
+		"upstream_auth", "upstream_error", "served", "served_again", "replay", "confirm_failed", "settle_failed",
 	}
 
 	step(402, r.post(smallBody))
@@ -1169,7 +1210,8 @@ func TestLogging(t *testing.T) {
 	step(500, r.post(smallBody, header))
 	r.u.set(upstream.Result{Status: 200, Body: []byte(answerBody)}, nil)
 	step(200, r.post(smallBody, header))
-	step(409, r.post(smallBody, header))
+	step(200, r.post(smallBody, header))
+	step(409, r.post(smallBody+"\n", header))
 	r.m.err = mirror.ErrNotConfirmed
 	step(502, r.post(smallBody, r.pay(smallAmount)))
 	r.f.settle = func() (x402.SettleResult, error) {
@@ -1208,13 +1250,13 @@ func TestLogging(t *testing.T) {
 	if model, _ := entries[2]["model"].(string); len(model) != maxLogValue {
 		t.Errorf("logged model name is %d bytes long", len(model))
 	}
-	for i, level := range map[int]string{4: "ERROR", 5: "ERROR", 9: "ERROR", 10: "ERROR"} {
+	for i, level := range map[int]string{4: "ERROR", 5: "ERROR", 10: "ERROR", 11: "ERROR"} {
 		if entries[i]["level"] != level {
 			t.Errorf("line %d: level = %v, want %s", i, entries[i]["level"], level)
 		}
 	}
-	if entries[9]["transaction"] == nil || entries[9]["err"] == nil {
-		t.Errorf("confirm failure line lacks the transaction or the error: %v", entries[9])
+	if entries[10]["transaction"] == nil || entries[10]["err"] == nil {
+		t.Errorf("confirm failure line lacks the transaction or the error: %v", entries[10])
 	}
 	if _, ok := entries[6]["settle_ms"]; ok {
 		t.Errorf("settle duration logged for an unsettled request: %v", entries[6])

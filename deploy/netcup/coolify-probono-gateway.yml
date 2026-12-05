@@ -37,11 +37,21 @@ services:
       - 'PROVIDER_GATEWAY_ADDR=0.0.0.0:8083'
       - 'PROVIDER_GATEWAY_UPSTREAM_URL=http://simple-adapter:8085/v1'
       - 'PROVIDER_GATEWAY_UPSTREAM_KEY=${SERVICE_PASSWORD_64_ADAPTER}'
-      - 'PROVIDER_GATEWAY_PAY_TO=${PROVIDER_GATEWAY_PAY_TO:-0.0.11700642}'
+      - 'PROVIDER_GATEWAY_PAY_TO=${PROVIDER_GATEWAY_PAY_TO:-0.0.11716993}'
+      # Testnet USDC; the amounts in prices.json are in its smallest unit (6 decimals).
+      - 'PROVIDER_GATEWAY_ASSET=${PROVIDER_GATEWAY_ASSET:-0.0.429274}'
       - 'PROVIDER_GATEWAY_PUBLIC_URL=https://api.fluffyliberta.com'
       - 'PROVIDER_GATEWAY_PRICES_FILE=/etc/provider-gateway/prices.json'
+      # Receipts: on when the key is set. It is the private key of PROVIDER_GATEWAY_PAY_TO.
+      - 'PROVIDER_GATEWAY_ACCOUNT_KEY=${PROVIDER_GATEWAY_ACCOUNT_KEY}'
+      - 'PROVIDER_GATEWAY_PROVIDER_NAME=${PROVIDER_GATEWAY_PROVIDER_NAME:-test.providers.probono.eth}'
+      # A scratch topic while the receipt fields are provisional; the shared log is 0.0.11726414.
+      - 'PROVIDER_GATEWAY_RECEIPT_TOPIC=${PROVIDER_GATEWAY_RECEIPT_TOPIC:-0.0.11730527}'
+      - 'PROVIDER_GATEWAY_RECEIPTS_DIR=/var/lib/provider-gateway/receipts'
     volumes:
       - '/var/lib/probono/prices.json:/etc/provider-gateway/prices.json:ro'
+      # Receipts not yet on the topic; must survive a restart.
+      - 'receipts:/var/lib/provider-gateway/receipts'
     read_only: true
     cap_drop:
       - ALL
@@ -63,6 +73,9 @@ services:
       - traefik.http.routers.probono-gateway-http.entrypoints=http
       - traefik.http.routers.probono-gateway-http.middlewares=probono-gateway-https
       - traefik.http.middlewares.probono-gateway-https.redirectscheme.scheme=https
+
+volumes:
+  receipts: {}
 
 networks:
   backend: {}

@@ -2,13 +2,12 @@
 node_modules/
 dist/
 # The Claude Code plugin ships its bundled MCP server.
-!spikes/agent-mcp/plugin/dist/
+!agents/plugins/claude-code/dist/
 build/
 *.tsbuildinfo
 coverage/
 
 # go
-/services/bin/
 *.test
 *.out
 
@@ -31,3 +30,6 @@ keys/
 
 # local price file for the provider gateway
 backend/provider-gateway/prices.json
+
+# receipts the provider gateway has not posted yet
+backend/provider-gateway/receipts/

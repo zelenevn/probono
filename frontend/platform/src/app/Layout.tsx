@@ -3,10 +3,12 @@ import { Link, Outlet, useLocation } from 'react-router'
 import planet from '../../../docs/design/assets/planet-160.webp'
 import { env } from '../integrations/env'
 import s from './Layout.module.css'
+import { ScreenBoundary } from './ScreenBoundary'
 
 // Each item also owns the detail routes under it, e.g. /grants/0142 highlights Grants.
 const nav = [
   { to: '/', label: 'Grants', match: ['/grants/'] },
+  { to: '/payments', label: 'Payments', match: [] },
   { to: '/providers', label: 'Providers', match: [] },
   { to: '/lab', label: 'Lab', match: ['/labs/'] },
   { to: '/donor', label: 'Donor', match: ['/decisions/'] },
@@ -21,8 +23,9 @@ export function Layout() {
     <div className={s.shell}>
       {env.mocks && (
         <p className={s.sampleBanner} role="status">
-          <span className="pb-sample">Sample data</span> This preview replays recorded responses,
-          not live sources.
+          <span className="pb-sample">Sample data</span> Sample grants, labs and donors replay
+          recorded responses and are badged. Live grants, payments and providers are read from
+          Hedera and ENS.
         </p>
       )}
       <header className="pb-nav">
@@ -49,9 +52,11 @@ export function Layout() {
         </div>
       </header>
       {/* Screens load as separate chunks; the nav stays while one arrives. */}
-      <Suspense fallback={null}>
-        <Outlet />
-      </Suspense>
+      <ScreenBoundary key={pathname}>
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
+      </ScreenBoundary>
     </div>
   )
 }

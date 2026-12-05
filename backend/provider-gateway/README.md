@@ -99,6 +99,10 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT` | `75s` | Deadline for one upstream call, at most `180s` |
 | `PROVIDER_GATEWAY_CONFIRM_TIMEOUT` | `30s` | How long to wait for the Mirror Node, at most `5m` |
 | `PROVIDER_GATEWAY_MODELS_REFRESH` | `5m` | Age at which the cached model list is fetched again, at most `24h` |
+| `PROVIDER_GATEWAY_ACCOUNT_KEY` | empty | Private key of `PROVIDER_GATEWAY_PAY_TO`: hex, raw or DER. Setting it turns receipts on (see "Receipts"). |
+| `PROVIDER_GATEWAY_PROVIDER_NAME` | required with the key | The provider's ENS name, as receipts carry it: lowercase, ending in `.eth`, at most 80 characters |
+| `PROVIDER_GATEWAY_RECEIPT_TOPIC` | required with the key | Topic ID of the receipt log, from [`packages/shared/config/probono.json`](../../packages/shared/config/probono.json) |
+| `PROVIDER_GATEWAY_RECEIPTS_DIR` | `receipts` | Where receipts wait until they are posted. The Docker image sets `/var/lib/provider-gateway/receipts`. |
 
 - The gateway checks every setting at start and reports all errors at once.
 - Account and token IDs are written without leading zeros (`0.0.1234`, not `0.0.01234`); the gateway does not start otherwise.
@@ -146,6 +150,39 @@ The gateway refuses with 400 a body that two JSON parsers could read differently
 - the keys `n_predict`, `max_new_tokens` and `best_of`, in any case, which some upstreams read as a limit or a multiplier;
 - a body that is not one UTF-8 JSON object, a missing or empty `model`, a non-boolean `stream`.
 
+## Receipts
+
+With `PROVIDER_GATEWAY_ACCOUNT_KEY` set, the gateway posts one [`usage.receipt`](../../packages/shared/schemas/messages/usage.receipt.json) to the receipt log for every call it serves. Without the key it posts none and works as before.
+
+- **Who posts.** The payee account, `PROVIDER_GATEWAY_PAY_TO`, signs the message and pays its fee, so the Mirror Node shows the receipt was written by the account that was paid. The account needs HBAR for the fees, even when it is paid in a token.
+- **Key check.** At start the gateway derives the public key from the private key and compares it with the key the Mirror Node shows for the account. It does not start on a mismatch, or when the account has a key list or a threshold key. A wrong key would otherwise show only at the first paid call, as a receipt that can never be posted.
+- **When.** After the Mirror Node confirmed the payment and before the answer is sent, the receipt is written to a file in `PROVIDER_GATEWAY_RECEIPTS_DIR`. A background worker posts it, normally within a few seconds, and deletes the file. A call whose answer was withheld gets no receipt.
+- **A failed write does not withhold the answer.** The caller has paid; the log line is `ERROR` with `receipt_err`.
+- **Once per payment.** The file is named after the payment and holds the message bytes; they are never rebuilt. A second receipt for the same payment is ignored.
+- **Retries cannot post twice.** Each try is a Hedera transaction ID, saved to the file before it is submitted, and the network accepts one ID once. A retry submits the same ID again. The gateway takes a new ID only when the Mirror Node shows the old one failed, or does not show it 60 s after it expired (it is valid for 120 s). If the Mirror Node cannot be asked, it waits.
+- **Restarts.** Receipts left in the directory are posted by the next run, which first asks the Mirror Node what became of their last try. The directory must survive a restart: in Docker, mount a volume.
+- Retries back off from 2 s to 1 minute and never stop. A receipt that fails three times or more is logged at `ERROR`.
+- Receipts are posted one at a time, each taking a few seconds. Under sustained load they fall behind the calls; none is lost.
+
+What a receipt holds:
+
+| Field | Value |
+| --- | --- |
+| `provider` | `PROVIDER_GATEWAY_PROVIDER_NAME` |
+| `txId` | The payment, in the Mirror Node form `0.0.x-seconds-nanos` |
+| `model` | The request's `model`. A name over 64 characters cannot be put in a receipt: the call is served and the failure logged. |
+| `amount` | The price paid, in the asset's smallest unit |
+| `tokensIn`, `tokensOut` | `usage.prompt_tokens` and `usage.completion_tokens` of the answer; 0 where the answer has none. For a stream, the last chunk that carries `usage`. |
+| `reqHash` | **Provisional.** SHA-256 of the request body as the caller sent it |
+| `resHash` | **Provisional.** SHA-256 of the text of the first choice (`message.content`, or the stream's `delta.content` joined); of the empty string when there is none |
+| `seed` | **Provisional.** The request's `seed`; 0 without one |
+| `modelHash` | **Provisional.** 64 zeros: the gateway does not know what its upstream runs |
+| `grantId` | Left out: the request does not carry one |
+
+The schema was written for the canonical inference request (`model`, `template`, `messages`, `seed`, `temperature: 0`, `maxTokens`), and the gateway passes an OpenAI body through. The four provisional rules above are what the gateway can state truthfully today; they are not agreed with the readers of the log. Until they are, post to a scratch topic rather than the shared receipt log: a message on a topic cannot be taken back.
+
+The message is written by [`internal/receipt`](./internal/receipt), not by `packages/shared`, so the gateway builds from its own folder. A test encodes the shared fixtures and compares the bytes.
+
 ## Errors
 
 Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code": "..."}}`, with fixed messages. A facilitator's or upstream's own error text goes to the log only.
@@ -157,7 +194,7 @@ Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code"
 | 404 | `model_not_found` | The model is not listed by the upstream or has no price |
 | 404 | `not_found` | No such endpoint |
 | 405 | `method_not_allowed` | Wrong method on a known path |
-| 409 | `payment_replayed` | The payment is in flight or was already presented; or the settled transaction was already used here |
+| 409 | `payment_replayed` | The payment is in flight, was already presented without being served, or was served for another request body; or the settled transaction was already used here. A served payment sent again with the same body gets its answer again instead (see "Replay"). |
 | 413 | `body_too_large` | Body over `PROVIDER_GATEWAY_MAX_BODY_BYTES` |
 | 503 | `overloaded` | `PROVIDER_GATEWAY_MAX_IN_FLIGHT` paid requests are already in progress. Sent with `Retry-After`. Not charged; the payment can be sent again. |
 | 500 | `internal_error` | The 402 could not be encoded |
@@ -184,9 +221,11 @@ Types are `invalid_request_error` (400, 405, 409, 413), `not_found_error` (404) 
 - A payment is identified by the SHA-256 of its decoded transaction bytes. Only canonical standard Base64 is accepted, so one transaction has one fingerprint.
 - While a payment is in flight, the same payment gets 409.
 - If settle is never attempted (bad request, rejected payment, upstream failure), the payment is released and the caller may send it again while it is still valid.
-- Once settle has been attempted, the payment is refused for 5 minutes.
+- Once settle has been attempted, the payment is kept for 5 minutes.
+- If it was served, the same payment with the same request body (byte for byte) gets the stored answer again in those 5 minutes: the same status, body and `PAYMENT-RESPONSE`. Nothing is charged, the model is not asked and no second receipt is written. A caller that lost the answer can therefore retry safely. The log line has `outcome` `served_again`.
+- Otherwise it gets 409: another body under a served payment, or a payment whose answer was withheld after the settle.
 - Each settled transaction ID is kept for 10 minutes and accepted once. A settled transaction whose valid start is more than 5 minutes back or 1 minute ahead is not accepted, so it cannot come back after it is forgotten.
-- The guard is in memory, in one process. It is lost on restart and not shared between replicas. What still holds then: the Mirror Node must show the payment reaching consensus no earlier than 30 s before this gateway asked for its settle, so a payment that another gateway or an earlier run served more than 30 s ago is not accepted again. Inside those 30 s, two gateways with the same payee and price depend on the facilitator refusing to settle one transaction twice. Keep the host's clock in sync: one running more than 30 s ahead of the network withholds every answer.
+- The guard is in memory, in one process, and so are the stored answers: up to 5 minutes of served bodies. It is lost on restart and not shared between replicas. What still holds then: the Mirror Node must show the payment reaching consensus no earlier than 30 s before this gateway asked for its settle, so a payment that another gateway or an earlier run served more than 30 s ago is not accepted again. Inside those 30 s, two gateways with the same payee and price depend on the facilitator refusing to settle one transaction twice. Keep the host's clock in sync: one running more than 30 s ahead of the network withholds every answer.
 
 ## Log
 
@@ -196,7 +235,7 @@ One `chat completion` line per chat request:
 
 | Field | Value |
 | --- | --- |
-| `outcome` | `served`, `payment_required`, or what stopped the request, such as `upstream_timeout` or `confirm_failed` |
+| `outcome` | `served`, `served_again`, `payment_required`, or what stopped the request, such as `upstream_timeout` or `confirm_failed` |
 | `status` | HTTP status sent |
 | `model`, `amount` | Requested model; price in smallest units |
 | `payment` | First 12 hex characters of the payment fingerprint |
@@ -206,6 +245,8 @@ One `chat completion` line per chat request:
 | `transaction` | Settled transaction ID |
 | `upstream_ms`, `settle_ms`, `confirm_ms`, `duration_ms` | Durations |
 | `err` | Error text, capped at 512 bytes |
+| `receipt` | `queued` when the call's receipt was written to the outbox |
+| `receipt_err` | Why it was not; the line is then `ERROR` |
 
 Level is `INFO` for a served or refused request, `WARN` for an upstream error status, a timeout and a refused settle, `ERROR` when a payment may have been taken without an answer or a dependency failed. `GET /v1/models` and `/healthz` are not logged per request. The line never holds the request or response body, the payment header or a key.
 
@@ -282,19 +323,21 @@ docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
 - The image holds no prices and no `.env`. The price file must be readable by uid 65532.
 - Distroless static (Debian 13, nonroot) with CA certificates, running as uid 65532. Base images are pinned by digest.
 - `.dockerignore` sends only `go.mod` and the Go sources. `.env`, `*.pem`, `*.key`, `keys/`, JSON and Markdown files stay out, even inside `internal/`.
-- No `HEALTHCHECK`: the image has no shell or curl. Point the orchestrator's HTTP probe at `/healthz`.
+- `HEALTHCHECK` runs `/provider-gateway healthcheck`, which asks `/healthz` on the address in `PROVIDER_GATEWAY_ADDR` (the loopback when it listens on every interface): the image has no shell or curl. Docker, docker-compose and Coolify show the container as healthy from it.
 
 ## Security
 
 - **The upstream key** goes only to the configured upstream host as a bearer token. Redirects are not followed. In an upstream body returned to the caller, every occurrence of the key is replaced with `[redacted]`, and a 401 or 403 body is never returned. Errors from the upstream client never contain a response body, and the upstream URL cannot carry credentials or a query, so the startup log line is safe.
 - **The payment header** is never logged or echoed. Errors about it are fixed strings; only a 12-character prefix of its fingerprint is logged. A facilitator answer that quotes the payment is withheld from the log.
-- **No Hedera key.** The gateway names the payee account and never signs. The facilitator submits the transaction and its fee payer pays the fee.
+- **No Hedera key without receipts.** To be paid, the gateway only names the payee account and never signs. The facilitator submits the transaction and its fee payer pays the fee.
+- **With receipts, the gateway holds the payee's private key**, in a public-facing process. A Hedera account has one key for everything: the key that signs receipts can also spend the balance. Use an account made for this provider and move its earnings to an account whose key is not on the server. The key is read once at start and kept by the Hedera SDK client; it is not logged, and no error from the receipt code contains it. Pass it as a secret, never in an image or a committed file.
 - The gateway sends its own requirements to the facilitator and checks the Mirror Node record itself: transaction ID, result `SUCCESS`, and the payee's exact credit in the configured asset.
 - Values from the caller, the facilitator and the Mirror Node are capped before they reach a log line or `PAYMENT-RESPONSE`.
 
 ## Not built / not verified
 
-- No `usage.receipt` on HCS (T07) and no manifest (`GET /manifest`). Prices come from a file; the loader is marked `TODO` for prices from the manifest or a provider tool.
+- No manifest (`GET /manifest`). Prices come from a file; the loader is marked `TODO` for prices from the manifest or a provider tool.
+- Receipts: `reqHash`, `resHash`, `seed` and `modelHash` follow provisional rules, and `grantId` is never set (see "Receipts").
 - No real testnet payment has been made against this code yet. Tests use fakes; the wire format comes from the spike in decision 0001.
 - Token assets such as USDC are implemented in the Mirror Node check (`token_transfers`) but never exercised, here or in the spike.
 - The replay guard is in memory: lost on restart, not shared between replicas.

@@ -9,7 +9,11 @@ const local = !process.env.PLATFORM_URL
 
 export default defineConfig({
   testDir: 'e2e',
-  use: { trace: 'retain-on-failure' },
+  // CI starts Vite's dev server cold: the first visit to a screen compiles its chunk (viem for
+  // /payments and /providers), which can take well over the default 5 s on a runner.
+  expect: { timeout: 20_000 },
+  timeout: 60_000,
+  use: { trace: 'retain-on-failure', navigationTimeout: 30_000 },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
     { name: 'mobile', use: { ...devices['Pixel 7'] } },

@@ -90,9 +90,10 @@ Other exports:
 - Validation: `validateMessage(value)`, `decodeMessage(bytes)`, `encodeMessage(message)`, `checkBudget(request)`, `isMessageType(value)`, `MAX_MESSAGE_BYTES`, `MessageError`, `reasonCodes`.
 - Canonical JSON and hashes: `canonicalize(value)`, `canonicalBytes(value)`, `CanonicalError`, `canonicalRequest(request)`, `reqHash(request)`, `resHash(output)`, `InvalidRequestError`, `sha256Hex(data)`.
 - Mirror Node: `MIRROR_NODE_TIMEOUT_MS`, `MirrorNodeError`.
+- Grant accounts: `checkGrantKey(mirrorKey, policyPublicKeyHex)`, pure, decodes the `ProtobufEncoded` key the Mirror Node reports for an account and answers `{ ok: true, keys: { policy, lab, refund } }` or `{ ok: false, reason, detail }` with reason `malformed_key`, `wrong_structure` (anything but `policy AND (lab OR refund)`), `duplicate_keys` or `policy_key_mismatch`. Used by the policy signer, the lab tools and the donor tools; the test fixture `test/fixtures/mirror-keys.json` holds two keys read from testnet.
 - IDs: `toMirrorTxId`, `toSdkTxId`, `entityIdPattern`.
 - Config and schemas: `config`, `messageTypes`, `messageSchemas`, `defsSchema`, `inferenceRequestSchema`, `configSchema`, `configDocument`.
-- Types: one per message (`GrantRequest`, `UsageReceipt`, …), the union `Message`, `MessageByType`, `MessageType`, `ReasonCode`, `ValidationResult`, `Config`, `TopicConfig`, `ReadTopicOptions`, `TopicRead`, `TopicMessage`, `RejectedTopicMessage`, `InferenceRequest`, `ChatMessage`.
+- Types: one per message (`GrantRequest`, `UsageReceipt`, …), `GrantKeyCheck`, `GrantKeyMember`, `GrantKeyRefusal`, `SimpleKeyType`, the union `Message`, `MessageByType`, `MessageType`, `ReasonCode`, `ValidationResult`, `Config`, `TopicConfig`, `ReadTopicOptions`, `TopicRead`, `TopicMessage`, `RejectedTopicMessage`, `InferenceRequest`, `ChatMessage`.
 
 The validator uses Ajv, which compiles schemas with `new Function`. That works in Node and browsers but not in Cloudflare Workers or under a CSP without `unsafe-eval`.
 

@@ -1,3 +1,117 @@
-# Claude Code plugin
+# probono plugin for Claude Code
 
-Thin wrapper that loads the grant tools MCP server into Claude Code.
+Probono is a market where donors pay for the AI compute that research labs need, and AI agents act for both sides. This plugin turns Claude Code into one of those agents:
+
+- a **lab** agent prices a piece of AI work, opens a grant, publishes the funding request, waits for donors, pays for the model calls out of the grant and posts the result;
+- a **donor** agent reads the published requests, checks each one, swaps HBAR for USDC on SaucerSwap when a verified grant needs USDC it does not hold, funds those that pass and fit its mandate, and reports what it gave, swapped and declined;
+- a **buyer** agent buys single answers from stronger models, paid in USDC from its own account.
+
+The agent decides what to do. The tools decide what is allowed: the grant's plan and budget, the donor's mandate and swap policy, the per-call cap at the policy signer, and the owner's session ceilings and pause switch are all enforced in code, never in a prompt. Testnet only.
+
+## What runs where
+
+The plugin starts a local MCP server, `dist/probono-mcp.mjs`, with `node`. It holds the role's key on this machine, signs locally and talks to the policy signer, the Hedera Mirror Node and the providers. The model never sees a key. The server's source is [`agents/grant-tools`](../../grant-tools).
+
+## Requirements
+
+- Node.js 20 or later on `PATH` when Claude Code starts.
+- A Hedera testnet account with some HBAR for message fees. A donor or buyer account also needs testnet USDC (`0.0.429274`) and an association with it.
+- The policy signer's URL and public key, and a name directory file that lists the labs, donors and providers (see [`agents/tools`](../../tools/README.md#names) for its format).
+- For a donor: a mandate file, for example `{"maxPerGrantUsdc": "0.05", "maxSharePercent": 50, "totalBudgetUsdc": "1.00"}`, and, to swap HBAR for USDC, a treasury policy file, for example `{"maxSwapHbar": "25", "maxDailyHbar": "50", "maxSlippageBps": 100, "maxDeviationBps": 500, "maxQuoteAgeSeconds": 120, "minReserveHbar": "2", "verifiedGrantsOnly": true}` (see [`agents/tools`](../../tools/README.md#the-donors-swap-hbar-for-usdc)).
+
+## Install
+
+```
+/plugin marketplace add zelenevn/probono
+/plugin install probono@probono
+```
+
+Claude Code asks for the settings when the plugin is installed or enabled; `/plugin configure probono@probono` changes them. A shell install (`claude plugin install probono@probono --config role=donor ...`) takes them as `--config KEY=VALUE`; give the private key afterwards in `/plugin configure`, so it does not end up in your shell history.
+
+| Setting | Used by | |
+| --- | --- | --- |
+| `role` | all | `lab`, `donor` or `buyer`. The server exposes only that role's tools. |
+| `account_id`, `private_key` | all | Your own testnet account. The key is stored in the system keychain. |
+| `ens_name` | lab, donor | Your name in the name directory, like `lab-a.probono.eth` |
+| `policy_signer_url` | lab, donor | Default `http://localhost:8081` |
+| `policy_signer_token` | lab | Bearer token for opening grants; stored in the keychain |
+| `policy_key` | lab, donor | The policy signer's public key, raw hex, from your own configuration |
+| `name_directory` | all | Path of the name directory file |
+| `donor_mandate` | donor | Path of the mandate file |
+| `treasury_policy` | donor | Path of the treasury policy file; without it the swap tools refuse with `config_invalid` |
+| `request_topic`, `receipt_topic` | lab, donor | Leave empty for the shared Probono topics |
+| `session_max_usdc` | all | The most USDC the agent may spend or give in one session. Default 0.1 |
+| `session_max_hbar` | donor | The most HBAR the donor may swap for USDC in one session. Default 10 |
+| `session_max_calls` | all | The most money-moving calls in one session, swaps included. Default 10 |
+| `wait_max_seconds` | lab | The longest one `wait_for_funding` call may block. Default 600 |
+
+Check with `/mcp`: `plugin:probono:probono` should be connected and list only your role's tools.
+
+## Let the tools run without a prompt
+
+A plugin cannot grant itself permissions. Allow this server's tools, and nothing else, in the project's `.claude/settings.json` (or `~/.claude/settings.json`):
+
+```json
+{ "permissions": { "allow": ["mcp__plugin_probono_probono__*"] } }
+```
+
+The rule covers only this plugin's server, and the server exposes only the configured role's tools. Every other tool keeps asking as before.
+
+## Start as a lab or a donor
+
+Each role has an instruction file in [`agents/`](./agents) that explains its job as a cycle to finish. Start a session as that agent:
+
+```sh
+claude --agent probono:lab
+claude --agent probono:donor
+```
+
+or, inside a session, ask for `@agent-probono:lab` or `@agent-probono:donor`. Then describe the work, for example "Fund this round" or "Summarise these three texts through Probono: ...". Each agent's tool list names only its role's tools.
+
+## The unattended donor
+
+`dist/run-donor.mjs` runs one donor round with no terminal session and no person to ask, and exits with a status a scheduler can read. It starts Claude Code headless (`claude -p`) with the donor instructions, with only the donor tools allowed and no built-in tools; anything else is denied rather than prompted (`--permission-mode dontAsk`). It reads the same settings from its environment, under the names in [`agents/grant-tools/README.md`](../../grant-tools/README.md#configuration):
+
+```sh
+AGENT_DATA_DIR=~/.probono/donor \
+AGENT_ACCOUNT_ID=0.0.1234567 AGENT_ACCOUNT_KEY=... AGENT_ENS_NAME=donor-a.probono.eth \
+POLICY_SIGNER_URL=https://signer.example PROBONO_POLICY_KEY=... \
+PROBONO_NAME_DIRECTORY=/path/names.json PROBONO_DONOR_MANDATE=/path/mandate.json \
+PROBONO_TREASURY_POLICY=/path/treasury-policy.json \
+node ~/.claude/plugins/cache/probono/probono/<version>/dist/run-donor.mjs
+```
+
+In practice put the variables in a file readable only by you and run `node --env-file=donor.env .../run-donor.mjs` from cron or launchd. Exit codes: `0` the run completed and gave, `4` it completed with nothing to fund, `1` it did not complete or did nothing (for example the tools server did not connect), `2` a setting is wrong, `3` another run holds the funding lock or the run lock (it stops at once, before starting the agent), `5` it timed out, `130` or `143` it was stopped by SIGINT or SIGTERM. A lock left by a run that is no longer running is taken over. `AGENT_MODEL`, `AGENT_MAX_TURNS` (default 40), `AGENT_RUN_TIMEOUT_SECONDS` (default 1800) and `AGENT_KILL_GRACE_SECONDS` (default 10) tune the run; `CLAUDE_BIN` names the `claude` executable if it is not on `PATH`.
+
+## Decision log, reports and the pause switch
+
+Everything lives in the plugin's data folder, which Claude Code creates under `~/.claude/plugins/data/` (its `${CLAUDE_PLUGIN_DATA}`; `ls ~/.claude/plugins/data/` shows the folder for `probono`), or in `AGENT_DATA_DIR` for the unattended run. The server prints the exact paths of the log and the pause file to its stderr when it starts.
+
+| File | What it is |
+| --- | --- |
+| `decisions.jsonl` | One line per tool call, and for a money-moving call one line before it as well: time, role, tool, stage, inputs, `ok`, reason code and transaction IDs. Prompt, specification and result text appear only as length and SHA-256. No keys. If the log cannot be written, money-moving calls refuse with `decision_log_failed`. |
+| `donor-<time>-report.md`, `donor-<time>-run.json` | The unattended run's final report and its summary (turns, cost, exit) |
+| `PAUSED` | The pause switch |
+| `grant-keys/`, `records/`, `donations.json`, `swaps.json`, `texts/` | Grant keys (lab, mode 0600), call records, the donor’s gift record and swap record, published texts |
+
+To pause the agent, create the pause file:
+
+```sh
+touch <data folder>/PAUSED
+```
+
+While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. If the file's folder cannot be read, the agent counts as paused. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
+
+## Tools
+
+| Role | Tool | Moves money or posts |
+| --- | --- | --- |
+| lab | `quote_provider`, `grant_status`, `wait_for_funding`, `check_receipt` | no |
+| lab | `open_grant`, `publish_request`, `post_result` | posts |
+| lab | `paid_call` | pays from the grant |
+| donor | `list_requests`, `verify_request`, `grant_status`, `donor_standing` | no |
+| donor | `fund_grant` | gives USDC |
+| buyer | `quote_question`, `budget` | no |
+| buyer | `ask` | pays from the account |
+
+Every result is JSON with `ok`. A refusal is `ok: false` with a `reason` code, a `detail` and a `next` step, never a thrown error. Every result that moved money or posted a message lists its transactions with HashScan links.

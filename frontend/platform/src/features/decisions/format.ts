@@ -1,4 +1,4 @@
-import type { DecisionAction } from './api'
+import type { Action } from './messages'
 
 /** 100 → "1.0%", 250 → "2.5%", 15 → "0.15%" */
 export const formatBps = (bps: number) => `${(bps / 100).toFixed(2).replace(/0$/, '')}%`
@@ -17,9 +17,9 @@ export function percentOf(part: bigint, whole: bigint, places = 1): number {
 export const shortfallPercent = (expected: bigint, actual: bigint): string =>
   `${percentOf(expected - actual, expected, 4).toFixed(2)}%`
 
-export const ACTION_LABELS: Record<DecisionAction, string> = {
-  swap_full: 'Swap the full amount',
-  swap_part: 'Swap part of the balance',
+export const ACTION_LABELS: Record<Action, string> = {
+  full: 'Swap the full amount',
+  partial: 'Swap part of the balance',
   wait: 'Wait for a better quote',
   skip: 'Skip, no swap needed',
 }
@@ -34,6 +34,7 @@ export const RULE_LABELS: Record<string, string> = {
   maxSwapHbar: 'Swap size',
   maxDailyHbar: 'Daily limit',
   minReserveHbar: 'HBAR reserve',
+  slippage: 'Slippage limit',
 }
 
 export const ruleLabel = (rule: string) => RULE_LABELS[rule] ?? rule

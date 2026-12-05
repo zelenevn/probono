@@ -106,6 +106,8 @@ MSW loads only through a dynamic `import()` when `VITE_MOCKS=1`. The flag is set
 
 > **Changed, December 3, 2026.** Until the indexer is public, the public platform also runs with `VITE_MOCKS=1` and the visible "Sample data" banner, so the deployed screens can be reviewed. Its `VITE_INDEXER_URL` points to the platform's own `/api/indexer`, never to `localhost`: a public page that calls `localhost` makes Chrome ask for local network access. When the indexer is live, redeploy with `VITE_MOCKS=0` and the real indexer URL; the demo then reads live sources only. The provider directory is the exception: it always reads ENS live, also with `VITE_MOCKS=1`, from the `agent-index` record on `providers.probono.eth` (decision 0002).
 
+> **Changed, December 4, 2026.** The indexer is public at `https://indexer.fluffyliberta.com` for payments and receipts (T09), and previews and production build with it as `VITE_INDEXER_URL`. `/payments` reads `GET /payments` and `GET /receipts` live, also with `VITE_MOCKS=1`: MSW answers only the paths it has handlers for and lets the others through. When the indexer cannot be read, answers with an error or fails the schema check, the page reads the Mirror Node directly and says so. Grants, donors, decisions and lab usage stay sample data or HCS-derived until the indexer serves them, so `VITE_MOCKS=1` stays on the public platform for now.
+
 ## Alternatives considered
 
 - **One site with the platform under `/app/*`.** Rejected because the landing page and platform could not be released or rolled back separately during the demo freeze.

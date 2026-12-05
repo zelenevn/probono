@@ -3,6 +3,7 @@
 # repo's .gitignore). The price file is mounted at run time, never built in.
 *
 !go.mod
+!go.sum
 !*.go
 !internal/
 **/.env*

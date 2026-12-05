@@ -7,7 +7,7 @@ import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ArrowRight, ArrowUpRight, Download } from '../../shared/ui/icons'
 import type { GrantSummary } from './api'
-import { formatCount, formatFile, percent } from './format'
+import { formatCount, formatFileOr, percent, safeHref } from './format'
 
 export const grantPath = (id: string) => `/grants/${encodeURIComponent(id)}`
 export const labPath = (ensName: string) => `/labs/${encodeURIComponent(ensName)}`
@@ -81,14 +81,17 @@ function next(g: GrantSummary): {
       cta: { to: `${path}#payments`, label: 'Follow the spending' },
     }
   }
+  const reportHref = g.report && safeHref(g.report.url)
   return {
     row: g.report
       ? {
           label: 'Report',
-          value: (
-            <a href={g.report.url} target="_blank" rel="noreferrer">
-              {formatFile(g.report.mediaType, g.report.sizeBytes)} <Download />
+          value: reportHref ? (
+            <a href={reportHref} target="_blank" rel="noreferrer">
+              {capitalise(formatFileOr(g.report.mediaType, g.report.sizeBytes))} <Download />
             </a>
+          ) : (
+            <span>Published, link not http(s)</span>
           ),
         }
       : { label: 'Report', value: <span>Not published yet</span> },
@@ -98,6 +101,8 @@ function next(g: GrantSummary): {
   }
 }
 
+const capitalise = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
 export function GrantCard({ grant: g }: { grant: GrantSummary }) {
   const p = progress(g)
   const { row, cta } = next(g)
@@ -106,7 +111,9 @@ export function GrantCard({ grant: g }: { grant: GrantSummary }) {
     <article className="pb-grant" data-state={g.status} aria-labelledby={titleId}>
       <p className="pb-grant__meta">
         <Chip status={g.status} />
-        <span>{g.field}</span>
+        {g.sample && <span className="pb-sample">Sample</span>}
+        {g.field && <span>{g.field}</span>}
+        {g.warnings && g.warnings.length > 0 && <Chip tone="warning">Check the ledger</Chip>}
         <span className="pb-grant__when">{when(g)}</span>
       </p>
       <h2 className="pb-grant__title" id={titleId}>

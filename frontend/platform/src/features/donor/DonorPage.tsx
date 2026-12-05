@@ -11,6 +11,7 @@ import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import { CheckList } from '../decisions/CheckList'
+import { DecisionListCard } from '../decisions/DecisionList'
 import { SAMPLE_DONOR } from '../decisions/fixtures'
 import { percentOf } from '../decisions/format'
 import l from '../decisions/layout.module.css'
@@ -67,6 +68,13 @@ export function DonorPage() {
         />
       ) : (
         <QueryState query={query}>{(donor) => <DonorView donor={donor} />}</QueryState>
+      )}
+      {/* Decisions are read live from HCS, so they show even when the donor record (indexer)
+          is missing or unavailable: every donor's without a name, else this donor's. */}
+      {query.data === undefined && (ensName === '' || query.isError) && (
+        <div className={s.standalone}>
+          <DecisionListCard donor={ensName || null} />
+        </div>
       )}
     </Page>
   )
@@ -297,34 +305,7 @@ function DonorView({ donor }: { donor: Donor }) {
           </dl>
         </section>
 
-        <section className="pb-card" aria-labelledby="swaps">
-          <h2 id="swaps" className="pb-card__title">
-            Swap decisions
-          </h2>
-          {donor.decisions.length === 0 ? (
-            <p className={s.muted}>No swap proposals yet.</p>
-          ) : (
-            <ul className={`${l.rows} ${s.decisions}`}>
-              {donor.decisions.map((d) => (
-                <li key={d.decisionId}>
-                  <span>
-                    <Link className="pb-hash" to={`/decisions/${encodeURIComponent(d.decisionId)}`}>
-                      {d.decisionId}
-                    </Link>{' '}
-                    · {formatAmount(d.amount)}
-                  </span>
-                  {d.verdict === 'rejected' ? (
-                    <Chip status="rejected" />
-                  ) : d.executed ? (
-                    <Chip tone="success">Executed</Chip>
-                  ) : (
-                    <Chip status="approved" />
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <DecisionListCard donor={donor.ensName} />
       </aside>
     </div>
   )

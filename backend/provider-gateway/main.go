@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,8 +16,10 @@ import (
 	"time"
 
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/config"
+	"github.com/zelenevn/probono/backend/provider-gateway/internal/hcs"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/mirror"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/pricing"
+	"github.com/zelenevn/probono/backend/provider-gateway/internal/receipt"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/server"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/upstream"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/x402"
@@ -43,11 +46,44 @@ func noRedirect(*http.Request, []*http.Request) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		if err := healthcheck(os.Getenv("PROVIDER_GATEWAY_ADDR")); err != nil {
+			fmt.Fprintln(os.Stderr, "healthcheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
 		log.Error("provider gateway stopped", "err", err)
 		os.Exit(1)
 	}
+}
+
+// healthcheck asks the gateway listening on addr for /healthz. The image has
+// no shell or curl, so its HEALTHCHECK runs the binary itself. An address
+// that listens on every interface is asked on the loopback.
+func healthcheck(addr string) error {
+	if addr == "" {
+		addr = config.DefaultAddr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: noRedirect}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func run(log *slog.Logger) error {
@@ -130,6 +166,11 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 		log.Info("fee payer read from the facilitator", "fee_payer", feePayer)
 	}
 
+	receipts, err := newReceipts(ctx, cfg, log)
+	if err != nil {
+		return nil, err
+	}
+
 	s := server.New(server.Config{
 		Network:           cfg.Network,
 		Asset:             cfg.Asset,
@@ -150,5 +191,43 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 		upstream.New(cfg.UpstreamURL, cfg.UpstreamKey, &http.Client{}),
 		log,
 	)
+	if receipts != nil {
+		s.PostReceipts(receipts)
+	}
 	return s.Handler(), nil
+}
+
+// newReceipts starts the receipt outbox when the config holds the provider's
+// key, and returns nil when it does not. The outbox posts until ctx ends;
+// what is not posted by then stays on disk for the next run.
+func newReceipts(ctx context.Context, cfg config.Config, log *slog.Logger) (server.Receipts, error) {
+	if cfg.AccountKey == "" {
+		log.Info("receipts are off: PROVIDER_GATEWAY_ACCOUNT_KEY is not set")
+		return nil, nil
+	}
+	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	ledger, err := hcs.New(startCtx, hcs.Options{
+		Network:   cfg.Network,
+		Account:   cfg.PayTo,
+		Key:       cfg.AccountKey,
+		Topic:     cfg.ReceiptTopic,
+		MirrorURL: cfg.MirrorURL,
+		HTTP:      &http.Client{Timeout: mirrorTimeout, CheckRedirect: noRedirect},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("receipts: %w", err)
+	}
+	outbox, err := receipt.Open(cfg.ReceiptsDir, ledger, log)
+	if err != nil {
+		ledger.Close()
+		return nil, err
+	}
+	log.Info("receipts are on", "provider", cfg.ProviderName, "account", cfg.PayTo, "topic", cfg.ReceiptTopic,
+		"dir", cfg.ReceiptsDir, "pending", outbox.Pending())
+	go func() {
+		outbox.Run(ctx)
+		ledger.Close()
+	}()
+	return receipt.Recorder{Provider: cfg.ProviderName, Outbox: outbox}, nil
 }

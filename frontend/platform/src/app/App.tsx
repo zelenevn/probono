@@ -16,6 +16,9 @@ const GrantPage = lazy(() =>
 const ProvidersPage = lazy(() =>
   import('../features/providers/ProvidersPage').then((m) => ({ default: m.ProvidersPage })),
 )
+const PaymentsPage = lazy(() =>
+  import('../features/payments/PaymentsPage').then((m) => ({ default: m.PaymentsPage })),
+)
 const LabPage = lazy(() => import('../features/labs/LabPage').then((m) => ({ default: m.LabPage })))
 const LabUsagePage = lazy(() =>
   import('../features/labs/LabUsagePage').then((m) => ({ default: m.LabUsagePage })),
@@ -35,6 +38,7 @@ export function App() {
           <Route element={<Layout />}>
             <Route index element={<GrantListPage />} />
             <Route path="grants/:grantId" element={<GrantPage />} />
+            <Route path="payments" element={<PaymentsPage />} />
             <Route path="providers" element={<ProvidersPage />} />
             <Route path="lab" element={<LabPage />} />
             <Route path="labs/:ensName" element={<LabUsagePage />} />

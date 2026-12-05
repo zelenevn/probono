@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { formatAmount, formatMoney } from '../../shared/amount'
-import { hashscanTopic, hashscanTransaction } from '../../shared/explorer'
+import {
+  ensExplorerName,
+  hashscanAccount,
+  hashscanTopic,
+  hashscanTransaction,
+} from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
 import { formatDay, formatDayTime, formatTime } from '../../shared/time'
 import { toDisplayTxId } from '../../shared/txid'
@@ -11,13 +16,15 @@ import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import type { GrantDetail, Payment } from './api'
-import { formatCount, formatFile, formatUnitPrice, percent, sum } from './format'
+import { formatCount, formatFileOr, formatUnitPrice, percent, safeHref, sum } from './format'
 import { labPath } from './GrantCard'
 import s from './GrantPage.module.css'
 import { isNotFound, useGrant } from './queries'
 
 const PAYMENTS_SHOWN = 5
 const DONORS_SHOWN = 5
+
+const providerPath = (name: string) => `/providers?q=${encodeURIComponent(name)}`
 
 export function GrantPage() {
   const { grantId = '' } = useParams()
@@ -48,7 +55,7 @@ function GrantNotFound({ grantId }: { grantId: string }) {
       </nav>
       <h1 className="pb-title">Grant not found</h1>
       <p className={s.body}>
-        The indexer has no grant with ID {grantId}. Check the link, or{' '}
+        No request on the Probono request feed has the grant ID {grantId}. Check the link, or{' '}
         <Link to="/">browse all grants</Link>.
       </p>
     </div>
@@ -68,6 +75,7 @@ function Grant({ grant: g }: { grant: GrantDetail }) {
   return (
     <>
       <Header grant={g} />
+      <Notices grant={g} />
       <div className={s.cols}>
         <div className={s.main}>
           <Task grant={g} />
@@ -80,6 +88,7 @@ function Grant({ grant: g }: { grant: GrantDetail }) {
           <Deadlines grant={g} />
           {g.refund && <Refund grant={g} refund={g.refund} />}
           <Contributions grant={g} />
+          {g.records && g.records.length > 0 && <Records records={g.records} />}
         </aside>
       </div>
     </>
@@ -101,6 +110,8 @@ function Header({ grant: g }: { grant: GrantDetail }) {
       <h1 className="pb-title">{g.title}</h1>
       <div className={s.metaRow}>
         <Chip status={g.status} />
+        {g.sample && <span className="pb-sample">Sample</span>}
+        {g.verification?.verified === false && <Chip tone="warning">Unverified</Chip>}
         <span>
           {steps.map(([label, at], i) => (
             <span key={label}>
@@ -128,7 +139,8 @@ function Task({ grant: g }: { grant: GrantDetail }) {
       <h2 id="task" className="pb-card__title">
         Task
       </h2>
-      <p className={s.taskText}>{g.task}</p>
+      {g.task !== null && <p className={s.taskText}>{g.task}</p>}
+      {g.spec && <Spec spec={g.spec} />}
       {g.inputs.length > 0 && (
         <p className={s.note}>
           Inputs:{' '}
@@ -180,19 +192,23 @@ function Plan({ grant: g }: { grant: GrantDetail }) {
             <tbody>
               {plan.lines.map((line) => (
                 <tr key={`${line.provider.ensName}/${line.model}`}>
-                  <td className={s.provider}>{line.provider.ensName}</td>
+                  <td className={s.provider}>
+                    <PlanProvider provider={line.provider} />
+                  </td>
                   <td>{line.model}</td>
                   <td className={s.r}>{formatUnitPrice(line.unitPrice)}</td>
                   <td className={s.r}>{formatCount(line.calls)}</td>
                   <td className={s.r}>{formatMoney(line.subtotal)}</td>
                 </tr>
               ))}
-              <tr>
-                <th scope="row" colSpan={4} className={s.rowMuted}>
-                  Reserve for price changes
-                </th>
-                <td className={s.r}>{formatMoney(plan.reserve)}</td>
-              </tr>
+              {plan.reserve.value !== 0n && (
+                <tr>
+                  <th scope="row" colSpan={4} className={s.rowMuted}>
+                    Reserve for price changes
+                  </th>
+                  <td className={s.r}>{formatMoney(plan.reserve)}</td>
+                </tr>
+              )}
               <tr className={s.total}>
                 <th scope="row" colSpan={4}>
                   Budget
@@ -234,7 +250,7 @@ function Payments({ grant: g }: { grant: GrantDetail }) {
         <p className={s.note}>
           {g.status === 'open'
             ? 'Spending starts once the grant is fully funded. Every payment will appear here with its HashScan link.'
-            : 'No payments yet.'}
+            : 'No provider payments from the grant account yet.'}
         </p>
       ) : (
         visible.length > 0 && (
@@ -292,7 +308,8 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
       <summary>
         <span className="pb-payment__who">{p.provider.ensName}</span>
         <span className="pb-payment__meta">
-          {p.model} · {formatCount(p.calls)} {p.calls === 1 ? 'call' : 'calls'} ·{' '}
+          {p.model ?? 'Model not reported'}
+          {p.calls !== null && ` · ${formatCount(p.calls)} ${p.calls === 1 ? 'call' : 'calls'}`} ·{' '}
           {reservedOnly ? 'reserved ' : ''}
           {formatDayTime(p.createdAt)}
         </span>
@@ -324,7 +341,9 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
           </div>
           <div>
             <dt>Provider at payment time</dt>
-            <dd>{p.provider.ensName}</dd>
+            <dd>
+              <EnsName name={p.provider.ensName} to={providerPath(p.provider.ensName)} />
+            </dd>
           </div>
           <div>
             <dt>Hedera account</dt>
@@ -335,12 +354,16 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
           <div>
             <dt>Unit price</dt>
             <dd className="pb-numeric">
-              {formatUnitPrice(p.unitPrice)} {p.unitPrice.symbol} per call
+              {p.unitPrice
+                ? `${formatUnitPrice(p.unitPrice)} ${p.unitPrice.symbol} per call`
+                : 'Not in the plan'}
             </dd>
           </div>
           <div>
             <dt>ENS block</dt>
-            <dd className="pb-numeric">{formatCount(p.provider.ensBlock)}</dd>
+            <dd className="pb-numeric">
+              {p.provider.ensBlock !== null ? formatCount(p.provider.ensBlock) : 'Not recorded'}
+            </dd>
           </div>
           <div className="pb-facts__wide">
             <dt>Receipt</dt>
@@ -357,7 +380,10 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
               ) : p.receipt.state === 'pending' ? (
                 "Waiting for the provider's receipt"
               ) : (
-                'No receipt recorded'
+                <strong className={s.unmatched}>
+                  No valid receipt on the receipt log. The provider was paid but has not proved the
+                  call.
+                </strong>
               )}
             </dd>
           </div>
@@ -369,6 +395,8 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
 
 function Report({ grant: g }: { grant: GrantDetail }) {
   const r = g.report
+  const href = r && safeHref(r.url)
+  const file = r && formatFileOr(r.mediaType, r.sizeBytes)
   return (
     <section id="report" className={`pb-card ${s.report}`} aria-labelledby="report-title">
       <div className="pb-card__header">
@@ -379,16 +407,28 @@ function Report({ grant: g }: { grant: GrantDetail }) {
       </div>
       {r ? (
         <>
-          <p className={s.reportTitle}>{r.title}</p>
-          <p className={s.abstract}>{r.abstract}</p>
+          {r.title !== null && <p className={s.reportTitle}>{r.title}</p>}
+          {r.abstract !== null && <p className={s.abstract}>{r.abstract}</p>}
+          {r.title === null && (
+            <p className={s.body}>
+              The lab's agent published its result on the request feed.{' '}
+              <span className={s.file}>{r.url}</span>
+            </p>
+          )}
           <div className={s.hashBlock}>
-            <p className="pb-eyebrow">SHA-256 of the report file</p>
+            <p className="pb-eyebrow">SHA-256 of the {r.mediaType ? 'report' : 'result'} file</p>
             <HashId value={r.sha256} label="report hash" wrap />
           </div>
           <div className={s.actions}>
-            <a className="pb-btn pb-btn--primary" href={r.url} target="_blank" rel="noreferrer">
-              Open report ({formatFile(r.mediaType, r.sizeBytes)})
-            </a>
+            {href ? (
+              <a className="pb-btn pb-btn--primary" href={href} target="_blank" rel="noreferrer">
+                {r.mediaType ? `Open report (${file})` : 'Open result'}
+              </a>
+            ) : (
+              <span className={s.note}>
+                The result link is not an http(s) URL, so it is not linked.
+              </span>
+            )}
             {r.hcs && (
               <span className={s.hcs}>
                 Published on HCS <HcsRecord message={r.hcs} />
@@ -398,8 +438,8 @@ function Report({ grant: g }: { grant: GrantDetail }) {
         </>
       ) : (
         <p className={s.note}>
-          The lab hasn't published a report yet. It appears here with its SHA-256 hash once the
-          lab's agent records it.
+          The lab hasn't published a result yet. It appears here with its SHA-256 hash once the
+          lab's agent posts grant.result on the request feed.
         </p>
       )}
     </section>
@@ -460,6 +500,12 @@ function Budget({ grant: g }: { grant: GrantDetail }) {
           <dt>Confirmed spending</dt>
           <dd>{formatAmount(g.spent)}</dd>
         </div>
+        {g.excess && g.excess.value > 0n && (
+          <div className={s.kv}>
+            <dt>Above budget or late</dt>
+            <dd>{formatAmount(g.excess)}</dd>
+          </div>
+        )}
         <div className={s.kv}>
           <dt>Refunded</dt>
           <dd>{formatAmount(g.refunded)}</dd>
@@ -510,12 +556,16 @@ function Refund({
         </h2>
         <Chip tone={sent ? 'success' : 'warning'}>{sent ? 'Sent' : 'Pending'}</Chip>
       </div>
-      <p className={s.body}>
-        {formatAmount(refund.amount)} {sent ? 'went back' : 'is going back'} to all {g.donors}{' '}
-        donors in proportion to what they gave
-        {refund.sentAt ? `, ${formatDay(refund.sentAt)} at ${formatTime(refund.sentAt)}` : ''}.
-      </p>
-      {refund.txId && (
+      {g.refunds ? (
+        <LiveRefunds grant={g} refund={refund} refunds={g.refunds} />
+      ) : (
+        <p className={s.body}>
+          {formatAmount(refund.amount)} {sent ? 'went back' : 'is going back'} to all {g.donors}{' '}
+          donors in proportion to what they gave
+          {refund.sentAt ? `, ${formatDay(refund.sentAt)} at ${formatTime(refund.sentAt)}` : ''}.
+        </p>
+      )}
+      {!g.refunds && refund.txId && (
         <>
           <span className={s.startSelf}>
             <HashId value={toDisplayTxId(refund.txId)} label="refund transaction ID" />
@@ -536,6 +586,7 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
   const top = sorted.slice(0, DONORS_SHOWN)
   const rest = sorted.slice(DONORS_SHOWN)
   const withRefunds = g.contributions.some((c) => c.refund !== null)
+  const withExcess = g.contributions.some((c) => c.excess)
   const first = g.contributions[0]
 
   return (
@@ -549,7 +600,11 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
         </span>
       </div>
       {first === undefined ? (
-        <p className={s.note}>No donations yet.</p>
+        <p className={s.note}>
+          No contributions yet.
+          {g.status === 'open' &&
+            ` Donors fund the grant by sending USDC to ${g.grantAccount} before the funding deadline.`}
+        </p>
       ) : (
         <div className={s.tblBox}>
           <table className={s.tbl}>
@@ -559,6 +614,11 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
                 <th scope="col" className={s.r}>
                   Gave
                 </th>
+                {withExcess && (
+                  <th scope="col" className={s.r}>
+                    Excess
+                  </th>
+                )}
                 {withRefunds && (
                   <th scope="col" className={s.r}>
                     Refund
@@ -570,9 +630,17 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
               {top.map((c) => (
                 <tr key={c.donor}>
                   <th scope="row" className={s.plainTh}>
-                    <span className="pb-hash">{c.donor}</span>
+                    {c.donorName && <EnsName name={c.donorName} />}
+                    {c.txIds ? (
+                      <ExtLink className="pb-hash" href={hashscanAccount(c.donor)}>
+                        {c.donor}
+                      </ExtLink>
+                    ) : (
+                      <span className="pb-hash">{c.donor}</span>
+                    )}
                   </th>
                   <td className={s.r}>{formatMoney(c.amount)}</td>
+                  {withExcess && <td className={s.r}>{c.excess ? formatMoney(c.excess) : '—'}</td>}
                   {withRefunds && <td className={s.r}>{c.refund ? formatMoney(c.refund) : '—'}</td>}
                 </tr>
               ))}
@@ -589,6 +657,16 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
                       ),
                     )}
                   </td>
+                  {withExcess && (
+                    <td className={s.r}>
+                      {formatMoney(
+                        sum(
+                          rest.flatMap((c) => (c.excess ? [c.excess] : [])),
+                          first.amount,
+                        ),
+                      )}
+                    </td>
+                  )}
                   {withRefunds && (
                     <td className={s.r}>
                       {formatMoney(
@@ -605,6 +683,150 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
           </table>
         </div>
       )}
+    </section>
+  )
+}
+
+/** Unverified request and ledger warnings, above everything else. */
+function Notices({ grant: g }: { grant: GrantDetail }) {
+  const unverified = g.verification?.verified === false
+  if (!unverified && !g.warnings?.length) return null
+  return (
+    <div className={s.notices}>
+      {unverified && (
+        <div className={s.notice} role="note">
+          <strong>Unverified request.</strong> {g.verification?.reason}. Anyone can post on the
+          request feed; a request counts as a grant only when it comes from the Hedera account in
+          the lab's name under labs.probono.eth. The figures below are read from the ledger all the
+          same.
+        </div>
+      )}
+      {g.warnings && g.warnings.length > 0 && (
+        <div className={`${s.notice} ${s.noticeDanger}`} role="alert">
+          <strong>The ledger check failed.</strong>
+          <ul>
+            {g.warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Spec({ spec }: { spec: NonNullable<GrantDetail['spec']> }) {
+  const href = safeHref(spec.uri)
+  return (
+    <>
+      <p className={s.body}>
+        The task is described in the lab's specification:{' '}
+        {href ? (
+          <ExtLink href={href}>{spec.uri}</ExtLink>
+        ) : (
+          <span className={s.file}>{spec.uri}</span>
+        )}
+      </p>
+      <div className={s.hashBlock}>
+        <p className="pb-eyebrow">SHA-256 of the specification</p>
+        <HashId value={spec.sha256} label="specification hash" wrap />
+      </div>
+    </>
+  )
+}
+
+const PROVIDER_STATE: Record<string, string> = {
+  active: 'Active',
+  delisted: 'Delisted',
+  unknown: 'Not in the provider directory',
+  unresolved: 'No Hedera account in ENS',
+}
+
+function PlanProvider({
+  provider,
+}: {
+  provider: GrantDetail['plan']['lines'][number]['provider']
+}) {
+  const listed = provider.status === 'active' || provider.status === 'delisted'
+  return (
+    <span className={s.planProvider}>
+      <EnsName
+        name={provider.ensName}
+        to={listed || provider.status === undefined ? providerPath(provider.ensName) : undefined}
+        unresolved={provider.status === 'unresolved'}
+      />
+      {provider.status !== undefined && (
+        <span className={s.planProviderMeta}>
+          {provider.account && <span className="pb-hash">{provider.account}</span>}
+          {provider.status === 'delisted' ? (
+            <Chip status="delisted" />
+          ) : (
+            <span>{PROVIDER_STATE[provider.status]}</span>
+          )}
+          {!listed && <ExtLink href={ensExplorerName(provider.ensName)}>ENS</ExtLink>}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function LiveRefunds({
+  grant: g,
+  refund,
+  refunds,
+}: {
+  grant: GrantDetail
+  refund: NonNullable<GrantDetail['refund']>
+  refunds: NonNullable<GrantDetail['refunds']>
+}) {
+  const sent = refunds.reduce((a, r) => a + r.amount.value, 0n)
+  const due = refund.amount.value - sent
+  return (
+    <>
+      <p className={s.body}>
+        {due > 0n
+          ? `${formatAmount({ ...refund.amount, value: due })} is due back to donors${
+              g.status === 'open' || g.status === 'active'
+                ? ' (money above the budget or sent after funding closed)'
+                : ', everything the grant did not spend'
+            }.`
+          : 'Every unspent USDC has gone back to the donors.'}
+        {sent > 0n && ` ${formatAmount({ ...refund.amount, value: sent })} refunded so far.`}
+      </p>
+      {refunds.length > 0 && (
+        <ul className={s.refundList}>
+          {refunds.map((r) => (
+            <li key={`${r.txId}/${r.to}`}>
+              <span className="pb-numeric">{formatAmount(r.amount)}</span> to{' '}
+              <span className="pb-hash">{r.to}</span> · {formatDayTime(r.at)}{' '}
+              <ExtLink href={hashscanTransaction(r.txId)}>HashScan</ExtLink>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+/** The HCS messages behind the grant, each with its topic and sequence number. */
+function Records({ records }: { records: NonNullable<GrantDetail['records']> }) {
+  return (
+    <section className="pb-card" aria-labelledby="records">
+      <h2 id="records" className="pb-card__title">
+        Public record
+      </h2>
+      <dl className={s.kvs}>
+        {records.map((r) => (
+          <div className={s.kv} key={`${r.topicId}/${r.sequence}`}>
+            <dt>
+              {r.label} · {formatDayTime(r.at)}
+            </dt>
+            <dd className={s.recordLink}>
+              <HcsRecord message={r} />
+            </dd>
+          </div>
+        ))}
+      </dl>
     </section>
   )
 }
