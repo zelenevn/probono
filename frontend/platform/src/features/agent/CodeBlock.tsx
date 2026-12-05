@@ -37,7 +37,7 @@ export function CodeBlock({
   return (
     <section className={s.codeBlock} aria-labelledby={titleId}>
       <div className={s.codeHead}>
-        <p id={titleId} className={`mono ${s.codeTitle}`}>
+        <p id={titleId} className={s.codeTitle}>
           {title}
         </p>
         <div className={s.codeActions}>

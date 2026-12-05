@@ -19,6 +19,7 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
   await import('./polyfills')
   const [
     {
+      createNamespaces,
       HederaAdapter,
       HederaChainDefinition,
       HederaProvider,
@@ -105,7 +106,11 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
     icons: icon ? [icon] : [],
   }
 
-  const provider = await HederaProvider.init({ projectId, metadata })
+  // Without namespaces at init, a session AppKit restores after a reload gets no hedera
+  // provider and every signature fails with "nativeProvider not initialized". init reads
+  // optionalNamespaces at runtime, but UniversalProviderOpts does not declare it.
+  const providerOpts = { projectId, metadata, optionalNamespaces: createNamespaces([testnet]) }
+  const provider = await HederaProvider.init(providerOpts)
   const adapter = new HederaAdapter({ projectId, networks: [testnet], namespace: hederaNamespace })
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
 

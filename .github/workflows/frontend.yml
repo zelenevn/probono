@@ -3,8 +3,8 @@ name: frontend
 # Checks, PR previews and production deploys for frontend/ (landing page and platform).
 #
 # Pull request: check (typecheck, Biome, unit tests, both builds, Playwright smoke suite), then a
-# variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off. preview: both Workers get a new version under the alias pr-<number>, not promoted, and a PR
-# variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off. comment links them. Fork PRs get the check only: they never see the Cloudflare secrets.
+#   preview: both Workers get a new version under the alias pr-<number>, not promoted, and a PR
+#   comment links them. Fork PRs get the check only: they never see the Cloudflare secrets.
 # Push to main: check, then deploy both Workers to production (platform first, then landing).
 #
 # Needs CLOUDFLARE_API_TOKEN (Workers edit, one account) and CLOUDFLARE_ACCOUNT_ID as secrets of
@@ -14,252 +14,258 @@ name: frontend
 # checkout and a checksum-verified Node tarball for the runtime.
 
 on:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.push:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  branches: [main]
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  paths:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - frontend/**
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - packages/shared/config/**
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - .github/workflows/frontend.yml
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.pull_request:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  paths:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - frontend/**
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - packages/shared/config/**
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - .github/workflows/frontend.yml
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - frontend/**
+      - packages/shared/config/**
+      - .github/workflows/frontend.yml
+  pull_request:
+    paths:
+      - frontend/**
+      - packages/shared/config/**
+      - .github/workflows/frontend.yml
+  workflow_dispatch:
 
 permissions:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.contents: read
+  contents: read
 
 concurrency:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.group: frontend-${{ github.ref }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: frontend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.NODE_VERSION: v22.23.5
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.WORKERS_SUBDOMAIN: dadlidursl
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# Public values baked into the builds. VITE_* values are public by design. Not named
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# PLATFORM_URL/LANDING_URL: the smoke suite reads those to pick its target.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.PROD_PLATFORM_URL: https://platform.probono-lab.app
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.PROD_LANDING_URL: https://probono-lab.app
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# The public Probono indexer (T09). It serves /payments and /receipts; grants and decisions are
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# read live from HCS. Screens whose indexer endpoint is not live yet show a calm empty state.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.INDEXER_URL: https://probono-indexer.zlnck.dev
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# Previews and production run on live data only since December 5, 2026 (frontend decision,
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# "Sample data"). Sample data stays for local dev and unit tests via VITE_MOCKS=1. Set per build
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# step, so unit tests and the smoke suite keep their own settings.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.PUBLIC_MOCKS: '0'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.VITE_SEPOLIA_RPC_URL: ''
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.VITE_PROVIDER_NAMES: ''
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# Public Reown project ID for Hedera wallet connection (a repository variable, not a secret).
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# Unset: the platform builds and the Connect button stays disabled with a note.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# Public Reown project ID (it ships in the bundle). Read from the repository variable or
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# secret REOWN_PROJECT_ID, else the team's project `probono` on cloud.reown.com.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.VITE_REOWN_PROJECT_ID: ${{ vars.REOWN_PROJECT_ID || secrets.REOWN_PROJECT_ID || '970c9f584e186699604a8e5b5b5978b5' }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# The platform API (config, applications, checks, spec and report hosting). Set the repository
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.# variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.VITE_PLATFORM_API_URL: ${{ vars.PLATFORM_API_URL || '' }}
+  NODE_VERSION: v22.23.5
+  WORKERS_SUBDOMAIN: dadlidursl
+  # Public values baked into the builds. VITE_* values are public by design. Not named
+  # PLATFORM_URL/LANDING_URL: the smoke suite reads those to pick its target.
+  PROD_PLATFORM_URL: https://platform.probono-lab.app
+  PROD_LANDING_URL: https://probono-lab.app
+  # The public Probono indexer (T09). It serves /payments and /receipts; grants and decisions are
+  # read live from HCS. Screens whose indexer endpoint is not live yet show a calm empty state.
+  INDEXER_URL: https://probono-indexer.zlnck.dev
+  # Previews and production run on live data only since December 5, 2026 (frontend decision,
+  # "Sample data"). Sample data stays for local dev and unit tests via VITE_MOCKS=1. Set per build
+  # step, so unit tests and the smoke suite keep their own settings.
+  PUBLIC_MOCKS: '0'
+  VITE_SEPOLIA_RPC_URL: ''
+  VITE_PROVIDER_NAMES: ''
+  # Public Reown project ID for Hedera wallet connection (a repository variable, not a secret).
+  # Unset: the platform builds and the Connect button stays disabled with a note.
+  # Public Reown project ID (it ships in the bundle). Read from the repository variable or
+  # secret REOWN_PROJECT_ID, else the team's project `probono` on cloud.reown.com.
+  VITE_REOWN_PROJECT_ID: ${{ vars.REOWN_PROJECT_ID || secrets.REOWN_PROJECT_ID || '970c9f584e186699604a8e5b5b5978b5' }}
+  # The platform API (config, applications, checks, spec and report hosting). Set the repository
+  # variable PLATFORM_API_URL (https://probono-platform-api.zlnck.dev); empty keeps the browser flows off.
+  VITE_PLATFORM_API_URL: ${{ vars.PLATFORM_API_URL || '' }}
 
 jobs:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.check:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  runs-on: ubuntu-latest
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  timeout-minutes: 20
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  steps:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Check out
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        TOKEN: ${{ github.token }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git checkout -q --detach FETCH_HEAD
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git log -1 --format='%H %s'
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Node
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: .github/scripts/install-node.sh "$NODE_VERSION"
+      - name: No paths that differ only in case
+        # Linux builds them fine; on Windows and default macOS one file shadows the other.
+        run: |
+          dupes="$(git ls-files frontend | tr '[:upper:]' '[:lower:]' | sort | uniq -d)"
+          if [ -n "$dupes" ]; then echo "::error::Paths that differ only in case: $dupes"; exit 1; fi
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Install
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: npm ci --no-audit --no-fund
+      - name: Node
+        run: .github/scripts/install-node.sh "$NODE_VERSION"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Check (typecheck, Biome, unit tests, builds)
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_PLATFORM_URL: ${{ env.PROD_PLATFORM_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_LANDING_URL: ${{ env.PROD_LANDING_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_INDEXER_URL: ${{ env.INDEXER_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: npm run check
+      - name: Install
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Smoke suite (Playwright, desktop and mobile)
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        # Playwright starts the dev servers; the landing page must link to the local platform.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_PLATFORM_URL: http://localhost:5174
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_LANDING_URL: http://localhost:5173
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npx playwright install --with-deps chromium
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npm run e2e
+      - name: Check (typecheck, Biome, unit tests, builds)
+        working-directory: frontend
+        env:
+          VITE_PLATFORM_URL: ${{ env.PROD_PLATFORM_URL }}
+          VITE_LANDING_URL: ${{ env.PROD_LANDING_URL }}
+          VITE_INDEXER_URL: ${{ env.INDEXER_URL }}
+        run: npm run check
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Show failed smoke tests
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: failure()
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        # Artifacts need actions/upload-artifact, which this repository does not allow; print
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        # Playwright's page snapshots instead.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        for f in test-results/*/error-context.md; do
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          [ -f "$f" ] || continue
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "::group::$f"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          cat "$f"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "::endgroup::"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        done
+      - name: Smoke suite (Playwright, desktop and mobile)
+        working-directory: frontend
+        env:
+          # Playwright starts the dev servers; the landing page must link to the local platform.
+          VITE_PLATFORM_URL: http://localhost:5174
+          VITE_LANDING_URL: http://localhost:5173
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.preview:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  needs: check
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  runs-on: ubuntu-latest
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  timeout-minutes: 15
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  permissions:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    contents: read
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    pull-requests: write
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  # The Cloudflare secrets live in this environment, which has no branch restrictions.
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  environment: CLOUDFLARE
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    ALIAS: pr-${{ github.event.pull_request.number }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  steps:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Secrets present?
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      id: secrets
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; skipping the preview."
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "ok=false" >> "$GITHUB_OUTPUT"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        else
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "ok=true" >> "$GITHUB_OUTPUT"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        fi
+      - name: Show failed smoke tests
+        if: failure()
+        working-directory: frontend
+        run: |
+          # Artifacts need actions/upload-artifact, which this repository does not allow; print
+          # Playwright's page snapshots instead.
+          for f in test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Check out
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        TOKEN: ${{ github.token }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git checkout -q --detach FETCH_HEAD
+  preview:
+    needs: check
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    # The Cloudflare secrets live in this environment, which has no branch restrictions.
+    environment: CLOUDFLARE
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ALIAS: pr-${{ github.event.pull_request.number }}
+    steps:
+      - name: Secrets present?
+        id: secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; skipping the preview."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Node
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: .github/scripts/install-node.sh "$NODE_VERSION"
+      - name: Check out
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Install
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: npm ci --no-audit --no-fund
+      - name: Node
+        if: steps.secrets.outputs.ok == 'true'
+        run: .github/scripts/install-node.sh "$NODE_VERSION"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Upload preview versions
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        platform_preview="https://${ALIAS}-probono-platform.${WORKERS_SUBDOMAIN}.workers.dev"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        landing_preview="https://${ALIAS}-probono-landing.${WORKERS_SUBDOMAIN}.workers.dev"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        message="PR #${{ github.event.pull_request.number }} @ ${GITHUB_SHA:0:7}"
+      - name: Install
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_MOCKS="$PUBLIC_MOCKS" VITE_LANDING_URL="$landing_preview" VITE_PLATFORM_URL="$platform_preview" \
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_INDEXER_URL="$INDEXER_URL" npm run build:platform
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npx wrangler versions upload -c platform/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
+      - name: Upload preview versions
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: frontend
+        run: |
+          platform_preview="https://${ALIAS}-probono-platform.${WORKERS_SUBDOMAIN}.workers.dev"
+          landing_preview="https://${ALIAS}-probono-landing.${WORKERS_SUBDOMAIN}.workers.dev"
+          message="PR #${{ github.event.pull_request.number }} @ ${GITHUB_SHA:0:7}"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_PLATFORM_URL="$platform_preview" npm run build:landing
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npx wrangler versions upload -c landing/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
+          VITE_MOCKS="$PUBLIC_MOCKS" VITE_LANDING_URL="$landing_preview" VITE_PLATFORM_URL="$platform_preview" \
+          VITE_INDEXER_URL="$INDEXER_URL" npm run build:platform
+          npx wrangler versions upload -c platform/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        echo "PLATFORM_PREVIEW=$platform_preview" >> "$GITHUB_ENV"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        echo "LANDING_PREVIEW=$landing_preview" >> "$GITHUB_ENV"
+          VITE_PLATFORM_URL="$platform_preview" npm run build:landing
+          npx wrangler versions upload -c landing/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Comment on the PR
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        GH_TOKEN: ${{ github.token }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        PR: ${{ github.event.pull_request.number }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        marker='<!-- frontend-preview -->'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        body="$marker
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        **Frontend preview** for ${GITHUB_SHA:0:7}
+          echo "PLATFORM_PREVIEW=$platform_preview" >> "$GITHUB_ENV"
+          echo "LANDING_PREVIEW=$landing_preview" >> "$GITHUB_ENV"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        - Landing: $LANDING_PREVIEW
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        - Platform: $PLATFORM_PREVIEW
+      - name: Comment on the PR
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- frontend-preview -->'
+          body="$marker
+          **Frontend preview** for ${GITHUB_SHA:0:7}
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        Sample data on, the same build settings as production. Previews are Worker versions that are not promoted; production changes only on merge to main."
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n1)
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        if [ -n "$existing" ]; then
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" >/dev/null
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        else
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        fi
+          - Landing: $LANDING_PREVIEW
+          - Platform: $PLATFORM_PREVIEW
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.deploy:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  needs: check
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  if: github.event_name == 'push' && github.ref == 'refs/heads/main'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  runs-on: ubuntu-latest
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  timeout-minutes: 15
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  concurrency:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    group: frontend-deploy
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    cancel-in-progress: false
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  environment:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    name: CLOUDFLARE
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    url: ${{ env.PROD_LANDING_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.  steps:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Secrets present?
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      id: secrets
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; production was not deployed."
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "ok=false" >> "$GITHUB_OUTPUT"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        else
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "ok=true" >> "$GITHUB_OUTPUT"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        fi
+          Sample data on, the same build settings as production. Previews are Worker versions that are not promoted; production changes only on merge to main."
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Check out
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        TOKEN: ${{ github.token }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        git checkout -q --detach FETCH_HEAD
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: frontend-deploy
+      cancel-in-progress: false
+    environment:
+      name: CLOUDFLARE
+      url: ${{ env.PROD_LANDING_URL }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Secrets present?
+        id: secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; production was not deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Node
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: .github/scripts/install-node.sh "$NODE_VERSION"
+      - name: Check out
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Install
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: npm ci --no-audit --no-fund
+      - name: Node
+        if: steps.secrets.outputs.ok == 'true'
+        run: .github/scripts/install-node.sh "$NODE_VERSION"
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Deploy platform, then landing
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      working-directory: frontend
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      env:
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_MOCKS: ${{ env.PUBLIC_MOCKS }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_PLATFORM_URL: ${{ env.PROD_PLATFORM_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_LANDING_URL: ${{ env.PROD_LANDING_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        VITE_INDEXER_URL: ${{ env.INDEXER_URL }}
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        message="main @ ${GITHUB_SHA:0:7}"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npm run build:platform
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npx wrangler deploy -c platform/wrangler.jsonc --message "$message"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npm run build:landing
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        npx wrangler deploy -c landing/wrangler.jsonc --message "$message"
+      - name: Install
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
 
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.    - name: Smoke-check production
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      if: steps.secrets.outputs.ok == 'true'
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.      run: |
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        for url in "$PROD_LANDING_URL/" "$PROD_PLATFORM_URL/" "$PROD_PLATFORM_URL/grants/0142" "$PROD_PLATFORM_URL/api/health"; do
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          echo "$code $url"
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.          [ "$code" = 200 ] || exit 1
- variable PLATFORM_API_URL once the backend is public; empty keeps the browser flows off.        done
+      - name: Deploy platform, then landing
+        if: steps.secrets.outputs.ok == 'true'
+        working-directory: frontend
+        env:
+          VITE_MOCKS: ${{ env.PUBLIC_MOCKS }}
+          VITE_PLATFORM_URL: ${{ env.PROD_PLATFORM_URL }}
+          VITE_LANDING_URL: ${{ env.PROD_LANDING_URL }}
+          VITE_INDEXER_URL: ${{ env.INDEXER_URL }}
+        run: |
+          message="main @ ${GITHUB_SHA:0:7}"
+          npm run build:platform
+          npx wrangler deploy -c platform/wrangler.jsonc --message "$message"
+          npm run build:landing
+          npx wrangler deploy -c landing/wrangler.jsonc --message "$message"
+
+      - name: Smoke-check production
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          for url in "$PROD_LANDING_URL/" "$PROD_PLATFORM_URL/" "$PROD_PLATFORM_URL/grants/0142" "$PROD_PLATFORM_URL/api/health"; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+            echo "$code $url"
+            [ "$code" = 200 ] || exit 1
+          done
