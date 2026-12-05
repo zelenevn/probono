@@ -53,6 +53,18 @@ test.describe('funding an open grant', () => {
   })
 })
 
+test('My contributions lists the wallet account’s transfers or its empty state', async ({
+  page,
+}) => {
+  await page.goto(`${platform}/donor/contributions`)
+  await expect(page.getByRole('heading', { level: 1, name: 'My contributions' })).toBeVisible()
+  await page.getByRole('button', { name: 'Connect a Hedera wallet' }).click()
+  // Live grants are read from the Mirror Node; the sample wallet has given to none of them.
+  await expect(
+    page.getByRole('heading', { name: 'No contributions from this account yet' }),
+  ).toBeVisible({ timeout: 45_000 })
+})
+
 test('failed checks keep funding closed', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2025-12-05T12:00:00Z'))
   await page.goto(`${platform}/grants/0163`)

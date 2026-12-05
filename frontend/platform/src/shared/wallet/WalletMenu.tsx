@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import s from './WalletMenu.module.css'
 import { useWallet } from './WalletProvider'
 
@@ -50,6 +51,13 @@ export function WalletMenu() {
         <p className={s.meta}>
           Signed in with a Hedera wallet on <span className="mono">{wallet.network}</span>
         </p>
+        <Link
+          to="/donor/contributions"
+          className="pb-btn pb-btn--secondary pb-btn--sm pb-btn--block"
+          onClick={() => setOpen(false)}
+        >
+          My contributions
+        </Link>
         <button
           type="button"
           className="pb-btn pb-btn--danger pb-btn--sm pb-btn--block"

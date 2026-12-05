@@ -44,8 +44,12 @@ export function useVerification(grantId: string, enabled: boolean) {
   return useQuery({
     queryKey: ['verification', grantId],
     queryFn: ({ signal }) => fetchVerification(grantId, signal),
-    enabled: enabled && platformApiConfigured(),
-    retry: (count, error) => !isUnknownGrant(error) && count < 1,
+    // Without a platform API the query fails at once with not_configured, shown with the reason.
+    enabled,
+    retry: (count, error) =>
+      !isUnknownGrant(error) &&
+      !(error instanceof ServiceError && error.code === 'not_configured') &&
+      count < 1,
     staleTime: 60_000,
   })
 }

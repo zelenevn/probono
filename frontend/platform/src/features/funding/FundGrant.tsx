@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Link } from 'react-router'
 import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
 import { formatDayTime } from '../../shared/time'
 import { toMirrorTxId } from '../../shared/txid'
@@ -265,7 +266,8 @@ function Contribute({ grant }: { grant: GrantDetail }) {
         <p className="pb-notice" role="status" aria-live="polite" data-testid="contribution-status">
           {accepted
             ? "Accepted: the grant's ledger shows your contribution. It counts toward the budget."
-            : "Sent. Waiting for the grant's ledger to show it; this usually takes a few seconds. The contribution counts only once it appears here."}
+            : "Sent. Waiting for the grant's ledger to show it; this usually takes a few seconds. The contribution counts only once it appears here."}{' '}
+          <Link to="/donor/contributions">My contributions</Link>
         </p>
       )}
       <p className="pb-hint">

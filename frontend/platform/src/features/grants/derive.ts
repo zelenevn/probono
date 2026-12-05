@@ -119,6 +119,19 @@ export type Debit = {
   /** The account credited, or null for a debit with no visible USDC recipient. */
   to: string | null
   amount: bigint
+  /** The transaction memo, when the Mirror Node gave one. */
+  memo?: string | null
+}
+
+/** A Mirror Node `memo_base64` as text; null when absent, empty or not UTF-8. */
+export function decodeMemo(base64: string | null | undefined): string | null {
+  if (!base64) return null
+  try {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes) || null
+  } catch {
+    return null
+  }
 }
 
 /** Math.min for bigint amounts. */
@@ -144,6 +157,7 @@ export function ledgerMoves(
       .map((t) => ({ account: t.account, amount: BigInt(t.amount) }))
     const own = moves.filter((m) => m.account === account).reduce((s, m) => s + m.amount, 0n)
     const at = consensusToMs(tx.consensus_timestamp)
+    const memo = decodeMemo(tx.memo_base64)
     if (own > 0n) {
       const debit = moves
         .filter((m) => m.amount < 0n)
@@ -161,6 +175,7 @@ export function ledgerMoves(
           at,
           to: m.account,
           amount: part,
+          memo,
         })
         left -= part
       }
@@ -171,6 +186,7 @@ export function ledgerMoves(
           at,
           to: null,
           amount: left,
+          memo,
         })
       }
     }

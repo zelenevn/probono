@@ -455,6 +455,7 @@ function toDetail(g: DerivedGrant, ctx: Context, warnings: string[]): GrantDetai
       to: d.to as string,
       amount: usdc(d.amount),
       at: iso(d.at),
+      memo: d.memo ?? null,
     })),
     records: g.records.map((m) => ({
       label: label[m.body.type] ?? m.body.type,
