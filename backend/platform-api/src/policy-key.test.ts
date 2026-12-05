@@ -51,4 +51,34 @@ describe('policyKeySource', () => {
     now = 20
     await expect(current()).resolves.toBeNull()
   })
+
+  it('logs why the key is unavailable once per change, never the key', async () => {
+    let now = 0
+    const logged: string[] = []
+    const { fetchStub } = answering([
+      () => new Response('nope', { status: 500 }),
+      () => new Response('nope', { status: 500 }),
+      keyAnswer('aa'.repeat(32)),
+    ])
+    const current = policyKeySource({
+      signerUrl: 'http://signer:8081',
+      fetch: fetchStub,
+      refreshMs: 1,
+      now: () => now,
+      log: (line) => logged.push(line),
+    })
+    await current()
+    now = 10
+    await current()
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toMatch(/HTTP 500/)
+    now = 20
+    await current()
+    now = 30
+    await current()
+    expect(logged).toHaveLength(3)
+    expect(logged[1]).toMatch(/available again/)
+    expect(logged[2]).toMatch(/offline/)
+    expect(logged.join('\n')).not.toContain('aa'.repeat(32))
+  })
 })

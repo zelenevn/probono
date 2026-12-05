@@ -1,5 +1,6 @@
 import { config } from '@probono/shared'
 import { isRecord } from './http.ts'
+import { isReadableMirrorKey } from './signatures.ts'
 import { fetchWithin, UpstreamError } from './upstream.ts'
 
 export type MirrorAccount = { key: unknown }
@@ -45,6 +46,12 @@ export function mirrorAccounts(options: MirrorOptions = {}): AccountReader {
       throw new UpstreamError('mirror_unavailable', 'the Mirror Node answered with no account')
     }
     if (body.deleted === true) return null
+    if (!isReadableMirrorKey(body.key)) {
+      throw new UpstreamError(
+        'mirror_unavailable',
+        `the Mirror Node gave account ${accountId} a key that cannot be read`,
+      )
+    }
     return { key: body.key }
   }
 }

@@ -35,7 +35,7 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PLATFORM_ADMIN_TOKEN` | required | Bearer token of the admin routes and the admin's command, at least 32 characters |
-| `PLATFORM_ALLOWED_ORIGINS` | none | Comma-separated origins, such as `https://probono-platform.example`, whose pages may call the signed routes. Their hosts are also the domains a signed text may name |
+| `PLATFORM_ALLOWED_ORIGINS` | required | Comma-separated origins, such as `https://probono-platform.example`, whose pages may call the signed routes. Their hosts are also the domains a signed text may name |
 | `PLATFORM_API_URL` | `http://localhost:8087` | The address to listen on; the image sets `http://0.0.0.0:8087` |
 | `PLATFORM_API_PUBLIC_URL` | the listen address | The public address, used in the `url` of an upload |
 | `PLATFORM_STATE_DIR` | `.data` in this folder | The state folder; the image sets `/var/lib/platform-api` |
@@ -47,7 +47,7 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | `PROBONO_PLUGIN_VERSION` | `0.5.0` | The plugin version shown in `/config` |
 | `PROBONO_PLATFORM_API_URL` | `http://localhost:8087` | Read by the admin's command only: the service it talks to |
 
-Values like `0.0.xxxxx` count as unset.
+Values like `0.0.xxxxx` count as unset. Without `PLATFORM_ADMIN_TOKEN` or `PLATFORM_ALLOWED_ORIGINS` the service refuses to start and names the setting. When the signer's policy key cannot be read, the service logs why, once each time that changes, and never logs the key.
 
 ## Signatures
 
@@ -79,7 +79,7 @@ Either way the key must be one of the account's keys on the Mirror Node that can
 
 ## Routes
 
-Every answer is JSON unless stated; errors are `{ "error": "<code>", "detail": "<text>" }`. A failed read of the Mirror Node, of ENS, of the signer or of a provider is a `502` (`mirror_unavailable`, `ens_unavailable`, `signer_unavailable`, `provider_unavailable`), never a failed check. Public routes allow any origin; signed routes allow the origins in `PLATFORM_ALLOWED_ORIGINS`; admin routes send no CORS header.
+Every answer is JSON unless stated; errors are `{ "error": "<code>", "detail": "<text>" }`. A failed read of the Mirror Node, of ENS, of the signer or of a provider is a `502` (`mirror_unavailable`, `ens_unavailable`, `signer_unavailable`, `provider_unavailable`), never a failed check. A Mirror Node account whose key is missing or cannot be read is also `502 mirror_unavailable`. Public routes allow any origin; signed routes allow the origins in `PLATFORM_ALLOWED_ORIGINS`; admin routes send no CORS header.
 
 ### `GET /healthz`
 

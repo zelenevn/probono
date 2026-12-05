@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { loadSettings, SettingsError } from './settings.ts'
 
 const TOKEN = 'admin-token-0123456789abcdef0123456789'
+const ORIGIN = 'https://platform.example'
 
 describe('loadSettings', () => {
-  it('uses the defaults when only the admin token is set', () => {
-    const settings = loadSettings({ PLATFORM_ADMIN_TOKEN: TOKEN })
+  it('uses the defaults when only the admin token and the origins are set', () => {
+    const settings = loadSettings({ PLATFORM_ADMIN_TOKEN: TOKEN, PLATFORM_ALLOWED_ORIGINS: ORIGIN })
     expect(settings).toMatchObject({
       host: 'localhost',
       port: 8087,
@@ -15,7 +16,7 @@ describe('loadSettings', () => {
       signerUrl: 'http://localhost:8081',
       signerPublicUrl: 'http://localhost:8081',
       webRunnerUrl: 'http://localhost:8088',
-      allowedOrigins: [],
+      allowedOrigins: [ORIGIN],
       adminToken: TOKEN,
       requestTopicId: config.topics.requests.id,
       receiptTopicId: config.topics.receipts.id,
@@ -54,12 +55,21 @@ describe('loadSettings', () => {
   })
 
   it('refuses a missing or short admin token', () => {
-    expect(() => loadSettings({})).toThrow(SettingsError)
-    expect(() => loadSettings({ PLATFORM_ADMIN_TOKEN: 'short' })).toThrow(/at least 32/)
+    expect(() => loadSettings({ PLATFORM_ALLOWED_ORIGINS: ORIGIN })).toThrow(SettingsError)
+    expect(() =>
+      loadSettings({ PLATFORM_ADMIN_TOKEN: 'short', PLATFORM_ALLOWED_ORIGINS: ORIGIN }),
+    ).toThrow(/at least 32/)
+  })
+
+  it('refuses to start without allowed origins, naming the setting', () => {
+    expect(() => loadSettings({ PLATFORM_ADMIN_TOKEN: TOKEN })).toThrow(/PLATFORM_ALLOWED_ORIGINS/)
+    expect(() =>
+      loadSettings({ PLATFORM_ADMIN_TOKEN: TOKEN, PLATFORM_ALLOWED_ORIGINS: ' , ' }),
+    ).toThrow(/PLATFORM_ALLOWED_ORIGINS/)
   })
 
   it('refuses malformed addresses, origins and topics', () => {
-    const base = { PLATFORM_ADMIN_TOKEN: TOKEN }
+    const base = { PLATFORM_ADMIN_TOKEN: TOKEN, PLATFORM_ALLOWED_ORIGINS: ORIGIN }
     expect(() => loadSettings({ ...base, PLATFORM_API_URL: 'nope' })).toThrow(SettingsError)
     expect(() => loadSettings({ ...base, POLICY_SIGNER_URL: 'ftp://x' })).toThrow(SettingsError)
     expect(() =>

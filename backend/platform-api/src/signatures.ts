@@ -73,6 +73,11 @@ function every(key: proto.IKey, depth: number): PublicKey[] {
   return members(key).flatMap((member) => every(member, depth + 1))
 }
 
+export function isReadableMirrorKey(mirrorKey: unknown): boolean {
+  const key = decodeMirrorKey(mirrorKey)
+  return key !== null && every(key, 0).length > 0
+}
+
 export function soloKeys(mirrorKey: unknown): PublicKey[] {
   const key = decodeMirrorKey(mirrorKey)
   return key ? solo(key, 0) : []

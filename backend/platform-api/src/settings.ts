@@ -64,9 +64,8 @@ function listenAddress(env: Env): { host: string; port: number } {
 }
 
 function origins(env: Env): string[] {
-  const text = optional(env, 'PLATFORM_ALLOWED_ORIGINS')
-  if (text === undefined) return []
-  return text
+  const text = optional(env, 'PLATFORM_ALLOWED_ORIGINS') ?? ''
+  const listed = text
     .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0)
@@ -77,6 +76,12 @@ function origins(env: Env): string[] {
       }
       return url.origin
     })
+  if (listed.length === 0) {
+    throw new SettingsError(
+      'PLATFORM_ALLOWED_ORIGINS is not set: name the origins of the pages that may call the signed routes, comma-separated',
+    )
+  }
+  return listed
 }
 
 function adminToken(env: Env): string {
