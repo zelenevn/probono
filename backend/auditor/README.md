@@ -412,7 +412,7 @@ make run                                            # docker compose up -d --bui
 docker build -f backend/auditor/Dockerfile -t auditor .     # from the repository root
 ```
 
-The image is distroless, runs as uid 65532 and holds both binaries: `/auditor` is the entrypoint, `/auditor-worker` is run with `--entrypoint /auditor-worker`. Each has its own `healthcheck` subcommand; the image's `HEALTHCHECK` is the auditor's, and the compose file sets the worker's.
+The image is distroless, runs as uid 65532 and holds both binaries: `/auditor` is the entrypoint, `/auditor-worker` is run with `--entrypoint /auditor-worker`. Each has its own `healthcheck` subcommand; the image's `HEALTHCHECK` is the auditor's, and the compose file sets the worker's. `/auditor migrate` applies the migrations under the auditor's lock and exits, with only `AUDITOR_DATABASE_URL` set: it binds nothing and serves nothing, so a database can be prepared and filled before any auditor serves on it.
 
 To use `AUDITOR_NAMES_FILE` in Docker, mount the file's directory writable for uid 65532, not the file alone: a rename cannot replace a mounted file.
 

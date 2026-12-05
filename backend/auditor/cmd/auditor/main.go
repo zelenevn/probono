@@ -65,6 +65,13 @@ func main() {
 		return
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if len(os.Args) == 2 && os.Args[1] == "migrate" {
+		if err := migrate(context.Background(), os.Getenv("AUDITOR_DATABASE_URL"), log); err != nil {
+			log.Error("auditor migrate failed", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("auditor stopped", "err", err)
 		os.Exit(1)
@@ -94,6 +101,37 @@ func healthcheck(addr string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
+	return nil
+}
+
+// migrate applies the migrations the database has not had, under the
+// auditor's lock, and does nothing else: it binds nothing, reads no topic and
+// serves nothing. A database is prepared this way before data is copied into
+// it, so that no auditor ever serves on it while it is empty.
+func migrate(ctx context.Context, databaseURL string, log *slog.Logger) error {
+	if databaseURL == "" {
+		return errors.New("AUDITOR_DATABASE_URL is required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	db, err := store.Connect(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	lock, err := db.LockAuditor(ctx)
+	if errors.Is(err, store.ErrLocked) {
+		return errors.New("another auditor is running on this database")
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	applied, err := db.Migrate(ctx)
+	if err != nil {
+		return err
+	}
+	log.Info("database migrated", "applied", applied, "version", store.SchemaVersion)
 	return nil
 }
 

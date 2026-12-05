@@ -521,6 +521,41 @@ func TestASecondAuditorRefusesToStart(t *testing.T) {
 	w.start()
 }
 
+// migrate prepares the schema and nothing else: no binding, so the first
+// auditor binds as on a new database. It refuses while an auditor runs.
+func TestMigrateOnly(t *testing.T) {
+	databaseURL := fake.Database(t)
+	ctx := context.Background()
+	if err := migrate(ctx, databaseURL, quiet); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if version, err := db.Version(ctx); err != nil || version != store.SchemaVersion {
+		t.Errorf("Version after migrate = %d, %v; want %d", version, err, store.SchemaVersion)
+	}
+	if err := migrate(ctx, databaseURL, quiet); err != nil {
+		t.Errorf("a second migrate: %v", err)
+	}
+	if err := db.Bind(ctx, "hedera:testnet", "0.0.1", "0.0.2"); err != nil {
+		t.Errorf("Bind after migrate: %v", err)
+	}
+	lock, err := db.LockAuditor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if err := migrate(ctx, databaseURL, quiet); err == nil || !strings.Contains(err.Error(), "another auditor is running") {
+		t.Errorf("migrate while an auditor holds the lock: %v", err)
+	}
+	if err := migrate(ctx, "", quiet); err == nil {
+		t.Error("migrate without a URL did not fail")
+	}
+}
+
 func TestDoesNotStartWithoutTheTopic(t *testing.T) {
 	w := newWorld(t)
 	w.mirrorDown = true
