@@ -15,11 +15,13 @@ import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
+import { FundGrant } from '../funding/FundGrant'
 import type { GrantDetail, Payment } from './api'
 import { formatCount, formatFileOr, formatUnitPrice, percent, safeHref, sum } from './format'
 import { labPath } from './GrantCard'
 import s from './GrantPage.module.css'
 import { isNotFound, useGrant } from './queries'
+import { ReportHashCheck } from './ReportHashCheck'
 
 const PAYMENTS_SHOWN = 5
 const DONORS_SHOWN = 5
@@ -76,6 +78,7 @@ function Grant({ grant: g }: { grant: GrantDetail }) {
     <>
       <Header grant={g} />
       <Notices grant={g} />
+      <FundGrant grant={g} />
       <div className={s.cols}>
         <div className={s.main}>
           <Task grant={g} />
@@ -96,11 +99,10 @@ function Grant({ grant: g }: { grant: GrantDetail }) {
 }
 
 function Header({ grant: g }: { grant: GrantDetail }) {
-  const finished = g.status === 'closed' || g.status === 'refunded'
+  const finished = g.status === 'closed' || g.status === 'expired'
   const steps: [string, string][] = [['Open', g.openedAt]]
   if (g.activatedAt) steps.push(['Active', g.activatedAt])
-  if (finished && g.closedAt)
-    steps.push([g.status === 'closed' ? 'Closed' : 'Refunded', g.closedAt])
+  if (finished && g.closedAt) steps.push([g.status === 'closed' ? 'Closed' : 'Expired', g.closedAt])
 
   return (
     <div className={s.head}>
@@ -429,6 +431,7 @@ function Report({ grant: g }: { grant: GrantDetail }) {
                 The result link is not an http(s) URL, so it is not linked.
               </span>
             )}
+            {href && <ReportHashCheck url={href} sha256={r.sha256} />}
             {r.hcs && (
               <span className={s.hcs}>
                 Published on HCS <HcsRecord message={r.hcs} />
@@ -520,7 +523,7 @@ function Budget({ grant: g }: { grant: GrantDetail }) {
 }
 
 function Deadlines({ grant: g }: { grant: GrantDetail }) {
-  const spendingDone = (g.status === 'closed' || g.status === 'refunded') && g.closedAt
+  const spendingDone = (g.status === 'closed' || g.status === 'expired') && g.closedAt
   return (
     <section className="pb-card" aria-labelledby="deadlines">
       <h2 id="deadlines" className="pb-card__title">
@@ -690,9 +693,18 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
 /** Unverified request and ledger warnings, above everything else. */
 function Notices({ grant: g }: { grant: GrantDetail }) {
   const unverified = g.verification?.verified === false
-  if (!unverified && !g.warnings?.length) return null
+  const expired = g.status === 'expired'
+  if (!unverified && !expired && !g.warnings?.length) return null
   return (
     <div className={s.notices}>
+      {expired && (
+        <div className={s.notice} role="note">
+          <strong>Expired.</strong> Funding fell short of the {formatAmount(g.budget)} budget by the
+          funding deadline, {formatDayTime(g.fundingDeadline)}. The grant never started and nothing
+          can be spent from it; the policy signer sends every contribution back to the account it
+          came from.
+        </div>
+      )}
       {unverified && (
         <div className={s.notice} role="note">
           <strong>Unverified request.</strong> {g.verification?.reason}. Anyone can post on the

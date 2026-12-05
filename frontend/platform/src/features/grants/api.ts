@@ -11,7 +11,7 @@ import {
 // Draft contract. Confirm field names and statuses with the indexer owner
 // (the indexer README still lists `requested` and `funded`).
 
-export const grantStatus = z.enum(['open', 'active', 'closed', 'refunded'])
+export const grantStatus = z.enum(['open', 'active', 'closed', 'expired'])
 export const paymentStatus = z.enum(['authorised', 'settled', 'matched', 'unmatched', 'expired'])
 
 // Grant and payment shapes below are a draft built from the design boards.

@@ -13,7 +13,7 @@ import type { LabUsage, LabUsageCalls, LabUsageGrant } from './api'
 import s from './LabUsage.module.css'
 import { useLabUsage } from './queries'
 
-const STATUS_ORDER = ['open', 'active', 'closed', 'refunded'] as const
+const STATUS_ORDER = ['open', 'active', 'closed', 'expired'] as const
 
 export function LabUsagePage() {
   const { ensName = '' } = useParams()
@@ -125,8 +125,8 @@ function grantNote(g: LabUsageGrant) {
       return `Spending closes ${formatDay(g.spendingDeadline)}`
     case 'closed':
       return g.reportPublishedAt ? `Report published ${formatDay(g.reportPublishedAt)}` : 'Closed'
-    case 'refunded':
-      return 'Funding fell short. Donors were refunded.'
+    case 'expired':
+      return 'Funding fell short by the deadline. Contributions go back to donors.'
   }
 }
 

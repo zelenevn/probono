@@ -20,8 +20,8 @@ function when(g: GrantSummary): string {
       return `Spending · ends ${formatDay(g.spendingDeadline)}`
     case 'closed':
       return `Closed ${formatDay(g.closedAt ?? g.spendingDeadline)}`
-    case 'refunded':
-      return `Refunded ${formatDay(g.closedAt ?? g.fundingDeadline)}`
+    case 'expired':
+      return `Expired ${formatDay(g.closedAt ?? g.fundingDeadline)} · funding fell short`
   }
 }
 
