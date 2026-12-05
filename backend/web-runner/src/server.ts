@@ -122,6 +122,19 @@ async function route(request: IncomingMessage, pathname: string, deps: RunnerDep
     allow(request, 'POST')
     return json(201, await deps.calls.call(account, grantId, await readJsonBody(request, pathname)))
   }
+  if (nested?.[1] && nested[2] === 'report') {
+    allow(request, 'GET')
+    const account = sessionAccount(request, deps.sessions)
+    return {
+      status: 200,
+      body: await deps.calls.report(account, nested[1]),
+      contentType: 'text/html; charset=utf-8',
+      headers: {
+        'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        'x-content-type-options': 'nosniff',
+      },
+    }
+  }
   throw new HttpError(404, 'not_found', `nothing at ${pathname}`)
 }
 

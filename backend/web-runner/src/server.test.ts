@@ -63,6 +63,10 @@ async function start(overrides: Partial<RunnerDeps> = {}) {
       },
       list: async (_accountId, grantId) => ({ grantId, calls: [] }),
       refreshed: async () => [],
+      report: async (accountId, grantId) => {
+        if (accountId !== ACCOUNT) throw new HttpError(403, 'not_your_grant', 'another account')
+        return `<!DOCTYPE html>\n<title>${grantId}</title>\n`
+      },
     },
     log: (line) => logged.push(line),
     ...overrides,
@@ -306,5 +310,23 @@ describe('web runner server', () => {
     const { send } = await start()
     const answer = await send('GET', '/grants/..%2Fx/calls', { headers: signedIn })
     expect(answer.status).toBe(404)
+  })
+
+  it('serves the report page as HTML that cannot run anything', async () => {
+    const { send } = await start()
+    const page = await send('GET', '/grants/grant-0000000000000001/report', { headers: signedIn })
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(page.headers.get('content-security-policy')).toBe(
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    )
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(page.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+    expect(page.text).toBe('<!DOCTYPE html>\n<title>grant-0000000000000001</title>\n')
+    expect((await send('GET', '/grants/grant-0000000000000001/report')).status).toBe(401)
+    expect(
+      (await send('POST', '/grants/grant-0000000000000001/report', { body: {}, headers: signedIn }))
+        .status,
+    ).toBe(405)
   })
 })

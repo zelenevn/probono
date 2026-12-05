@@ -253,4 +253,14 @@ describe('call desk', () => {
     expect(made.receipt.status).toBe('unchecked')
     expect((await calls.list(LAB_ACCOUNT, grantId)).calls[0]?.receipt.status).toBe('unchecked')
   })
+
+  it('builds the report of the account’s own grant from the kept calls', async () => {
+    const { calls, grantId } = await world()
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    const page = await calls.report(LAB_ACCOUNT, grantId)
+    expect(page).toContain(made.transactionId)
+    expect(page).toContain('Name the only even prime.')
+    expect(await calls.report(LAB_ACCOUNT, grantId)).toBe(page)
+    expect(await refusal(calls.report(OTHER_ACCOUNT, grantId))).toBe('403 not_your_grant')
+  })
 })

@@ -13,6 +13,7 @@ import type { CallLog, KeptCall, ReceiptState } from './call-log.ts'
 import { exactFields, HttpError, payloadInvalid } from './errors.ts'
 import type { GrantDesk } from './grants.ts'
 import { providerAndModel } from './quotes.ts'
+import { renderCallReport } from './report.ts'
 
 export const MAX_PROMPT_LENGTH = 16_000
 export const CALLS_PER_MINUTE = 30
@@ -45,6 +46,7 @@ export type CallDesk = {
   call(accountId: string, grantId: string, body: unknown): Promise<MadeCall>
   list(accountId: string, grantId: string): Promise<{ grantId: string; calls: KeptCall[] }>
   refreshed(grantId: string): Promise<KeptCall[]>
+  report(accountId: string, grantId: string): Promise<string>
 }
 
 const unchecked: ReceiptState = { status: 'unchecked', sequenceNumber: null, mismatches: [] }
@@ -207,5 +209,9 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       return { grantId, calls: await refreshed(grantId) }
     },
     refreshed,
+    async report(accountId, grantId) {
+      const grant = deps.grants.ownGrant(accountId, grantId)
+      return renderCallReport(grant, await refreshed(grantId))
+    },
   }
 }
