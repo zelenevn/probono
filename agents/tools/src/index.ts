@@ -159,8 +159,10 @@ export {
   jobRows,
   type PaperRow,
   type ReportInput,
+  type ReportStatus,
   renderReport,
   reportClaim,
+  reportStatus,
 } from './report.ts'
 export {
   loadRecords,

@@ -46,12 +46,14 @@ Needs the local stack running (`deploy/local/README.md`), Node 22.18 or later, `
 
 ```sh
 cd demo && npm install
-npm run fund-donor -- --amount 0.05   # operator → donor, and writes .state/mandate.json; --amount 0 writes the mandate only
+npm run fund-donor -- --amount 0.05   # USDC operator → donor (--hbar <n> for HBAR), and writes .state/mandate.json; no amount writes the mandate only
 npm run run -- --label full           # the whole job, unattended
 npm run run -- --label refused --max-calls 6   # the same job with a session ceiling of 6 calls
 npm run verify -- <grant id> [--partial] [--wait-close]
 npm run rebuild -- <grant id>         # renders the report again from its saved inputs and compares bytes
 ```
+
+`npm run fund-donor` records every transfer in `.state/operator-transfers.json`, first as `pending` with its transaction ID, before it is sent. It refuses to start while a pending entry is unresolved: it asks the Mirror Node and records the entry as done or failed, or stops if the Mirror Node does not show it yet. It refuses any transfer that would take the operator's total for this demo past 0.10 USDC or 20 HBAR (and 6 HBAR in one run).
 
 `npm run run` reads `deploy/local/.env` and never prints a value from it. It:
 
@@ -76,7 +78,7 @@ npm run rebuild -- <grant id>         # renders the report again from its saved 
 
 2. watches the scratch request feed for the lab's `grant.request` with the job's title and funds it with the exact budget using the donor's command line, `probono fund-grant --grant <id> --amount <budget>`, so the donor's five checks and mandate still run (`PROBONO_DONOR_MANDATE` = `demo/.state/mandate.json`, `PROBONO_DONATIONS_PATH` = `demo/.state/donor/donations.json`);
 3. serves the reports folder on `127.0.0.1:8099` while it verifies, so the posted address can be fetched;
-4. verifies the grant (below), waits for the signer to close it, and writes the evidence, with balances before and after, to `demo/.state/runs/<label>-<time>.json`.
+4. verifies the grant (below), waits for the signer to close it, and writes the evidence, with balances before and after, to `demo/.state/runs/<label>-<time>.json`. If verification itself fails, the evidence is still written with the error in `verificationError`, and the run exits 1.
 
 `npm run verify` checks: the settled payments equal the plan (or, with `--partial`, are fewer); the spent amount equals the budget; the budget equals calls × unit price; a result is posted and its hash is the report file's hash; the bytes fetched from the posted address have that hash; the report links exactly the grant's payments and the Mirror Node shows each as `SUCCESS`; each payment has a matching receipt on the receipt topic; the indexer's `GET /grants/{id}/payments` lists the same payments, all `matched`; a second build from the saved inputs is byte-identical; and with `--wait-close`, the signer closed the grant and returned the unspent amount.
 

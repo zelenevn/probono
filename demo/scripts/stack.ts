@@ -22,6 +22,7 @@ export const mirrorUrl = 'https://testnet.mirrornode.hedera.com'
 export const REPORT_PORT = 8099
 export const defaultResultBaseUrl = `http://127.0.0.1:${REPORT_PORT}/reports`
 export const OPERATOR_LIMIT_UNITS = 100_000n
+export const OPERATOR_HBAR_LIMIT_TINYBAR = 2_000_000_000n
 
 export type Env = Record<string, string>
 
@@ -125,10 +126,17 @@ export async function waitFor<T>(
   pollMs = 5_000,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs
+  let lastError: string | null = null
   for (;;) {
-    const value = await probe().catch(() => undefined)
+    const value = await probe().catch((error: unknown) => {
+      lastError = error instanceof Error ? error.message : String(error)
+      return undefined
+    })
     if (value !== undefined) return value
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    if (Date.now() > deadline) {
+      const cause = lastError === null ? '' : `; the last attempt failed: ${lastError}`
+      throw new Error(`timed out waiting for ${what}${cause}`)
+    }
     await sleep(pollMs)
   }
 }

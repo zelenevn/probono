@@ -9,7 +9,7 @@ import {
   synthesisPrompt,
 } from './literature-job.ts'
 import type { CallRecord } from './records.ts'
-import { escapeHtml, jobRows, renderReport, reportClaim } from './report.ts'
+import { escapeHtml, jobRows, type ReportInput, renderReport, reportClaim } from './report.ts'
 
 const paper = (id: string, title: string, abstract: string) => ({
   id,
@@ -43,6 +43,12 @@ const job = jobWith([
   paper('2601.00001v1', 'First paper', 'We ask one thing.'),
   paper('2601.00002v2', 'Second paper', 'We ask another thing.'),
 ])
+
+function render(
+  input: Omit<ReportInput, 'settled' | 'uncheckedReceipts'> & Partial<ReportInput>,
+): string {
+  return renderReport({ settled: true, uncheckedReceipts: [], ...input })
+}
 
 const fourLines = (name: string) =>
   `QUESTION: What does ${name} ask?\nMETHOD: A model.\nFINDING: It works.\nEVIDENCE: not stated in the abstract.`
@@ -138,7 +144,7 @@ function completeRecords(): CallRecord[] {
 describe('renderReport', () => {
   it('reports a complete job: every paper, the synthesis, every payment and the totals', () => {
     const records = completeRecords()
-    const html = renderReport({ job, grant: ledger(records), records, attempts: [] })
+    const html = render({ job, grant: ledger(records), records, attempts: [] })
     for (const entry of records) {
       expect(html).toContain(`https://hashscan.io/testnet/transaction/${entry.transactionId}`)
     }
@@ -162,7 +168,7 @@ describe('renderReport', () => {
         reason: 'session_call_ceiling',
       },
     ]
-    const html = renderReport({ job, grant: ledger([one]), records: [one], attempts })
+    const html = render({ job, grant: ledger([one]), records: [one], attempts })
     expect(html).toContain('No answer: the paid call was refused (session_call_ceiling).')
     expect(html).toContain('No synthesis: no paid call was made for it.')
     expect(html).not.toContain('Written by the model')
@@ -177,7 +183,7 @@ describe('renderReport', () => {
       providerReason: 'provider timed out',
       resHash: null,
     })
-    const html = renderReport({ job, grant: ledger([failed]), records: [failed], attempts: [] })
+    const html = render({ job, grant: ledger([failed]), records: [failed], attempts: [] })
     expect(html).toContain('Paid, but no answer came back (provider timed out).')
     expect(html).toContain('outcome paid_but_no_answer')
     expect(html).toContain('No answer: no paid call was made for this paper.')
@@ -186,7 +192,7 @@ describe('renderReport', () => {
   it('shows an answer that does not follow the four lines exactly as returned, marked unparsed', () => {
     const loose = '**Question**: something\nMethod - other'
     const one = record(extractionPrompt(job, first), loose)
-    const html = renderReport({ job, grant: ledger([one]), records: [one], attempts: [] })
+    const html = render({ job, grant: ledger([one]), records: [one], attempts: [] })
     expect(html).toContain('<strong>Unparsed:</strong>')
     expect(html).toContain('<pre>**Question**: something\nMethod - other</pre>')
     expect(html).toContain('0 follow the four labelled lines, 1 unparsed, 1 without an answer')
@@ -205,7 +211,7 @@ describe('renderReport', () => {
     const grant = ledger(records, {
       payments: [{ transactionId: one.transactionId, amount: 1000n }],
     })
-    const html = renderReport({ job, grant, records, attempts: [] })
+    const html = render({ job, grant, records, attempts: [] })
     expect(html).toContain('receipt not checked')
     expect(html).toContain('receipt missing · not counted by the signer')
   })
@@ -218,7 +224,7 @@ describe('renderReport', () => {
     if (!only) throw new Error('one paper expected')
     const answer = `QUESTION: <img src=x onerror=alert(1)>\nMETHOD: a & b\nFINDING: "quoted" 'single'\nEVIDENCE: </td></tr>`
     const one = record(extractionPrompt(hostile, only), answer)
-    const html = renderReport({ job: hostile, grant: ledger([one]), records: [one], attempts: [] })
+    const html = render({ job: hostile, grant: ledger([one]), records: [one], attempts: [] })
     expect(html).not.toContain('<script>alert')
     expect(html).not.toContain('<img')
     expect(html).toContain('Title &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;')
@@ -230,8 +236,8 @@ describe('renderReport', () => {
   it('gives byte-identical output for the same inputs, whatever order the records come in', () => {
     const records = completeRecords()
     const grant = ledger(records)
-    const once = renderReport({ job, grant, records, attempts: [] })
-    const again = renderReport({ job, grant, records: [...records].reverse(), attempts: [] })
+    const once = render({ job, grant, records, attempts: [] })
+    const again = render({ job, grant, records: [...records].reverse(), attempts: [] })
     expect(Buffer.from(again)).toEqual(Buffer.from(once))
   })
 
@@ -244,16 +250,69 @@ describe('renderReport', () => {
       'Both work [2601.00001v1] [2509.99999v1].',
     )
     const records = [one, two, synthesis]
-    const html = renderReport({ job, grant: ledger(records), records, attempts: [] })
+    const html = render({ job, grant: ledger(records), records, attempts: [] })
     expect(html).toContain(
       'The synthesis cites 1 of the 2 papers in its notes. It also cites 2509.99999v1, which is not among them.',
     )
     expect(html).toContain('Both work [2601.00001v1] [2509.99999v1].')
   })
 
+  it('weakens the claim when a payment has no matched receipt', () => {
+    const [one, two, synthesis] = completeRecords()
+    if (!one || !two || !synthesis) throw new Error('three records expected')
+    const missing = {
+      ...two,
+      receipt: { status: 'missing' as const, checkedAt: 'x', sequenceNumber: null, mismatches: [] },
+    }
+    const records = [one, missing, synthesis]
+    const html = render({ job, grant: ledger(records), records, attempts: [] })
+    expect(html).not.toContain(escapeHtml(reportClaim))
+    expect(html).toContain(
+      escapeHtml(
+        'This report shows what the grant’s money bought, but only 2 of its 3 paid calls are confirmed as paid, counted by the signer and matched by a receipt: 1 payment has no matched receipt.',
+      ),
+    )
+    expect(html).not.toContain('Incomplete at build time')
+  })
+
+  it('weakens the claim and says so in the costs when the signer did not count a payment', () => {
+    const records = completeRecords()
+    const [one] = records
+    if (!one) throw new Error('a record expected')
+    const counted = records
+      .slice(1)
+      .map((entry) => ({ transactionId: entry.transactionId, amount: 1000n }))
+    const extra = { transactionId: '0.0.7162784-1796479999-000000009', amount: 1000n }
+    const grant = ledger(records, { payments: [...counted, extra] })
+    const html = render({ job, grant, records, attempts: [], settled: false })
+    expect(html).toContain(
+      escapeHtml(
+        'but only 2 of its 3 paid calls are confirmed as paid, counted by the signer and matched by a receipt: 1 payment was not counted by the signer; 1 payment was counted by the signer but has no local record; the signer had not settled every payment when the report was built.',
+      ),
+    )
+    expect(html).toContain(
+      '<tr><th>Incomplete at build time</th><td>The signer had not settled every payment when this report was built. 1 payment the signer counted has no local record, so it is missing from the tables below.</td></tr>',
+    )
+  })
+
+  it('says a receipt could not be checked when every check errored', () => {
+    const records = completeRecords()
+    const [one] = records
+    if (!one) throw new Error('a record expected')
+    const html = render({
+      job,
+      grant: ledger(records),
+      records,
+      attempts: [],
+      uncheckedReceipts: [one.transactionId],
+    })
+    expect(html).toContain('receipt could not be checked')
+    expect(html).toContain('1 payment has no matched receipt')
+  })
+
   it('lists a payment from the grant whose prompt belongs to no paper', () => {
     const stray = record('Some other prompt', 'Some answer')
-    const html = renderReport({ job, grant: ledger([stray]), records: [stray], attempts: [] })
+    const html = render({ job, grant: ledger([stray]), records: [stray], attempts: [] })
     expect(html).toContain('Other payments from this grant')
     expect(html).toContain(stray.transactionId)
   })

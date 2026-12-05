@@ -21,6 +21,19 @@ export type ReportInput = {
   grant: GrantLedger
   records: readonly CallRecord[]
   attempts: readonly Attempt[]
+  settled: boolean
+  uncheckedReceipts: readonly string[]
+}
+
+export type ReportStatus = {
+  complete: boolean
+  settled: boolean
+  confirmed: number
+  unmatched: string[]
+  uncounted: string[]
+  unrecorded: string[]
+  claim: string
+  incomplete: string | null
 }
 
 export type CallGroup = {
@@ -124,7 +137,8 @@ function usdc(units: bigint): string {
   return `${formatUsdc(units)} USDC`
 }
 
-function receiptText(record: CallRecord): string {
+function receiptText(record: CallRecord, unchecked: ReadonlySet<string>): string {
+  if (unchecked.has(record.transactionId)) return 'receipt could not be checked'
   const receipt = record.receipt
   if (!receipt) return 'receipt not checked'
   if (receipt.status === 'mismatched')
@@ -132,14 +146,20 @@ function receiptText(record: CallRecord): string {
   return `receipt ${receipt.status}`
 }
 
-function paymentCell(records: readonly CallRecord[], grant: GrantLedger): string {
+type Context = { grant: GrantLedger; unchecked: ReadonlySet<string> }
+
+function isMatched(record: CallRecord, unchecked: ReadonlySet<string>): boolean {
+  return record.receipt?.status === 'matched' && !unchecked.has(record.transactionId)
+}
+
+function paymentCell(records: readonly CallRecord[], context: Context): string {
   if (records.length === 0) return '<td class="payment">none</td>'
-  const counted = new Set(grant.payments.map((entry) => entry.transactionId))
+  const counted = new Set(context.grant.payments.map((entry) => entry.transactionId))
   const lines = records.map((record) => {
-    const notes = [usdc(BigInt(record.amount)), receiptText(record)]
+    const notes = [usdc(BigInt(record.amount)), receiptText(record, context.unchecked)]
     if (!counted.has(record.transactionId)) notes.push('not counted by the signer')
     if (record.outcome !== 'answered') notes.push(`outcome ${record.outcome}`)
-    const status = record.receipt?.status === 'matched' ? 'ok' : 'warn'
+    const status = isMatched(record, context.unchecked) ? 'ok' : 'warn'
     return `<div class="${status}">${link(hashscanUrl(record.transactionId), record.transactionId)}<br>${escapeHtml(notes.join(' · '))}</div>`
   })
   return `<td class="payment">${lines.join('')}</td>`
@@ -168,14 +188,14 @@ function extractionCells(row: PaperRow): string {
   return `<td colspan="4" class="failed">${escapeHtml(missingAnswer(row))}</td>`
 }
 
-function paperRow(row: PaperRow, index: number, grant: GrantLedger): string {
+function paperRow(row: PaperRow, index: number, context: Context): string {
   const paper = row.paper
   return [
     '<tr>',
     `<td>${index + 1}</td>`,
     `<td class="paper">${link(paper.link, paper.id)}<br>${escapeHtml(paper.title)}</td>`,
     extractionCells(row),
-    paymentCell(row.calls, grant),
+    paymentCell(row.calls, context),
     '</tr>',
   ].join('')
 }
@@ -199,7 +219,7 @@ function missingSynthesis(synthesis: CallGroup): string {
   return 'No synthesis: no paid call was made for it.'
 }
 
-function synthesisSection(synthesis: CallGroup | null, notes: readonly Note[], grant: GrantLedger) {
+function synthesisSection(synthesis: CallGroup | null, notes: readonly Note[], context: Context) {
   const heading = '<section><h2>Synthesis</h2>'
   if (!synthesis) {
     return `${heading}<p class="failed">No synthesis: no extraction followed the four labelled lines, so there was nothing to synthesise.</p></section>`
@@ -215,14 +235,14 @@ function synthesisSection(synthesis: CallGroup | null, notes: readonly Note[], g
   return [
     heading,
     body,
-    `<table><tbody><tr><th>Payment</th>${paymentCell(synthesis.calls, grant)}</tr></tbody></table>`,
+    `<table><tbody><tr><th>Payment</th>${paymentCell(synthesis.calls, context)}</tr></tbody></table>`,
     '</section>',
   ].join('')
 }
 
-function othersSection(others: readonly CallRecord[], grant: GrantLedger): string {
+function othersSection(others: readonly CallRecord[], context: Context): string {
   if (others.length === 0) return ''
-  const rows = others.map((record) => `<tr>${paymentCell([record], grant)}</tr>`).join('')
+  const rows = others.map((record) => `<tr>${paymentCell([record], context)}</tr>`).join('')
   return `<section><h2>Other payments from this grant</h2><p class="note">Paid calls whose prompt is not one of this job's prompts.</p><table><tbody>${rows}</tbody></table></section>`
 }
 
@@ -240,8 +260,67 @@ function planText(grant: GrantLedger): string {
     .join('; ')
 }
 
-export const reportClaim =
-  'This report shows what the grant’s money bought and that every part of it was paid for and recorded on the Hedera testnet ledger. It does not show that the extractions or the synthesis are correct, or that the summary is good science: they are the unreviewed output of a small language model.'
+const scienceCaveat =
+  'It does not show that the extractions or the synthesis are correct, or that the summary is good science: they are the unreviewed output of a small language model.'
+
+export const reportClaim = `This report shows what the grant’s money bought and that every part of it was paid for and recorded on the Hedera testnet ledger. ${scienceCaveat}`
+
+function payments(count: number, verb: 'has' | 'was'): string {
+  const plural = { has: 'have', was: 'were' }[verb]
+  return `${count} ${count === 1 ? 'payment' : 'payments'} ${count === 1 ? verb : plural}`
+}
+
+export function reportStatus(input: ReportInput): ReportStatus {
+  const counted = new Set(input.grant.payments.map((entry) => entry.transactionId))
+  const recorded = new Set(input.records.map((record) => record.transactionId))
+  const unchecked = new Set(input.uncheckedReceipts)
+  const byId = [...input.records].sort((left, right) =>
+    left.transactionId < right.transactionId
+      ? -1
+      : left.transactionId > right.transactionId
+        ? 1
+        : 0,
+  )
+  const unmatched = byId
+    .filter((record) => !isMatched(record, unchecked))
+    .map((r) => r.transactionId)
+  const uncounted = byId
+    .filter((record) => !counted.has(record.transactionId))
+    .map((r) => r.transactionId)
+  const unrecorded = [...counted].filter((id) => !recorded.has(id)).sort()
+  const confirmed = byId.filter(
+    (record) => isMatched(record, unchecked) && counted.has(record.transactionId),
+  ).length
+  const complete =
+    input.settled && unmatched.length === 0 && uncounted.length === 0 && unrecorded.length === 0
+  const gaps = [
+    unmatched.length > 0 ? `${payments(unmatched.length, 'has')} no matched receipt` : null,
+    uncounted.length > 0 ? `${payments(uncounted.length, 'was')} not counted by the signer` : null,
+    unrecorded.length > 0
+      ? `${payments(unrecorded.length, 'was')} counted by the signer but ${unrecorded.length === 1 ? 'has' : 'have'} no local record`
+      : null,
+    input.settled ? null : 'the signer had not settled every payment when the report was built',
+  ].filter((gap): gap is string => gap !== null)
+  const claim = complete
+    ? reportClaim
+    : `This report shows what the grant’s money bought, but only ${confirmed} of its ${input.records.length} paid calls are confirmed as paid, counted by the signer and matched by a receipt: ${gaps.join('; ')}. ${scienceCaveat}`
+  const incompleteParts = [
+    input.settled ? null : 'The signer had not settled every payment when this report was built.',
+    unrecorded.length > 0
+      ? `${unrecorded.length} ${unrecorded.length === 1 ? 'payment' : 'payments'} the signer counted ${unrecorded.length === 1 ? 'has' : 'have'} no local record, so ${unrecorded.length === 1 ? 'it is' : 'they are'} missing from the tables below.`
+      : null,
+  ].filter((part): part is string => part !== null)
+  return {
+    complete,
+    settled: input.settled,
+    confirmed,
+    unmatched,
+    uncounted,
+    unrecorded,
+    claim,
+    incomplete: incompleteParts.length > 0 ? incompleteParts.join(' ') : null,
+  }
+}
 
 const style = [
   'body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:#1d1d1f;background:#fafafa;line-height:1.45}',
@@ -272,6 +351,11 @@ export function renderReport(input: ReportInput): string {
   const unparsed = rows.filter((row) => !row.extraction && row.answered).length
   const unanswered = rows.length - parsed - unparsed
   const title = job.settings.title
+  const status = reportStatus(input)
+  const context: Context = { grant, unchecked: new Set(input.uncheckedReceipts) }
+  const incompleteRows = status.incomplete
+    ? [`<tr><th>Incomplete at build time</th><td>${escapeHtml(status.incomplete)}</td></tr>`]
+    : []
   const accountLink = link(`https://hashscan.io/testnet/account/${grant.account}`, grant.account)
   return [
     '<!DOCTYPE html>',
@@ -285,7 +369,7 @@ export function renderReport(input: ReportInput): string {
     '<body>',
     '<main>',
     `<h1>${escapeHtml(title)}</h1>`,
-    `<p class="claim">${escapeHtml(reportClaim)}</p>`,
+    `<p class="claim">${escapeHtml(status.claim)}</p>`,
     '<section><h2>What the grant was for</h2><dl>',
     definition('Grant', escapeHtml(grant.grantId)),
     definition('Grant account', accountLink),
@@ -307,14 +391,15 @@ export function renderReport(input: ReportInput): string {
     `<tr><th>Unspent, returned to donors when the grant closes</th><td>${escapeHtml(usdc(unspent))}</td></tr>`,
     `<tr><th>Returned so far</th><td>${escapeHtml(usdc(grant.refunded))}</td></tr>`,
     `<tr><th>Extractions</th><td>${escapeHtml(`${parsed} follow the four labelled lines, ${unparsed} unparsed, ${unanswered} without an answer`)}</td></tr>`,
+    ...incompleteRows,
     '</tbody></table></section>',
-    synthesisSection(synthesis, notes, grant),
+    synthesisSection(synthesis, notes, context),
     '<section><h2>Evidence</h2>',
     '<p class="note">One row per paper. The four items are the model’s answer to that paper’s paid call; the last column is the payment for it on the ledger.</p>',
     '<table><thead><tr><th>#</th><th>Paper</th><th>Question</th><th>Method</th><th>Main finding</th><th>Evidence</th><th>Payment</th></tr></thead><tbody>',
-    ...rows.map((row, index) => paperRow(row, index, grant)),
+    ...rows.map((row, index) => paperRow(row, index, context)),
     '</tbody></table></section>',
-    othersSection(others, grant),
+    othersSection(others, context),
     '<section><h2>Sources and checks</h2>',
     `<p>${escapeHtml(`Abstracts: ${job.source}. ${job.terms}.`)}</p>`,
     '<p>Each payment links to its transaction on HashScan, where the transfer from the grant account to the provider can be seen. A matched receipt means the provider’s signed usage receipt on the receipt topic agrees with the request sent, the answer received and the amount paid; missing means none was found when this report was built.</p>',

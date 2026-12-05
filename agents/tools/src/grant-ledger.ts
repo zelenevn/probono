@@ -72,7 +72,8 @@ export function grantLedgerFrom(answer: unknown, grantId: string): GrantLedger {
     throw malformed(grantId, 'account')
   if (typeof answer.state !== 'string') throw malformed(grantId, 'state')
   const terms = isRecord(answer.terms) ? answer.terms : null
-  const payments = Array.isArray(answer.payments) ? answer.payments : []
+  if (!Array.isArray(answer.payments)) throw malformed(grantId, 'payments list')
+  const payments: unknown[] = answer.payments
   return {
     grantId,
     account: answer.account,

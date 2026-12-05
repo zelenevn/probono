@@ -11,6 +11,7 @@ import {
   loadRecords,
   plannedCalls,
   renderReport,
+  reportStatus,
   SYNTHESIS_MAX_CHARS,
   ToolsError,
   writeReport,
@@ -86,18 +87,27 @@ function paidIds(calls: readonly LoggedCall[], ledger: GrantLedger): string[] {
 }
 
 async function settledLedger(backend: Backend, grant: string, expected: readonly string[]) {
-  let ledger = await backend.grantLedger(grant)
-  for (let round = 1; round < reportWaits.signerRounds; round += 1) {
+  const isSettled = (ledger: GrantLedger) => {
     const counted = new Set(ledger.payments.map((entry) => entry.transactionId))
-    if (ledger.reserved === 0n && expected.every((id) => counted.has(id))) break
+    return ledger.reserved === 0n && expected.every((id) => counted.has(id))
+  }
+  let ledger = await backend.grantLedger(grant)
+  for (let round = 1; round < reportWaits.signerRounds && !isSettled(ledger); round += 1) {
     await pause(reportWaits.pauseMs)
     ledger = await backend.grantLedger(grant)
   }
-  return ledger
+  return { ledger, settled: isSettled(ledger) }
 }
 
-async function checkReceipts(backend: Backend, config: ServerConfig, ids: readonly string[]) {
+type ReceiptError = { transactionId: string; error: string }
+
+async function checkReceipts(
+  backend: Backend,
+  config: ServerConfig,
+  ids: readonly string[],
+): Promise<ReceiptError[]> {
   let open = [...ids]
+  let errors: ReceiptError[] = []
   for (let round = 0; round < reportWaits.receiptRounds && open.length > 0; round += 1) {
     if (round > 0) await pause(reportWaits.pauseMs)
     const { records } = await loadRecords(config.recordsDir, open)
@@ -105,13 +115,23 @@ async function checkReceipts(backend: Backend, config: ServerConfig, ids: readon
     const results = await Promise.all(
       unchecked.map((record) =>
         backend.checkReceipt(record.transactionId, 0).then(
-          (check) => ({ id: record.transactionId, status: check.status }),
-          () => ({ id: record.transactionId, status: 'unchecked' }),
+          (check) => ({ id: record.transactionId, status: check.status, error: null }),
+          (error: unknown) => ({
+            id: record.transactionId,
+            status: 'error',
+            error: error instanceof Error ? error.message : String(error),
+          }),
         ),
       ),
     )
-    open = results.filter((result) => result.status === 'missing').map((result) => result.id)
+    errors = results.flatMap((result) =>
+      result.error === null ? [] : [{ transactionId: result.id, error: result.error }],
+    )
+    open = results
+      .filter((result) => result.status === 'missing' || result.status === 'error')
+      .map((result) => result.id)
   }
+  return errors
 }
 
 function unitPrice(ledger: GrantLedger, job: LiteratureJob): bigint | null {
@@ -121,10 +141,12 @@ function unitPrice(ledger: GrantLedger, job: LiteratureJob): bigint | null {
   return line?.unitPrice ?? null
 }
 
-function receiptCounts(records: readonly CallRecord[]) {
+function receiptCounts(records: readonly CallRecord[], unchecked: ReadonlySet<string>) {
   const counts: Record<string, number> = {}
   for (const record of records) {
-    const status = record.receipt?.status ?? 'not_checked'
+    const status = unchecked.has(record.transactionId)
+      ? 'could_not_check'
+      : (record.receipt?.status ?? 'not_checked')
     counts[status] = (counts[status] ?? 0) + 1
   }
   return counts
@@ -208,18 +230,27 @@ const buildReportTool = defineTool({
   run: async (input, { backend, config }) => {
     const job = await theJob(config)
     const calls = await loggedCalls(config, input.grant_id)
-    const ledger = await settledLedger(
+    const { ledger, settled } = await settledLedger(
       backend,
       input.grant_id,
       calls.flatMap((call) => call.ids),
     )
     const ids = paidIds(calls, ledger)
-    await checkReceipts(backend, config, ids)
+    const receiptErrors = await checkReceipts(backend, config, ids)
     const { records, missing } = await loadRecords(config.recordsDir, ids)
     const attempts = attemptsOf(calls)
-    const html = renderReport({ job, grant: ledger, records, attempts })
+    const uncheckedReceipts = receiptErrors.map((entry) => entry.transactionId)
+    const report = { job, grant: ledger, records, attempts, settled, uncheckedReceipts }
+    const html = renderReport(report)
+    const status = reportStatus(report)
     const written = await writeReport(config.reportsDir, input.grant_id, html)
-    await writeReportInputs(config.reportsDir, { grant: ledger, attempts, transactionIds: ids })
+    await writeReportInputs(config.reportsDir, {
+      grant: ledger,
+      attempts,
+      transactionIds: ids,
+      settled,
+      uncheckedReceipts,
+    })
     const { rows, synthesis } = jobRows(job, records, attempts)
     return {
       data: {
@@ -240,8 +271,16 @@ const buildReportTool = defineTool({
         unspentUsdc: formatUsdc(
           ledger.accepted > ledger.spent ? ledger.accepted - ledger.spent : 0n,
         ),
-        receipts: receiptCounts(records),
+        receipts: receiptCounts(records, new Set(uncheckedReceipts)),
         recordsMissing: missing,
+        settled,
+        complete: status.complete,
+        claim: status.claim,
+        incomplete: status.incomplete,
+        unmatchedReceipts: status.unmatched,
+        uncountedPayments: status.uncounted,
+        unrecordedPayments: status.unrecorded,
+        receiptErrors,
       },
     }
   },

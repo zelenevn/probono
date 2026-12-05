@@ -8,17 +8,25 @@ import {
   loadJob,
   promptHash,
   saveCallRecord,
+  ToolsError,
 } from '@probono/tools'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { GRANT_ID, ledger, PAY_TX, testRuntime } from '../test/fakes.ts'
 import type { Backend } from './backend.ts'
+import { reportWaits } from './job-tools.ts'
 import { labTools } from './lab-tools.ts'
 import { callTool } from './tools.ts'
 
 const demo = join(import.meta.dirname, '..', '..', '..', 'demo')
 const BASE = 'https://reports.example.org/grants'
 
-async function fixture(answer: string, options: { config?: Record<string, unknown> } = {}) {
+type FixtureOptions = {
+  config?: Record<string, unknown>
+  backend?: Partial<Backend>
+  unchecked?: boolean
+}
+
+async function fixture(answer: string, options: FixtureOptions = {}) {
   const job = await loadJob(demo)
   const [first, second] = job.papers
   if (!first || !second) throw new Error('the demo job needs two papers')
@@ -39,6 +47,7 @@ async function fixture(answer: string, options: { config?: Record<string, unknow
       posted.push(message)
       return { message, txId: '0.0.5005-1796375001-000000002', sequenceNumber: 9, hashscanUrl: '' }
     },
+    ...options.backend,
   }
   const { runtime } = testRuntime(labTools, backend, {
     config: { jobDir: demo, resultBaseUrl: BASE, ...options.config },
@@ -64,7 +73,16 @@ async function fixture(answer: string, options: { config?: Record<string, unknow
     providerReason: null,
     mirrorError: null,
     paidAt: '2026-12-05T12:00:00.000Z',
-    receipt: { status: 'matched', checkedAt: 'x', sequenceNumber: 3, mismatches: [] },
+    ...(options.unchecked
+      ? {}
+      : {
+          receipt: {
+            status: 'matched' as const,
+            checkedAt: 'x',
+            sequenceNumber: 3,
+            mismatches: [],
+          },
+        }),
   }
   await saveCallRecord(runtime.config.recordsDir, record)
   await mkdir(runtime.config.dataDir, { recursive: true })
@@ -82,8 +100,12 @@ async function fixture(answer: string, options: { config?: Record<string, unknow
     transactions: [],
   }
   await appendFile(runtime.config.decisionLog, `${JSON.stringify(refused)}\n`)
-  return { runtime, posted, job }
+  return { runtime, posted, job, record }
 }
+
+beforeAll(() => {
+  reportWaits.pauseMs = 0
+})
 
 const fourLines = 'QUESTION: q?\nMETHOD: m.\nFINDING: f.\nEVIDENCE: l.'
 
@@ -196,5 +218,83 @@ describe('build_report and post_result', () => {
       noBase,
     )
     expect(unhosted).toMatchObject({ ok: false, reason: 'config_invalid' })
+  })
+})
+
+describe('receipt checks in build_report', () => {
+  it('retries a check that errored and shows the receipt once it matches', async () => {
+    let calls = 0
+    let recordsDir = ''
+    const { runtime, record } = await fixture(fourLines, {
+      unchecked: true,
+      backend: {
+        checkReceipt: async () => {
+          calls += 1
+          if (calls === 1) throw new ToolsError('mirror_error', 'the Mirror Node answered 503')
+          const receipt = {
+            status: 'matched' as const,
+            checkedAt: 'y',
+            sequenceNumber: 4,
+            mismatches: [],
+          }
+          await saveCallRecord(recordsDir, { ...record, receipt })
+          return receipt
+        },
+      },
+    })
+    recordsDir = runtime.config.recordsDir
+    const built = await callTool('build_report', { grant_id: GRANT_ID }, runtime)
+    if (!built.ok) throw new Error(built.detail)
+    expect(calls).toBe(2)
+    expect(built.data).toMatchObject({
+      receiptErrors: [],
+      receipts: { matched: 1 },
+      complete: true,
+    })
+    const html = await readFile(String(built.data.path), 'utf8')
+    expect(html).toContain('receipt matched')
+  })
+
+  it('says the receipt could not be checked when every check errors, with the last error', async () => {
+    const { runtime } = await fixture(fourLines, {
+      unchecked: true,
+      backend: {
+        checkReceipt: async () => {
+          throw new ToolsError('mirror_error', 'the Mirror Node answered 503')
+        },
+      },
+    })
+    const built = await callTool('build_report', { grant_id: GRANT_ID }, runtime)
+    if (!built.ok) throw new Error(built.detail)
+    expect(built.data).toMatchObject({
+      receiptErrors: [
+        { transactionId: PAY_TX, error: 'mirror_error: the Mirror Node answered 503' },
+      ],
+      receipts: { could_not_check: 1 },
+      complete: false,
+      unmatchedReceipts: [PAY_TX],
+    })
+    const html = await readFile(String(built.data.path), 'utf8')
+    expect(html).toContain('receipt could not be checked')
+    expect(html).toContain('1 payment has no matched receipt')
+  })
+})
+
+describe('post_result refusals', () => {
+  it('refuses from_report together with result_uri', async () => {
+    const { runtime } = await fixture(fourLines)
+    await callTool('build_report', { grant_id: GRANT_ID }, runtime)
+    const result = await callTool(
+      'post_result',
+      { grant_id: GRANT_ID, from_report: true, result_uri: 'https://example.org/r.html' },
+      runtime,
+    )
+    expect(result).toMatchObject({ ok: false, reason: 'input_invalid' })
+  })
+
+  it('refuses when neither a result nor from_report is given', async () => {
+    const { runtime } = await fixture(fourLines)
+    const result = await callTool('post_result', { grant_id: GRANT_ID }, runtime)
+    expect(result).toMatchObject({ ok: false, reason: 'input_invalid' })
   })
 })

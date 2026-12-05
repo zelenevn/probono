@@ -12,6 +12,8 @@ const html = renderReport({
   grant: inputs.grant,
   records,
   attempts: inputs.attempts,
+  settled: inputs.settled,
+  uncheckedReceipts: inputs.uncheckedReceipts,
 })
 const directory = join(stateDir, 'rebuilt')
 await mkdir(directory, { recursive: true })

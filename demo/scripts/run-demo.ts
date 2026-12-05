@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { readTopic } from '@probono/shared'
+import { config, readTopic } from '@probono/shared'
 import { formatUsdc, loadJob, plannedCalls } from '@probono/tools'
 import { reportServer } from './serve.ts'
 import {
@@ -68,7 +68,7 @@ async function balances(accounts: Record<string, string>) {
         balance: { balance: number; tokens: { token_id: string; balance: number }[] }
       }>(`${mirrorUrl}/api/v1/accounts/${id}`)
       const usdc =
-        answer.balance.tokens.find((token) => token.token_id === '0.0.429274')?.balance ?? 0
+        answer.balance.tokens.find((token) => token.token_id === config.usdc.tokenId)?.balance ?? 0
       return [name, { account: id, tinybar: answer.balance.balance, usdcUnits: usdc }] as const
     }),
   )
@@ -180,11 +180,21 @@ try {
 }
 process.stdout.write(`lab run exited ${finished.code} after ${seconds} s\n${finished.stdout}\n`)
 const grantId = 'grantId' in request ? request.grantId : null
-const verification = grantId
-  ? await verifyGrant(env, grantId, { full: maxCalls >= planned, waitClose: true })
-  : null
-server.close()
-const afterBalances = await balances(accounts)
+let verification: Awaited<ReturnType<typeof verifyGrant>> | null = null
+let verificationError: string | null = null
+try {
+  verification = grantId
+    ? await verifyGrant(env, grantId, { full: maxCalls >= planned, waitClose: true })
+    : null
+} catch (error) {
+  verificationError = error instanceof Error ? error.message : String(error)
+  process.stdout.write(`verification failed: ${redact(verificationError, secrets)}\n`)
+} finally {
+  server.close()
+}
+const afterBalances = await balances(accounts).catch((error: unknown) => ({
+  error: error instanceof Error ? error.message : String(error),
+}))
 const evidence = {
   label: values.label,
   startedAt: new Date(started).toISOString(),
@@ -202,6 +212,7 @@ const evidence = {
         }
       : request,
   verification,
+  verificationError,
   balances: { before, after: afterBalances },
 }
 await mkdir(runsDir, { recursive: true, mode: 0o700 })
@@ -211,4 +222,4 @@ const path = join(
 )
 await writeFile(path, `${redact(JSON.stringify(evidence, null, 2), secrets)}\n`, { mode: 0o600 })
 process.stdout.write(`${JSON.stringify(verification, null, 2)}\nevidence ${path}\n`)
-process.exitCode = finished.code === 0 && verification?.passed ? 0 : 1
+process.exitCode = finished.code === 0 && verificationError === null && verification?.passed ? 0 : 1

@@ -167,6 +167,8 @@ export async function verifyGrant(env: Env, grantId: string, options: VerifyOpti
     grant: inputs.grant,
     records: (await loadRecords(recordsDir, inputs.transactionIds)).records,
     attempts: inputs.attempts,
+    settled: inputs.settled,
+    uncheckedReceipts: inputs.uncheckedReceipts,
   })
   check(
     'a second build from the same inputs is byte-identical',
