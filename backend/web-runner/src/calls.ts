@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { TopicRead } from '@probono/shared'
 import {
   checkReceipt,
@@ -58,6 +60,25 @@ const unchecked: ReceiptState = { status: 'unchecked', sequenceNumber: null, mis
 
 function newCallId(): string {
   return `call-${randomBytes(8).toString('hex')}`
+}
+
+const transactionIdForm = /^0\.0\.[0-9]+-[0-9]+-[0-9]+$/
+const amountForm = /^[0-9]+$/
+
+async function recordedAmount(recordsDir: string, transactionId: string): Promise<bigint | null> {
+  if (!transactionIdForm.test(transactionId)) return null
+  try {
+    const record = JSON.parse(await readFile(join(recordsDir, `${transactionId}.json`), 'utf8'))
+    const amount = record?.amount
+    return typeof amount === 'string' && amountForm.test(amount) ? BigInt(amount) : null
+  } catch {
+    return null
+  }
+}
+
+const possiblyPaid: Partial<Record<string, string>> = {
+  paid_but_no_answer: 'paid_but_no_answer',
+  mirror_error: 'payment_unknown',
 }
 
 function parseCall(body: unknown) {
@@ -156,12 +177,16 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
       })
     } catch (error) {
       if (error instanceof ToolsError && error.transactionId) {
+        const paidAs = possiblyPaid[error.reason]
+        const quoted = paidAs
+          ? (error.amount ?? (await recordedAmount(deps.tools.recordsDir, error.transactionId)))
+          : 0n
         await deps.log.append(grantId, {
           ...asked,
           answer: null,
-          amount: (error.amount ?? 0n).toString(),
+          amount: (quoted ?? 0n).toString(),
           transactionId: error.transactionId,
-          outcome: error.reason,
+          outcome: paidAs ?? error.reason,
           receipt: unchecked,
           createdAt,
           receiptFrom,

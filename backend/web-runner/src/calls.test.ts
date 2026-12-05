@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TopicRead } from '@probono/shared'
 import { type GrantCallResult, ToolsError } from '@probono/tools'
@@ -92,6 +93,7 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
     signer,
     gateway,
     grantId: opened.grantId,
+    recordsDir: join(scratch.dir, 'records'),
     reads,
     setReceipts: (read: TopicRead) => {
       receipts = read
@@ -324,5 +326,55 @@ describe('call desk', () => {
     })
     expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('409 budget_spent')
     expect([ran, gateway.paid]).toEqual([0, 0])
+  })
+
+  it('keeps a paid call with no answer at the quoted amount, so the report counts it', async () => {
+    const transactionId = '0.0.7162784-1796388464-000000007'
+    const world_ = await world({
+      runCall: async () => {
+        throw new ToolsError('paid_but_no_answer', 'paid, but no answer: HTTP 400', {
+          transactionId,
+        })
+      },
+    })
+    await mkdir(world_.recordsDir, { recursive: true })
+    await writeFile(
+      join(world_.recordsDir, `${transactionId}.json`),
+      JSON.stringify({ transactionId, outcome: 'paid_but_no_answer', amount: '10000' }),
+    )
+    const { calls, grantId } = world_
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe(
+      'tools paid_but_no_answer paid, but no answer: HTTP 400',
+    )
+    const [kept] = (await calls.list(LAB_ACCOUNT, grantId)).calls
+    expect(kept).toMatchObject({ amount: '10000', outcome: 'paid_but_no_answer', answer: null })
+    expect(await calls.report(LAB_ACCOUNT, grantId)).toContain(
+      '<dt>Paid in total</dt><dd>0.01 USDC</dd>',
+    )
+  })
+
+  it('keeps a payment of unknown fate at the quoted amount and a failed payment at zero', async () => {
+    const errors = [
+      new ToolsError('mirror_error', 'final state unknown', {
+        transactionId: '0.0.7162784-1796388464-000000008',
+        amount: 10_000n,
+      }),
+      new ToolsError('payment_failed', 'provider refused the payment', {
+        transactionId: '0.0.7162784-1796388464-000000009',
+        amount: 10_000n,
+      }),
+    ]
+    const { calls, grantId } = await world({
+      runCall: async () => {
+        throw errors.shift()
+      },
+    })
+    await refusal(calls.call(LAB_ACCOUNT, grantId, body))
+    await refusal(calls.call(LAB_ACCOUNT, grantId, body))
+    const kept = (await calls.list(LAB_ACCOUNT, grantId)).calls
+    expect(kept.map((call) => [call.outcome, call.amount])).toEqual([
+      ['payment_unknown', '10000'],
+      ['payment_failed', '0'],
+    ])
   })
 })
