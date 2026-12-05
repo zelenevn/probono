@@ -299,6 +299,59 @@ func TestCompletion(t *testing.T) {
 	}
 }
 
+func TestCanonicalRequest(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		maxTokens int64
+	}{
+		{"maxTokens and template", `{"model":"cheap","template":"chatml","maxTokens":256,"seed":0,"temperature":0,"messages":[{"role":"user","content":"price"}]}`, 256},
+		{"gateway added a larger max_tokens", `{"model":"cheap","template":"chatml","maxTokens":256,"max_tokens":1000,"seed":0,"temperature":0,"messages":[{"role":"user","content":"hi"}]}`, 256},
+		{"max_tokens smaller than maxTokens", `{"model":"cheap","maxTokens":500,"max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`, 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := &fakeVendor{resp: upstream.Response{ID: "msg_1", Model: "claude-haiku-5-5", Text: "ok", FinishReason: upstream.FinishStop}}
+			rec := post(t, newTestServer(t, v), "Bearer "+testSecret, tt.body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+			}
+			if len(v.calls) != 1 || v.calls[0].MaxTokens != tt.maxTokens {
+				t.Fatalf("vendor calls = %+v, want MaxTokens %d", v.calls, tt.maxTokens)
+			}
+		})
+	}
+}
+
+func TestCanonicalRequestRefusals(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		msg  string
+	}{
+		{"other template", `{"model":"cheap","template":"llama3","maxTokens":100,"messages":[{"role":"user","content":"hi"}]}`, `template "llama3" is not supported`},
+		{"zero maxTokens", `{"model":"cheap","maxTokens":0,"messages":[{"role":"user","content":"hi"}]}`, "between 1 and 1000"},
+		{"maxTokens over cap", `{"model":"cheap","maxTokens":1001,"messages":[{"role":"user","content":"hi"}]}`, "between 1 and 1000"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := &fakeVendor{}
+			rec := post(t, newTestServer(t, v), "Bearer "+testSecret, tt.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+			}
+			var body errorBody
+			json.Unmarshal(rec.Body.Bytes(), &body)
+			if !strings.Contains(body.Error.Message, tt.msg) {
+				t.Errorf("message = %q, want it to contain %q", body.Error.Message, tt.msg)
+			}
+			if len(v.calls) != 0 {
+				t.Errorf("vendor was called: %+v", v.calls)
+			}
+		})
+	}
+}
+
 func TestVendorErrors(t *testing.T) {
 	tests := []struct {
 		err    error

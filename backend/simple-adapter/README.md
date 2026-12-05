@@ -31,7 +31,8 @@ The adapter calls each model only through its maker's own API, never through a r
 }
 ```
 
-- Accepted fields: `model`, `messages`, `max_tokens` (required), `seed`, `temperature`, `stream` (must be false). Anything else is a 400.
+- Accepted fields: `model`, `messages`, `max_tokens`, `seed`, `temperature`, `stream` (must be false), and the canonical inference request's own `maxTokens` and `template` (must be `chatml`). Anything else is a 400.
+- A token limit is required, as `max_tokens` or `maxTokens`. The agent tools and the web runner send the canonical request as is, and the provider gateway adds `max_tokens` with its tier's limit when a body has none, so a canonical call arrives with both: the smaller one is used, so a call never generates more than the caller asked for. `template` has no effect on the vendor call.
 - Roles: `system` (only before the others), `user`, `assistant`. Content is a non-empty string. The last message is from the user. OpenAI receives the system prompt as a `developer` message.
 - `seed` and `temperature` are accepted and never cause an error. Anthropic gets neither: the API has no seed and current models reject temperature. OpenAI gets `seed` (best effort, no guarantee) but not `temperature`, whose support differs between reasoning models.
 - The response is an OpenAI `chat.completion`. `model` is the model the vendor ran. `usage` has `prompt_tokens`, `completion_tokens` (reasoning included) and `completion_tokens_details.reasoning_tokens`. `finish_reason` is `stop`, `length` or `content_filter` (the model refused).
