@@ -82,7 +82,21 @@ Issued At: 2026-12-05T17:54:29.500Z
 Expiration Time: 2026-12-05T17:59:29.500Z
 ```
 
-The first line is `<domain> wants you to … with your Hedera account:`, the domain being the host of an allowed origin. Then the account, a blank line, the title, a blank line, and exactly these five lines. `signatureMap` is the base64 protobuf `SignatureMap` the wallet returns. The signature must be by a key of the account that may sign alone: the account's ED25519 or ECDSA secp256k1 key, or one key of a key list with a threshold of one (or a list of one key).
+The text must be exactly this template, line by line and in this order: lines joined with `\n`, no trailing newline, ASCII only. `<domain>` is the page's host, with its port if it has one, and must be the host of an allowed origin; the nonce is 32 lowercase hex characters; both times are written as `Date.prototype.toISOString()` writes them, like `2026-12-05T18:22:00.000Z`. An extra, missing or reordered line is `message_invalid`.
+
+```text
+<domain> wants you to sign in to Probono with your Hedera account:
+<accountId>
+
+Probono sign-in
+
+Network: hedera:testnet
+Version: 1
+Nonce: <nonce>
+Issued At: <time>
+Expiration Time: <time>
+```
+ `signatureMap` is the base64 protobuf `SignatureMap` the wallet returns. The signature must be by a key of the account that may sign alone: the account's ED25519 or ECDSA secp256k1 key, or one key of a key list with a threshold of one (or a list of one key).
 
 ```sh
 curl -X POST https://probono-web-runner.zlnck.dev/session -H 'content-type: application/json' \
@@ -95,7 +109,7 @@ The token is random, kept in memory, and lives 2 hours.
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `payload_invalid` | The body has the wrong shape |
-| 400 | `message_invalid` | The text is not the sign-in text above, names another account, or its domain is not allowed |
+| 400 | `message_invalid` | The text does not match the template line by line (an extra, missing or reordered line, a trailing newline, non-ASCII, a nonce that is not 32 lowercase hex, a time not in `toISOString` form), names another account, or its domain is not allowed |
 | 400 | `message_expired` | The text has expired, is issued more than a minute in the future, or its two times are more than 10 minutes apart |
 | 409 | `nonce_reused` | The nonce was accepted before |
 | 400 | `account_unknown` | The Mirror Node shows no such account |

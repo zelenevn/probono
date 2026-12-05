@@ -10,12 +10,43 @@ export type SignInRules = { allowedDomains: readonly string[]; now: number }
 
 export type CheckedSignIn = { domain: string; nonce: string; expiresAt: number }
 
+export type SignInFields = {
+  domain: string
+  accountId: string
+  nonce: string
+  issuedAt: string
+  expiresAt: string
+}
+
+type Slot = keyof SignInFields
+
+const template: readonly (readonly [string, Slot | null, string])[] = [
+  ['', 'domain', ' wants you to sign in to Probono with your Hedera account:'],
+  ['', 'accountId', ''],
+  ['', null, ''],
+  [SIGN_IN_TITLE, null, ''],
+  ['', null, ''],
+  [`Network: ${SIGN_IN_NETWORK}`, null, ''],
+  [`Version: ${SIGN_IN_VERSION}`, null, ''],
+  ['Nonce: ', 'nonce', ''],
+  ['Issued At: ', 'issuedAt', ''],
+  ['Expiration Time: ', 'expiresAt', ''],
+]
+
 const ascii = /^[\x20-\x7e\n]*$/
-const firstLine = /^(\S+) wants you to [\x20-\x7e]+ with your Hedera account:$/
-const fieldLine = /^([A-Za-z][A-Za-z -]*[A-Za-z]): ([\x21-\x7e][\x20-\x7e]*)$/
-const noncePattern = /^[A-Za-z0-9]{8,128}$/
-const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
-const requiredFields = ['Network', 'Version', 'Nonce', 'Issued At', 'Expiration Time']
+const slotPatterns: Record<Slot, RegExp> = {
+  domain: /^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/,
+  accountId: /^0\.0\.[0-9]+$/,
+  nonce: /^[0-9a-f]{32}$/,
+  issuedAt: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+  expiresAt: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+}
+
+export function buildSignInText(fields: SignInFields): string {
+  return template
+    .map(([before, slot, after]) => `${before}${slot ? fields[slot] : ''}${after}`)
+    .join('\n')
+}
 
 function invalid(detail: string): never {
   throw new HttpError(400, 'message_invalid', detail)
@@ -25,22 +56,39 @@ function expired(detail: string): never {
   throw new HttpError(400, 'message_expired', detail)
 }
 
-function fieldsOf(lines: string[]): Map<string, string> {
-  const fields = new Map<string, string>()
-  for (const line of lines) {
-    const match = fieldLine.exec(line)
-    if (!match?.[1] || match[2] === undefined)
-      invalid(`the line ${JSON.stringify(line)} is not Key: value`)
-    if (fields.has(match[1])) invalid(`the text names ${match[1]} twice`)
-    fields.set(match[1], match[2])
-  }
-  return fields
+function slotValue(line: string, before: string, after: string): string | null {
+  if (line.length < before.length + after.length) return null
+  if (!line.startsWith(before) || !line.endsWith(after)) return null
+  return line.slice(before.length, line.length - after.length)
 }
 
-function timeOf(fields: Map<string, string>, name: string): number {
-  const text = fields.get(name) ?? ''
-  const at = isoTime.test(text) ? Date.parse(text) : Number.NaN
-  if (Number.isNaN(at)) invalid(`${name} is not an ISO time in UTC`)
+function parseSignInText(message: string): SignInFields {
+  if (!ascii.test(message)) invalid('the text must be plain ASCII lines')
+  const lines = message.split('\n')
+  if (lines.length !== template.length) {
+    invalid(`the text must have exactly ${template.length} lines, in the order of the sign-in text`)
+  }
+  const fields: Partial<SignInFields> = {}
+  template.forEach(([before, slot, after], at) => {
+    const line = lines[at] ?? ''
+    if (!slot) {
+      if (line !== before) invalid(`line ${at + 1} must be ${JSON.stringify(before)}`)
+      return
+    }
+    const value = slotValue(line, before, after)
+    if (value === null || !slotPatterns[slot].test(value)) {
+      invalid(`line ${at + 1} does not match the sign-in text`)
+    }
+    fields[slot] = value
+  })
+  return fields as SignInFields
+}
+
+function timeOf(text: string, name: string): number {
+  const at = Date.parse(text)
+  if (Number.isNaN(at) || new Date(at).toISOString() !== text) {
+    invalid(`${name} is not a time as toISOString writes it`)
+  }
   return at
 }
 
@@ -49,30 +97,17 @@ export function checkSignInMessage(
   accountId: string,
   rules: SignInRules,
 ): CheckedSignIn {
-  if (!ascii.test(message)) invalid('the text must be plain ASCII lines')
-  const lines = message.split('\n')
-  const domain = firstLine.exec(lines[0] ?? '')?.[1]
-  if (!domain) invalid('the first line must name the domain and the Hedera account')
-  if (lines[1] !== accountId) invalid(`the second line must be the account ${accountId}`)
-  if (lines[2] !== '' || lines[3] !== SIGN_IN_TITLE || lines[4] !== '') {
-    invalid(`the title must be ${SIGN_IN_TITLE}`)
+  const fields = parseSignInText(message)
+  if (fields.accountId !== accountId) invalid(`the second line must be the account ${accountId}`)
+  if (!rules.allowedDomains.includes(fields.domain)) {
+    invalid(`the domain ${fields.domain} is not allowed`)
   }
-  const fields = fieldsOf(lines.slice(5))
-  const extra = [...fields.keys()].filter((name) => !requiredFields.includes(name))
-  const missing = requiredFields.filter((name) => !fields.has(name))
-  if (missing.length > 0) invalid(`the text has no ${missing.join(', ')}`)
-  if (extra.length > 0) invalid(`the text has unknown lines: ${extra.join(', ')}`)
-  if (!rules.allowedDomains.includes(domain)) invalid(`the domain ${domain} is not allowed`)
-  if (fields.get('Network') !== SIGN_IN_NETWORK) invalid(`Network must be ${SIGN_IN_NETWORK}`)
-  if (fields.get('Version') !== SIGN_IN_VERSION) invalid(`Version must be ${SIGN_IN_VERSION}`)
-  const nonce = fields.get('Nonce') ?? ''
-  if (!noncePattern.test(nonce)) invalid('Nonce must be 8 to 128 letters or digits')
-  const issuedAt = timeOf(fields, 'Issued At')
-  const expiresAt = timeOf(fields, 'Expiration Time')
+  const issuedAt = timeOf(fields.issuedAt, 'Issued At')
+  const expiresAt = timeOf(fields.expiresAt, 'Expiration Time')
   if (expiresAt <= issuedAt || expiresAt - issuedAt > MAX_SPAN_MS) {
     expired('Expiration Time must be after Issued At and at most 10 minutes later')
   }
   if (rules.now >= expiresAt) expired('the text has expired')
   if (issuedAt - rules.now > CLOCK_SKEW_MS) expired('the text is issued in the future')
-  return { domain, nonce, expiresAt }
+  return { domain: fields.domain, nonce: fields.nonce, expiresAt }
 }
