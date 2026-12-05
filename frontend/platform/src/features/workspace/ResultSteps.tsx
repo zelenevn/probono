@@ -13,7 +13,7 @@ import type { GrantProgress } from './progress'
 import { useRunnerSession } from './session'
 import s from './Workspace.module.css'
 
-// Step 8: the web runner renders the report of the calls; the wallet signs its hash for the
+// Step 5: the web runner renders the report of the calls; the wallet signs its hash for the
 // upload, then publishes grant.result on the request feed. The signer then returns what is left
 // to donors and closes the grant.
 
@@ -55,7 +55,7 @@ export function ResultSteps({
 
   if (closed && !uploaded) {
     return (
-      <Step n={8} title="Result" done>
+      <Step n={5} title="Result" done>
         <p>The grant is closed. Spent {formatUsdc(grant.spent)} USDC.</p>
       </Step>
     )
@@ -75,7 +75,7 @@ export function ResultSteps({
       : null
 
   return (
-    <Step n={8} title="Result" done={closed}>
+    <Step n={5} title="Result" done={closed}>
       <p className="pb-hint">
         Publish the result when the work is done. After that no more calls are paid, and the signer
         returns the unspent {formatUsdc(grant.balance)} USDC to donors.

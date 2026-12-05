@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 import { ServiceError } from '../../integrations/platform'
 import { walletError } from '../../shared/wallet/ConfirmTransaction'
+import type { SignerState } from './api'
 import { reasonText } from './plan'
 import s from './Workspace.module.css'
 
@@ -80,7 +81,9 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
   if (error instanceof ServiceError) {
     code = error.code
     text = reasonText(error.code, error.status)
-    detail = error.message && error.message !== text ? error.message : null
+    // The service's own words only when they add something to the plain sentence.
+    const own = error.message?.trim().replace(/\.$/, '')
+    detail = own && !text.toLowerCase().includes(own.toLowerCase()) ? error.message : null
   } else {
     text = walletError(error)
   }
@@ -96,5 +99,105 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
         </button>
       )}
     </div>
+  )
+}
+
+const STATE_LABEL: Record<SignerState, string> = {
+  awaiting_request: 'Waiting for the request',
+  open: 'Collecting funds',
+  active: 'Active',
+  closed: 'Closed',
+  expired: 'Expired',
+}
+
+/** The signer's grant state as a toned label; `data-state` keeps the raw value. */
+export function StateChip({ state }: { state: SignerState | undefined }) {
+  if (!state) return <span className={s.chip}>Reading…</span>
+  return (
+    <span className={s.chip} data-state={state} data-testid="signer-state">
+      {STATE_LABEL[state]}
+    </span>
+  )
+}
+
+const CheckIcon = () => (
+  <svg viewBox="0 0 14 14" aria-hidden="true">
+    <path
+      d="M3 7.3l2.6 2.6L11 4.4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export type LineState = 'done' | 'now' | 'next' | 'failed'
+const LINE_STATE_TEXT: Record<LineState, string> = {
+  done: 'done',
+  now: 'current step',
+  next: 'next',
+  failed: 'failed',
+}
+
+/** One step of a grant in a line: its mark, its name, a short fact and an optional link. */
+export function StepLine({
+  n,
+  state,
+  title,
+  detail,
+  action,
+}: {
+  n: number
+  state: LineState
+  title: string
+  detail?: ReactNode
+  action?: ReactNode
+}) {
+  return (
+    <div className={s.line} data-state={state}>
+      <span className={s.lineMark} aria-hidden="true">
+        {state === 'done' ? <CheckIcon /> : state === 'failed' ? '!' : n}
+      </span>
+      <span className={s.lineText}>
+        <strong>{title}</strong>
+        <span className="pb-visually-hidden"> ({LINE_STATE_TEXT[state]})</span>
+        {detail && <span className={s.lineDetail}>{detail}</span>}
+      </span>
+      {action && <span className={s.lineAction}>{action}</span>}
+    </div>
+  )
+}
+
+/** What the web runner is and what the wallet still signs, in three short facts. */
+export function RunnerFacts() {
+  const headingId = useId()
+  return (
+    <section className={s.facts} aria-labelledby={headingId}>
+      <h2 id={headingId} className={s.factsTitle}>
+        How the web runner works
+      </h2>
+      <dl className={s.factList}>
+        <div>
+          <dt>Calls need no signature</dt>
+          <dd>
+            Probono’s web runner keeps one key per grant. It moves only that grant’s money, with the
+            policy signer’s approval and only within the plan.
+          </dd>
+        </div>
+        <div>
+          <dt>Your lab key stays in the wallet</dt>
+          <dd>The request and the result are published by your wallet, from your lab account.</dd>
+        </div>
+        <div>
+          <dt>Your wallet signs five times</dt>
+          <dd>
+            Sign-in, specification, request, report, result. Each time the page first says what you
+            sign and why.
+          </dd>
+        </div>
+      </dl>
+    </section>
   )
 }
