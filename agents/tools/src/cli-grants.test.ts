@@ -20,7 +20,7 @@ import type { PaymentRequestBody, SignerClient } from './signer-client.ts'
 const policy = PrivateKey.generateED25519()
 const refund = PrivateKey.generateED25519().publicKey
 const labAccountKey = PrivateKey.generateED25519()
-const NODE_1 = 'node-1.probono.eth'
+const NODE_1 = 'node-1.providers.probono.eth'
 
 let world: FakeWorld
 let dir: string
@@ -36,7 +36,7 @@ async function writeNames(entry: { account?: string; status?: string } = {}) {
     JSON.stringify({
       block: 1,
       providers: {
-        [NODE_1]: { account: PAY_TO, status: 'active', endpoint: ENDPOINT, ...entry },
+        [NODE_1]: { account: PAY_TO, status: 'active', endpoints: { http: ENDPOINT }, ...entry },
       },
     }),
   )
@@ -127,7 +127,7 @@ function context(env: Record<string, string> = {}): CliContext {
     env: {
       AGENT_ACCOUNT_ID: LAB_ACCOUNT,
       AGENT_ACCOUNT_KEY: labAccountKey.toStringDer(),
-      AGENT_ENS_NAME: 'lab-a.probono.eth',
+      AGENT_ENS_NAME: 'lab-a.labs.probono.eth',
       PROBONO_POLICY_KEY: policy.publicKey.toStringRaw(),
       PROBONO_GRANT_KEYS_DIR: join(dir, 'keys'),
       ...standInNames(join(dir, 'names.json')),
@@ -216,7 +216,7 @@ describe('probono post-request', () => {
       type: 'grant.request',
       budget: '30000',
       account: GRANT_ACCOUNT,
-      lab: 'lab-a.probono.eth',
+      lab: 'lab-a.labs.probono.eth',
       plan: [{ provider: NODE_1, model: 'stub-model', calls: 3, unitPrice: '10000' }],
     })
     expect(out.join('\n')).toContain('budget      0.03 USDC')

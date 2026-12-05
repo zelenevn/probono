@@ -17,12 +17,18 @@ import {
   OPEN_MODELS_ACCOUNT,
   PAUSED_NODE,
   RETIRED_NODE,
+  revertingViemClient,
 } from '../test/support/ens.ts'
 import { tempRegistryPath } from '../test/support/fakes.ts'
 import { FEE_PAYER, paymentRequest, USDC } from '../test/support/payments.ts'
 import { decidePayment } from './decide-payment.ts'
 import { decisionMessage } from './decision-log.ts'
-import { describeNames, ensProviderResolver, resolverForNames } from './name-source.ts'
+import {
+  describeNames,
+  ensProviderResolver,
+  resolverForNames,
+  strictEnsClient,
+} from './name-source.ts'
 import { ProviderResolverError, type ResolveProvider } from './provider-resolver.ts'
 
 const everyName = [
@@ -114,6 +120,42 @@ describe('ensProviderResolver', () => {
   })
 })
 
+describe('strictEnsClient', () => {
+  const resolverOver = (client: ReturnType<typeof revertingViemClient>) =>
+    ensProviderResolver(createEnsReader({ client: strictEnsClient(client) }))
+
+  it('asks viem for strict reads', async () => {
+    const client = revertingViemClient('ResolverNotFound')
+    await resolverOver(client)(OPEN_MODELS)
+    expect(client.strictFlags.length).toBeGreaterThan(0)
+    expect(client.strictFlags.every((flag) => flag === true)).toBe(true)
+  })
+
+  it.each(['ResolverNotFound', 'ResolverNotContract'] as const)(
+    'reads a %s revert as an unset record',
+    async (errorName) => {
+      await expect(resolverOver(revertingViemClient(errorName))(OPEN_MODELS)).resolves.toBeNull()
+    },
+  )
+
+  it.each(['HttpError', 'ResolverError'] as const)(
+    'turns a %s revert into a resolver failure, not a missing name',
+    async (errorName) => {
+      const error = await resolverOver(revertingViemClient(errorName))(OPEN_MODELS).catch(
+        (caught: unknown) => caught,
+      )
+      expect(error).toBeInstanceOf(ProviderResolverError)
+      expect((error as Error).cause).toBeInstanceOf(EnsReadError)
+    },
+  )
+
+  it('refuses a payment with resolver_failed when the gateway behind the resolver fails', async () => {
+    const resolve = resolverOver(revertingViemClient('HttpError'))
+    const { decision } = decide(OPEN_MODELS, resolve)
+    await expect(decision).resolves.toMatchObject({ approved: false, reason: 'resolver_failed' })
+  })
+})
+
 describe('payment decisions on ENS names', () => {
   it('approves the active provider with its own account and keeps the block', async () => {
     const { decision } = decide(OPEN_MODELS, ensResolver())
@@ -178,11 +220,11 @@ describe('resolverForNames', () => {
       path,
       JSON.stringify({
         block: 9,
-        providers: { 'provider.local.probono.eth': { account: '0.0.5', status: 'active' } },
+        providers: { 'provider.providers.probono.eth': { account: '0.0.5', status: 'active' } },
       }),
     )
     const resolve = resolverForNames({ source: 'file', path })
-    await expect(resolve('provider.local.probono.eth')).resolves.toEqual({
+    await expect(resolve('provider.providers.probono.eth')).resolves.toEqual({
       account: '0.0.5',
       status: 'active',
       block: 9,
@@ -196,14 +238,10 @@ describe('resolverForNames', () => {
 })
 
 describe('describeNames', () => {
-  it('names ENS and the RPC host, never the path that may hold an API key', () => {
-    const line = describeNames({
-      source: 'ens',
-      rpcUrl: 'https://eth-sepolia.g.alchemy.com/v2/secret-api-key',
-    })
-    expect(line).toContain('ENS on Sepolia')
-    expect(line).toContain('eth-sepolia.g.alchemy.com')
-    expect(line).not.toContain('secret-api-key')
+  it('says the configured RPC without naming any part of its URL', () => {
+    expect(
+      describeNames({ source: 'ens', rpcUrl: 'https://key-in-host.example.com/v2/secret-api-key' }),
+    ).toBe('ENS on Sepolia through the configured RPC')
   })
 
   it('names the public RPC when none is configured', () => {

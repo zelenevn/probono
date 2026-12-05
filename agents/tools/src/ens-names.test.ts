@@ -5,13 +5,15 @@ import { PrivateKey } from '@hiero-ledger/sdk'
 import { config, type GrantRequest } from '@probono/shared'
 import { createEnsReader, EnsReadError, type EnsTextClient } from '@probono/shared/ens'
 import { describe, expect, it } from 'vitest'
+import { revertingViemClient } from '../test/support/ens-reverts.ts'
 import { GRANT_ACCOUNT, grantKeyList, mirrorKeyOf } from '../test/support/grant-payments.ts'
 import { sampleQuote } from '../test/support/quotes.ts'
 import { json } from '../test/support/world.ts'
-import { ensNameResolver } from './ens-names.ts'
+import { ensNameResolver, strictEnsClient } from './ens-names.ts'
 import { ToolsError } from './errors.ts'
 import { payableProvider } from './grant-call.ts'
 import { type NameResolver, nameResolverFrom } from './names.ts'
+import { livePrice } from './price-probe.ts'
 import { verifyRequest } from './verify-request.ts'
 
 const BLOCK = 12_270_469
@@ -19,12 +21,17 @@ const LAB = 'lab-a.labs.probono.eth'
 const LAB_ACCOUNT = '0.0.4004'
 const OPEN_MODELS = 'open-models.providers.probono.eth'
 const WITH_ENDPOINT = 'served.providers.probono.eth'
+const SLASHED_BASE = 'slashed.providers.probono.eth'
+const HTTP_ONLY = 'plain.providers.probono.eth'
+const BOTH_ENDPOINTS = 'both.providers.probono.eth'
 const FTP_ENDPOINT = 'ftp-node.providers.probono.eth'
 const RETIRED_NODE = 'retired-node.providers.probono.eth'
 const PAUSED_NODE = 'paused-node.providers.probono.eth'
 const ACCOUNTLESS = 'accountless.providers.probono.eth'
 const MISSING = 'nobody-here.providers.probono.eth'
-const ENDPOINT = 'https://served.example/v1/inference'
+const OPENAI_BASE = 'https://served.example/v1'
+const ENDPOINT = 'https://served.example/v1/chat/completions'
+const HTTP_ENDPOINT = 'https://plain.example/inference'
 
 type Records = Record<string, Record<string, string>>
 
@@ -34,7 +41,23 @@ const records: Records = {
   [WITH_ENDPOINT]: {
     'hedera.account': '0.0.11718303',
     status: 'active',
-    'agent-endpoint[openai]': ENDPOINT,
+    'agent-endpoint[openai]': OPENAI_BASE,
+  },
+  [SLASHED_BASE]: {
+    'hedera.account': '0.0.11718303',
+    status: 'active',
+    'agent-endpoint[openai]': `${OPENAI_BASE}/`,
+  },
+  [HTTP_ONLY]: {
+    'hedera.account': '0.0.11718303',
+    status: 'active',
+    'agent-endpoint[http]': HTTP_ENDPOINT,
+  },
+  [BOTH_ENDPOINTS]: {
+    'hedera.account': '0.0.11718303',
+    status: 'active',
+    'agent-endpoint[openai]': OPENAI_BASE,
+    'agent-endpoint[http]': HTTP_ENDPOINT,
   },
   [FTP_ENDPOINT]: {
     'hedera.account': '0.0.11718303',
@@ -95,8 +118,17 @@ describe('ensNameResolver', () => {
     })
   })
 
-  it('takes the endpoint from the agent-endpoint record', async () => {
+  it('calls an agent-endpoint[openai] base URL at /chat/completions', async () => {
     expect(await resolver()(WITH_ENDPOINT, 'providers')).toMatchObject({ endpoint: ENDPOINT })
+    expect(await resolver()(SLASHED_BASE, 'providers')).toMatchObject({ endpoint: ENDPOINT })
+  })
+
+  it('uses an agent-endpoint[http] record as written', async () => {
+    expect(await resolver()(HTTP_ONLY, 'providers')).toMatchObject({ endpoint: HTTP_ENDPOINT })
+  })
+
+  it('prefers agent-endpoint[openai] when both records are set', async () => {
+    expect(await resolver()(BOTH_ENDPOINTS, 'providers')).toMatchObject({ endpoint: ENDPOINT })
   })
 
   it('ignores an endpoint record that is not an http(s) URL', async () => {
@@ -134,6 +166,74 @@ describe('ensNameResolver', () => {
     expect(error.reason).toBe('resolver_failed')
     expect(error.detail).toContain('ECONNREFUSED')
     expect(error.cause).toBeInstanceOf(EnsReadError)
+  })
+})
+
+describe('strictEnsClient', () => {
+  const resolverOver = (viem: ReturnType<typeof revertingViemClient>) =>
+    ensNameResolver(createEnsReader({ client: strictEnsClient(viem) }))
+
+  it('asks viem for strict reads', async () => {
+    const viem = revertingViemClient('ResolverNotFound')
+    await resolverOver(viem)(OPEN_MODELS, 'providers')
+    expect(viem.strictFlags.length).toBeGreaterThan(0)
+    expect(viem.strictFlags.every((flag) => flag === true)).toBe(true)
+  })
+
+  it.each(['ResolverNotFound', 'ResolverNotContract'] as const)(
+    'reads a %s revert as an unset record',
+    async (errorName) => {
+      expect(
+        await resolverOver(revertingViemClient(errorName))(OPEN_MODELS, 'providers'),
+      ).toBeNull()
+    },
+  )
+
+  it.each(['HttpError', 'ResolverError'] as const)(
+    'turns a %s revert into resolver_failed, not a missing name',
+    async (errorName) => {
+      const error = await caught(
+        resolverOver(revertingViemClient(errorName))(OPEN_MODELS, 'providers'),
+      )
+      expect(error.reason).toBe('resolver_failed')
+      expect(error.cause).toBeInstanceOf(EnsReadError)
+    },
+  )
+})
+
+describe('pricing a plan line from ENS', () => {
+  const quote = async () => sampleQuote({ amount: 2_500n, payTo: '0.0.11718303' })
+
+  it('quotes an active provider at its endpoint', async () => {
+    const quoted: string[] = []
+    const price = await livePrice(WITH_ENDPOINT, 'llama', {
+      resolve: resolver(),
+      quote: async (endpoint) => {
+        quoted.push(String(endpoint))
+        return quote()
+      },
+    })
+    expect(price).toEqual({ unitPrice: 2_500n, account: '0.0.11718303', endpoint: ENDPOINT })
+    expect(quoted).toEqual([ENDPOINT])
+  })
+
+  it('refuses a provider with no endpoint record, and says it cannot be quoted', async () => {
+    const error = await caught(livePrice(OPEN_MODELS, 'llama', { resolve: resolver(), quote }))
+    expect(error.reason).toBe('name_unresolved')
+    expect(error.detail).toBe(
+      `${OPEN_MODELS} has no endpoint record (agent-endpoint), so it cannot be quoted by name`,
+    )
+  })
+
+  it('refuses a lab name given as a provider', async () => {
+    const error = await caught(livePrice(LAB, 'llama', { resolve: resolver(), quote }))
+    expect(error.reason).toBe('name_unresolved')
+    expect(error.detail).toBe(`${LAB} does not resolve under providers.probono.eth`)
+  })
+
+  it('refuses a delisted provider', async () => {
+    const error = await caught(livePrice(RETIRED_NODE, 'llama', { resolve: resolver(), quote }))
+    expect(error.reason).toBe('provider_not_active')
   })
 })
 
@@ -260,7 +360,7 @@ describe('nameResolverFrom', () => {
     await writeFile(
       path,
       JSON.stringify({
-        providers: { 'provider.local.probono.eth': { account: '0.0.5', status: 'active' } },
+        providers: { 'provider.providers.probono.eth': { account: '0.0.5', status: 'active' } },
       }),
     )
     return path
@@ -277,43 +377,65 @@ describe('nameResolverFrom', () => {
       PROBONO_NAME_SOURCE: 'file',
       PROBONO_NAME_DIRECTORY: await standInFile(),
     })
-    expect(await resolve('provider.local.probono.eth', 'providers')).toEqual({
+    expect(await resolve('provider.providers.probono.eth', 'providers')).toEqual({
       account: '0.0.5',
       status: 'active',
     })
   })
 
+  const standIn = {
+    ...scratch,
+    PROBONO_NAME_SOURCE: 'file',
+    PROBONO_NAME_DIRECTORY: '/tmp/names.json',
+  }
+  const sharedOnly = /scratch topics only, but \S+ is a shared topic/
+  const bothShared = /scratch topics only, but \S+ and \S+ are shared topics/
+
   it.each([
-    ['an unknown source', { PROBONO_NAME_SOURCE: 'dns' }],
-    ['the file source without a directory', { ...scratch, PROBONO_NAME_SOURCE: 'file' }],
+    ['an unknown source', { PROBONO_NAME_SOURCE: 'dns' }, /must be ens or file, got dns/],
+    [
+      'the file source without a directory',
+      { ...scratch, PROBONO_NAME_SOURCE: 'file' },
+      /PROBONO_NAME_SOURCE=file needs PROBONO_NAME_DIRECTORY/,
+    ],
     [
       'a directory without choosing the file source',
       { ...scratch, PROBONO_NAME_DIRECTORY: '/tmp/names.json' },
+      /PROBONO_NAME_DIRECTORY is set but names are read from ENS/,
     ],
     [
       'the file source on the shared topics',
       { PROBONO_NAME_SOURCE: 'file', PROBONO_NAME_DIRECTORY: '/tmp/names.json' },
+      bothShared,
+    ],
+    [
+      'the file source with the shared request feed alone',
+      { ...standIn, REQUEST_FEED_TOPIC_ID: config.topics.requests.id },
+      sharedOnly,
     ],
     [
       'the file source with the shared receipt log',
-      {
-        ...scratch,
-        RECEIPT_LOG_TOPIC_ID: config.topics.receipts.id,
-        PROBONO_NAME_SOURCE: 'file',
-        PROBONO_NAME_DIRECTORY: '/tmp/names.json',
-      },
+      { ...standIn, RECEIPT_LOG_TOPIC_ID: config.topics.receipts.id },
+      sharedOnly,
+    ],
+    [
+      'the file source with a blank request feed, which means the shared one',
+      { ...standIn, REQUEST_FEED_TOPIC_ID: '' },
+      sharedOnly,
     ],
     [
       'the file source with the shared topics swapped',
       {
+        ...standIn,
         REQUEST_FEED_TOPIC_ID: config.topics.receipts.id,
         RECEIPT_LOG_TOPIC_ID: config.topics.requests.id,
-        PROBONO_NAME_SOURCE: 'file',
-        PROBONO_NAME_DIRECTORY: '/tmp/names.json',
       },
+      bothShared,
     ],
-  ])('refuses %s with config_invalid', (_case, env) => {
-    expect(thrownBy(() => nameResolverFrom(env)).reason).toBe('config_invalid')
+  ])('refuses %s with config_invalid and its reason', (_case, env, reason) => {
+    const error = thrownBy(() => nameResolverFrom(env))
+    expect(error.reason).toBe('config_invalid')
+    expect(error.detail).toMatch(reason)
   })
 
   it('refuses an RPC address that is not an http(s) URL, without echoing it', () => {

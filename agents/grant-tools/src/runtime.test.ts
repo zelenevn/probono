@@ -119,12 +119,10 @@ describe('the name source', () => {
     )
   })
 
-  it('names the configured RPC host only, and keeps the whole URL among the secrets', () => {
-    const rpc = 'https://eth-sepolia.g.alchemy.com/v2/secret-api-key'
+  it('says the configured RPC without any part of its URL, and keeps the URL among the secrets', () => {
+    const rpc = 'https://key-in-host.example.com/v2/secret-api-key'
     const config = loadConfig({ ...base, SEPOLIA_RPC_URL: rpc })
-    expect(config.names).toBe(
-      'ENS on Sepolia through the configured RPC at eth-sepolia.g.alchemy.com',
-    )
+    expect(config.names).toBe('ENS on Sepolia through the configured RPC')
     expect(config.secrets).toContain(rpc)
   })
 

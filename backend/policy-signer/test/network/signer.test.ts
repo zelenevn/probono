@@ -87,7 +87,14 @@ function grantRequest(grantId: string, account: string, fundBy: number): GrantRe
     title: 'Policy signer network test',
     specUri: 'https://example.org/specs/signer-network-test.md',
     specHash: 'c'.repeat(64),
-    plan: [{ provider: 'node-1.probono.eth', model: 'test-model', calls: 2, unitPrice: '10000' }],
+    plan: [
+      {
+        provider: 'node-1.providers.probono.eth',
+        model: 'test-model',
+        calls: 2,
+        unitPrice: '10000',
+      },
+    ],
     budget: BUDGET.toString(),
     fundBy,
     spendBy: fundBy + 3_600,

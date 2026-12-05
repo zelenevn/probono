@@ -25,6 +25,7 @@ import { GrantRegistry } from './registry.ts'
 import { lapseOf, ReservationStore } from './reservations.ts'
 import { oneAtATimePerKey } from './serialized.ts'
 import { createSignerServer } from './server.ts'
+import { loadSettings } from './settings.ts'
 
 const BASE = 'https://mirror.test'
 const GRANT = '0.0.500'
@@ -61,11 +62,11 @@ const grantRequest: GrantRequest = {
   v: 1,
   type: 'grant.request',
   grantId,
-  lab: 'lab-a.probono.eth',
+  lab: 'lab-a.labs.probono.eth',
   title: 'App test',
   specUri: 'https://example.org/spec.md',
   specHash: 'a'.repeat(64),
-  plan: [{ provider: 'node-1.probono.eth', model: 'm', calls: 2, unitPrice: '10000' }],
+  plan: [{ provider: NODE_1, model: 'm', calls: 2, unitPrice: '10000' }],
   budget: '20000',
   fundBy: 4_000_000_000,
   spendBy: 4_000_000_000,
@@ -259,6 +260,27 @@ describe('payments through the wired signer', () => {
       status: 200,
       body: { approved: false, reason: 'payee_mismatch' },
     })
+  })
+
+  it('reads names from ENS with the default settings, so a dead RPC refuses with resolver_failed', async () => {
+    const defaults = await loadSettings({
+      HEDERA_OPERATOR_ID: '0.0.11700642',
+      HEDERA_OPERATOR_KEY: PrivateKey.generateED25519().toStringDer(),
+      POLICY_KEY: PrivateKey.generateED25519().toStringDer(),
+      REFUND_KEY: PrivateKey.generateED25519().toStringDer(),
+      POLICY_SIGNER_TOKEN: TOKEN,
+      SEPOLIA_RPC_URL: 'http://127.0.0.1:1',
+    })
+    expect(defaults.names).toEqual({ source: 'ens', rpcUrl: 'http://127.0.0.1:1' })
+    const { pay, published } = await start(fakeMirror(), new ReservationStore(), {
+      ...settings,
+      names: defaults.names,
+    })
+    await expect(pay()).resolves.toEqual({
+      status: 200,
+      body: { approved: false, reason: 'resolver_failed' },
+    })
+    expect(published).toMatchObject([{ approved: false, reason: 'resolver_failed' }])
   })
 
   it('refuses an amount above PER_CALL_CAP_USDC with its own reason', async () => {

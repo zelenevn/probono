@@ -1,5 +1,6 @@
 import type { GrantRequest } from '@probono/shared'
 import type { EnsTextClient } from '@probono/shared/ens'
+import { ContractFunctionRevertedError, encodeErrorResult } from 'viem'
 import { deriveGrantState, type GrantLedger } from '../../src/grant-state.ts'
 import { FEE_PAYER, topicMessage, usdcTransfer } from './payments.ts'
 
@@ -32,6 +33,72 @@ export function fakeEnsClient(records: EnsRecords, block = ENS_READ_BLOCK): Fake
     getEnsText: async ({ name, key }) => {
       reads.push(name)
       return records[name]?.[key] ?? null
+    },
+  }
+}
+
+const universalResolverErrors = [
+  {
+    type: 'error',
+    name: 'HttpError',
+    inputs: [
+      { name: 'status', type: 'uint16' },
+      { name: 'message', type: 'string' },
+    ],
+  },
+  { type: 'error', name: 'ResolverNotFound', inputs: [{ name: 'name', type: 'bytes' }] },
+  {
+    type: 'error',
+    name: 'ResolverNotContract',
+    inputs: [
+      { name: 'name', type: 'bytes' },
+      { name: 'resolver', type: 'address' },
+    ],
+  },
+  { type: 'error', name: 'ResolverError', inputs: [{ name: 'errorData', type: 'bytes' }] },
+] as const
+
+export type ResolverRevert = (typeof universalResolverErrors)[number]['name']
+
+const revertArgs = {
+  HttpError: [503, 'gateway unavailable'],
+  ResolverNotFound: ['0x00'],
+  ResolverNotContract: ['0x00', '0x0000000000000000000000000000000000000001'],
+  ResolverError: ['0x'],
+} as const
+
+export function resolverRevert(errorName: ResolverRevert): ContractFunctionRevertedError {
+  const data = encodeErrorResult({
+    abi: universalResolverErrors,
+    errorName,
+    args: revertArgs[errorName],
+  } as Parameters<typeof encodeErrorResult>[0])
+  return new ContractFunctionRevertedError({
+    abi: universalResolverErrors,
+    data,
+    functionName: 'resolve',
+  })
+}
+
+export type ViemLikeClient = {
+  getBlockNumber(): Promise<bigint>
+  getEnsText(args: {
+    name: string
+    key: string
+    blockNumber?: bigint
+    strict?: boolean
+  }): Promise<string | null>
+  strictFlags: (boolean | undefined)[]
+}
+
+export function revertingViemClient(errorName: ResolverRevert): ViemLikeClient {
+  const strictFlags: (boolean | undefined)[] = []
+  return {
+    strictFlags,
+    getBlockNumber: async () => BigInt(ENS_READ_BLOCK),
+    getEnsText: async ({ strict }) => {
+      strictFlags.push(strict)
+      throw resolverRevert(errorName)
     },
   }
 }

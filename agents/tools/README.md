@@ -94,7 +94,8 @@ Anything else is `config_invalid`: another value, `file` without a directory, `f
 - A name must be `<label>.<namespace>.probono.eth` in the namespace asked for: the lab's name under `labs`, every provider under `providers`. A name in another namespace, or not a Probono agent name at all, is `null` and is not read.
 - `null` also for a name with no valid `hedera.account` record; a name that does not exist reads that way, because every record is unset.
 - `status` is `active` or `delisted` exactly as written; anything else is `unknown`.
-- `endpoint` is the first of `agent-endpoint[openai]`, `agent-endpoint[http]` that is set and is an `http` or `https` URL.
+- `endpoint` is the URL the tools quote and call. `agent-endpoint[openai]` is a base URL (`https://node.example/v1`) and is called at `<base>/chat/completions`; `agent-endpoint[http]` is used as written. When both are set, `openai` wins. A chosen record that is not an `http` or `https` URL counts as no endpoint.
+- Reads are strict: only the Universal Resolver's `ResolverNotFound` and `ResolverNotContract` mean "no records". Any other revert (a CCIP gateway's `HttpError`, `ResolverError`, …) is a read failure, `resolver_failed`, never an unset record.
 - `block` is the Sepolia block the records were read at.
 - Only the configured RPC is asked. If it fails, the lookup throws `resolver_failed` with the reader's message; it is never read as "not found", and it does not fall back to another RPC.
 - Nothing is cached: every lookup reads ENS, so a delisting or a changed account counts from the next call.
@@ -110,13 +111,14 @@ What uses it:
 {
   "block": 7123456,
   "providers": {
-    "node-1.probono.eth": { "account": "0.0.11718303", "status": "active", "endpoint": "http://127.0.0.1:8090/v1/inference" },
-    "lab-a.probono.eth": { "account": "0.0.4004", "status": "active" }
+    "node-1.providers.probono.eth": { "account": "0.0.11718303", "status": "active", "endpoints": { "openai": "http://127.0.0.1:8083/v1" } },
+    "node-2.providers.probono.eth": { "account": "0.0.11718304", "status": "active", "endpoints": { "http": "http://127.0.0.1:8090/v1/inference" } },
+    "lab-a.labs.probono.eth": { "account": "0.0.4004", "status": "active" }
   }
 }
 ```
 
-Labs and donors go in the same `providers` object, and the stand-in answers by the exact name, whatever the namespace. `endpoint` is optional: it is where a provider is quoted and called. A name that is not listed resolves to `null`. A missing or malformed file is `resolver_failed`. Statuses are read as written; anything but `active` and `delisted` is `unknown`.
+Labs and donors go in the same `providers` object. The stand-in follows the ENS rules: a name must be `<label>.<namespace>.probono.eth` in the namespace asked for, or it is `null` and the file is not read; `endpoints.openai` is a base URL called at `/chat/completions`, `endpoints.http` is used as written, and `openai` wins when both are set. Any other key under `endpoints`, an endpoint that is not an `http` or `https` URL, or the old single `endpoint` field is `resolver_failed`. A name that is not listed resolves to `null`. A missing or malformed file is `resolver_failed`. Statuses are read as written; anything but `active` and `delisted` is `unknown`.
 
 ### Command line
 

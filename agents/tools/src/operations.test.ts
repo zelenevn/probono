@@ -13,7 +13,7 @@ import {
 import { FakeWorld, failure } from '../test/support/world.ts'
 import { namedCallFor, namedQuoteFor } from './operations.ts'
 
-const PROVIDER = 'node-1.probono.eth'
+const PROVIDER = 'node-1.providers.probono.eth'
 
 let world: FakeWorld
 let dir: string
@@ -29,7 +29,7 @@ async function contextResolvingTo(account: string) {
     names,
     JSON.stringify({
       block: 1,
-      providers: { [PROVIDER]: { account, status: 'active', endpoint: ENDPOINT } },
+      providers: { [PROVIDER]: { account, status: 'active', endpoints: { http: ENDPOINT } } },
     }),
   )
   return {
@@ -42,6 +42,23 @@ async function contextResolvingTo(account: string) {
     fetch: world.fetch,
   }
 }
+
+describe('names with the default settings', () => {
+  it('reads the provider from ENS, so a dead RPC is resolver_failed and nothing is quoted', async () => {
+    const context = {
+      env: {
+        AGENT_ACCOUNT_ID: PAYER_ID,
+        AGENT_ACCOUNT_KEY: PrivateKey.generateED25519().toStringDer(),
+        SEPOLIA_RPC_URL: 'http://127.0.0.1:1',
+        PROBONO_RECORDS_DIR: join(dir, 'records'),
+      },
+      fetch: world.fetch,
+    }
+    const error = await failure(namedQuoteFor(context, PROVIDER, sampleRequest))
+    expect(error.reason).toBe('resolver_failed')
+    expect(world.paid).toHaveLength(0)
+  })
+})
 
 describe('the buyer pays only the account a provider’s name resolves to', () => {
   it('quotes a provider whose quote names its own account', async () => {

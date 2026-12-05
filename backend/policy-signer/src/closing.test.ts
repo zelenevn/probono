@@ -96,7 +96,7 @@ const overfunded = [contribution(DONOR_A, 15_000n, 200), contribution(DONOR_B, 1
 const smallBudget = posted(
   grantRequest({
     budget: '11000',
-    plan: [{ provider: 'node-1.probono.eth', model: 'm', calls: 1, unitPrice: '11000' }],
+    plan: [{ provider: 'node-1.providers.probono.eth', model: 'm', calls: 1, unitPrice: '11000' }],
   }),
   LAB,
   100,

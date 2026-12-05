@@ -25,9 +25,9 @@ const policy = PrivateKey.generateED25519().publicKey
 const lab = PrivateKey.generateED25519().publicKey
 const refund = PrivateKey.generateED25519().publicKey
 const donorKey = PrivateKey.generateED25519()
-const LAB = 'lab-a.probono.eth'
+const LAB = 'lab-a.labs.probono.eth'
 const DONOR_ACCOUNT = '0.0.8008'
-const NODE_1 = 'node-1.probono.eth'
+const NODE_1 = 'node-1.providers.probono.eth'
 
 const grantRequest: GrantRequest = {
   v: 1,
@@ -72,7 +72,7 @@ beforeEach(async () => {
     JSON.stringify({
       block: 1,
       providers: {
-        [NODE_1]: { account: PAY_TO, status: 'active', endpoint: ENDPOINT },
+        [NODE_1]: { account: PAY_TO, status: 'active', endpoints: { http: ENDPOINT } },
         [LAB]: { account: LAB_ACCOUNT, status: 'active' },
       },
     }),
@@ -122,7 +122,7 @@ function context(env: Record<string, string> = {}): CliContext {
     env: {
       AGENT_ACCOUNT_ID: DONOR_ACCOUNT,
       AGENT_ACCOUNT_KEY: donorKey.toStringDer(),
-      AGENT_ENS_NAME: 'donor-a.probono.eth',
+      AGENT_ENS_NAME: 'donor-a.donors.probono.eth',
       PROBONO_POLICY_KEY: policy.toStringRaw(),
       ...standInNames(join(dir, 'names.json')),
       PROBONO_DONOR_MANDATE: join(dir, 'mandate.json'),

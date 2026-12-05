@@ -82,14 +82,14 @@ const chosen = new Set<Stage>(asked.filter(isStage))
 
 const MIN_OPERATOR_HBAR = 30
 const UNIT_PRICE = 10_000n
-const PROVIDER = 'node-1.probono.eth'
-const LAB = 'lab-a.probono.eth'
-const IMPOSTOR = 'lab-b.probono.eth'
-const DONOR = 'donor-a.probono.eth'
+const PROVIDER = 'node-1.providers.probono.eth'
+const LAB = 'lab-a.labs.probono.eth'
+const IMPOSTOR = 'lab-b.labs.probono.eth'
+const DONOR = 'donor-a.donors.probono.eth'
 const DONOR_USDC = 50_000n
 const HBAR = 100_000_000n
 const LOAN_FLOOR = 290n * HBAR
-const SWAP_DONOR = 'donor-swap.probono.eth'
+const SWAP_DONOR = 'donor-swap.donors.probono.eth'
 const SIZE_DEVIATION_BPS = 650n
 const usdcDonorStages: Stage[] = ['donor-pass', 'donor-fail', 'lab', 'pause', 'ceilings']
 const needsUsdcDonor = usdcDonorStages.some((stage) => chosen.has(stage))
@@ -240,7 +240,7 @@ await writeFile(
   JSON.stringify({
     block: 1,
     providers: {
-      [PROVIDER]: { account: payeeAccount, status: 'active', endpoint: provider.url },
+      [PROVIDER]: { account: payeeAccount, status: 'active', endpoints: { http: provider.url } },
       [LAB]: { account: labAccount, status: 'active' },
       [IMPOSTOR]: { account: operator.operatorAccountId, status: 'active' },
       ...(donorAccount ? { [DONOR]: { account: donorAccount, status: 'active' } } : {}),

@@ -12,7 +12,7 @@ export const FEE_PAYER = config.facilitator.feePayer
 export const USDC = config.usdc.tokenId
 export const PAYEE = '0.0.11718303'
 export const ENS_BLOCK = 7_123_456
-export const NODE_1 = 'node-1.probono.eth'
+export const NODE_1 = 'node-1.providers.probono.eth'
 
 export function labSignature(body: unknown, key: PrivateKey): string {
   return Buffer.from(key.sign(canonicalBytes(body))).toString('hex')

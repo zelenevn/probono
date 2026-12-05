@@ -1,10 +1,11 @@
 import {
   createEnsReader,
   type EnsReader,
+  type EnsTextClient,
   PUBLIC_SEPOLIA_RPC,
   providerResolver,
 } from '@probono/shared/ens'
-import { createPublicClient, http } from 'viem'
+import { BaseError, ContractFunctionRevertedError, createPublicClient, http } from 'viem'
 import { sepolia } from 'viem/chains'
 import {
   ProviderResolverError,
@@ -16,13 +17,48 @@ export type NameSource = { source: 'ens'; rpcUrl: string | null } | { source: 'f
 
 const RPC_TIMEOUT_MS = 10_000
 
+const revertsMeaningUnset: ReadonlySet<string> = new Set([
+  'ResolverNotFound',
+  'ResolverNotContract',
+])
+
+export type StrictTextSource = {
+  getBlockNumber(): Promise<bigint>
+  getEnsText(args: {
+    name: string
+    key: string
+    blockNumber?: bigint
+    strict?: boolean
+  }): Promise<string | null>
+}
+
+function revertName(error: unknown): string | undefined {
+  if (!(error instanceof BaseError)) return undefined
+  const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError)
+  return revert instanceof ContractFunctionRevertedError ? revert.data?.errorName : undefined
+}
+
+export function strictEnsClient(client: StrictTextSource): EnsTextClient {
+  return {
+    getBlockNumber: () => client.getBlockNumber(),
+    getEnsText: async (args) => {
+      try {
+        return await client.getEnsText({ ...args, strict: true })
+      } catch (error) {
+        if (revertsMeaningUnset.has(revertName(error) ?? '')) return null
+        throw error
+      }
+    },
+  }
+}
+
 export function sepoliaEnsReader(rpcUrl: string | null): EnsReader {
   const client = createPublicClient({
     chain: sepolia,
     batch: { multicall: true },
     transport: http(rpcUrl ?? PUBLIC_SEPOLIA_RPC, { timeout: RPC_TIMEOUT_MS, retryCount: 1 }),
   })
-  return createEnsReader({ client })
+  return createEnsReader({ client: strictEnsClient(client) })
 }
 
 export function ensProviderResolver(reader: Pick<EnsReader, 'resolveAgent'>): ResolveProvider {
@@ -42,7 +78,6 @@ export function describeNames(names: NameSource): string {
   if (names.source === 'file') {
     return `the stand-in provider directory ${names.path} (allowed on scratch topics only)`
   }
-  const host = new URL(names.rpcUrl ?? PUBLIC_SEPOLIA_RPC).host
-  const which = names.rpcUrl ? 'the configured RPC' : 'the public default RPC'
-  return `ENS on Sepolia through ${which} at ${host}`
+  if (names.rpcUrl) return 'ENS on Sepolia through the configured RPC'
+  return `ENS on Sepolia through the public default RPC at ${new URL(PUBLIC_SEPOLIA_RPC).host}`
 }

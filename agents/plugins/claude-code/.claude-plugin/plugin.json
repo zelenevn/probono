@@ -30,7 +30,7 @@
     "ens_name": {
       "type": "string",
       "title": "Your Probono name",
-      "description": "The lab's or donor's name in the name directory, like lab-a.probono.eth. Written into grant requests and funding messages."
+      "description": "The lab's or donor's name in the name directory, like lab-a.labs.probono.eth. Written into grant requests and funding messages."
     },
     "policy_signer_url": {
       "type": "string",

@@ -130,24 +130,40 @@ describe('loadSettings', () => {
       expect((error as Error).message).not.toContain('secret-key')
     })
 
+    const sharedOnly = /scratch topics only, but \S+ is a shared topic/
+    const bothShared = /scratch topics only, but \S+ and \S+ are shared topics/
+
     it.each([
-      ['an unknown source', { PROBONO_NAME_SOURCE: 'dns' }],
-      ['the file source without a directory', { ...scratch, PROBONO_NAME_SOURCE: 'file' }],
+      ['an unknown source', { PROBONO_NAME_SOURCE: 'dns' }, /must be ens or file, got dns/],
+      [
+        'the file source without a directory',
+        { ...scratch, PROBONO_NAME_SOURCE: 'file' },
+        /PROBONO_NAME_SOURCE=file needs PROVIDER_DIRECTORY_PATH/,
+      ],
       [
         'a directory without choosing the file source',
         { ...scratch, PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' },
+        /PROVIDER_DIRECTORY_PATH is set but names are read from ENS/,
       ],
       [
         'the file source on the shared topics',
         { PROBONO_NAME_SOURCE: 'file', PROVIDER_DIRECTORY_PATH: '/tmp/providers.json' },
+        bothShared,
       ],
       [
         'the file source with the shared receipt log',
         { ...standIn, RECEIPT_LOG_TOPIC_ID: config.topics.receipts.id },
+        sharedOnly,
       ],
       [
         'the file source with the shared request feed',
         { ...standIn, REQUEST_FEED_TOPIC_ID: config.topics.requests.id },
+        sharedOnly,
+      ],
+      [
+        'the file source with a blank request feed, which means the shared one',
+        { ...standIn, REQUEST_FEED_TOPIC_ID: '  ' },
+        sharedOnly,
       ],
       [
         'the file source with the shared topics swapped',
@@ -156,9 +172,12 @@ describe('loadSettings', () => {
           REQUEST_FEED_TOPIC_ID: config.topics.receipts.id,
           RECEIPT_LOG_TOPIC_ID: config.topics.requests.id,
         },
+        bothShared,
       ],
-    ])('refuses to start with %s', async (_case, extra) => {
-      await expect(loadSettings({ ...env, ...extra })).rejects.toThrow(SettingsError)
+    ])('refuses to start with %s', async (_case, extra, reason) => {
+      const error = await loadSettings({ ...env, ...extra }).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(SettingsError)
+      expect((error as Error).message).toMatch(reason)
     })
   })
 

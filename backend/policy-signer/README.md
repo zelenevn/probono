@@ -28,7 +28,7 @@ npm start
 | `GRANT_REGISTRY_PATH` | no, new | Registry file, default `backend/policy-signer/.data/grants.json` (git-ignored) |
 | `MAX_OPEN_GRANTS` | no | Most grants that may count as open at once, default 50 |
 | `PROBONO_NAME_SOURCE` | no, new | Where provider names are read: `ens` (default) or `file`, see "Resolving the provider's name". Any other value refuses to start |
-| `SEPOLIA_RPC_URL` | no, new | The Sepolia RPC that ENS names are read through, `http` or `https`. Unset: `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used. The startup line names its host, never the full URL, which for Alchemy carries the API key |
+| `SEPOLIA_RPC_URL` | no, new | The Sepolia RPC that ENS names are read through, `http` or `https`. Unset: `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used. The startup line says "the configured RPC" and shows no part of the URL, which can carry an API key |
 | `PROVIDER_DIRECTORY_PATH` | with `file` | The stand-in provider directory. Needed with `PROBONO_NAME_SOURCE=file`; set while names come from ENS, it refuses to start |
 | `PER_CALL_CAP_USDC` | no, new | Most one payment may move, in whole USDC with at most 6 decimals (`1.00` is 1,000,000 units). Unset: no cap beyond the plan's unit price. Zero, negative or more than 6 decimals: the service refuses to start |
 | `CLOSING_INTERVAL_SECONDS` | no, new | How often the closing job looks at every grant, whole seconds, default 30, from 1 to 3,600 |
@@ -299,7 +299,7 @@ So the service cannot run on the stand-in by accident: the stand-in has to be na
 | has any other status, or none | `provider_status_unknown` |
 | cannot be read (RPC down, timeout, bad answer) | `resolver_failed`, never an approval |
 
-A failed read is an `EnsReadError` from the shared reader; the signer wraps it in `ProviderResolverError`, so the decision refuses with `resolver_failed` and logs `resolver failed for grant …, provider …: ENS read failed: …` with the reader's message. Only the configured RPC is asked; the signer does not fall back to another one, so the operator always knows which RPC answered the allowlist.
+Reads are strict: the signer gives the shared reader a client that asks viem for `strict` reads, so only the Universal Resolver's `ResolverNotFound` and `ResolverNotContract` count as unset records. Any other revert, such as a CCIP gateway's `HttpError` or a `ResolverError`, is a failed read. A failed read is an `EnsReadError` from the shared reader; the signer wraps it in `ProviderResolverError`, so the decision refuses with `resolver_failed` and logs `resolver failed for grant …, provider …: ENS read failed: …` with the reader's message. Only the configured RPC is asked; the signer does not fall back to another one, so the operator always knows which RPC answered the allowlist.
 
 Every `policy.decision` that got as far as resolving the name carries `resolvedAccount` and `ensBlock`: the account the name resolved to and the Sepolia block the records were read at, both from the reader. If the RPC had pruned that block, the reader reads at the chain head and `ensBlock` is the block it first saw.
 
@@ -317,7 +317,7 @@ Nothing is cached. Each decision reads ENS again, so a delisting (`npm run ens -
 }
 ```
 
-A name not in `providers` does not resolve (`provider_not_found`); any key counts, whatever its namespace. A missing or malformed file is `resolver_failed`. Statuses are read as written, as above. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia.
+The stand-in follows the ENS rules: a name that is not `<label>.providers.probono.eth` is `provider_not_found` without reading the file, and a name not in `providers` does not resolve (`provider_not_found`). A missing or malformed file is `resolver_failed`. Statuses are read as written, as above. The `block` is published as `ensBlock` but means nothing here; it is not read from Sepolia.
 
 A resolver reports a failure by throwing `ProviderResolverError`. Any other error is treated as a bug: it is not turned into a refusal, nothing is published or reserved, and the answer is 500.
 

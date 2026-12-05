@@ -2,7 +2,14 @@ import { readFile } from 'node:fs/promises'
 import { config, entityIdPattern } from '@probono/shared'
 import { PUBLIC_SEPOLIA_RPC } from '@probono/shared/ens'
 import { configured } from './cli-support.ts'
-import { ensNameResolver, sepoliaEnsReader } from './ens-names.ts'
+import {
+  agentIn,
+  callableEndpoint,
+  type EndpointRecords,
+  ensNameResolver,
+  isHttpUrl,
+  sepoliaEnsReader,
+} from './ens-names.ts'
 import { ToolsError } from './errors.ts'
 import { isRecord } from './patterns.ts'
 
@@ -58,32 +65,50 @@ function statusOf(status: unknown): NameStatus {
   return status === 'active' || status === 'delisted' ? status : 'unknown'
 }
 
-function endpointOf(path: string, name: string, endpoint: unknown): string | undefined {
-  if (endpoint === undefined) return undefined
-  if (typeof endpoint !== 'string' || !/^https?:\/\//.test(endpoint)) {
-    return broken(path, `${name} has an endpoint that is not an http(s) URL`)
+const endpointProtocols: readonly (keyof EndpointRecords)[] = ['openai', 'http']
+
+function endpointsOf(path: string, name: string, endpoints: unknown): EndpointRecords {
+  if (endpoints === undefined) return {}
+  if (!isRecord(endpoints)) return broken(path, `${name} has endpoints that are not an object`)
+  const records: EndpointRecords = {}
+  for (const [protocol, url] of Object.entries(endpoints)) {
+    if (!endpointProtocols.some((known) => known === protocol)) {
+      return broken(path, `${name} has an endpoint for ${protocol}; only openai and http are read`)
+    }
+    if (typeof url !== 'string' || !isHttpUrl(url)) {
+      return broken(path, `${name} has a ${protocol} endpoint that is not an http(s) URL`)
+    }
+    records[protocol as keyof EndpointRecords] = url
   }
-  return endpoint
+  return records
 }
 
 function readEntry(path: string, name: string, entry: unknown): ResolvedName {
   if (!isRecord(entry)) return broken(path, `${name} is not an object`)
-  const { account, status, endpoint } = entry
+  const { account, status, endpoint, endpoints } = entry
+  if (endpoint !== undefined) {
+    return broken(
+      path,
+      `${name} has endpoint; write endpoints.openai (a base URL) or endpoints.http`,
+    )
+  }
   if (typeof account !== 'string' || !entityIdPattern.test(account)) {
     return broken(path, `${name} has no valid account`)
   }
   if (typeof status !== 'string' || status.length === 0) {
     return broken(path, `${name} has no status`)
   }
-  const url = endpointOf(path, name, endpoint)
+  const url = callableEndpoint(endpointsOf(path, name, endpoints))
   return { account, status: statusOf(status), ...(url ? { endpoint: url } : {}) }
 }
 
 export function nameDirectoryStandIn(path: string): NameResolver {
-  return async (name) => {
+  return async (name, namespace) => {
+    const agent = agentIn(name, namespace)
+    if (!agent) return null
     const names = await readDirectory(path)
-    if (!Object.hasOwn(names, name)) return null
-    return readEntry(path, name, names[name])
+    if (!Object.hasOwn(names, agent.name)) return null
+    return readEntry(path, agent.name, names[agent.name])
   }
 }
 
@@ -147,9 +172,8 @@ export function describeNames(names: NameSource): string {
   if (names.source === 'file') {
     return `the stand-in name directory ${names.path} (allowed on scratch topics only)`
   }
-  const host = new URL(names.rpcUrl ?? PUBLIC_SEPOLIA_RPC).host
-  const which = names.rpcUrl ? 'the configured RPC' : 'the public default RPC'
-  return `ENS on Sepolia through ${which} at ${host}`
+  if (names.rpcUrl) return 'ENS on Sepolia through the configured RPC'
+  return `ENS on Sepolia through the public default RPC at ${new URL(PUBLIC_SEPOLIA_RPC).host}`
 }
 
 export function nameResolverFrom(env: Env): NameResolver {
