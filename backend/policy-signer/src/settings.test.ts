@@ -122,6 +122,27 @@ describe('loadSettings', () => {
     expect(settings.usdcTokenId).toBe(config.usdc.tokenId)
   })
 
+  it('reads scratch topics from the environment in place of the shared ones', async () => {
+    const settings = await loadSettings({
+      ...env,
+      REQUEST_FEED_TOPIC_ID: '0.0.9001',
+      RECEIPT_LOG_TOPIC_ID: '0.0.9002',
+    })
+    expect(settings.requestTopicId).toBe('0.0.9001')
+    expect(settings.receiptTopicId).toBe('0.0.9002')
+  })
+
+  it('takes each topic on its own: a request feed alone leaves the shared receipt log', async () => {
+    const settings = await loadSettings({ ...env, REQUEST_FEED_TOPIC_ID: '0.0.9001' })
+    expect(settings.requestTopicId).toBe('0.0.9001')
+    expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
+  })
+
+  it('treats a blank topic as unset', async () => {
+    const settings = await loadSettings({ ...env, RECEIPT_LOG_TOPIC_ID: '   ' })
+    expect(settings.receiptTopicId).toBe(config.topics.receipts.id)
+  })
+
   it('reads a raw hex operator key with the key type the Mirror Node reports', async () => {
     const raw = PrivateKey.generateED25519()
     const settings = await loadSettings(
@@ -139,8 +160,16 @@ describe('loadSettings', () => {
       /HEDERA_MIRROR_URL/,
     ],
     ['another USDC token', { HEDERA_USDC_TOKEN_ID: '0.0.456858' }, /HEDERA_USDC_TOKEN_ID/],
-    ['another request feed', { REQUEST_FEED_TOPIC_ID: '0.0.1' }, /REQUEST_FEED_TOPIC_ID/],
-    ['another receipt log', { RECEIPT_LOG_TOPIC_ID: '0.0.2' }, /RECEIPT_LOG_TOPIC_ID/],
+    [
+      'a request feed that is not a topic ID',
+      { REQUEST_FEED_TOPIC_ID: 'feed' },
+      /REQUEST_FEED_TOPIC_ID/,
+    ],
+    [
+      'a receipt log with leading zeros',
+      { RECEIPT_LOG_TOPIC_ID: '0.0.01' },
+      /RECEIPT_LOG_TOPIC_ID/,
+    ],
     ['a missing operator', { HEDERA_OPERATOR_ID: '0.0.xxxxx' }, /HEDERA_OPERATOR_ID/],
     ['a missing policy key', { POLICY_KEY: '' }, /POLICY_KEY/],
     ['a missing refund key', { REFUND_KEY: undefined }, /REFUND_KEY/],

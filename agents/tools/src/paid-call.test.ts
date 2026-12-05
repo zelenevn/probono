@@ -277,7 +277,79 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
   })
 
-  it.each([400, 402, 409])(
+  it('retries a 409 with the same payment, as the gateway answers one still in flight', async () => {
+    world.providerReplies = [
+      () =>
+        json(
+          {
+            error: {
+              message: 'this payment was already presented',
+              type: 'invalid_request_error',
+              code: 'payment_replayed',
+            },
+          },
+          409,
+        ),
+    ]
+    const result = await paidCall(ENDPOINT, sampleRequest, signer, options())
+    expect(result.answer).toBe('2')
+    expect(transactionOf(1)).toBe(transactionOf(0))
+    expect(signer.signed).toHaveLength(1)
+  })
+
+  it('waits for the Mirror Node after a 409 on every attempt instead of failing at once', async () => {
+    world.defaultProviderReply = () =>
+      json(
+        { error: { message: 'this payment was already presented', code: 'payment_replayed' } },
+        409,
+      )
+    world.mirrorReply = (id) =>
+      json(mirrorTransaction(id, 'SUCCESS', { account: PAY_TO, amount: 10_000 }))
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
+    )
+    expect(error.reason).toBe('paid_but_no_answer')
+    expect(error.detail).toContain('payment_replayed')
+    expect(world.paid).toHaveLength(2)
+    expect(signer.signed).toHaveLength(1)
+  })
+
+  it('ends with payment_expired after a 409 on every attempt when the payment never lands', async () => {
+    world.defaultProviderReply = () =>
+      json(
+        { error: { message: 'this payment was already presented', code: 'payment_replayed' } },
+        409,
+      )
+    const error = await failure(
+      paidCall(ENDPOINT, sampleRequest, signer, options({ maxAttempts: 2 })),
+    )
+    expect(error.reason).toBe('payment_expired')
+    expect(error.detail).toContain('payment_replayed')
+    expect(error.transactionId).toBe(signer.signed[0]?.transactionId)
+    expect(signer.signed).toHaveLength(1)
+    expect(world.unpaid).toHaveLength(1)
+    const validStartMs = Number(error.transactionId?.split('-')[1]) * 1000
+    expect(world.nowMs).toBeGreaterThanOrEqual(validStartMs + 120_000 + 15_000)
+  })
+
+  it('names the code and message of an OpenAI-shaped error from the provider', async () => {
+    world.defaultProviderReply = () =>
+      json(
+        {
+          error: {
+            message: 'request body is not valid',
+            type: 'invalid_request_error',
+            code: 'invalid_request',
+          },
+        },
+        400,
+      )
+    const error = await failure(paidCall(ENDPOINT, sampleRequest, signer, options()))
+    expect(error.reason).toBe('payment_failed')
+    expect(error.detail).toContain('HTTP 400: invalid_request: request body is not valid')
+  })
+
+  it.each([400, 402])(
     'fails at once with payment_failed and the provider reason on HTTP %i unseen by the Mirror Node',
     async (status) => {
       world.defaultProviderReply = () => json({ error: 'invalid_exact_hedera_payload' }, status)

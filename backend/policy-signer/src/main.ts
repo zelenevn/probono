@@ -58,6 +58,7 @@ async function start(): Promise<void> {
         `${registry.list().length} grants rebuilt from the ledger, cached in ${settings.registryPath}, ` +
         `${reservations.all().length} open reservations rebuilt from the receipt log, ` +
         `names resolved with ${resolver}, ` +
+        `request feed ${settings.requestTopicId}, receipt log ${settings.receiptTopicId}, ` +
         `closing job every ${settings.closingIntervalSeconds} s from ${settings.closingStartupDelaySeconds} s after startup`,
     )
   })
