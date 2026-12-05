@@ -36,6 +36,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/audits", s.method(http.MethodPost, s.postAudit))
 	mux.HandleFunc("/audits/{txId}", s.method(http.MethodGet, s.getAudit))
 	mux.HandleFunc("/providers", s.method(http.MethodGet, s.getProviders))
+	mux.HandleFunc("/models", s.method(http.MethodGet, s.getModels))
 	mux.HandleFunc("/healthz", s.method(http.MethodGet, s.healthz))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such path")
@@ -147,7 +148,13 @@ func (s *Server) postAudit(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusAccepted
 	}
-	writeJSON(w, status, map[string]any{"audit": s.svc.View(audit)})
+	writeJSON(w, status, map[string]any{"audit": service.View(audit)})
+}
+
+// failed answers 500 for a database that could not be read.
+func (s *Server) failed(w http.ResponseWriter, what string, err error) {
+	s.log.Error(what, "err", err.Error())
+	writeError(w, http.StatusInternalServerError, "internal_error", "the auditor's database could not be read")
 }
 
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +163,11 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_tx_id", "the path must end in a transaction ID in the Mirror Node form, like 0.0.7162784-1796402565-237310203")
 		return
 	}
-	audit, ok := s.svc.Audit(txID)
+	audit, ok, err := s.svc.Audit(r.Context(), txID)
+	if err != nil {
+		s.failed(w, "reading an audit failed", err)
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "audit_not_found", "no audit was accepted for this payment")
 		return
@@ -165,12 +176,33 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getProviders(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"providers": s.svc.Providers()})
+	providers, err := s.svc.Providers(r.Context())
+	if err != nil {
+		s.failed(w, "reading the providers failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"providers": providers})
 }
 
+func (s *Server) getModels(w http.ResponseWriter, r *http.Request) {
+	models, err := s.svc.Models(r.Context())
+	if err != nil {
+		s.failed(w, "reading the models failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
+}
+
+// healthz is 503 when the database does not answer: the auditor can accept
+// and settle nothing then.
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	stats := s.svc.Stats()
+	stats, err := s.svc.Stats(r.Context())
+	if err != nil {
+		s.log.Error("healthz: the database could not be read", "err", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "database_unavailable", "the auditor's database does not answer")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "queuedAudits": stats.Queued, "unpostedMessages": stats.OutboxPending,
+		"status": "ok", "unsettledAudits": stats.Unsettled, "unpostedMessages": stats.Unposted,
 	})
 }

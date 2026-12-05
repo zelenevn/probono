@@ -211,36 +211,56 @@ func (c *Client) Submit(_ context.Context, id string, message []byte) (uint64, e
 	return result.TopicSequenceNumber, nil
 }
 
-// Lookup implements outbox.Ledger.
-func (c *Client) Lookup(ctx context.Context, id string) (outbox.State, error) {
+// Lookup implements outbox.Ledger. The sequence number of a posted message
+// is read from the topic by its consensus time; when that read fails the
+// message is still reported posted, with sequence 0.
+func (c *Client) Lookup(ctx context.Context, id string) (outbox.State, uint64, error) {
 	mirrorID, err := shared.ToMirrorTxID(id)
 	if err != nil {
-		return outbox.Unknown, errors.New("hcs: malformed transaction ID")
+		return outbox.Unknown, 0, errors.New("hcs: malformed transaction ID")
 	}
 	var body struct {
 		Transactions []struct {
-			Result string `json:"result"`
+			Result             string `json:"result"`
+			ConsensusTimestamp string `json:"consensus_timestamp"`
 		} `json:"transactions"`
 	}
 	status, err := c.getJSON(ctx, "/api/v1/transactions/"+mirrorID, &body)
 	switch {
 	case err != nil:
-		return outbox.Unknown, fmt.Errorf("hcs: mirror: %w", err)
+		return outbox.Unknown, 0, fmt.Errorf("hcs: mirror: %w", err)
 	case status == http.StatusNotFound:
-		return outbox.Unknown, nil
+		return outbox.Unknown, 0, nil
 	case status != http.StatusOK:
-		return outbox.Unknown, fmt.Errorf("hcs: the Mirror Node answered %d", status)
+		return outbox.Unknown, 0, fmt.Errorf("hcs: the Mirror Node answered %d", status)
 	}
 	state := outbox.Unknown
 	for _, tx := range body.Transactions {
 		switch tx.Result {
 		case "SUCCESS":
-			return outbox.Posted, nil
+			return outbox.Posted, c.sequence(ctx, tx.ConsensusTimestamp), nil
 		case "DUPLICATE_TRANSACTION":
 			// The record of a second submission; the first one decides.
 		default:
 			state = outbox.Failed
 		}
 	}
-	return state, nil
+	return state, 0, nil
+}
+
+var consensusTimestamp = regexp.MustCompile(`^[0-9]{1,19}\.[0-9]{9}$`)
+
+// sequence is the topic sequence number of the message that reached
+// consensus at the given time, or 0 when the Mirror Node does not say.
+func (c *Client) sequence(ctx context.Context, timestamp string) uint64 {
+	if !consensusTimestamp.MatchString(timestamp) {
+		return 0
+	}
+	var body struct {
+		SequenceNumber uint64 `json:"sequence_number"`
+	}
+	if status, err := c.getJSON(ctx, "/api/v1/topics/messages/"+timestamp, &body); err != nil || status != http.StatusOK {
+		return 0
+	}
+	return body.SequenceNumber
 }

@@ -12,12 +12,11 @@ import (
 	"sort"
 )
 
-// Model is one set of weights, known by the hash receipts carry.
+// Model is one set of weights, known by the hash receipts carry. What a
+// reference server calls it is the worker's business (WorkerModels).
 type Model struct {
 	// Name is the model name receipts carry.
 	Name string `json:"name"`
-	// Reference is the model name sent to the reference server.
-	Reference string `json:"reference"`
 }
 
 // Provider is one provider the auditor scores.
@@ -83,9 +82,6 @@ func Parse(raw []byte) (*Registry, error) {
 		if model.Name == "" || len([]rune(model.Name)) > maxModelLength {
 			errs = append(errs, fmt.Errorf("model %q: name must have 1 to %d characters", hash, maxModelLength))
 		}
-		if model.Reference == "" {
-			errs = append(errs, fmt.Errorf("model %q: reference is missing", hash))
-		}
 	}
 	accounts := make(map[string]string)
 	for _, name := range sorted(r.Providers) {
@@ -109,6 +105,20 @@ func Parse(raw []byte) (*Registry, error) {
 	return &r, nil
 }
 
+// ModelHashes lists the model hashes in order.
+func (r *Registry) ModelHashes() []string {
+	return sorted(r.Models)
+}
+
+// Accounts maps every provider to its account.
+func (r *Registry) Accounts() map[string]string {
+	accounts := make(map[string]string, len(r.Providers))
+	for name, provider := range r.Providers {
+		accounts[name] = provider.Account
+	}
+	return accounts
+}
+
 // ProviderNames lists the providers in name order.
 func (r *Registry) ProviderNames() []string {
 	return sorted(r.Providers)
@@ -121,4 +131,55 @@ func sorted[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// WorkerModel is one model a worker's reference server has.
+type WorkerModel struct {
+	// Reference is the model name sent to the reference server.
+	Reference string `json:"reference"`
+}
+
+// LoadWorkerModels reads a worker's models file: the model hashes its
+// reference server can run and what each is called there. It returns the
+// reference name by hash. Every problem is reported, not only the first.
+func LoadWorkerModels(path string) (map[string]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("models file: %w", err)
+	}
+	models, err := ParseWorkerModels(raw)
+	if err != nil {
+		return nil, fmt.Errorf("models file %s: %w", path, err)
+	}
+	return models, nil
+}
+
+func ParseWorkerModels(raw []byte) (map[string]string, error) {
+	var file map[string]WorkerModel
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&file); err != nil {
+		return nil, fmt.Errorf("not the expected JSON: %w", err)
+	}
+	if decoder.More() {
+		return nil, errors.New("data after the JSON object")
+	}
+	if len(file) == 0 {
+		return nil, errors.New("it lists no model: the worker would have nothing to do")
+	}
+	var errs []error
+	models := make(map[string]string, len(file))
+	for _, hash := range sorted(file) {
+		if !hashPattern.MatchString(hash) {
+			errs = append(errs, fmt.Errorf("model %q: the key must be 64 lowercase hex characters", hash))
+		}
+		if file[hash].Reference == "" {
+			errs = append(errs, fmt.Errorf("model %q: reference is missing", hash))
+		}
+		models[hash] = file[hash].Reference
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return models, nil
 }

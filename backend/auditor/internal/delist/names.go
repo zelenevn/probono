@@ -7,9 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
-
-	"github.com/zelenevn/probono/backend/auditor/internal/outbox"
 )
 
 // NamesFile sets a provider's status to "delisted" in the policy signer's
@@ -72,7 +71,7 @@ func (n *NamesFile) Delist(_ context.Context, provider string) error {
 	if err != nil {
 		return fmt.Errorf("names file: %w", err)
 	}
-	if err := outbox.WriteFile(n.Path, out, info.Mode().Perm()); err != nil {
+	if err := writeFile(n.Path, out, info.Mode().Perm()); err != nil {
 		return fmt.Errorf("names file: %w", err)
 	}
 	return nil
@@ -89,4 +88,28 @@ func encode(v any, indent string) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// writeFile replaces a file atomically: it writes a temporary file next to
+// it, syncs it and renames it over the target.
+func writeFile(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

@@ -52,7 +52,9 @@ func TestMatchingKey(t *testing.T) {
 type mirror struct {
 	account string            // body for /accounts/0.0.5005, or empty for 404
 	txs     map[string]string // Mirror Node transaction ID -> body
-	status  int               // when not zero, every answer has it
+	// messages are the bodies for /topics/messages/<consensus timestamp>.
+	messages map[string]string
+	status   int // when not zero, every answer has it
 }
 
 func (m *mirror) start(t *testing.T) string {
@@ -66,6 +68,8 @@ func (m *mirror) start(t *testing.T) string {
 			body = m.account
 		} else if id, ok := strings.CutPrefix(r.URL.Path, "/api/v1/transactions/"); ok {
 			body = m.txs[id]
+		} else if at, ok := strings.CutPrefix(r.URL.Path, "/api/v1/topics/messages/"); ok {
+			body = m.messages[at]
 		}
 		if body == "" {
 			http.NotFound(w, r)
@@ -154,35 +158,39 @@ func TestLookupAndAttempt(t *testing.T) {
 		t.Error("two attempts share an ID")
 	}
 
+	m.messages = map[string]string{"1796402580.373057825": `{"sequence_number":42,"topic_id":"0.0.7007"}`}
 	tests := []struct {
 		name, body string
 		want       outbox.State
+		sequence   uint64
 	}{
-		{"not shown", "", outbox.Unknown},
-		{"posted", `{"transactions":[{"result":"SUCCESS"}]}`, outbox.Posted},
-		{"posted, with the record of a second submission", `{"transactions":[{"result":"DUPLICATE_TRANSACTION"},{"result":"SUCCESS"}]}`, outbox.Posted},
-		{"refused at consensus", `{"transactions":[{"result":"INVALID_TOPIC_ID"}]}`, outbox.Failed},
-		{"only the second submission shown", `{"transactions":[{"result":"DUPLICATE_TRANSACTION"}]}`, outbox.Unknown},
-		{"empty list", `{"transactions":[]}`, outbox.Unknown},
+		{"not shown", "", outbox.Unknown, 0},
+		{"posted", `{"transactions":[{"result":"SUCCESS"}]}`, outbox.Posted, 0},
+		{"posted, with its place on the topic", `{"transactions":[{"result":"SUCCESS","consensus_timestamp":"1796402580.373057825"}]}`, outbox.Posted, 42},
+		{"posted, the topic message not shown yet", `{"transactions":[{"result":"SUCCESS","consensus_timestamp":"1796402581.000000001"}]}`, outbox.Posted, 0},
+		{"posted, with the record of a second submission", `{"transactions":[{"result":"DUPLICATE_TRANSACTION"},{"result":"SUCCESS"}]}`, outbox.Posted, 0},
+		{"refused at consensus", `{"transactions":[{"result":"INVALID_TOPIC_ID"}]}`, outbox.Failed, 0},
+		{"only the second submission shown", `{"transactions":[{"result":"DUPLICATE_TRANSACTION"}]}`, outbox.Unknown, 0},
+		{"empty list", `{"transactions":[]}`, outbox.Unknown, 0},
 	}
 	for _, tt := range tests {
 		m.txs[mirrorID] = tt.body
-		got, err := c.Lookup(context.Background(), id)
-		if err != nil || got != tt.want {
-			t.Errorf("%s: Lookup = %v, %v; want %v", tt.name, got, err, tt.want)
+		got, sequence, err := c.Lookup(context.Background(), id)
+		if err != nil || got != tt.want || sequence != tt.sequence {
+			t.Errorf("%s: Lookup = %v, %d, %v; want %v, %d", tt.name, got, sequence, err, tt.want, tt.sequence)
 		}
 	}
 
 	// No answer is not "lost": the outbox must keep the attempt.
 	m.txs[mirrorID] = "<html>"
-	if _, err := c.Lookup(context.Background(), id); err == nil {
+	if _, _, err := c.Lookup(context.Background(), id); err == nil {
 		t.Error("an unreadable answer gave no error")
 	}
 	m.status = http.StatusTooManyRequests
-	if _, err := c.Lookup(context.Background(), id); err == nil {
+	if _, _, err := c.Lookup(context.Background(), id); err == nil {
 		t.Error("a 429 gave no error")
 	}
-	if _, err := c.Lookup(context.Background(), "nonsense"); err == nil {
+	if _, _, err := c.Lookup(context.Background(), "nonsense"); err == nil {
 		t.Error("a malformed ID gave no error")
 	}
 }

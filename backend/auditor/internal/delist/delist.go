@@ -5,101 +5,64 @@ package delist
 import (
 	"context"
 	"log/slog"
-	"sync"
 	"time"
+
+	"github.com/zelenevn/probono/backend/auditor/internal/store"
 )
 
 // Delister is one place a delisting has to reach. Delist must be safe to
-// repeat: it is called again after a failure and after every restart.
+// repeat: it is called again after a failure.
 //
 // The ENS delister (the provider's status record on Sepolia) is not built;
 // it is one more implementation of this interface.
 type Delister interface {
-	// Name identifies the action in GET /providers.
+	// Name identifies the action in the database and in GET /providers.
 	Name() string
 	Delist(ctx context.Context, provider string) error
 }
 
-// The states of an action.
-const (
-	Pending = "pending"
-	Done    = "done"
-	Failed  = "failed"
-)
-
-// Action is where one delister stands for one provider.
-type Action struct {
-	Action string `json:"action"`
-	State  string `json:"state"`
-	// Error says why the last try failed; the action is tried again.
-	Error string `json:"error,omitempty"`
-}
-
-type task struct {
-	provider string
-	delister Delister
-	state    string
-	err      string
-	failures int
-	next     time.Time
+// Actions is the table of delisting actions. The auditor creates an action's
+// row in the transaction that delists the provider.
+type Actions interface {
+	DueActions(ctx context.Context) ([]store.Action, error)
+	ActionSucceeded(ctx context.Context, provider, action string) error
+	ActionFailed(ctx context.Context, provider, action, reason string, backoff time.Duration) error
 }
 
 const (
 	actionTimeout = 30 * time.Second
-	idlePoll      = time.Second
+	tableTimeout  = 15 * time.Second
 )
 
-// Runner runs every delister for every delisted provider until it succeeds.
+// Runner runs every due action until it succeeds.
 type Runner struct {
-	delisters  []Delister
+	delisters  map[string]Delister
+	names      []string
+	actions    Actions
 	log        *slog.Logger
+	poll       time.Duration
 	minBackoff time.Duration
 	maxBackoff time.Duration
-
-	mu    sync.Mutex
-	tasks map[string][]*task // by provider, in the order of delisters
-	wake  chan struct{}
 }
 
-// NewRunner returns a runner that waits minBackoff after a first failure and
-// twice as long after each further one, up to maxBackoff.
-func NewRunner(delisters []Delister, log *slog.Logger, minBackoff, maxBackoff time.Duration) *Runner {
-	return &Runner{
-		delisters: delisters, log: log, minBackoff: minBackoff, maxBackoff: maxBackoff,
-		tasks: make(map[string][]*task),
-		wake:  make(chan struct{}, 1),
+// NewRunner returns a runner that looks for due actions every poll, waits
+// minBackoff after a first failure and twice as long after each further one,
+// up to maxBackoff.
+func NewRunner(delisters []Delister, actions Actions, log *slog.Logger, poll, minBackoff, maxBackoff time.Duration) *Runner {
+	r := &Runner{
+		delisters: make(map[string]Delister), actions: actions, log: log,
+		poll: poll, minBackoff: minBackoff, maxBackoff: maxBackoff,
 	}
+	for _, d := range delisters {
+		r.delisters[d.Name()] = d
+		r.names = append(r.names, d.Name())
+	}
+	return r
 }
 
-// Enqueue starts the actions for a provider. A provider that was enqueued
-// before is left as it is.
-func (r *Runner) Enqueue(provider string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, known := r.tasks[provider]; known {
-		return
-	}
-	tasks := make([]*task, len(r.delisters))
-	for i, d := range r.delisters {
-		tasks[i] = &task{provider: provider, delister: d, state: Pending}
-	}
-	r.tasks[provider] = tasks
-	select {
-	case r.wake <- struct{}{}:
-	default:
-	}
-}
-
-// Actions is the state of every action for a provider; empty when no action
-// is configured or the provider was not enqueued.
-func (r *Runner) Actions(provider string) []Action {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	actions := make([]Action, 0, len(r.tasks[provider]))
-	for _, t := range r.tasks[provider] {
-		actions = append(actions, Action{Action: t.delister.Name(), State: t.state, Error: t.err})
-	}
-	return actions
+// Names lists the configured actions: the rows a delisting creates.
+func (r *Runner) Names() []string {
+	return r.names
 }
 
 // Run works on the actions until ctx ends.
@@ -110,57 +73,67 @@ func (r *Runner) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-r.wake:
 		case <-timer.C:
 		}
-		for _, t := range r.due() {
-			if ctx.Err() != nil {
-				return
-			}
-			r.try(ctx, t)
-		}
-		// A retry is never due sooner than the shortest backoff.
-		timer.Reset(min(idlePoll, r.minBackoff))
+		r.pass(ctx)
+		timer.Reset(r.poll)
 	}
 }
 
-func (r *Runner) due() []*task {
-	now := time.Now()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var due []*task
-	for _, tasks := range r.tasks {
-		for _, t := range tasks {
-			if t.state != Done && !now.Before(t.next) {
-				due = append(due, t)
-			}
-		}
-	}
-	return due
-}
-
-func (r *Runner) try(ctx context.Context, t *task) {
-	actx, cancel := context.WithTimeout(ctx, actionTimeout)
-	err := t.delister.Delist(actx, t.provider)
+func (r *Runner) pass(ctx context.Context) {
+	tctx, cancel := context.WithTimeout(ctx, tableTimeout)
+	due, err := r.actions.DueActions(tctx)
 	cancel()
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	if err != nil {
+		if ctx.Err() == nil {
+			r.log.Error("the delisting actions could not be read", "err", clip(err.Error()))
+		}
+		return
+	}
+	for _, action := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		// An action of an earlier configuration: it waits until its delister
+		// is configured again.
+		delister, configured := r.delisters[action.Action]
+		if !configured {
+			continue
+		}
+		r.try(ctx, delister, action)
+	}
+}
+
+func (r *Runner) try(ctx context.Context, delister Delister, action store.Action) {
+	actx, cancel := context.WithTimeout(ctx, actionTimeout)
+	err := delister.Delist(actx, action.Provider)
+	cancel()
+	if err != nil && ctx.Err() != nil {
+		return
+	}
+	// The outcome is recorded whatever happens to ctx now.
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tableTimeout)
+	defer cancel()
 	if err == nil {
-		t.state, t.err = Done, ""
-		r.log.Info("delisting action done", "provider", t.provider, "action", t.delister.Name())
+		if err := r.actions.ActionSucceeded(tctx, action.Provider, action.Action); err != nil {
+			r.log.Error("the delisting action is done but could not be recorded", "provider", action.Provider,
+				"action", action.Action, "err", clip(err.Error()))
+			return
+		}
+		r.log.Info("delisting action done", "provider", action.Provider, "action", action.Action)
 		return
 	}
-	if ctx.Err() != nil {
-		return
-	}
-	t.failures++
+	failures := action.Attempts + 1
 	backoff := r.maxBackoff
-	if t.failures < 6 {
-		backoff = min(r.minBackoff<<(t.failures-1), r.maxBackoff)
+	if failures < 6 {
+		backoff = min(r.minBackoff<<(failures-1), r.maxBackoff)
 	}
-	t.state, t.err, t.next = Failed, clip(err.Error()), time.Now().Add(backoff)
-	r.log.Error("delisting action failed", "provider", t.provider, "action", t.delister.Name(),
-		"failures", t.failures, "retry_in", backoff.String(), "err", t.err)
+	r.log.Error("delisting action failed", "provider", action.Provider, "action", action.Action,
+		"failures", failures, "retry_in", backoff.String(), "err", clip(err.Error()))
+	if err := r.actions.ActionFailed(tctx, action.Provider, action.Action, clip(err.Error()), backoff); err != nil {
+		r.log.Error("the failed delisting action could not be recorded", "provider", action.Provider,
+			"action", action.Action, "err", clip(err.Error()))
+	}
 }
 
 func clip(s string) string {

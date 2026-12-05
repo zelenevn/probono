@@ -52,6 +52,12 @@ func Delists(score int) bool {
 	return score < DelistBelow
 }
 
+// Reason is the reason a provider.delisted carries when a failed audit of the
+// payment txID took the score below DelistBelow.
+func Reason(score int, txID string) string {
+	return fmt.Sprintf("score %d after failed audit %s", score, txID)
+}
+
 // Replay is the score after the verdicts in order, from Start, and whether
 // the provider was delisted on the way.
 func Replay(verdicts ...string) (score int, delisted bool) {
@@ -118,7 +124,7 @@ func (t *Table) Apply(provider, verdict, txID string) (standing Standing, delist
 	s.Score = Next(s.Score, verdict)
 	if Delists(s.Score) && !s.Delisted {
 		s.Delisted = true
-		s.Reason = fmt.Sprintf("score %d after failed audit %s", s.Score, txID)
+		s.Reason = Reason(s.Score, txID)
 		delistedNow = true
 	}
 	return *s, delistedNow
@@ -141,6 +147,16 @@ func (t *Table) Delisted() []string {
 		if s.Delisted {
 			names = append(names, name)
 		}
+	}
+	return names
+}
+
+// Providers lists every provider with a result or a delisting, in no
+// particular order.
+func (t *Table) Providers() []string {
+	names := make([]string, 0, len(t.standings))
+	for name := range t.standings {
+		names = append(names, name)
 	}
 	return names
 }

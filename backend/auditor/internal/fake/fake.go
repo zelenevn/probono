@@ -12,10 +12,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/zelenevn/probono/backend/auditor/internal/outbox"
 	"github.com/zelenevn/probono/packages/shared"
@@ -41,7 +46,7 @@ type Posted struct {
 type Ledger struct {
 	mu     sync.Mutex
 	nextID int
-	seen   map[string]bool
+	seen   map[string]uint64 // attempt ID -> sequence number
 	topic  []Posted
 	// SubmitErr, when set, is what Submit returns; with Lands the message
 	// reaches the topic all the same.
@@ -50,7 +55,7 @@ type Ledger struct {
 }
 
 func NewLedger() *Ledger {
-	return &Ledger{seen: make(map[string]bool)}
+	return &Ledger{seen: make(map[string]uint64)}
 }
 
 func (l *Ledger) NewAttempt() (string, time.Time) {
@@ -68,23 +73,23 @@ func (l *Ledger) Submit(_ context.Context, id string, message []byte) (uint64, e
 		return 0, l.SubmitErr
 	}
 	// The network takes one transaction ID once.
-	if !l.seen[id] {
-		l.seen[id] = true
+	if _, posted := l.seen[id]; !posted {
 		l.topic = append(l.topic, Posted{Payer: Auditor, Message: append([]byte(nil), message...)})
+		l.seen[id] = uint64(len(l.topic))
 	}
 	if l.SubmitErr != nil {
 		return 0, l.SubmitErr
 	}
-	return uint64(len(l.topic)), nil
+	return l.seen[id], nil
 }
 
-func (l *Ledger) Lookup(_ context.Context, id string) (outbox.State, error) {
+func (l *Ledger) Lookup(_ context.Context, id string) (outbox.State, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.seen[id] {
-		return outbox.Posted, nil
+	if sequence, posted := l.seen[id]; posted {
+		return outbox.Posted, sequence, nil
 	}
-	return outbox.Unknown, nil
+	return outbox.Unknown, 0, nil
 }
 
 // Fail makes every Submit fail from now on; Fail(nil) heals the network.
@@ -357,3 +362,53 @@ func Eventually(t testing.TB, what string, ok func() bool) {
 
 // ErrNetwork is a submission that did not get through.
 var ErrNetwork = errors.New("fake: the network is down")
+
+// Database returns the URL of an empty schema in the database named by
+// AUDITOR_TEST_DATABASE_URL, and skips the test when it is not set:
+//
+//	docker compose up -d postgres
+//	AUDITOR_TEST_DATABASE_URL=postgres://auditor:auditor@127.0.0.1:5432/auditor go test ./...
+//
+// Each test gets its own schema, so tests do not see each other's rows and
+// leave nothing behind.
+func Database(t testing.TB) string {
+	t.Helper()
+	databaseURL := os.Getenv("AUDITOR_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("AUDITOR_TEST_DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	l := schemas.Add(1)
+	schemaName := fmt.Sprintf("auditor_test_%d_%d_%d", os.Getpid(), time.Now().UnixNano(), l)
+	admin, err := pgx.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schemaName); err != nil {
+		t.Fatal(err)
+	}
+	admin.Close(ctx)
+	// Registered first, so it runs after the test has closed its own pools.
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		admin, err := pgx.Connect(cleanup, databaseURL)
+		if err != nil {
+			return
+		}
+		admin.Exec(cleanup, "DROP SCHEMA "+schemaName+" CASCADE")
+		admin.Close(cleanup)
+	})
+
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := u.Query()
+	query.Set("search_path", schemaName)
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+var schemas atomic.Int64

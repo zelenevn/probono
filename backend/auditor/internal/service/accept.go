@@ -9,10 +9,9 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
-	"github.com/zelenevn/probono/backend/auditor/internal/audit"
 	"github.com/zelenevn/probono/backend/auditor/internal/indexer"
+	"github.com/zelenevn/probono/backend/auditor/internal/store"
 	"github.com/zelenevn/probono/packages/shared"
 )
 
@@ -61,10 +60,10 @@ func NormalizeTxID(id string) (string, bool) {
 	return m[1] + "-" + seconds + "-" + m[3], true
 }
 
-// Accept checks a reported call against its payment and receipt and queues
-// it. created is false when the payment already had an audit, which is then
-// returned as it stands.
-func (s *Service) Accept(ctx context.Context, sub Submission) (a audit.Audit, created bool, err error) {
+// Accept checks a reported call against its payment and receipt and stores
+// it with its job. created is false when the payment already had an audit,
+// which is then returned as it stands.
+func (s *Service) Accept(ctx context.Context, sub Submission) (a store.Audit, created bool, err error) {
 	txID, ok := NormalizeTxID(sub.TxID)
 	if !ok {
 		return a, false, refuse(http.StatusBadRequest, "invalid_tx_id", "txId must be a transaction ID in the Mirror Node form, like 0.0.7162784-1796402565-237310203")
@@ -77,11 +76,17 @@ func (s *Service) Accept(ctx context.Context, sub Submission) (a audit.Audit, cr
 	if err := json.Unmarshal([]byte(canonical), &request); err != nil {
 		return a, false, refuse(http.StatusBadRequest, "invalid_request", "request is not the canonical inference request")
 	}
-	if existing, ok := s.opt.Audits.Get(txID); ok {
+	existing, found, err := s.opt.Store.Audit(ctx, txID)
+	if err != nil {
+		return a, false, s.internal(txID, err)
+	}
+	if found {
 		return existing, false, nil
 	}
-	if refusal := s.alreadyAudited(txID); refusal != nil {
-		return a, false, refusal
+	if queued, _, err := s.opt.Store.MessageState(ctx, store.ResultKey(txID)); err != nil {
+		return a, false, s.internal(txID, err)
+	} else if queued {
+		return a, false, alreadyAudited()
 	}
 
 	payment, err := s.opt.Payments.Payment(ctx, txID)
@@ -115,7 +120,7 @@ func (s *Service) Accept(ctx context.Context, sub Submission) (a audit.Audit, cr
 	case indexer.Unmatched:
 		return a, false, refuse(http.StatusPreconditionFailed, "receipt_missing", "no valid receipt came within the receipt window; this is final")
 	}
-	receipt, err := decodeReceipt(payment.Receipt)
+	receipt, receiptJSON, err := decodeReceipt(payment.Receipt)
 	if err != nil {
 		return a, false, s.unusable(txID, "its receiptMessage is not a usage.receipt: "+err.Error())
 	}
@@ -147,42 +152,40 @@ func (s *Service) Accept(ctx context.Context, sub Submission) (a audit.Audit, cr
 		return a, false, refuse(http.StatusUnprocessableEntity, "model_mismatch", "the receipt's modelHash is registered as %s, the receipt says %s", model.Name, receipt.Model)
 	}
 
-	a = audit.Audit{
-		TxID: txID, State: audit.Queued, Provider: receipt.Provider, Payee: payment.Payee, GrantID: payment.GrantID,
-		Request: request, Response: sub.Response, Receipt: receipt, Reference: model.Reference,
-		AcceptedAt: time.Now().UTC(),
-	}
-	// The lock keeps a delisting from slipping in between the check and the
-	// write.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.table.Get(receipt.Provider).Delisted {
+	// The audit and its job are one write. The delisting check is part of
+	// it, so a delisting cannot slip in between the check and the write.
+	created, err = s.opt.Store.AddAudit(ctx, store.NewAudit{
+		TxID: txID, Provider: receipt.Provider, Payee: payment.Payee, GrantID: payment.GrantID,
+		Model: receipt.Model, ModelHash: receipt.ModelHash,
+		Request: []byte(canonical), Response: []byte(sub.Response), Receipt: receiptJSON, ResHash: receipt.ResHash,
+	})
+	switch {
+	case errors.Is(err, store.ErrDelisted):
 		return a, false, refuse(http.StatusUnprocessableEntity, "provider_delisted", "provider %s is delisted", receipt.Provider)
+	case errors.Is(err, store.ErrAudited):
+		return a, false, alreadyAudited()
+	case err != nil:
+		return a, false, s.internal(txID, err)
 	}
-	stored, added, err := s.opt.Audits.Add(a)
-	if err != nil {
-		s.log.Error("the audit could not be written", "tx_id", txID, "err", clip(err.Error()))
-		return a, false, refuse(http.StatusInternalServerError, "internal_error", "the audit could not be stored")
+	stored, found, err := s.opt.Store.Audit(ctx, txID)
+	if err != nil || !found {
+		return a, false, s.internal(txID, fmt.Errorf("the stored audit could not be read back: %v", err))
 	}
-	if added {
-		s.log.Info("audit accepted", "tx_id", txID, "provider", stored.Provider, "model", receipt.Model)
-		select {
-		case s.wake <- struct{}{}:
-		default:
-		}
+	if created {
+		s.log.Info("audit accepted", "tx_id", txID, "provider", stored.Provider, "model", stored.Model, "model_hash", stored.ModelHash)
 	}
-	return stored, added, nil
+	return stored, created, nil
 }
 
 // alreadyAudited refuses a payment whose audit.result exists without an
-// audit record: the data directory was lost, the topic was not.
-func (s *Service) alreadyAudited(txID string) *Refusal {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if verdict, ok := s.verdicts[txID]; ok {
-		return refuse(http.StatusConflict, "already_audited", "the payment already has an audit.result (%s) on the receipt log", verdict)
-	}
-	return nil
+// audit: the database was replaced, the topic was not.
+func alreadyAudited() *Refusal {
+	return refuse(http.StatusConflict, "already_audited", "the payment already has an audit.result on the receipt log")
+}
+
+func (s *Service) internal(txID string, err error) *Refusal {
+	s.log.Error("the database could not be used", "tx_id", txID, "err", clip(err.Error()))
+	return refuse(http.StatusInternalServerError, "internal_error", "the audit could not be stored or read")
 }
 
 func (s *Service) unusable(txID, why string) *Refusal {
@@ -190,30 +193,31 @@ func (s *Service) unusable(txID, why string) *Refusal {
 	return refuse(http.StatusServiceUnavailable, "indexer_unavailable", "the indexer's answer for the payment cannot be used")
 }
 
-// decodeReceipt reads the indexer's receiptMessage. The object is put into
-// canonical form first: the indexer's JSON encoder may have escaped or
-// spaced it differently from the bytes on the topic.
-func decodeReceipt(raw json.RawMessage) (shared.UsageReceipt, error) {
+// decodeReceipt reads the indexer's receiptMessage and returns it with its
+// canonical bytes. The object is put into canonical form first: the
+// indexer's JSON encoder may have escaped or spaced it differently from the
+// bytes on the topic.
+func decodeReceipt(raw json.RawMessage) (shared.UsageReceipt, []byte, error) {
 	if len(raw) == 0 {
-		return shared.UsageReceipt{}, errors.New("there is none")
+		return shared.UsageReceipt{}, nil, errors.New("there is none")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return shared.UsageReceipt{}, errors.New("not JSON")
+		return shared.UsageReceipt{}, nil, errors.New("not JSON")
 	}
 	canonical, err := shared.Canonicalize(value)
 	if err != nil {
-		return shared.UsageReceipt{}, err
+		return shared.UsageReceipt{}, nil, err
 	}
 	message, err := shared.DecodeMessage([]byte(canonical))
 	if err != nil {
-		return shared.UsageReceipt{}, err
+		return shared.UsageReceipt{}, nil, err
 	}
 	receipt, ok := message.(shared.UsageReceipt)
 	if !ok {
-		return shared.UsageReceipt{}, fmt.Errorf("it is a %s", message.MessageType())
+		return shared.UsageReceipt{}, nil, fmt.Errorf("it is a %s", message.MessageType())
 	}
-	return receipt, nil
+	return receipt, []byte(canonical), nil
 }
