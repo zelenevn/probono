@@ -2,13 +2,29 @@ import { useId } from 'react'
 import { formatDayTime } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
-import type { LabApplication } from './api'
-import s from './Lab.module.css'
+import { ExtLink } from '../../shared/ui/ExtLink'
+import type { ApplicationRecord } from './api'
+import s from './Status.module.css'
+
+/** The ENS transaction that issued the name, on Sepolia Etherscan. */
+export const etherscanTransaction = (hash: string) =>
+  `https://sepolia.etherscan.io/tx/${encodeURIComponent(hash)}`
+
+/** Where an issued name leads inside the platform. */
+const namePage = (app: Pick<ApplicationRecord, 'role' | 'ensName'>) =>
+  app.role === 'lab' ? `/labs/${app.ensName}` : app.role === 'provider' ? '/providers' : undefined
 
 type StepState = 'done' | 'pending' | 'failed'
-type Step = { key: string; title: string; state: StepState; detail: string; ens?: string }
+type Step = {
+  key: string
+  title: string
+  state: StepState
+  detail: string
+  ens?: string
+  tx?: string | null
+}
 
-function steps(app: LabApplication): Step[] {
+function steps(app: ApplicationRecord): Step[] {
   const submitted: Step = {
     key: 'submitted',
     title: 'Submitted',
@@ -40,6 +56,7 @@ function steps(app: LabApplication): Step[] {
           state: 'done',
           detail: formatDayTime(app.nameIssuedAt),
           ens: app.ensName,
+          tx: app.ensTransaction,
         }
       : {
           key: 'issued',
@@ -81,13 +98,13 @@ const STATE_TEXT: Record<StepState, string> = {
 }
 
 /** Application status with its timeline: submitted → approved → name_issued, or rejected. */
-export function ApplicationStatusCard({ application }: { application: LabApplication }) {
+export function StatusCard({ application }: { application: ApplicationRecord }) {
   const headingId = useId()
   return (
     <section className="pb-card" aria-labelledby={headingId}>
       <div className="pb-card__header">
         <h2 id={headingId} className="pb-card__title">
-          Application status
+          <span className="mono">{application.ensName}</span>
         </h2>
         <Chip status={application.status} />
       </div>
@@ -105,8 +122,13 @@ export function ApplicationStatusCard({ application }: { application: LabApplica
               <p className={s.stepDetail}>{step.detail}</p>
               {step.ens && (
                 <span className={s.stepEns}>
-                  <EnsName name={step.ens} to={`/labs/${step.ens}`} />
+                  <EnsName name={step.ens} to={namePage(application)} />
                 </span>
+              )}
+              {step.tx && (
+                <ExtLink href={etherscanTransaction(step.tx)} className={s.stepDetail}>
+                  ENS transaction on Sepolia Etherscan
+                </ExtLink>
               )}
             </div>
           </li>

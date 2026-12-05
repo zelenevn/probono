@@ -19,8 +19,8 @@ const TITLES = {
 } as const
 
 /**
- * Where the signed application stands, and a "Copy application" button. Persistence and review
- * wait for the backend decision, so the copy lets an admin process an application by hand.
+ * Where the signed application stands, and a "Copy application" button so the applicant keeps
+ * exactly what they signed.
  */
 export function SubmitStatus({ flow, onRetry }: { flow: FlowState; onRetry: () => void }) {
   const titleRef = useRef<HTMLParagraphElement>(null)
@@ -43,19 +43,16 @@ export function SubmitStatus({ flow, onRetry }: { flow: FlowState; onRetry: () =
       {result?.ok && (
         <p className={s.statusFacts}>
           <span>
-            Status: <span className="mono">{result.status}</span> (HTTP {result.httpStatus})
+            Status: <span className="mono">{result.status}</span>
           </span>
-          {result.id && (
-            <span>
-              Reference: <span className="mono">{result.id}</span>
-            </span>
-          )}
+          <span>
+            Reference: <span className="mono">{result.id}</span>
+          </span>
         </p>
       )}
       {phase === 'submitted' && (
         <p className={s.small}>
-          A reviewer checks every application by hand for now. Keep a copy of your signed
-          application until you hear back.
+          A reviewer checks every application. Its status below updates by itself every 15 seconds.
         </p>
       )}
       {phase === 'failed' && flow.error && (

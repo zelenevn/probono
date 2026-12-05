@@ -2,9 +2,10 @@ import { useCallback, useState } from 'react'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import type { ApplicationRole } from './message'
 import { type ApplicationPayload, applicationMessage, cleanForm, toPayload } from './payload'
+import { rememberApplication } from './storage'
 import { type SubmitResult, submitApplication } from './submit'
 
-// Shared by the lab and donor applications: sign → submit → status. The screens own connecting
+// Shared by the lab, donor and provider applications: sign → submit → status. The screens own connecting
 // and the form; this hook takes a valid form and does the rest.
 
 export type FlowPhase = 'editing' | 'signing' | 'submitting' | 'submitted' | 'failed'
@@ -53,6 +54,7 @@ export function useApplicationFlow(role: ApplicationRole) {
 
       setState({ phase: 'submitting', payload, result: null, error: null })
       const result = await submitApplication(payload)
+      if (result.ok) rememberApplication({ id: result.id, role })
       setState({
         phase: result.ok ? 'submitted' : 'failed',
         payload,

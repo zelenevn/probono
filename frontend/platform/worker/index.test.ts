@@ -44,13 +44,14 @@ const post = (body: unknown) =>
 afterEach(() => vi.restoreAllMocks())
 
 describe('POST /api/applications', () => {
-  it('acknowledges a well-formed application with 202 and logs it, storing nothing', async () => {
+  it('answers a well-formed application with 201 { id, status } and logs it, storing nothing', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const res = await post(valid)
-    expect(res.status).toBe(202)
+    expect(res.status).toBe(201)
     const body = (await res.json()) as { status: string; id: string }
-    expect(body.status).toBe('received')
-    expect(body.id).toMatch(/^app_[0-9a-f-]{36}$/)
+    expect(Object.keys(body).sort()).toEqual(['id', 'status'])
+    expect(body.status).toBe('submitted')
+    expect(body.id).toMatch(/^app-[0-9a-f-]{36}$/)
     expect(log).toHaveBeenCalledOnce()
     const line = JSON.parse(String(log.mock.calls[0]?.[0]))
     expect(line).toMatchObject({ event: 'application_received', id: body.id, stored: false })
@@ -58,11 +59,13 @@ describe('POST /api/applications', () => {
   })
 
   it('rejects bad JSON and bad shapes with 400', async () => {
-    expect((await post('{nope')).status).toBe(400)
-    const res = await post({ ...valid, role: 'provider', accountId: 'x' })
+    const bad = await post('{nope')
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toMatchObject({ error: 'payload_invalid' })
+    const res = await post({ ...valid, role: 'buyer', accountId: 'x' })
     expect(res.status).toBe(400)
     const body = (await res.json()) as { error: string; detail: string }
-    expect(body.error).toBe('invalid_application')
+    expect(body.error).toBe('payload_invalid')
     expect(body.detail).toMatch(/role/)
     expect(body.detail).toMatch(/accountId/)
   })
@@ -94,8 +97,14 @@ describe('other routes', () => {
 })
 
 describe('payloadProblems', () => {
-  it('accepts the documented shape', () => {
+  it('accepts the documented shape, for providers too', () => {
     expect(payloadProblems(valid)).toEqual([])
+    const provider = {
+      ...valid,
+      role: 'provider',
+      message: valid.message.replace('Role: lab', 'Role: provider'),
+    }
+    expect(payloadProblems(provider)).toEqual([])
   })
 
   it('checks the message against role and account', () => {
