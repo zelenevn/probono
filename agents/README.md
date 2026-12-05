@@ -7,7 +7,8 @@ We write tools, not an agent loop. Lab, donor and provider agents are Claude Cod
 
 | Folder | Purpose |
 | --- | --- |
-| [`grant-tools/`](./grant-tools) | One MCP server with all market tools |
+| [`tools/`](./tools) | `@probono/tools`: the functions behind every tool (quote, pay, open and fund grants, swap) and the `probono` command line |
+| [`grant-tools/`](./grant-tools) | One MCP server with all market tools, each a thin wrapper over `tools/` |
 | [`plugins/claude-code/`](./plugins/claude-code) | Thin Claude Code plugin wrapper |
 | [`plugins/codex/`](./plugins/codex) | Thin Codex plugin wrapper |
 

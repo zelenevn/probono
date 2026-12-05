@@ -16,8 +16,8 @@ The plugin starts a local MCP server, `dist/probono-mcp.mjs`, with `node`. It ho
 
 - Node.js 20 or later on `PATH` when Claude Code starts.
 - A Hedera testnet account with some HBAR for message fees. A donor or buyer account also needs testnet USDC (`0.0.429274`) and an association with it.
-- The policy signer's URL and public key, and a name directory file that lists the labs, donors and providers (see [`packages/tools`](../../../packages/tools/README.md#names) for its format).
-- For a donor: a mandate file, for example `{"maxPerGrantUsdc": "0.05", "maxSharePercent": 50, "totalBudgetUsdc": "1.00"}`, and, to swap HBAR for USDC, a treasury policy file, for example `{"maxSwapHbar": "25", "maxDailyHbar": "50", "maxSlippageBps": 100, "maxDeviationBps": 500, "maxQuoteAgeSeconds": 120, "minReserveHbar": "2", "verifiedGrantsOnly": true}` (see [`packages/tools`](../../../packages/tools/README.md#the-donors-swap-hbar-for-usdc)).
+- The policy signer's URL and public key, and a name directory file that lists the labs, donors and providers (see [`agents/tools`](../../tools/README.md#names) for its format).
+- For a donor: a mandate file, for example `{"maxPerGrantUsdc": "0.05", "maxSharePercent": 50, "totalBudgetUsdc": "1.00"}`, and, to swap HBAR for USDC, a treasury policy file, for example `{"maxSwapHbar": "25", "maxDailyHbar": "50", "maxSlippageBps": 100, "maxDeviationBps": 500, "maxQuoteAgeSeconds": 120, "minReserveHbar": "2", "verifiedGrantsOnly": true}` (see [`agents/tools`](../../tools/README.md#the-donors-swap-hbar-for-usdc)).
 
 ## Install
 

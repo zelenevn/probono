@@ -1,6 +1,6 @@
 # Grant tools MCP server
 
-The MCP server behind the [Claude Code plugin](../plugins/claude-code): it exposes the functions in [`packages/tools`](../../packages/tools) as tools an AI agent can call, for one role at a time. It runs on the user's machine over stdio and holds that role's key there. Moved here from `spikes/agent-mcp`, where it began as a lab-only HBAR spike.
+The MCP server behind the [Claude Code plugin](../plugins/claude-code): it exposes the functions in [`agents/tools`](../tools) as tools an AI agent can call, for one role at a time. It runs on the user's machine over stdio and holds that role's key there. Moved here from `spikes/agent-mcp`, where it began as a lab-only HBAR spike.
 
 ## Roles
 
@@ -12,13 +12,13 @@ The MCP server behind the [Claude Code plugin](../plugins/claude-code): it expos
 | `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing` |
 | `buyer` | `quote_question`, `ask`, `budget` |
 
-Each tool is a thin wrapper around one function in `packages/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `packages/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts).
+Each tool is a thin wrapper around one function in `agents/tools`, reached through [`src/backend.ts`](./src/backend.ts) and the environment-driven operations in `agents/tools/src/operations.ts`, which the `probono` command line uses too. The donor's tools are listed in [`src/donor-tools.ts`](./src/donor-tools.ts).
 
 Inputs are plain values: IDs, names, amounts as USDC or HBAR strings, text. No tool takes a key, a file path or the result of a check. `fund_grant` takes a grant ID and runs the checks itself; `execute_swap` takes a decision ID and nothing else. `publish_request` and `post_result` take the specification and result as text, store them under the data folder and compute their SHA-256, so the agent never supplies a hash.
 
 ## The donor's swap
 
-The donor swaps HBAR for USDC on SaucerSwap when a verified grant needs USDC it does not hold, through three tools over the functions in `packages/tools` (see its README, "The donor's swap", and [decision 0004](../../docs/decisions/0004-saucerswap.md)):
+The donor swaps HBAR for USDC on SaucerSwap when a verified grant needs USDC it does not hold, through three tools over the functions in `agents/tools` (see its README, "The donor's swap", and [decision 0004](../../docs/decisions/0004-saucerswap.md)):
 
 | Tool | Kind | What it does |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Every call returns JSON, also as MCP `structuredContent`:
 { "ok": false, "tool": "fund_grant", "reason": "mandate_exceeded", "detail": "...", "next": "Your mandate does not allow this gift. ...", "transactions": [] }
 ```
 
-A refusal or failure is a normal result (`isError` set, nothing thrown) with its reason code, a detail and a sentence saying what to do next. The reason codes are those of `packages/tools` (see its README) plus the server's own:
+A refusal or failure is a normal result (`isError` set, nothing thrown) with its reason code, a detail and a sentence saying what to do next. The reason codes are those of `agents/tools` (see its README) plus the server's own:
 
 | Code | Meaning |
 | --- | --- |
@@ -59,7 +59,7 @@ On top of what the functions already enforce (the grant's plan, prices and budge
 
 - **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_HBAR` caps, separately, the HBAR `execute_swap` may swap; `AGENT_SESSION_MAX_CALLS` caps how many money-moving calls, swaps included, it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
   - on success, the amount paid or given;
-  - on a failure, the `amount` the error carries. `packages/tools` sets it only on errors raised after this call's payment or transfer was signed, so a refusal made before that (`funding_pending` names an earlier gift but moved nothing) counts zero. An outcome that is unknown (`paid_but_no_answer`, `mirror_error`, `funding_unconfirmed`, `post_failed` and the like) counts the amount of that call or gift, not the whole hold. `payment_failed`, `payment_expired`, `payment_invalid` and `funding_failed` count zero, because the money certainly did not move;
+  - on a failure, the `amount` the error carries. `agents/tools` sets it only on errors raised after this call's payment or transfer was signed, so a refusal made before that (`funding_pending` names an earlier gift but moved nothing) counts zero. An outcome that is unknown (`paid_but_no_answer`, `mirror_error`, `funding_unconfirmed`, `post_failed` and the like) counts the amount of that call or gift, not the whole hold. `payment_failed`, `payment_expired`, `payment_invalid` and `funding_failed` count zero, because the money certainly did not move;
   - if the tool fails after the backend call returned, the amount that call moved.
 
   A swap is held and counted the same way in HBAR: `execute_swap` holds nothing at first, `executeSwap` reads the approved amount from the decision and, inside the swap lock and before signing, asks the server to hold it, which refuses with `session_hbar_ceiling` if it does not fit. An unknown outcome (`swap_unconfirmed`, `post_failed`, `mirror_error`) counts the swap's amount; `swap_failed` counts zero, because the ledger refused it.
@@ -82,7 +82,7 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `AGENT_WAIT_MAX_SECONDS` | `600` | The cap on one `wait_for_funding` call |
 | `AGENT_MAX_TURNS`, `AGENT_RUN_TIMEOUT_SECONDS`, `AGENT_KILL_GRACE_SECONDS` | `40`, `1800`, `10` | Unattended runs only: the agent's turn limit, how long a run may take, and how long a stopped `claude` gets after SIGTERM before SIGKILL. Whole numbers; a malformed value exits `2` |
 | `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
-| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `PROBONO_TREASURY_POLICY`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`packages/tools`](../../packages/tools/README.md) |
+| `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN`, `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `PROBONO_TREASURY_POLICY`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`agents/tools`](../tools/README.md) |
 
 Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin passes `""` for a setting left blank. A malformed `AGENT_*` value stops the server at start with a message naming the variable.
 
@@ -91,7 +91,7 @@ Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin
 [`src/run-donor.ts`](./src/run-donor.ts), bundled as `dist/run-donor.mjs` in the plugin, runs one donor round headless. It:
 
 1. reads the configuration above with the role forced to `donor`; a malformed value exits `2` before anything starts;
-2. stops at once with exit `3` if the funding lock `<donations>.lock` exists, or cannot be checked. Then it takes its own run lock `<data>/donor-run.lock` with `wx`, holding its process ID. A lock whose process is no longer running is stale: the run says so on stderr and takes it over. A lock held by a running process exits `3`. The funding lock in `packages/tools` already makes a second gift impossible while one is being prepared; the run lock keeps two scheduled runs from overlapping at all;
+2. stops at once with exit `3` if the funding lock `<donations>.lock` exists, or cannot be checked. Then it takes its own run lock `<data>/donor-run.lock` with `wx`, holding its process ID. A lock whose process is no longer running is stale: the run says so on stderr and takes it over. A lock held by a running process exits `3`. The funding lock in `agents/tools` already makes a second gift impossible while one is being prepared; the run lock keeps two scheduled runs from overlapping at all;
 3. starts `claude -p` with the donor instruction file from the plugin as an appended system prompt, this server as the only MCP server (`--mcp-config` with `--strict-mcp-config`), no built-in tools (`--tools ""`), only the donor tools allowed (`--allowedTools mcp__probono__…`), `--permission-mode dontAsk`, so a call that would need a person is denied instead of waiting, and `--output-format stream-json`, whose first message says whether the tools server connected. The server's settings are passed as `${NAME}` references that Claude Code fills in from the environment, so no key appears in a command line or a file;
 4. on timeout, or on SIGTERM or SIGINT to the script, sends `claude` SIGTERM and, after `AGENT_KILL_GRACE_SECONDS`, SIGKILL; the run lock is removed either way;
 5. writes the agent's final report to `<decision log folder>/donor-<time>-report.md` and a summary to `donor-<time>-run.json` (connection, the tool calls logged during the run, timeout, turns, cost estimate, usage), both redacted, and prints a short summary on stdout;
@@ -113,19 +113,19 @@ Empty values and the `0.0.xxxxx` placeholders count as unset, because the plugin
 
 ```sh
 cd packages/shared && npm install && npm run build
-cd ../tools && npm install
-cd ../../agents/grant-tools && npm install
+cd ../../agents/tools && npm install
+cd ../grant-tools && npm install
 npm run check                     # type-check, Biome, unit tests (offline)
 npm run bundle                    # ../plugins/claude-code/dist: probono-mcp.mjs and run-donor.mjs
 npm run try -- --role donor       # start the server from source and list the tools
 npm run try -- --role lab --call grant_status --args '{"grant_id":"grant-0123456789abcdef"}'
 ```
 
-`npm start` and `npm run try` read the repo-root `.env`. Run `npm run bundle` after changing `src/` or `packages/tools` and commit the bundles: the plugin runs them, and a user needs only Node.js 20 or later.
+`npm start` and `npm run try` read the repo-root `.env`. Run `npm run bundle` after changing `src/` or `agents/tools` and commit the bundles: the plugin runs them, and a user needs only Node.js 20 or later.
 
 ## The proof run
 
-`npm run proof` ([`test/proof/run.ts`](./test/proof/run.ts)) runs the agents for real on Hedera testnet, against a policy signer started in the process with a fresh policy key, refund key and token, two scratch topics, the test provider from `packages/tools` (0.01 USDC a call) and a stand-in name directory. It needs `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` and stops if the operator holds less than 30 HBAR. Stages, chosen with `--only` (comma-separated); `--model` sets the agent model (default `sonnet`):
+`npm run proof` ([`test/proof/run.ts`](./test/proof/run.ts)) runs the agents for real on Hedera testnet, against a policy signer started in the process with a fresh policy key, refund key and token, two scratch topics, the test provider from `agents/tools` (0.01 USDC a call) and a stand-in name directory. It needs `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY` and stops if the operator holds less than 30 HBAR. Stages, chosen with `--only` (comma-separated); `--model` sets the agent model (default `sonnet`):
 
 | Stage | What happens |
 | --- | --- |
