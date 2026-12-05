@@ -18,7 +18,6 @@ import { renderCallReport } from './report.ts'
 export const MAX_PROMPT_LENGTH = 16_000
 export const CALLS_PER_MINUTE = 30
 const MINUTE_MS = 60_000
-const NO_LIMIT = 2n ** 63n - 1n
 const settledReceipts: readonly ReceiptState['status'][] = ['matched', 'mismatched']
 
 export type ReceiptReader = (fromSequence: number) => Promise<TopicRead>
@@ -120,8 +119,18 @@ export function createCallDesk(deps: CallDeskDeps): CallDesk {
 
   async function maxAmountFor(grantId: string): Promise<bigint> {
     const view = await deps.tools.signer.grant(grantId)
-    const left = view.terms ? view.terms.budget - view.spent : 0n
-    return left > 0n ? left : NO_LIMIT
+    if (!view.terms) {
+      throw new HttpError(
+        409,
+        'grant_has_no_terms',
+        `${grantId} has no terms yet: its request is not on the feed, so nothing may be spent`,
+      )
+    }
+    const left = view.terms.budget - view.spent
+    if (left <= 0n) {
+      throw new HttpError(409, 'budget_spent', `${grantId} has spent its whole budget`)
+    }
+    return left
   }
 
   async function run(grantId: string, input: ReturnType<typeof parseCall>): Promise<MadeCall> {

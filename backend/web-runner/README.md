@@ -162,7 +162,7 @@ curl https://probono-web-runner.zlnck.dev/grants -H "authorization: Bearer $TOKE
 
 ### `POST /grants/{grantId}/calls`
 
-Only for the account that opened the grant. `prompt` is at most 16,000 characters. One grant-funded call, exactly as the lab agent's `paid_call` runs it (`grantCall` of `@probono/tools`): the provider's quote, the signer's decision, the byte checks of the signer's transaction, the counter-signature with the grant's key, the gateway, then the receipt check against the receipt log. The most a call may cost is what is left of the grant's budget; the signer holds it to the plan's price.
+Only for the account that opened the grant. `prompt` is at most 16,000 characters. One grant-funded call, exactly as the lab agent's `paid_call` runs it (`grantCall` of `@probono/tools`): the provider's quote, the signer's decision, the byte checks of the signer's transaction, the counter-signature with the grant's key, the gateway, then the receipt check against the receipt log. The most a call may cost is what is left of the grant's budget; a grant with no terms or no budget left is refused before anything is quoted or paid, and the signer holds each payment to the plan's price.
 
 ```sh
 curl -X POST https://probono-web-runner.zlnck.dev/grants/grant-0000000000000001/calls \
@@ -181,6 +181,8 @@ A refusal by the signer or the tools comes back with its own reason code, unchan
 | 403 | `not_your_grant` | Another account opened this grant |
 | 404 | `unknown_grant` | No grant with this ID was opened here |
 | 400 | `payload_invalid` | The body is not `{providerName, model, prompt}`, or the prompt is empty or too long |
+| 409 | `grant_has_no_terms` | The grant's request is not on the feed yet, so it has no budget |
+| 409 | `budget_spent` | The grant has spent its whole budget |
 | 409 | `call_in_progress` | The grant is already making a call: one at a time per grant |
 | 429 | `too_many_calls` | 30 calls in the last minute for this grant |
 

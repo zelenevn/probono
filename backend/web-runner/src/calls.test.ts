@@ -300,4 +300,29 @@ describe('call desk', () => {
     const listed = await calls.list(LAB_ACCOUNT, grantId)
     expect(Object.keys(listed.calls[0] ?? {})).not.toContain('receiptFrom')
   })
+
+  it('refuses a call on a grant with no terms or no budget left, without paying', async () => {
+    let ran = 0
+    const { calls, signer, grantId, gateway } = await world({
+      runCall: async () => {
+        ran += 1
+        return {
+          answer: 'a',
+          amount: 1n,
+          transactionId: '0.0.2-1796388464-000000001',
+        } as GrantCallResult
+      },
+    })
+    const view = signer.views.get(grantId)
+    if (!view) throw new Error('no view')
+    signer.views.set(grantId, { ...view, terms: null })
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('409 grant_has_no_terms')
+    signer.views.set(grantId, {
+      ...view,
+      spent: 100_000n,
+      terms: { budget: 100_000n, fundBy: 1, spendBy: 2 },
+    })
+    expect(await refusal(calls.call(LAB_ACCOUNT, grantId, body))).toBe('409 budget_spent')
+    expect([ran, gateway.paid]).toEqual([0, 0])
+  })
 })
