@@ -185,14 +185,13 @@ func TestPayments(t *testing.T) {
 
 // grantId on /payments is a filter: the store is asked for that grant's
 // payments, and not whether the grant exists, so an ID no grant has is an
-// empty list. Without a value it is no filter.
+// empty list.
 func TestPaymentsOfOneGrant(t *testing.T) {
 	tests := []struct {
 		target, grantID string
 	}{
 		{"/payments?grantId=" + liveGrantID, liveGrantID},
 		{"/payments?grantId=grant-0000000000000000", "grant-0000000000000000"},
-		{"/payments?grantId=", ""},
 	}
 	for _, test := range tests {
 		s := &fakeStore{payments: testnetPayments()}
@@ -207,6 +206,21 @@ func TestPaymentsOfOneGrant(t *testing.T) {
 		}
 		if got := strings.TrimSpace(rec.Body.String()); got != paymentsJSON {
 			t.Errorf("%s: body:\n got %s\nwant %s", test.target, got, paymentsJSON)
+		}
+	}
+}
+
+// A grantId without a value is no grant ID, not the absence of a filter: the
+// client asked for one grant's payments, and every grant's would look like
+// them.
+func TestPaymentsOfNoGrantID(t *testing.T) {
+	for _, target := range []string{"/payments?grantId=", "/payments?grantId", "/payments?limit=10&grantId=&before=5"} {
+		s := &fakeStore{payments: testnetPayments()}
+
+		rec := get(t, newServer(s, indexedAt), http.MethodGet, target)
+
+		if code := errorCode(t, rec); rec.Code != http.StatusBadRequest || code != "invalid_grant_id" || s.paymentsAsked {
+			t.Errorf("%s: status %d, code %q, payments asked %v", target, rec.Code, code, s.paymentsAsked)
 		}
 	}
 }

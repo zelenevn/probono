@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// HBAR is the asset ID x402 uses for the native coin; any other asset is a
-// token ID.
+// HBAR is the ID x402 uses for the native coin. It names no account or
+// topic, and grants are not read in it (see Config.Asset).
 const HBAR = "0.0.0"
 
 // DefaultAddr is where the indexer listens when INDEXER_ADDR is not set.
@@ -33,7 +33,6 @@ var knownAssets = map[string]struct {
 	symbol   string
 	decimals int
 }{
-	HBAR:        {"HBAR", 8},
 	usdcTestnet: {"USDC", 6},
 }
 
@@ -49,8 +48,12 @@ type Config struct {
 	DatabaseURL string
 	MirrorURL   string
 
-	// Asset is the one asset the grants' accounts are read in: 0.0.0 for
-	// HBAR or a token ID. Symbol and Decimals describe it in the API.
+	// Asset is the token the grants' accounts are read in: grants settle in
+	// a token, USDC, as the policy signer reads them. Never HBAR: in HBAR
+	// every transfer also moves its fee, out of the fee payer and into the
+	// node and fee accounts, so no transfer would move the price to the
+	// payee alone, as a payment must. Symbol and Decimals describe it in the
+	// API.
 	Asset    string
 	Symbol   string
 	Decimals int
@@ -105,26 +108,14 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("INDEXER_MIRROR_URL: %w", err))
 	}
 
-	if !entityID.MatchString(cfg.Asset) {
-		errs = append(errs, errors.New("INDEXER_ASSET must be 0.0.0 for HBAR or a token ID like 0.0.1234"))
-	}
-	known, isKnown := knownAssets[cfg.Asset]
-	cfg.Symbol = get("INDEXER_ASSET_SYMBOL", known.symbol)
-	decimals := get("INDEXER_ASSET_DECIMALS", "")
 	switch {
-	case decimals != "":
-		n, err := parseInt(decimals, 0, 18)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("INDEXER_ASSET_DECIMALS: %w", err))
-		}
-		cfg.Decimals = int(n)
-	case isKnown:
-		cfg.Decimals = known.decimals
+	case !entityID.MatchString(cfg.Asset):
+		errs = append(errs, errors.New("INDEXER_ASSET must be a token ID like 0.0.1234"))
+	case cfg.Asset == HBAR:
+		errs = append(errs, errors.New("INDEXER_ASSET must be a token, not 0.0.0 (HBAR): payments out of grant accounts are read in a token, "+
+			"since in HBAR every transfer also moves its fee to other accounts and none would read as a payment"))
 	default:
-		errs = append(errs, errors.New("INDEXER_ASSET_DECIMALS is required for a token other than testnet USDC"))
-	}
-	if !assetSymbol.MatchString(cfg.Symbol) {
-		errs = append(errs, errors.New("INDEXER_ASSET_SYMBOL must be 1 to 16 letters or digits; it is required for a token other than testnet USDC"))
+		errs = append(errs, readUnits(&cfg, get)...)
 	}
 
 	switch {
@@ -134,8 +125,14 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, fmt.Errorf("INDEXER_OPERATOR_ACCOUNT: %q is not an account ID like 0.0.1234", cfg.Operator))
 	}
 
-	if !entityID.MatchString(cfg.Facilitator) || cfg.Facilitator == HBAR {
+	switch {
+	case !entityID.MatchString(cfg.Facilitator) || cfg.Facilitator == HBAR:
 		errs = append(errs, fmt.Errorf("INDEXER_FACILITATOR: %q is not an account ID like 0.0.1234", cfg.Facilitator))
+	case cfg.Facilitator == cfg.Operator:
+		// The operator pays the fee of the refunds it sends out of a grant's
+		// account, so a refund to one donor would read as a payment.
+		errs = append(errs, fmt.Errorf("INDEXER_FACILITATOR must not be INDEXER_OPERATOR_ACCOUNT (%s): "+
+			"the operator's refunds would read as payments", cfg.Operator))
 	}
 
 	if !entityID.MatchString(cfg.ReceiptTopic) || cfg.ReceiptTopic == HBAR {
@@ -161,6 +158,31 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	return cfg, errors.Join(errs...)
+}
+
+// readUnits sets the symbol and decimals the API prints the asset with:
+// known for testnet USDC, required for any other token.
+func readUnits(cfg *Config, get func(key, def string) string) []error {
+	var errs []error
+	known, isKnown := knownAssets[cfg.Asset]
+	cfg.Symbol = get("INDEXER_ASSET_SYMBOL", known.symbol)
+	decimals := get("INDEXER_ASSET_DECIMALS", "")
+	switch {
+	case decimals != "":
+		n, err := parseInt(decimals, 0, 18)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("INDEXER_ASSET_DECIMALS: %w", err))
+		}
+		cfg.Decimals = int(n)
+	case isKnown:
+		cfg.Decimals = known.decimals
+	default:
+		errs = append(errs, errors.New("INDEXER_ASSET_DECIMALS is required for a token other than testnet USDC"))
+	}
+	if !assetSymbol.MatchString(cfg.Symbol) {
+		errs = append(errs, errors.New("INDEXER_ASSET_SYMBOL must be 1 to 16 letters or digits; it is required for a token other than testnet USDC"))
+	}
+	return errs
 }
 
 // checkDatabaseURL only looks at the shape; the driver reads the rest. The

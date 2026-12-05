@@ -55,7 +55,9 @@ func TestLoadSettings(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
 		"INDEXER_ADDR":             "0.0.0.0:9000",
 		"INDEXER_MIRROR_URL":       "https://mainnet.mirrornode.hedera.com/",
-		"INDEXER_ASSET":            "0.0.0",
+		"INDEXER_ASSET":            "0.0.456858",
+		"INDEXER_ASSET_SYMBOL":     "USDC",
+		"INDEXER_ASSET_DECIMALS":   "6",
 		"INDEXER_POLL_INTERVAL":    "500ms",
 		"INDEXER_RECEIPT_TOPIC":    "0.0.11730527",
 		"INDEXER_RECEIPT_WINDOW":   "90s",
@@ -70,7 +72,7 @@ func TestLoadSettings(t *testing.T) {
 	if cfg.Addr != "0.0.0.0:9000" || cfg.MirrorURL != "https://mainnet.mirrornode.hedera.com" {
 		t.Errorf("addr %q, mirror %q", cfg.Addr, cfg.MirrorURL)
 	}
-	if cfg.Asset != HBAR || cfg.Symbol != "HBAR" || cfg.Decimals != 8 {
+	if cfg.Asset != "0.0.456858" || cfg.Symbol != "USDC" || cfg.Decimals != 6 {
 		t.Errorf("asset %q %q %d", cfg.Asset, cfg.Symbol, cfg.Decimals)
 	}
 	if cfg.PollInterval != 500*time.Millisecond {
@@ -101,6 +103,39 @@ func TestLoadUnknownToken(t *testing.T) {
 	}
 	if cfg.Symbol != "USDC" || cfg.Decimals != 6 {
 		t.Errorf("asset %q %d", cfg.Symbol, cfg.Decimals)
+	}
+}
+
+// In HBAR no transfer can be a payment, so HBAR is refused as the asset, and
+// only for that reason: it needs no symbol or decimals to be refused.
+func TestLoadRefusesHBAR(t *testing.T) {
+	_, err := Load(env(map[string]string{"INDEXER_ASSET": HBAR}))
+	if err == nil {
+		t.Fatal("HBAR was accepted as the asset")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "INDEXER_ASSET must be a token, not 0.0.0 (HBAR)") ||
+		strings.Contains(msg, "INDEXER_ASSET_DECIMALS") || strings.Contains(msg, "INDEXER_ASSET_SYMBOL") {
+		t.Errorf("error: %v", err)
+	}
+}
+
+// The operator pays the fee of its refunds: as the facilitator, it would make
+// each refund to one donor a payment.
+func TestLoadFacilitatorIsNotTheOperator(t *testing.T) {
+	for _, overrides := range []map[string]string{
+		{"INDEXER_FACILITATOR": "0.0.11700642"},
+		{"INDEXER_OPERATOR_ACCOUNT": "0.0.7162784"},
+		{"INDEXER_OPERATOR_ACCOUNT": "0.0.11669075", "INDEXER_FACILITATOR": " 0.0.11669075 "},
+	} {
+		_, err := Load(env(overrides))
+		if err == nil {
+			t.Errorf("%v: the operator was accepted as the facilitator", overrides)
+			continue
+		}
+		if msg := err.Error(); !strings.Contains(msg, "INDEXER_FACILITATOR must not be INDEXER_OPERATOR_ACCOUNT") ||
+			!strings.Contains(msg, "refunds") {
+			t.Errorf("%v: error: %v", overrides, err)
+		}
 	}
 }
 

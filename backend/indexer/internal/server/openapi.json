@@ -3,7 +3,7 @@
   "info": {
     "title": "Probono indexer",
     "version": "0.1.0",
-    "description": "Links what the Hedera ledger keeps apart: payments out of the grants' accounts and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is a transfer out of a grant's own account whose fee the x402 facilitator paid (its transaction ID names the facilitator's account) and that went whole to one other account, the payee. What donors pay into a grant's account, and what the operator returns to them, are not payments. Only the accounts of the grants `/grants` lists are read, so a transfer out of any other account is not a payment here.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nIt also lists the grants on the request feed. A `grant.request` is a grant when the account it names was opened for it by the policy signer's operator, it was posted by the lab the account was opened for, and it is the first such request for its grant ID and its account. With each grant come the `grant.result` that counts, the first from the grant's lab, and the `grant.closed` that counts, the first from the operator. A grant is live until it is finished: the operator closed it, or more than an hour has passed since its `spendBy`.\n\nThe indexer reads the Mirror Node once a minute, so a new payment, receipt or grant can take up to a minute to appear. The accounts of finished grants are read every tenth pass only, so a payment out of one can take up to ten minutes.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
+    "description": "Links what the Hedera ledger keeps apart: payments out of the grants' accounts and the usage.receipt messages providers post to the receipt log. Everything it serves is public ledger data, read from the Mirror Node; it has no authority, and anyone can work the same answers out again.\n\nA payment is a transfer out of a grant's own account, a top-level `CRYPTOTRANSFER` whose fee the x402 facilitator paid (its transaction ID names the facilitator's account) and that went whole to one other account, the payee. What donors pay into a grant's account, and what the operator returns to them, are not payments. Only the accounts of the grants `/grants` lists are read, so a transfer out of any other account is not a payment here.\n\nA payment is `settled` when its transfer is on the ledger, `matched` when a valid receipt names it, and `unmatched` when no valid receipt came within the receipt window. A receipt is valid for a payment when it names the payment's transaction, was posted by the payment's payee, states the payment's amount, reached consensus within the window and is the first such receipt.\n\nIt also lists the grants on the request feed. A `grant.request` is a grant when the account it names was opened for it by the policy signer's operator, it was posted by the lab the account was opened for, and it is the first such request for its grant ID and its account. With each grant come the `grant.result` that counts, the first from the grant's lab, and the `grant.closed` that counts, the first from the operator. A grant is live until it is finished: the operator closed it, or more than an hour has passed since its `spendBy`.\n\nThe indexer reads the Mirror Node once a minute, so a new payment, receipt or grant can take up to a minute to appear. A finished grant's account is read in every pass until a pass that began at least 30 seconds after the grant finished has read it; from then on it is read every tenth pass only, so what moves in it later can take up to ten minutes.\n\nLists come in pages, newest first, by `id`: an integer that counts up in the order the indexer stored the entries. `limit` sets the page size; `next` is the path of the following page, or `null` on the last one. A new entry goes on the first page and leaves the later ones as they were."
   },
   "servers": [
     {
@@ -246,7 +246,7 @@
       "grantIdFilter": {
         "name": "grantId",
         "in": "query",
-        "description": "Lists the payments of the grant with this grant ID only; `next` keeps it. An ID no grant has gives an empty list.",
+        "description": "Lists the payments of the grant with this grant ID only; `next` keeps it. An ID no grant has gives an empty list. A `grantId` without a value is `400`, as any other that is not a grant ID.",
         "required": false,
         "schema": {
           "type": "string",
@@ -289,7 +289,7 @@
         }
       },
       "InvalidPaymentsRequest": {
-        "description": "`grantId` is not 4 to 40 of `a-z`, `0-9` and `-` (code `invalid_grant_id`), `limit` is not an integer from 1 to 1000 (code `invalid_limit`), or `before` is not a positive integer (code `invalid_before`).",
+        "description": "`grantId` is given and is not 4 to 40 of `a-z`, `0-9` and `-`, as when it is empty (code `invalid_grant_id`), `limit` is not an integer from 1 to 1000 (code `invalid_limit`), or `before` is not a positive integer (code `invalid_before`).",
         "content": {
           "application/json": {
             "schema": {
@@ -403,7 +403,7 @@
           },
           "asset": {
             "type": "string",
-            "description": "The token paid in; 0.0.0 is HBAR.",
+            "description": "The token paid in, the one the indexer reads the grants' accounts in: testnet USDC unless it is set to another.",
             "examples": [
               "0.0.429274"
             ]
@@ -954,7 +954,7 @@
           "null"
         ],
         "format": "date-time",
-        "description": "Everything the Mirror Node showed at this time is in the answer, except in the accounts of finished grants: those are read every tenth pass only, so a payment out of one can show up to ten passes (about ten minutes) later. It is `null` until a pass after a start has read every source as far as it could. It never goes back. While the request feed waits at a `grant.request` the indexer cannot decide on yet (too young for every Mirror Node cluster to show its account, or past the accounts one pass asks about), it stays just before that request, for every list.",
+        "description": "Everything the Mirror Node showed at this time is in the answer, except what moved in a finished grant's account since the indexer last read it. Once a pass that began at least 30 seconds after the grant finished has read the account, it is read every tenth pass only, so such a movement can show up to ten passes (about ten minutes) later. It is `null` until a pass after a start has read every source as far as it could. It never goes back. While the request feed waits at a `grant.request` the indexer cannot decide on yet (too young for every Mirror Node cluster to show its account, or past the accounts one pass asks about), it stays just before that request, for every list.",
         "examples": [
           "2026-12-04T20:24:26.409506486Z"
         ]

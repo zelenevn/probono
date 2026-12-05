@@ -243,15 +243,18 @@ type receiptRef struct {
 
 // listPayments answers /payments: every grant's payments, or with grantId
 // one grant's. An ID no grant has gives an empty list, as a filter that
-// matches nothing does, so the store is not asked about the grant.
+// matches nothing does, so the store is not asked about the grant. A grantId
+// without a value is no grant ID and answers 400: read as no filter, it
+// would list every grant's payments to a client that asked for one grant's.
 func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 	page, ok := readPage(w, r)
 	if !ok {
 		return
 	}
-	grantID := r.URL.Query().Get("grantId")
+	query := r.URL.Query()
+	grantID := query.Get("grantId")
 	var filter url.Values
-	if grantID != "" {
+	if query.Has("grantId") {
 		if !checkGrantID(w, grantID) {
 			return
 		}
