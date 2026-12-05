@@ -1,6 +1,6 @@
 import { PrivateKey } from '@hiero-ledger/sdk'
 import { config, entityIdPattern, MIRROR_NODE_TIMEOUT_MS } from '@probono/shared'
-import { ToolsError } from './errors.ts'
+import { ToolsError, type ToolsReasonCode } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions } from './http.ts'
 
 export const PAYER_ID_ENV = 'AGENT_ACCOUNT_ID'
@@ -10,10 +10,18 @@ export type PayerAccount = { accountId: string; privateKey: PrivateKey }
 
 type Env = Record<string, string | undefined>
 
-function required(env: Env, name: string): string {
+export type AccountSettings = { idName: string; keyName: string; reason: ToolsReasonCode }
+
+const payerSettings: AccountSettings = {
+  idName: PAYER_ID_ENV,
+  keyName: PAYER_KEY_ENV,
+  reason: 'payer_invalid',
+}
+
+function required(env: Env, name: string, reason: ToolsReasonCode): string {
   const value = env[name]?.trim()
   if (!value || value.includes('xxxxx')) {
-    throw new ToolsError('payer_invalid', `environment variable ${name} is not set`)
+    throw new ToolsError(reason, `environment variable ${name} is not set`)
   }
   return value
 }
@@ -36,32 +44,44 @@ async function accountKeyType(accountId: string, options: HttpOptions): Promise<
   return account?.key?._type
 }
 
-function parseKey(build: () => PrivateKey): PrivateKey {
+function parseKey(build: () => PrivateKey, settings: AccountSettings): PrivateKey {
   try {
     return build()
   } catch {
-    throw new ToolsError('payer_invalid', `${PAYER_KEY_ENV} is not a valid private key`)
+    throw new ToolsError(settings.reason, `${settings.keyName} is not a valid private key`)
   }
 }
 
-export async function loadPayerAccount(env: Env, options: HttpOptions = {}): Promise<PayerAccount> {
-  const accountId = required(env, PAYER_ID_ENV)
+export async function loadAccountFrom(
+  env: Env,
+  settings: AccountSettings,
+  options: HttpOptions = {},
+): Promise<PayerAccount> {
+  const { idName, keyName, reason } = settings
+  const accountId = required(env, idName, reason)
   if (!entityIdPattern.test(accountId)) {
-    throw new ToolsError('payer_invalid', `${PAYER_ID_ENV} ${accountId} is not an account id`)
+    throw new ToolsError(reason, `${idName} ${accountId} is not an account id`)
   }
-  const keyText = required(env, PAYER_KEY_ENV).replace(/^0x/, '')
+  const keyText = required(env, keyName, reason).replace(/^0x/, '')
   if (keyText.startsWith('30') && keyText.length > 64) {
-    return { accountId, privateKey: parseKey(() => PrivateKey.fromStringDer(keyText)) }
+    return { accountId, privateKey: parseKey(() => PrivateKey.fromStringDer(keyText), settings) }
   }
   const keyType = await accountKeyType(accountId, options)
   if (keyType === 'ECDSA_SECP256K1') {
-    return { accountId, privateKey: parseKey(() => PrivateKey.fromStringECDSA(keyText)) }
+    return { accountId, privateKey: parseKey(() => PrivateKey.fromStringECDSA(keyText), settings) }
   }
   if (keyType === 'ED25519') {
-    return { accountId, privateKey: parseKey(() => PrivateKey.fromStringED25519(keyText)) }
+    return {
+      accountId,
+      privateKey: parseKey(() => PrivateKey.fromStringED25519(keyText), settings),
+    }
   }
   throw new ToolsError(
-    'payer_invalid',
+    reason,
     `account ${accountId} has key type ${JSON.stringify(keyType)}: expected ED25519 or ECDSA_SECP256K1`,
   )
+}
+
+export function loadPayerAccount(env: Env, options: HttpOptions = {}): Promise<PayerAccount> {
+  return loadAccountFrom(env, payerSettings, options)
 }

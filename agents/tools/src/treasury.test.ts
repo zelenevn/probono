@@ -1,7 +1,7 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PrivateKey, Transaction } from '@hiero-ledger/sdk'
+import { ContractExecuteTransaction, PrivateKey, Transaction } from '@hiero-ledger/sdk'
 import {
   type Message,
   type TopicMessage,
@@ -414,6 +414,26 @@ describe('executeSwap', () => {
     expect(error.transactionId).toBe(submitted[0])
     expect(swaps()).toHaveLength(0)
     expect((await readSwaps(swapsPath))[0]?.status).toBe('failed')
+  })
+
+  it('writes the decision minimum into the signed router call, so the router refuses any output below it', async () => {
+    submitMode = 'refused-on-ledger'
+    const signed: Uint8Array[] = []
+    const base = deps()
+    const current = deps({
+      submit: async (bytes) => {
+        signed.push(bytes)
+        await base.submit(bytes)
+      },
+    })
+    const decisionId = await approved(current)
+    const error = await refusal(executeSwap({ decisionId }, current))
+    expect(error.reason).toBe('swap_failed')
+    const call = Transaction.fromBytes(signed[0] ?? new Uint8Array()) as ContractExecuteTransaction
+    expect(call).toBeInstanceOf(ContractExecuteTransaction)
+    const parameters = Buffer.from(call.functionParameters ?? new Uint8Array()).toString('hex')
+    expect(BigInt(`0x${parameters.slice(8, 72)}`)).toBe(89_100n)
+    expect(call.payableAmount?.toTinybars().toString()).toBe((2n * HBAR).toString())
   })
 
   it('swaps once when the outcome was unknown and the ledger shows the swap later', async () => {

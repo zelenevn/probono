@@ -155,10 +155,10 @@ function chooseAmount(input: FundInput, { gap, room }: { gap: bigint; room: Mand
     : smallest(gap, room.allowed, input.limit)
 }
 
-async function signTransfer(
-  request: GrantRequest,
+export async function signTransfer(
+  request: Pick<GrantRequest, 'account' | 'grantId'>,
   amount: bigint,
-  deps: FundDeps,
+  deps: Pick<FundDeps, 'donor'>,
 ): Promise<Signed> {
   const token = TokenId.fromString(config.usdc.tokenId)
   const donor = AccountId.fromString(deps.donor.accountId)
