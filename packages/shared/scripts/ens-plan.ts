@@ -226,13 +226,19 @@ export function diffRecords(
 
 /** Browser-console snippet that sends the transaction from an injected wallet (decision 0002). */
 export function consoleSnippet(tx: { from: string; to: string; data: Hex; gas: bigint }): string {
+  const chainId = toHex(ens.chainId)
   return [
     `// Paste into the devtools console of any https page with the operator's wallet installed.`,
+    `// Connect first: some wallets (Zerion) refuse to switch chains for a site that is not connected.`,
+    `(async () => {`,
     `const tx = ${JSON.stringify({ from: tx.from, to: tx.to, data: tx.data, gas: toHex(tx.gas) }, null, 2)}`,
-    `await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '${toHex(ens.chainId)}' }] })`,
-    `const [from] = await window.ethereum.request({ method: 'eth_requestAccounts' })`,
-    `if (from.toLowerCase() !== tx.from.toLowerCase()) throw new Error('Select the operator account ' + tx.from)`,
-    `const hash = await window.ethereum.request({ method: 'eth_sendTransaction', params: [tx] })`,
+    `const eth = window.ethereum`,
+    `const [from] = await eth.request({ method: 'eth_requestAccounts' })`,
+    `if (from.toLowerCase() !== tx.from.toLowerCase()) throw new Error('Select the operator account ' + tx.from + ', current: ' + from)`,
+    `try { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '${chainId}' }] }) } catch (e) { console.warn('switch failed:', e.message) }`,
+    `if ((await eth.request({ method: 'eth_chainId' })) !== '${chainId}') throw new Error('Switch the wallet to Sepolia by hand, then paste again')`,
+    `const hash = await eth.request({ method: 'eth_sendTransaction', params: [tx] })`,
     `console.log('https://sepolia.etherscan.io/tx/' + hash)`,
+    `})()`,
   ].join('\n')
 }
