@@ -43,18 +43,46 @@ const statusOf: Partial<Record<ToolsReasonCode, number>> = {
 }
 
 const signerCode = /answered (\d{3}) ([a-z_]+)/
+const limitCodes: ReadonlySet<string> = new Set([
+  'too_many_open_grants',
+  'too_many_open_grants_for_lab',
+  'too_many_grants_for_lab_today',
+])
+const signerReadCodes: ReadonlySet<string> = new Set(['ens_unavailable', 'mirror_unavailable'])
+const runnerSetupCodes: ReadonlySet<string> = new Set([
+  'names_not_from_ens',
+  'lab_key_not_on_account',
+])
+const labCodes: ReadonlySet<string> = new Set([
+  'lab_delisted',
+  'lab_name_mismatch',
+  'lab_name_invalid',
+])
+
+function signerCodeOf(error: SignerAnswerError): string | undefined {
+  return error.reason !== 'signer_error' ? error.reason : signerCode.exec(error.detail)?.[2]
+}
 
 function fromSigner(error: SignerAnswerError): HttpError {
-  if (error.status === 401 || error.status === 403) {
+  const code = signerCodeOf(error)
+  if (code && limitCodes.has(code)) return new HttpError(429, code, error.detail)
+  if (code && signerReadCodes.has(code)) return new HttpError(502, code, error.detail)
+  if (code && runnerSetupCodes.has(code)) {
+    return new HttpError(
+      502,
+      code,
+      `the policy signer refused the web runner's request for a reason in the deployment's settings, not the lab's: ${error.detail}`,
+    )
+  }
+  if (code && labCodes.has(code) && error.status >= 400 && error.status < 500) {
+    return new HttpError(error.status, code, error.detail)
+  }
+  if (error.status === 401 || error.status === 403 || code === 'unauthorized') {
     return new HttpError(
       502,
       'signer_token_rejected',
       `the policy signer refused the web runner's own token; check POLICY_SIGNER_TOKEN in the web runner's configuration (${error.detail})`,
     )
-  }
-  const code = signerCode.exec(error.detail)?.[2]
-  if (error.status >= 400 && error.status < 500 && code) {
-    return new HttpError(error.status, code, error.detail)
   }
   return new HttpError(502, 'signer_error', error.detail)
 }

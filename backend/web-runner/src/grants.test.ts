@@ -137,7 +137,7 @@ describe('grant desk', () => {
     )
     expect(opened).toHaveLength(3)
     expect(await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))).toBe(
-      '409 too_many_open_grants',
+      '429 too_many_open_grants',
     )
     const first = opened[0]?.grantId ?? ''
     signer.views.set(first, grantView(first, { state: 'closed' }))
@@ -264,7 +264,7 @@ describe('grant desk', () => {
     await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
     await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
     expect(await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))).toBe(
-      '409 too_many_open_grants',
+      '429 too_many_open_grants',
     )
     advance(11 * 60_000)
     const listed = (await grants.list(LAB_ACCOUNT)).grants
