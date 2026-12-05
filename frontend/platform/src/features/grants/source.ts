@@ -418,7 +418,7 @@ function toDetail(g: DerivedGrant, ctx: Context, warnings: string[]): GrantDetai
     openedAt: iso(g.openedAt),
     activatedAt: g.fundedAt !== null ? iso(g.fundedAt) : null,
     fundingClosedAt:
-      g.fundedAt !== null ? iso(g.fundedAt) : g.status === 'refunded' ? iso(g.fundBy) : null,
+      g.fundedAt !== null ? iso(g.fundedAt) : g.status === 'expired' ? iso(g.fundBy) : null,
     plan: { publishedAt: iso(g.openedAt), lines: plan, reserve: usdc(g.budget - planned) },
     reserved: usdc(0n),
     remaining: usdc(g.balance ?? g.received - g.spent - g.refunded - g.other),
@@ -455,6 +455,7 @@ function toDetail(g: DerivedGrant, ctx: Context, warnings: string[]): GrantDetai
       to: d.to as string,
       amount: usdc(d.amount),
       at: iso(d.at),
+      memo: d.memo ?? null,
     })),
     records: g.records.map((m) => ({
       label: label[m.body.type] ?? m.body.type,

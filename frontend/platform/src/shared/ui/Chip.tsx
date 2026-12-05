@@ -7,7 +7,6 @@ const TONES: Record<string, Tone> = {
   open: 'info',
   active: 'accent',
   closed: 'neutral',
-  refunded: 'neutral',
   authorised: 'info',
   settled: 'accent',
   matched: 'success',

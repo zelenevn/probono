@@ -25,6 +25,8 @@ export const mirrorTransaction = z.object({
   consensus_timestamp: z.string().regex(/^\d+\.\d{1,9}$/),
   result: z.string(),
   token_transfers: z.array(tokenTransfer).nullish(),
+  /** The transaction memo, base64. Refunds carry `probono:return:<kind>:<grantId>`. */
+  memo_base64: z.string().nullish(),
 })
 export type MirrorTransaction = z.infer<typeof mirrorTransaction>
 
