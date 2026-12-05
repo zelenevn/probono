@@ -108,6 +108,8 @@ MSW loads only through a dynamic `import()` when `VITE_MOCKS=1`. The flag is set
 
 > **Changed, December 4, 2026.** The indexer is public at `https://indexer.fluffyliberta.com` for payments and receipts (T09), and previews and production build with it as `VITE_INDEXER_URL`. `/payments` reads `GET /payments` and `GET /receipts` live, also with `VITE_MOCKS=1`: MSW answers only the paths it has handlers for and lets the others through. When the indexer cannot be read, answers with an error or fails the schema check, the page reads the Mirror Node directly and says so. Grants, donors, decisions and lab usage stay sample data or HCS-derived until the indexer serves them, so `VITE_MOCKS=1` stays on the public platform for now.
 
+> **Changed, December 5, 2026.** Previews and production build with `VITE_MOCKS=0` and read live data only: grants and decisions from HCS, payments and receipts from the indexer with the Mirror Node fallback, providers from ENS. Sample data stays for local dev, the local smoke suite and unit tests via `VITE_MOCKS=1`. Screens whose indexer endpoint is not live yet (lab usage, a donor's funding history) show a calm empty state that points to the live grant list or the donor's live swap decisions instead of an error. The landing page keeps its example grant content, labelled "Example", until a real grant replaces it before the freeze, and links only to live platform pages.
+
 ## Alternatives considered
 
 - **One site with the platform under `/app/*`.** Rejected because the landing page and platform could not be released or rolled back separately during the demo freeze.

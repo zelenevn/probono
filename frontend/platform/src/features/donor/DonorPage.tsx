@@ -15,7 +15,6 @@ import { DecisionListCard } from '../decisions/DecisionList'
 import { SAMPLE_DONOR } from '../decisions/fixtures'
 import { percentOf } from '../decisions/format'
 import l from '../decisions/layout.module.css'
-import { isNotFound } from '../decisions/queries'
 import type { CheckedRequest, CheckId, Donor } from './api'
 import s from './DonorPage.module.css'
 import { MandateForm } from './MandateForm'
@@ -36,9 +35,11 @@ export function DonorPage() {
   const [params, setParams] = useSearchParams()
   const ensName = params.get('donor')?.trim() || (env.mocks ? SAMPLE_DONOR : '')
   const query = useDonor(ensName)
-  // Only an initial miss shows the lookup again. A failed refresh keeps the page and the
-  // mandate form (with any edits) and lets QueryState show the stale-data notice.
-  const notFound = isNotFound(query.error) && query.data === undefined
+  // The donor record is a draft indexer endpoint that is not live yet. An initial miss of any
+  // kind (404, network error, unexpected shape) shows the lookup again with a calm note; the
+  // donor's swap decisions below are read live from HCS either way. A failed refresh keeps the
+  // page and the mandate form (with any edits) and lets QueryState show the stale-data notice.
+  const missing = ensName !== '' && query.isError && query.data === undefined
 
   return (
     <Page>
@@ -60,10 +61,10 @@ export function DonorPage() {
         )}
       </header>
 
-      {ensName === '' || notFound ? (
+      {ensName === '' || missing ? (
         <DonorLookup
           initial={ensName}
-          notFound={notFound}
+          missing={missing}
           onSubmit={(name) => setParams({ donor: name })}
         />
       ) : (
@@ -82,11 +83,11 @@ export function DonorPage() {
 
 function DonorLookup({
   initial,
-  notFound,
+  missing,
   onSubmit,
 }: {
   initial: string
-  notFound: boolean
+  missing: boolean
   onSubmit: (name: string) => void
 }) {
   const id = useId()
@@ -109,12 +110,11 @@ function DonorLookup({
           placeholder="your-fund.donors.probono.eth"
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={notFound ? true : undefined}
           aria-describedby={`${id}-hint`}
         />
-        <p className={notFound ? 'pb-error' : 'pb-hint'} id={`${id}-hint`}>
-          {notFound
-            ? `No donor agent is indexed under ${initial}. Check the name and try again.`
+        <p className="pb-hint" id={`${id}-hint`} role={missing ? 'status' : undefined}>
+          {missing
+            ? `Funding history for ${initial} appears here once the indexer serves it. Meanwhile, this donor's swap decisions are listed below.`
             : 'The platform has no donor sign-in. Enter the name your agent was registered under.'}
         </p>
       </div>

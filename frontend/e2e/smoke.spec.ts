@@ -23,13 +23,9 @@ test('the grant page shows the report section', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Report' })).toBeVisible()
 })
 
-test('the landing report link opens a grant whose report downloads', async ({ page }) => {
-  await page.goto(landing)
-  await page
-    .locator('article.pb-grant[data-state="closed"]')
-    .getByRole('link', { name: 'Read the report' })
-    .click()
-  await expect(page).toHaveURL(/\/grants\/[^/]+#report$/)
+test('the grant report link downloads the report', async ({ page }) => {
+  // The landing page links to live pages only, so this opens the grant's report directly.
+  await page.goto(`${platform}/grants/${grantId}#report`)
   const report = page.locator('#report')
   await expect(report).toBeVisible()
   const link = report.getByRole('link', { name: /^Open report/ })
