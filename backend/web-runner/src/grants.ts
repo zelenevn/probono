@@ -251,7 +251,7 @@ export function createGrantDesk(deps: GrantDeskDeps): GrantDesk {
     const open = (await openGrantsOf(accountId)) + deps.index.pendingFor(accountId).length
     if (open >= MAX_OPEN_GRANTS_HERE) {
       throw new HttpError(
-        409,
+        429,
         'too_many_open_grants',
         `${accountId} has ${open} open or pending grants here; the limit is ${MAX_OPEN_GRANTS_HERE}`,
       )

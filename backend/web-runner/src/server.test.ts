@@ -1,5 +1,10 @@
 import type { AddressInfo } from 'node:net'
-import { SignerAnswerError, ToolsError } from '@probono/tools'
+import {
+  SignerAnswerError,
+  ToolsError,
+  type ToolsReasonCode,
+  toolsReasonCodes,
+} from '@probono/tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HttpError } from './errors.ts'
 import { createRunnerServer, type RunnerDeps } from './server.ts'
@@ -124,6 +129,23 @@ const made = {
   receipt: { status: 'missing' as const, sequenceNumber: null, mismatches: [] },
 }
 
+const reasonCodes: readonly string[] = toolsReasonCodes
+
+const signerCases: [number, string, number, string][] = [
+  [409, 'too_many_open_grants', 429, 'too_many_open_grants'],
+  [409, 'too_many_open_grants_for_lab', 429, 'too_many_open_grants_for_lab'],
+  [429, 'too_many_grants_for_lab_today', 429, 'too_many_grants_for_lab_today'],
+  [502, 'ens_unavailable', 502, 'ens_unavailable'],
+  [502, 'mirror_unavailable', 502, 'mirror_unavailable'],
+  [403, 'names_not_from_ens', 502, 'names_not_from_ens'],
+  [403, 'lab_key_not_on_account', 502, 'lab_key_not_on_account'],
+  [401, 'unauthorized', 502, 'signer_token_rejected'],
+  [403, 'lab_delisted', 403, 'lab_delisted'],
+  [403, 'lab_name_mismatch', 403, 'lab_name_mismatch'],
+  [400, 'lab_name_invalid', 400, 'lab_name_invalid'],
+  [400, 'invalid_request', 502, 'signer_error'],
+]
+
 const signedIn = { authorization: `Bearer ${TOKEN}`, origin: ORIGIN }
 
 describe('web runner server', () => {
@@ -201,11 +223,6 @@ describe('web runner server', () => {
       [new ToolsError('resolver_failed', 'rpc down'), 502, 'resolver_failed'],
       [new ToolsError('signer_refused', 'not_in_plan'), 403, 'not_in_plan'],
       [
-        new SignerAnswerError(409, 'POST /grants answered 409 too_many_open_grants: 3 open'),
-        409,
-        'too_many_open_grants',
-      ],
-      [
         new SignerAnswerError(500, 'POST /grants answered 500 internal_error: x'),
         502,
         'signer_error',
@@ -221,6 +238,18 @@ describe('web runner server', () => {
         'signer_token_rejected',
       ],
       [new ToolsError('endpoint_invalid', 'not a URL'), 502, 'endpoint_invalid'],
+      ...signerCases.map(
+        ([status, code, expectedStatus, expectedCode]) =>
+          [
+            new SignerAnswerError(status, `POST /grants answered ${status} ${code}: detail`, {
+              reason: reasonCodes.includes(code as ToolsReasonCode)
+                ? (code as ToolsReasonCode)
+                : 'signer_error',
+            }),
+            expectedStatus,
+            expectedCode,
+          ] as [ToolsError, number, string],
+      ),
     ]
     for (const [error, status, code] of cases) {
       const { send } = await start({

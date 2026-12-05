@@ -146,10 +146,15 @@ curl -X POST https://probono-web-runner.zlnck.dev/grants -H "authorization: Bear
 | 400 | `name_not_a_lab` | The name is not under `labs.probono.eth` |
 | 404 | `name_unresolved` | The name does not resolve |
 | 403 | `name_not_yours` | The name resolves to another account |
-| 403 | `lab_delisted` | The name's status is `delisted` |
-| 409 | `too_many_open_grants` | The account has 3 open grants here, or the signer's own limit is reached (its code passes through) |
-| 502 | `resolver_failed`, `signer_unreachable`, `signer_error`, `mirror_error` | ENS, the signer or the Mirror Node could not be read |
+| 403 | `lab_delisted` | The name's status is `delisted` (the runner's own check, or the signer's, code unchanged) |
+| 403, 400 | `lab_name_mismatch`, `lab_name_invalid` | The signer refused the lab name; its status and code are passed on unchanged |
+| 429 | `too_many_open_grants` | The account has 3 open or pending grants here, or the signer's limit of open grants is reached |
+| 429 | `too_many_open_grants_for_lab`, `too_many_grants_for_lab_today` | The signer's per-lab limits; its code is passed on unchanged |
+| 502 | `resolver_failed`, `signer_unreachable`, `mirror_error` | ENS, the signer or the Mirror Node could not be read by the runner |
+| 502 | `ens_unavailable`, `mirror_unavailable` | The signer could not read ENS or the Mirror Node |
+| 502 | `names_not_from_ens`, `lab_key_not_on_account` | The signer refused for a reason in the deployment's settings, not the lab's: it does not read names from ENS, or the runner's grant-key setup does not match what the signer expects |
 | 502 | `signer_token_rejected` | The signer refused the web runner's own token: `POLICY_SIGNER_TOKEN` in the runner's configuration is wrong |
+| 502 | `signer_error` | Any other refusal or failure of the signer, including a 4xx that can only mean the runner's request was wrong |
 
 ### `GET /grants`
 
