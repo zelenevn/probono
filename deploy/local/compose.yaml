@@ -128,6 +128,8 @@ services:
       INDEXER_ADDR: 0.0.0.0:8084
       INDEXER_DATABASE_URL: postgres://indexer:${INDEXER_DB_PASSWORD}@indexer-db:5432/indexer
       INDEXER_ESCROW_ACCOUNT: ${LAB_ACCOUNT_ID:?run ./setup.sh first}
+      INDEXER_OPERATOR_ACCOUNT: ${HEDERA_OPERATOR_ID:?run ./setup.sh first}
+      INDEXER_REQUEST_FEED: ${REQUEST_FEED_TOPIC_ID:?run ./setup.sh first}
       INDEXER_RECEIPT_TOPIC: ${RECEIPT_LOG_TOPIC_ID:?run ./setup.sh first}
       INDEXER_POLL_INTERVAL: ${INDEXER_POLL_INTERVAL:-15s}
       INDEXER_CORS_ORIGINS: "*"
