@@ -43,7 +43,12 @@ export type FakeSigner = SignerClient & {
   opened: { labGrantKey: string; labAccountId: string }[]
   views: Map<string, GrantView>
   accountKeys: Map<string, { _type: string; key: string }>
+  labAccounts: Map<string, string>
   mirrorFetch: typeof fetch
+  grants: {
+    list(): Promise<{ grantId: string; account: string }[]>
+    labAccountOf(grantId: string): Promise<string | null>
+  }
 }
 
 export function grantView(grantId: string, overrides: Partial<GrantView> = {}): GrantView {
@@ -62,17 +67,25 @@ export function fakeSigner(): FakeSigner {
   const opened: FakeSigner['opened'] = []
   const views = new Map<string, GrantView>()
   const accountKeys = new Map<string, { _type: string; key: string }>()
+  const labAccounts = new Map<string, string>()
   let next = 1
   const signer: FakeSigner = {
     opened,
     views,
     accountKeys,
+    labAccounts,
+    grants: {
+      list: async () =>
+        [...views.values()].map((view) => ({ grantId: view.grantId, account: view.account })),
+      labAccountOf: async (grantId) => labAccounts.get(grantId) ?? null,
+    },
     async openGrant(labGrantKey, labAccountId) {
       opened.push({ labGrantKey, labAccountId })
       const serial = next++
       const grantId = `grant-${serial.toString(16).padStart(16, '0')}`
       const accountId = `0.0.${9000 + serial}`
       accountKeys.set(accountId, grantMirrorKey(labGrantKey))
+      labAccounts.set(grantId, labAccountId)
       views.set(grantId, grantView(grantId, { account: accountId }))
       return { grantId, accountId, transactionId: `0.0.2-1796388464-00000000${serial}` }
     },

@@ -105,6 +105,7 @@ const listed = {
   labName: 'amr-lab.labs.probono.eth',
   transactionId: '0.0.2-1796388464-000000001',
   openedAt: '2026-12-05T18:00:00.000Z',
+  status: 'open' as const,
   signer: {
     state: 'awaiting_request' as const,
     budget: null,

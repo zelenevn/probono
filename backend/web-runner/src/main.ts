@@ -12,6 +12,7 @@ import { createQuoter } from './quotes.ts'
 import { createRunnerServer } from './server.ts'
 import { createSessions } from './sessions.ts'
 import { loadSettings } from './settings.ts'
+import { signerGrantReader } from './signer-grants.ts'
 
 async function start(): Promise<void> {
   const settings = loadSettings(process.env)
@@ -25,6 +26,7 @@ async function start(): Promise<void> {
   const grants = createGrantDesk({
     index,
     signer,
+    signerGrants: signerGrantReader({ url: settings.signerUrl }),
     resolve,
     keysDir: join(settings.stateDir, 'grant-keys'),
     policyKeyHex: settings.policyKeyHex,

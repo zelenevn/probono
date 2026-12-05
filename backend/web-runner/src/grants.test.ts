@@ -1,5 +1,6 @@
-import { stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SignerAnswerError, ToolsError } from '@probono/tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   fakeNames,
@@ -27,16 +28,38 @@ async function desk(names = fakeNames({ [LAB_NAME]: { account: LAB_ACCOUNT, stat
   remove = scratch.remove
   const signer = fakeSigner()
   const index = await GrantIndex.open(join(scratch.dir, 'grants.json'))
+  const lines: string[] = []
+  let now = Date.parse('2026-12-05T18:00:00.000Z')
+  let mirrorDown = false
   const grants = createGrantDesk({
     index,
     signer,
+    signerGrants: signer.grants,
     resolve: names,
     keysDir: join(scratch.dir, 'grant-keys'),
     policyKeyHex: POLICY_KEY_HEX,
-    mirror: { fetch: signer.mirrorFetch },
-    now: () => Date.parse('2026-12-05T18:00:00.000Z'),
+    mirror: {
+      fetch: async (input, init) =>
+        mirrorDown ? new Response('down', { status: 503 }) : signer.mirrorFetch(input, init),
+      sleep: async () => undefined,
+    },
+    now: () => now,
+    logError: (line) => lines.push(line),
   })
-  return { grants, signer, index, dir: scratch.dir }
+  return {
+    grants,
+    signer,
+    index,
+    lines,
+    dir: scratch.dir,
+    keysDir: join(scratch.dir, 'grant-keys'),
+    advance: (ms: number) => {
+      now += ms
+    },
+    setMirrorDown: (down: boolean) => {
+      mirrorDown = down
+    },
+  }
 }
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -44,6 +67,7 @@ async function refusal(promise: Promise<unknown>): Promise<string> {
     await promise
   } catch (error) {
     if (error instanceof HttpError) return `${error.status} ${error.code}`
+    if (error instanceof ToolsError) return `tools ${error.reason}`
     throw error
   }
   return 'accepted'
@@ -143,6 +167,7 @@ describe('grant desk', () => {
           labName: LAB_NAME,
           transactionId: opened.transactionId,
           openedAt: '2026-12-05T18:00:00.000Z',
+          status: 'open',
           signer: {
             state: 'open',
             budget: '1000',
@@ -171,5 +196,107 @@ describe('grant desk', () => {
     } catch (error) {
       expect((error as HttpError).code).toBe('unknown_grant')
     }
+  })
+
+  it('saves a pending record and the grant key before it calls the signer', async () => {
+    const { grants, signer, dir, keysDir } = await desk()
+    const original = signer.openGrant.bind(signer)
+    let seen: { pending: unknown[]; keyMode: number } | undefined
+    signer.openGrant = async (labGrantKey, labAccountId) => {
+      const stored = JSON.parse(await readFile(join(dir, 'grants.json'), 'utf8'))
+      const keyMode = (await stat(join(keysDir, `pending-${labGrantKey}.json`))).mode & 0o777
+      seen = { pending: stored.pending, keyMode }
+      return original(labGrantKey, labAccountId)
+    }
+    const opened = await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
+    expect(seen?.pending).toHaveLength(1)
+    expect(seen?.keyMode).toBe(0o600)
+    expect(JSON.stringify(seen?.pending)).not.toContain('privateKey')
+    expect(await readdir(keysDir)).toEqual([`${opened.grantId}.json`])
+    const stored = JSON.parse(await readFile(join(dir, 'grants.json'), 'utf8'))
+    expect(stored.pending).toEqual([])
+  })
+
+  it('settles a grant whose signer call had an unknown outcome against the signer’s grants', async () => {
+    const { grants, signer, keysDir } = await desk()
+    const original = signer.openGrant.bind(signer)
+    signer.openGrant = async (labGrantKey, labAccountId) => {
+      await original(labGrantKey, labAccountId)
+      throw new ToolsError('signer_unreachable', 'POST /grants: request timed out')
+    }
+    expect(await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))).toBe(
+      'tools signer_unreachable',
+    )
+    signer.openGrant = original
+    const [settled] = (await grants.list(LAB_ACCOUNT)).grants
+    expect(settled).toMatchObject({
+      grantId: 'grant-0000000000000001',
+      accountId: '0.0.9001',
+      status: 'open',
+      transactionId: null,
+    })
+    expect(await readdir(keysDir)).toEqual(['grant-0000000000000001.json'])
+    expect((await stat(join(keysDir, 'grant-0000000000000001.json'))).mode & 0o777).toBe(0o600)
+    expect(grants.ownGrant(LAB_ACCOUNT, 'grant-0000000000000001').grantId).toBe(
+      'grant-0000000000000001',
+    )
+  })
+
+  it('counts and shows a pending grant, and gives it up after ten minutes but keeps its key', async () => {
+    const { grants, signer, keysDir, advance } = await desk()
+    const original = signer.openGrant.bind(signer)
+    signer.openGrant = async () => {
+      throw new ToolsError('signer_unreachable', 'POST /grants: connection reset')
+    }
+    await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))
+    signer.openGrant = original
+    expect((await grants.list(LAB_ACCOUNT)).grants).toEqual([
+      {
+        grantId: null,
+        accountId: null,
+        labName: LAB_NAME,
+        transactionId: null,
+        openedAt: '2026-12-05T18:00:00.000Z',
+        status: 'pending',
+        signer: null,
+      },
+    ])
+    await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
+    await grants.open(LAB_ACCOUNT, { labName: LAB_NAME })
+    expect(await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))).toBe(
+      '409 too_many_open_grants',
+    )
+    advance(11 * 60_000)
+    const listed = (await grants.list(LAB_ACCOUNT)).grants
+    expect(listed.map((grant) => grant.status)).toEqual(['open', 'open'])
+    expect((await readdir(keysDir)).filter((name) => name.startsWith('pending-'))).toHaveLength(1)
+  })
+
+  it('drops the pending record and its key when the signer refuses outright', async () => {
+    const { grants, signer, keysDir } = await desk()
+    signer.openGrant = async () => {
+      throw new SignerAnswerError(409, 'POST /grants answered 409 too_many_open_grants: 3 open')
+    }
+    expect(await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))).toBe(
+      'tools signer_error',
+    )
+    expect((await grants.list(LAB_ACCOUNT)).grants).toEqual([])
+    expect(await readdir(keysDir)).toEqual([])
+  })
+
+  it('keeps a grant pending when the Mirror Node check fails after the account exists', async () => {
+    const { grants, keysDir, setMirrorDown, lines } = await desk()
+    setMirrorDown(true)
+    expect(await refusal(grants.open(LAB_ACCOUNT, { labName: LAB_NAME }))).toBe(
+      'tools mirror_error',
+    )
+    const [pending] = (await grants.list(LAB_ACCOUNT)).grants
+    expect(pending).toMatchObject({ grantId: 'grant-0000000000000001', status: 'pending' })
+    expect(lines.join('\n')).toContain('grant-0000000000000001')
+    expect(lines.join('\n')).not.toMatch(/302e0201|privateKey/)
+    setMirrorDown(false)
+    const [open] = (await grants.list(LAB_ACCOUNT)).grants
+    expect(open).toMatchObject({ grantId: 'grant-0000000000000001', status: 'open' })
+    expect(await readdir(keysDir)).toEqual(['grant-0000000000000001.json'])
   })
 })

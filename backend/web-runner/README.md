@@ -16,7 +16,7 @@ Its state folder (`WEB_RUNNER_STATE_DIR`) holds, all written atomically:
 
 | Path | What |
 | --- | --- |
-| `grants.json` | The grants opened here: grant ID, grant account, lab account, lab name, creation transaction, time |
+| `grants.json` | The grants opened here (grant ID, grant account, lab account, lab name, creation transaction, time), and the pending ones: a grant being opened, recorded with the path of its key file before the signer is called |
 | `grant-keys/<grantId>.json` | The grant's lab key, mode 0600, in a folder with mode 0700, written by `openGrant` of `@probono/tools` |
 | `calls/<grantId>.json` | Every paid call of the grant: prompt, answer, amount, transaction, receipt state |
 | `records/<transactionId>.json` | The call records the tools keep for the receipt check |
@@ -58,7 +58,7 @@ All answers are JSON unless stated. Errors are `{"error":"<code>","detail":"<tex
 | `POST /session` | Body `{accountId, message, signatureMap}`. `201 {token, accountId, expiresAt}` |
 | `POST /quotes` | Body `{providerName, model}`. `200 {providerName, model, unitPrice, payTo, maxOutputTokens}` |
 | `POST /grants` | Body `{labName}`. `201 {grantId, accountId, transactionId}` |
-| `GET /grants` | `200 {grants: [{grantId, accountId, labName, transactionId, openedAt, signer}]}` |
+| `GET /grants` | `200 {grants: [{grantId, accountId, labName, transactionId, openedAt, status, signer}]}` |
 | `POST /grants/{grantId}/calls` | Body `{providerName, model, prompt}`. `201 {callId, answer, amount, transactionId, receipt}` |
 | `GET /grants/{grantId}/calls` | `200 {grantId, calls: [...]}`, oldest first |
 | `GET /grants/{grantId}/report` | `200` HTML page, `text/html; charset=utf-8` |
@@ -130,7 +130,9 @@ Refusals come from the tools with their own codes: `404 name_unresolved`, `409 p
 
 ### `POST /grants`
 
-Accepted when `labName` is under `labs.probono.eth`, resolves to the session's account, is not delisted, and the account has fewer than 3 open grants here (awaiting a request, open or active at the signer). The runner makes the grant's key, opens the grant at the signer with its token and the session's account as the lab account, checks on the Mirror Node that the new account's key is `policy AND (lab OR refund)` with this key, and files the key under the grant.
+Accepted when `labName` is under `labs.probono.eth`, resolves to the session's account, is not delisted, and the account has fewer than 3 open or pending grants here (open means awaiting a request, open or active at the signer). The runner makes the grant's key (mode 0600) and saves a pending record of it before it calls the signer; then it opens the grant at the signer with its token and the session's account as the lab account, checks on the Mirror Node that the new account's key is `policy AND (lab OR refund)` with this key, files the key under the grant and completes the record.
+
+A key is never lost for an account that exists. If the signer refuses outright (a 4xx), the pending record and its key are removed. If the outcome is unknown (the signer could not be reached, or it answered but the Mirror Node check or a write failed), the record stays pending, counts toward the limit and is listed with `status: "pending"`. On the account's next request the runner settles it: it looks for the grant among the signer's `GET /grants` (a grant for this lab account whose account key holds the pending key) and completes it. A pending record the signer still does not show after 10 minutes is dropped; its key file stays on disk.
 
 ```sh
 curl -X POST https://probono-web-runner.zlnck.dev/grants -H "authorization: Bearer $TOKEN" \
@@ -158,7 +160,7 @@ curl https://probono-web-runner.zlnck.dev/grants -H "authorization: Bearer $TOKE
 #   "signer":{"state":"active","budget":"100000","accepted":"100000","spent":"0","fundBy":1796400000,"spendBy":1796500000}}]}
 ```
 
-`signer` is the signer's `GET /grants/{id}` for the grant; `budget`, `fundBy` and `spendBy` are null until the request is on the feed. Oldest first.
+`status` is `open` or `pending`. `signer` is the signer's `GET /grants/{id}` for an open grant, null for a pending one; `budget`, `fundBy` and `spendBy` are null until the request is on the feed. A pending grant has `grantId` and `accountId` null until the signer's answer is known, and `transactionId` is null for a grant settled from the signer's list. Open grants first, oldest first.
 
 ### `POST /grants/{grantId}/calls`
 

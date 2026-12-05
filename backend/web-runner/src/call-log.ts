@@ -40,7 +40,7 @@ function isKeptCall(value: unknown): value is KeptCall {
 export class CallLog {
   readonly #dir: string
   readonly #cache = new Map<string, KeptCall[]>()
-  readonly #perGrant = oneAtATimePer<void>()
+  readonly #perGrant = oneAtATimePer()
 
   private constructor(dir: string) {
     this.#dir = dir

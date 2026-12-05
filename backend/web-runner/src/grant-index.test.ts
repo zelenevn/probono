@@ -48,4 +48,20 @@ describe('GrantIndex', () => {
     await import('node:fs/promises').then((fs) => fs.writeFile(broken, '{'))
     await expect(GrantIndex.open(broken)).rejects.toThrow(/cannot be read/)
   })
+
+  it('changes nothing in memory when the file cannot be written', async () => {
+    const scratch = await scratchDir()
+    remove = scratch.remove
+    const fs = await import('node:fs/promises')
+    const locked = join(scratch.dir, 'locked')
+    await fs.mkdir(locked)
+    const index = await GrantIndex.open(join(locked, 'grants.json'))
+    await fs.chmod(locked, 0o500)
+    try {
+      await expect(index.add(record('grant-0000000000000001', '0.0.5005'))).rejects.toThrow()
+      expect(index.find('grant-0000000000000001')).toBeUndefined()
+    } finally {
+      await fs.chmod(locked, 0o700)
+    }
+  })
 })

@@ -48,6 +48,7 @@ async function world(overrides: Partial<CallDeskDeps> = {}) {
   const grants = createGrantDesk({
     index: await GrantIndex.open(join(scratch.dir, 'grants.json')),
     signer,
+    signerGrants: signer.grants,
     resolve: names,
     keysDir,
     policyKeyHex: POLICY_KEY_HEX,
