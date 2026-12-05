@@ -64,6 +64,17 @@ out=$(docker run --rm --network "$net" -e PROBONO_DB_HOST="$db" -e PROBONO_DB_AD
 echo "$out"
 [ "$(echo "$out" | grep -c 'is empty; skipping')" -eq 6 ] || fail "not every login was skipped"
 
+echo "== a schema that exists and belongs to someone else"
+docker exec "$db" psql -U probono_admin -d probono -qc "create schema auditor authorization probono_admin"
+if out=$(run_setup 2>&1); then
+  fail "db-setup took over a schema owned by someone else"
+fi
+echo "$out"
+echo "$out" | grep -q 'schema auditor exists and is owned by probono_admin' || fail "the refusal does not name the schema and its owner"
+[ "$(docker exec "$db" psql -U probono_admin -d probono -qAt -c "select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'auditor'")" = probono_admin ] \
+  || fail "the schema changed owner"
+docker exec "$db" psql -U probono_admin -d probono -qc "drop schema auditor"
+
 echo "== first run"
 first=$(run_setup 2>&1)
 echo "$first"

@@ -32,7 +32,7 @@ for name in indexer auditor policy_signer platform_api web_runner provider_gatew
     echo "db-setup: $variable is empty; skipping login $name"
     continue
   fi
-  psql -X -q -v ON_ERROR_STOP=1 -v login="$name" -v source="$variable" <<'SQL'
+  if ! psql -X -q -v ON_ERROR_STOP=1 -v login="$name" -v source="$variable" <<'SQL'
 \set VERBOSITY terse
 set client_min_messages = warning;
 \getenv secret :source
@@ -40,11 +40,20 @@ select format('create role %I login', :'login')
 where not exists (select from pg_roles where rolname = :'login') \gexec
 select format('alter role %I with login nosuperuser nocreatedb nocreaterole noinherit password %L', :'login', :'secret') \gexec
 \unset secret
+select format(
+  'do $refuse$ begin raise exception %L; end $refuse$',
+  format('schema %s exists and is owned by %s, not by %s; db-setup does not take it over',
+    n.nspname, pg_get_userbyid(n.nspowner), :'login'))
+from pg_namespace n
+where n.nspname = :'login' and n.nspowner <> (select oid from pg_roles where rolname = :'login') \gexec
 select format('create schema if not exists %I authorization %I', :'login', :'login') \gexec
-select format('alter schema %I owner to %I', :'login', :'login') \gexec
 select format('revoke all on schema %I from public', :'login') \gexec
 select format('alter role %I set search_path = %I', :'login', :'login') \gexec
 SQL
+  then
+    echo "db-setup: stopped at login $name" >&2
+    exit 1
+  fi
   echo "db-setup: login $name and schema $name are ready"
 done
 
