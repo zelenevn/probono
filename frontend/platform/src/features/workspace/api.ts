@@ -142,13 +142,15 @@ export const makeCall = (
   })
 
 const historyEntry = call.extend({
+  answer: z.string().nullable(),
+  outcome: z.string().optional(),
   providerName: z.string(),
   model: z.string(),
   prompt: z.string(),
   createdAt: z.string().optional(),
 })
 export type CallRecord = z.infer<typeof historyEntry>
-const history = z.union([
+export const callHistory = z.union([
   z.object({ calls: z.array(historyEntry) }).transform((v) => v.calls),
   z.array(historyEntry),
 ])
@@ -159,7 +161,7 @@ export const fetchCalls = (
   grantId: string,
   signal?: AbortSignal,
 ) =>
-  serviceJson(runnerUrl(config, `/grants/${encodeURIComponent(grantId)}/calls`), history, {
+  serviceJson(runnerUrl(config, `/grants/${encodeURIComponent(grantId)}/calls`), callHistory, {
     token,
     signal,
   })
