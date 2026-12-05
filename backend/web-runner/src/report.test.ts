@@ -38,6 +38,15 @@ const unanswered: KeptCall = {
   createdAt: '2026-12-05T18:02:00.000Z',
 }
 
+const pending: KeptCall = {
+  ...answered,
+  callId: 'call-0000000000000003',
+  prompt: 'third',
+  transactionId: '0.0.7162784-1796388466-000000003',
+  receipt: { status: 'pending', sequenceNumber: null, mismatches: [] },
+  createdAt: '2026-12-05T18:03:00.000Z',
+}
+
 describe('renderCallReport', () => {
   it('gives the same bytes for the same calls', () => {
     const first = renderCallReport(grant, [answered, unanswered])
@@ -71,6 +80,12 @@ describe('renderCallReport', () => {
     expect(html).toContain('2 calls')
     expect(html).toContain('0.0125 USDC')
     expect(html).toContain('1 of 2 receipts matched')
+  })
+
+  it('shows a pending receipt and gives the same bytes for the same pending calls', () => {
+    const html = renderCallReport(grant, [answered, pending])
+    expect(html).toContain('receipt pending')
+    expect(renderCallReport({ ...grant }, [{ ...answered }, { ...pending }])).toBe(html)
   })
 
   it('says so when there are no calls', () => {

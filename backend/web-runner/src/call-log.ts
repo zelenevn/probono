@@ -4,7 +4,7 @@ import { readJsonFile, writeJsonFile } from './json-file.ts'
 import { oneAtATimePer } from './one-at-a-time.ts'
 
 export type ReceiptState = {
-  status: 'matched' | 'mismatched' | 'missing' | 'unreadable' | 'unchecked'
+  status: 'matched' | 'mismatched' | 'pending' | 'missing' | 'unreadable' | 'unchecked'
   sequenceNumber: number | null
   mismatches: string[]
   reason?: string

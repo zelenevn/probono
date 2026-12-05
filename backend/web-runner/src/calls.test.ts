@@ -23,7 +23,13 @@ import {
   receiptLog,
 } from '../test/support/payments.ts'
 import { CallLog } from './call-log.ts'
-import { CALLS_PER_MINUTE, type CallDeskDeps, createCallDesk, MAX_PROMPT_LENGTH } from './calls.ts'
+import {
+  CALLS_PER_MINUTE,
+  type CallDeskDeps,
+  createCallDesk,
+  MAX_PROMPT_LENGTH,
+  RECEIPT_GRACE_SECONDS,
+} from './calls.ts'
 import { HttpError } from './errors.ts'
 import { GrantIndex } from './grant-index.ts'
 import { createGrantDesk } from './grants.ts'
@@ -131,7 +137,7 @@ describe('call desk', () => {
       answer: 'Two is the only even prime.',
       amount: '10000',
       transactionId: expect.stringMatching(/^0\.0\.\d+-\d+-\d+$/),
-      receipt: { status: 'missing', sequenceNumber: null, mismatches: [] },
+      receipt: { status: 'pending', sequenceNumber: null, mismatches: [] },
     })
     expect([gateway.quoted, gateway.paid]).toEqual([1, 1])
     const request = {
@@ -163,6 +169,52 @@ describe('call desk', () => {
         },
       ],
     })
+  })
+
+  it('holds a receipt not on the topic yet as pending for the grace period, then as missing, until a read finds it', async () => {
+    const { calls, grantId, setReceipts, advance } = await world()
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(made.receipt).toEqual({ status: 'pending', sequenceNumber: null, mismatches: [] })
+    advance(RECEIPT_GRACE_SECONDS * 1000 - 1)
+    expect((await calls.list(LAB_ACCOUNT, grantId)).calls[0]?.receipt.status).toBe('pending')
+    advance(1)
+    expect((await calls.list(LAB_ACCOUNT, grantId)).calls[0]?.receipt.status).toBe('missing')
+    expect(await calls.report(LAB_ACCOUNT, grantId)).toContain('receipt missing')
+    const request = {
+      model: 'm-1',
+      template: 'chatml',
+      messages: [{ role: 'user' as const, content: body.prompt }],
+      seed: 0,
+      temperature: 0 as const,
+      maxTokens: 256,
+    }
+    setReceipts(
+      receiptLog([{ txId: made.transactionId, request, answer: made.answer, amount: '10000' }]),
+    )
+    expect((await calls.list(LAB_ACCOUNT, grantId)).calls[0]?.receipt).toEqual({
+      status: 'matched',
+      sequenceNumber: 1,
+      mismatches: [],
+    })
+  })
+
+  it('finds a pending receipt on a later read within the grace period', async () => {
+    const { calls, grantId, setReceipts, advance } = await world()
+    const made = await calls.call(LAB_ACCOUNT, grantId, body)
+    expect(await calls.report(LAB_ACCOUNT, grantId)).toContain('receipt pending')
+    advance(10_000)
+    const request = {
+      model: 'm-1',
+      template: 'chatml',
+      messages: [{ role: 'user' as const, content: body.prompt }],
+      seed: 0,
+      temperature: 0 as const,
+      maxTokens: 256,
+    }
+    setReceipts(
+      receiptLog([{ txId: made.transactionId, request, answer: made.answer, amount: '10000' }]),
+    )
+    expect((await calls.list(LAB_ACCOUNT, grantId)).calls[0]?.receipt.status).toBe('matched')
   })
 
   it('passes a signer refusal through with the signer’s reason and keeps no call', async () => {
