@@ -9,7 +9,7 @@ on:
     paths:
       - backend/indexer/**
       - .github/workflows/indexer.yml
-      # The receipt tests read the schema's fixtures.
+      # The receipt and grant tests read the schema's fixtures.
       - packages/shared/fixtures/**
   pull_request:
     paths:
