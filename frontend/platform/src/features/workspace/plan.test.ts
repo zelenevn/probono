@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { canonicalJson } from '../../shared/canonical'
+import { checkStored } from './api'
 import {
   budgetOf,
   buildGrantRequest,
@@ -138,5 +139,19 @@ describe('helpers', () => {
   it('explains refusal codes, and 502 as not the user fault', () => {
     expect(reasonText('over_budget')).toMatch(/budget/)
     expect(reasonText('whatever', 502)).toMatch(/isn't your fault/)
+  })
+})
+
+describe('checkStored', () => {
+  const sha = 'a'.repeat(64)
+  it('passes the upload through when the service kept the same bytes', () => {
+    const up = { url: 'https://x/specs/g.md', sha256: sha, bytes: 10 }
+    expect(checkStored(up, sha, 10)).toBe(up)
+  })
+  it('refuses a different hash or size', () => {
+    expect(() => checkStored({ url: 'u', sha256: 'b'.repeat(64), bytes: 10 }, sha, 10)).toThrow(
+      /different bytes/,
+    )
+    expect(() => checkStored({ url: 'u', sha256: sha, bytes: 11 }, sha, 10)).toThrow()
   })
 })

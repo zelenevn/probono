@@ -48,10 +48,11 @@ export const ACCOUNT_ID = /^0\.0\.[1-9][0-9]*$/
 export async function readAgentAccount(
   accountId: string,
   signal?: AbortSignal,
+  /** USDC's token ID: from GET /config when it loaded. */
+  tokenId: string = probono.usdc.tokenId,
 ): Promise<AgentAccount> {
   // Sample accounts are answered by MSW (VITE_MOCKS=1): wait for it, as indexer reads do.
   await mocksReady
-  const tokenId = probono.usdc.tokenId
   const [info, tokens] = await Promise.all([
     mirrorGet(`/api/v1/accounts/${accountId}`, accountBody, signal),
     mirrorGet(`/api/v1/accounts/${accountId}/tokens?token.id=${tokenId}`, tokenRows, signal),

@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useState } from 'react'
 import { useSearchParams } from 'react-router'
+import { networkFrom, usePlatformConfig } from '../../integrations/platform'
 import { probono } from '../../integrations/probono'
 import { type Amount, formatAmount } from '../../shared/amount'
 import { hashscanAccount } from '../../shared/explorer'
@@ -146,6 +147,7 @@ function OwnerActions({
   onDone: () => void
 }) {
   const ownerQuery = useAgentAccount(owner)
+  const { usdc } = networkFrom(usePlatformConfig().data)
   const [action, setAction] = useState<Action | null>(null)
   const tx = useTransaction(() => onDone())
 
@@ -170,7 +172,7 @@ function OwnerActions({
         const plan = withdrawPlan(
           agent,
           { accountId: owner, usdcAssociated: ownerAccount.usdc !== null },
-          probono.usdc,
+          usdc,
         )
         const choose = (next: Action) => {
           tx.reset()

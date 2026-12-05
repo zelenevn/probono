@@ -201,7 +201,20 @@ export function SwapStep({
             phase={tx.phase}
             error={tx.error}
             tx={tx.tx}
-            onConfirm={() => void tx.send(intent)}
+            onConfirm={() => {
+              // The quote may have aged since it was shown: refuse a stale one, and give the
+              // wallet the full deadline from the moment of confirming.
+              if (!quote || !verdict?.ok || Date.now() / 1000 > Number(quote.deadline) - 10) {
+                setQuote(null)
+                setError('The quote is out of date. Get a new quote; nothing was swapped.')
+                return
+              }
+              const deadline = BigInt(Math.floor(Date.now() / 1000) + SWAP_DEADLINE_SECONDS)
+              void tx.send({
+                ...intent,
+                data: encodeSwap(verdict.minOut, route, wallet.evmAddress, deadline),
+              })
+            }}
             onCancel={() => {
               tx.reset()
               setQuote(null)

@@ -1,4 +1,5 @@
 import type { AppKit } from '@reown/appkit'
+import { probono } from '../../integrations/probono'
 import { toMirrorTxId } from '../txid'
 import type { TransactionIntent } from './intents'
 import { HEDERA_NETWORK, toAccountId, type WalletDriver } from './types'
@@ -31,6 +32,8 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
     import('@reown/appkit'),
     import('@hiero-ledger/sdk'),
   ])
+
+  let client: InstanceType<typeof sdk.Client> | undefined
 
   /** Builds the SDK transaction for an intent, paid by `payer`, frozen for testnet. */
   function buildTransaction(payer: string, intent: TransactionIntent) {
@@ -87,7 +90,8 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
         break
     }
     tx.setTransactionId(TransactionId.generate(AccountId.fromString(payer)))
-    return tx.freezeWith(sdk.Client.forTestnet())
+    client ??= sdk.Client.forTestnet()
+    return tx.freezeWith(client)
   }
 
   const testnet = HederaChainDefinition.Native.Testnet
@@ -200,7 +204,9 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
         signerAccountId: `${HEDERA_NETWORK}:${accountId}`,
         transactionList: transactionToBase64String(transaction),
       })
-      return { transactionId: toMirrorTxId(String(result.transactionId)) }
+      const transactionId = toMirrorTxId(String(result.transactionId))
+      await waitForResult(transactionId)
+      return { transactionId }
     },
 
     onAccountChange(listener) {
@@ -223,4 +229,34 @@ function hexToBytes(hex: string): Uint8Array {
   for (let i = 0; i < bytes.length; i++)
     bytes[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16)
   return bytes
+}
+
+/** How long to wait for the Mirror Node to report a submitted transaction's final result. */
+const RESULT_WAIT_MS = 60_000
+
+/**
+ * The wallet answers once the network accepts the transaction, before it runs. Waits until the
+ * Mirror Node reports the result and throws with the result code unless it is SUCCESS, so a
+ * failed transfer, swap or message never shows as done.
+ */
+async function waitForResult(transactionId: string): Promise<void> {
+  const url = `${probono.mirrorNodeUrl}/api/v1/transactions/${transactionId}`
+  const until = Date.now() + RESULT_WAIT_MS
+  while (Date.now() < until) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500))
+    try {
+      const response = await fetch(url, { headers: { accept: 'application/json' } })
+      if (!response.ok) continue
+      const body = (await response.json()) as { transactions?: Array<{ result?: string }> }
+      const result = body.transactions?.[0]?.result
+      if (!result) continue
+      if (result === 'SUCCESS') return
+      throw new Error(`The transaction failed on Hedera: ${result}.`)
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('The transaction failed')) throw error
+    }
+  }
+  throw new Error(
+    `The transaction ${transactionId} was submitted, but its result is not on the Mirror Node yet. Check it on HashScan before trying again.`,
+  )
 }

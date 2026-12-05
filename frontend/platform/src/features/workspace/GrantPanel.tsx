@@ -12,7 +12,13 @@ import { HashId } from '../../shared/ui/HashId'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { TopicMessageIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import { fetchSignerGrant, type SignerGrant, type SignerState, uploadFile } from './api'
+import {
+  checkStored,
+  fetchSignerGrant,
+  type SignerGrant,
+  type SignerState,
+  uploadFile,
+} from './api'
 import { CallsPanel } from './CallsPanel'
 import { Problem, SignCard, Step } from './parts'
 import {
@@ -256,12 +262,14 @@ function SpecStep({
         sha256,
       })
       const { signatureMap } = await wallet.signMessage(message)
-      return uploadFile('spec', grantId, {
+      const uploaded = await uploadFile('spec', grantId, {
         accountId,
         message,
         signatureMap,
         contentBase64: toBase64(bytes),
       })
+      // Publish only a hash of the bytes this browser hashed and signed.
+      return checkStored(uploaded, sha256, bytes.length)
     },
     onSuccess: (spec) => save(grantId, { spec }),
   })
@@ -315,6 +323,18 @@ function RequestStep({
   const [showJson, setShowJson] = useState(false)
   const tx = useTransaction((sent) => save(grantId, { requestTx: sent.transactionId }))
   if (!spec || !accountId) return null
+  // A draft restored after a reload may be past its funding deadline: such a request would be
+  // dead on arrival, so it is not published.
+  if (!progress.requestTx && draft.fundBy <= Date.now() / 1000) {
+    return (
+      <Step n={5} title="Request">
+        <p className="pb-error" role="alert">
+          The funding deadline in this draft has passed, so the request would expire at once. Open a
+          new grant with new dates; nothing was published for this one.
+        </p>
+      </Step>
+    )
+  }
   const built = buildGrantRequest({
     grantId,
     lab: labName,

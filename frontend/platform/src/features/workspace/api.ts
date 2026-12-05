@@ -266,3 +266,17 @@ export type SignerGrant = z.infer<typeof signerGrant>
 
 export const fetchSignerGrant = (config: PlatformConfig, grantId: string, signal?: AbortSignal) =>
   serviceJson(signerUrl(config, `/grants/${encodeURIComponent(grantId)}`), signerGrant, { signal })
+
+/** The upload as stored, only when the service kept exactly the bytes that were hashed and signed. */
+export function checkStored<T extends { sha256: string; bytes: number }>(
+  uploaded: T,
+  sha256: string,
+  bytes: number,
+): T {
+  if (uploaded.sha256 !== sha256 || uploaded.bytes !== bytes) {
+    throw new Error(
+      'The service stored different bytes from the ones you signed (hash or size differs). Nothing was published.',
+    )
+  }
+  return uploaded
+}

@@ -7,7 +7,7 @@ import { HashId } from '../../shared/ui/HashId'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { TopicMessageIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import { fetchReport, type SignerGrant, uploadFile } from './api'
+import { checkStored, fetchReport, type SignerGrant, uploadFile } from './api'
 import { Problem, SignCard, Step } from './parts'
 import { buildGrantResult, formatUsdc, MAX_UPLOAD_BYTES, toBase64 } from './plan'
 import type { GrantProgress } from './progress'
@@ -54,12 +54,14 @@ export function ResultSteps({
         sha256: ready.sha256,
       })
       const { signatureMap } = await wallet.signMessage(message)
-      return uploadFile('report', grantId, {
+      const uploaded = await uploadFile('report', grantId, {
         accountId,
         message,
         signatureMap,
         contentBase64: toBase64(ready.bytes),
       })
+      // Publish only a hash of the bytes this browser hashed and signed.
+      return checkStored(uploaded, ready.sha256, ready.bytes.length)
     },
     onSuccess: (uploaded) => save(grantId, { report: uploaded }),
   })
