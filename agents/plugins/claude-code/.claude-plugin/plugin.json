@@ -1,6 +1,6 @@
 {
   "name": "probono",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Agent tools for Probono, the market where donors fund AI compute for research labs: a lab agent opens and spends grants, a donor agent checks and funds them. Every limit is enforced in the tools; keys stay on this machine.",
   "author": {
     "name": "Probono"
@@ -30,7 +30,7 @@
     "ens_name": {
       "type": "string",
       "title": "Your Probono name",
-      "description": "The lab's or donor's name in the name directory, like lab-a.labs.probono.eth. Written into grant requests and funding messages."
+      "description": "The lab's or donor's name in the name directory, like lab-a.labs.probono.eth. Written into grant requests and funding messages, and sent when a lab opens a grant without a token. Leave empty until the name is issued: apply_for_name works without it."
     },
     "policy_signer_url": {
       "type": "string",
@@ -40,9 +40,14 @@
     },
     "policy_signer_token": {
       "type": "string",
-      "title": "Policy signer token (lab only)",
-      "description": "Bearer token for opening grants. Kept in the system keychain.",
+      "title": "Policy signer token (lab only, optional)",
+      "description": "Bearer token for opening grants, if the signer's team gave you one. Leave empty to open grants with your own account key and registered lab name instead. Kept in the system keychain.",
       "sensitive": true
+    },
+    "platform_api_url": {
+      "type": "string",
+      "title": "Platform API URL",
+      "description": "The Probono platform API, like https://probono-platform-api.zlnck.dev. Needed to apply for a name; when set, a lab's specification and report are hosted there before they are posted."
     },
     "policy_key": {
       "type": "string",
