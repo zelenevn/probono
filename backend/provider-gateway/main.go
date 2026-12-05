@@ -1,6 +1,5 @@
 // Command provider-gateway sells a provider's model over an OpenAI-compatible
-// endpoint behind x402: 402 with the price, then verify, run the model,
-// settle, confirm on the Mirror Node and answer.
+// endpoint behind x402, with durable recovery for paid completions.
 package main
 
 import (
@@ -12,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -101,8 +101,8 @@ func run(log *slog.Logger) error {
 	}
 	// WriteTimeout runs from the end of the request headers. Before the first
 	// byte is written a paid request reads its body, may wait for the model
-	// list, and runs verify, the upstream call, settle and the Mirror Node
-	// wait. The last term is for writing the answer: a payment has been taken
+	// list, and runs verify, settle, the Mirror Node
+	// wait and the upstream call. The last term is for writing the answer: a payment has been taken
 	// by then, so a slow reader is given time.
 	paid := readTimeout + modelsTimeout + cfg.UpstreamTimeout + 2*facilitatorTimeout + cfg.ConfirmTimeout + writeAllowance
 	srv := &http.Server{
@@ -193,6 +193,9 @@ func newHandler(ctx context.Context, cfg config.Config, log *slog.Logger) (http.
 	)
 	if receipts != nil {
 		s.PostReceipts(receipts)
+	}
+	if _, err := s.StartCompletions(ctx, filepath.Join(cfg.ReceiptsDir, "completions.db")); err != nil {
+		return nil, err
 	}
 	return s.Handler(), nil
 }

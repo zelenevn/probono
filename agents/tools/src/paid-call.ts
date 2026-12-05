@@ -16,7 +16,7 @@ export const MIN_VALIDITY_LEFT_MS = 30_000
 export const MIRROR_POLL_MS = 3_000
 export const MIRROR_GRACE_MS = 15_000
 
-const retryableClientStatuses = new Set([408, 409, 425, 429])
+const retryableProviderStatuses = new Set([202, 408, 409, 425, 429])
 
 export { type Clock, systemClock } from './clock.ts'
 
@@ -206,7 +206,7 @@ async function attemptPaidRequest(
     }
   }
   const error = new ToolsError('provider_error', providerReason(response.status, text))
-  const retryable = response.status >= 500 || retryableClientStatuses.has(response.status)
+  const retryable = response.status >= 500 || retryableProviderStatuses.has(response.status)
   return { delivered: false, refused: !retryable, error }
 }
 

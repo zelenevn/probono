@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	hiero "github.com/hiero-ledger/hiero-sdk-go/v2/sdk"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/config"
 	"github.com/zelenevn/probono/backend/provider-gateway/internal/x402"
 )
@@ -123,6 +124,7 @@ func (b *backends) start(t *testing.T, txID string) config.Config {
 			"PROVIDER_GATEWAY_UPSTREAM_KEY":    upstreamKey,
 			"PROVIDER_GATEWAY_PAY_TO":          payTo,
 			"PROVIDER_GATEWAY_PRICES_FILE":     prices,
+			"PROVIDER_GATEWAY_RECEIPTS_DIR":    filepath.Dir(prices),
 			"PROVIDER_GATEWAY_FACILITATOR_URL": servers[0].URL,
 			"PROVIDER_GATEWAY_MIRROR_URL":      servers[1].URL,
 			"PROVIDER_GATEWAY_PUBLIC_URL":      "https://gateway.example.org",
@@ -137,11 +139,37 @@ func (b *backends) start(t *testing.T, txID string) config.Config {
 
 // payment builds a PAYMENT-SIGNATURE header for the gateway's price and
 // returns it with the transaction Base64 inside it.
-func payment(t *testing.T, amount string) (header, transaction string) {
+func payment(t *testing.T, amount, txID string) (header, transaction string) {
 	t.Helper()
-	transaction = base64.StdEncoding.EncodeToString([]byte("signed-transfer-bytes-that-must-stay-private-0123456789"))
+	id, err := hiero.TransactionIdFromString(txID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := hiero.PrivateKeyGenerateEd25519()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := hiero.AccountIDFromString(payTo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := hiero.NewTransferTransaction().
+		SetTransactionID(id).
+		SetNodeAccountIDs([]hiero.AccountID{{Account: 3}}).
+		SetTransactionValidDuration(120*time.Second).
+		AddHbarTransfer(hiero.AccountID{Account: 11719024}, hiero.HbarFromTinybar(-1000000)).
+		AddHbarTransfer(receiver, hiero.HbarFromTinybar(1000000)).
+		Freeze()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := tx.Sign(key).ToBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transaction = base64.StdEncoding.EncodeToString(raw)
 	inner, _ := json.Marshal(map[string]string{"transaction": transaction})
-	header, err := x402.EncodeHeader(x402.Payload{
+	header, err = x402.EncodeHeader(x402.Payload{
 		X402Version: x402.Version,
 		Accepted: x402.Requirements{
 			Scheme:            "exact",
@@ -213,12 +241,12 @@ func TestSecretsStayPrivate(t *testing.T) {
 		{
 			name:   "upstream rejects the key and quotes it",
 			change: func(b *backends) { b.chatStatus, b.chatBody = 401, keyEchoed },
-			pay:    price, wantStatus: 502, wantChats: 1,
+			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
 		},
 		{
 			name:   "upstream fails and quotes the key",
 			change: func(b *backends) { b.chatStatus, b.chatBody = 500, keyEchoed },
-			pay:    price, wantStatus: 500, wantChats: 1,
+			pay:    price, wantStatus: 500, wantChats: 1, wantSettles: 1,
 		},
 		{
 			name: "upstream answers and quotes the key",
@@ -232,29 +260,29 @@ func TestSecretsStayPrivate(t *testing.T) {
 			change: func(b *backends) {
 				b.settleBody = `{"success":false,"errorReason":"insufficient_funds","errorMessage":"$REQUEST","transaction":"","network":"hedera:testnet"}`
 			},
-			pay: price, wantStatus: 402, wantChats: 1, wantSettles: 1,
+			pay: price, wantStatus: 402, wantSettles: 1,
 		},
 		{
-			name:   "settle fails and quotes the request",
+			name:   "settle response fails but Mirror confirms payment",
 			change: func(b *backends) { b.settleStatus, b.settleBody = 503, `$REQUEST` },
-			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
+			pay:    price, wantStatus: 200, wantAnswer: true, wantChats: 1, wantSettles: 1,
 		},
 		{
 			name:   "mirror node never shows the transaction",
 			change: func(b *backends) { b.mirrorResult = "" },
-			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
+			pay:    price, wantStatus: 202, wantSettles: 1,
 		},
 		{
 			// What a restarted gateway sees when a payment it served before
 			// is presented again and the facilitator calls it settled.
 			name:   "mirror node shows a payment settled two minutes ago",
 			change: func(b *backends) { b.consensus = time.Now().Add(-2 * time.Minute) },
-			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
+			pay:    price, wantStatus: 402, wantSettles: 1,
 		},
 		{
 			name:   "mirror node shows a failed transaction",
 			change: func(b *backends) { b.mirrorResult = "INSUFFICIENT_PAYER_BALANCE" },
-			pay:    price, wantStatus: 502, wantChats: 1, wantSettles: 1,
+			pay:    price, wantStatus: 402, wantSettles: 1,
 		},
 	}
 	for _, tt := range tests {
@@ -282,7 +310,7 @@ func TestSecretsStayPrivate(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(chatBody))
 			secrets := map[string]string{"upstream key": upstreamKey}
 			if tt.pay != "" {
-				header, transaction := payment(t, tt.pay)
+				header, transaction := payment(t, tt.pay, txID)
 				if tt.badHeader {
 					header = base64.StdEncoding.EncodeToString([]byte(`{"x402Version":2,"payload":{"transaction":"!!` + transaction + `"}}`))
 				}

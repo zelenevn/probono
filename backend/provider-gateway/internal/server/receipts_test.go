@@ -37,7 +37,7 @@ func TestServedCallIsRecorded(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
 	want := receipt.Call{
-		Transaction: fmt.Sprintf("0.0.1001@%d.1", testNow),
+		Transaction: fmt.Sprintf("%s@%d.000000001", testConfig.FeePayer, testNow),
 		Model:       "gemma",
 		Amount:      smallAmount,
 		// What the caller sent and what it got.
@@ -47,9 +47,6 @@ func TestServedCallIsRecorded(t *testing.T) {
 	}
 	if len(receipts.calls) != 1 || !reflect.DeepEqual(receipts.calls[0], want) {
 		t.Errorf("recorded %+v\nwant     %+v", receipts.calls, want)
-	}
-	if !strings.Contains(r.logs.String(), `"receipt":"queued"`) {
-		t.Errorf("log = %s", r.logs)
 	}
 }
 
@@ -76,7 +73,7 @@ func TestReceiptFailureStillServes(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
 	log := r.logs.String()
-	if !strings.Contains(log, `"level":"ERROR"`) || !strings.Contains(log, `"receipt_err":"disk full"`) || !strings.Contains(log, `"outcome":"served"`) {
+	if !strings.Contains(log, `"level":"ERROR"`) || !strings.Contains(log, `"err":"disk full"`) || !strings.Contains(log, `"outcome":"completion_result"`) {
 		t.Errorf("log = %s", log)
 	}
 }
@@ -85,7 +82,9 @@ func TestNoReceiptWithoutAServedCall(t *testing.T) {
 	r, receipts := newReceiptRig(t)
 	r.post(smallBody)
 	r.m.err = fmt.Errorf("%w: late", mirror.ErrNotConfirmed)
-	wantError(t, r.post(smallBody, r.pay(smallAmount)), http.StatusBadGateway, codePaymentUnconfirmed)
+	if rec := r.post(smallBody, r.pay(smallAmount)); rec.Code != http.StatusAccepted {
+		t.Fatalf("pending response = %d %s", rec.Code, rec.Body)
+	}
 	r.m.err = nil
 	r.u.set(r.u.result, errors.New("upstream down"))
 	wantError(t, r.post(smallBody, r.pay(smallAmount)), http.StatusBadGateway, codeUpstreamUnavailable)

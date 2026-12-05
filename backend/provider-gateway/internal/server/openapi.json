@@ -3,7 +3,7 @@
   "info": {
     "title": "Provider gateway",
     "version": "0.1.0",
-    "description": "Sells an OpenAI-compatible chat completion for an x402 v2 payment on Hedera. The gateway answers 402 with the price, verifies the payment through a facilitator, forwards the request to the provider's upstream, settles, waits for the Mirror Node to show the payment and only then returns the upstream's answer.\n\nSwagger UI cannot sign a payment. \"Try it out\" on the chat endpoint shows the 402 and the price; a paid call needs an x402 v2 client such as `@x402/core` with `@x402/hedera`, or a `PAYMENT-SIGNATURE` value built by one."
+    "description": "Sells an OpenAI-compatible chat completion for an x402 v2 payment on Hedera. The gateway answers 402 with the price and returns the completion after the Mirror Node confirms payment. The gateway settles before inference and saves results for retrieval using the original signed payment.\n\nSwagger UI cannot sign a payment. \"Try it out\" on the chat endpoint shows the 402 and the price; a paid call needs an x402 v2 client such as `@x402/core` with `@x402/hedera`, or a `PAYMENT-SIGNATURE` value built by one."
   },
   "servers": [
     { "url": "/" }
@@ -13,18 +13,19 @@
       "post": {
         "operationId": "createChatCompletion",
         "summary": "Run one paid chat completion",
-        "description": "The body is passed to the upstream as sent, so any OpenAI chat completion field the upstream knows is allowed. The gateway reads only `model`, `max_tokens`, `max_completion_tokens`, `stream` and `n`.\n\nWithout `PAYMENT-SIGNATURE` the answer is a 402 with the price. The price is a fixed amount per request, chosen by the output limit. With `\"stream\": true` the whole stream is sent at once, after the payment is confirmed.",
+        "description": "The body is passed to the upstream as sent, so any OpenAI chat completion field the upstream knows is allowed. The gateway reads only `model`, `max_tokens`, `max_completion_tokens`, `stream` and `n`.\n\nA new request without `PAYMENT-SIGNATURE` gets a 402 with the price. Repeat the POST with the original `PAYMENT-SIGNATURE` to retrieve a completion, error or pending status. Omit the body or send the original JSON byte for byte. The price is a fixed amount per request, chosen by the output limit. With `\"stream\": true` the whole stream is sent at once, after the payment is confirmed.",
         "parameters": [
           {
             "name": "PAYMENT-SIGNATURE",
             "in": "header",
             "required": false,
-            "description": "Base64 JSON x402 v2 `PaymentPayload`: `x402Version`, `accepted` (the requirements from the 402, echoed exactly) and `payload.transaction` (the signed Hedera transaction, Base64).",
+            "description": "Base64 JSON x402 v2 `PaymentPayload`: `x402Version`, `accepted` (the requirements from the 402, echoed exactly) and `payload.transaction` (the signed Hedera transaction, Base64). Keep this header private because it authorizes retrieval.",
             "schema": { "type": "string" }
           }
         ],
         "requestBody": {
-          "required": true,
+          "description": "Required for a new completion. Omit the body when retrieving a saved completion with the original payment.",
+          "required": false,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/ChatRequest" },
@@ -60,8 +61,23 @@
               }
             }
           },
+          "202": {
+            "description": "The request is waiting for payment confirmation or inference. Retry with the same PAYMENT-SIGNATURE.",
+            "headers": {
+              "Retry-After": { "schema": { "type": "integer" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": { "status": { "enum": ["payment_pending", "processing"] } }
+                }
+              }
+            }
+          },
           "400": {
-            "description": "`invalid_request`: the body is not one JSON object, has no `model`, has an output limit above the largest one sold, `n` above 1, or a key two JSON parsers could read differently. An upstream 4xx or 5xx is passed through with the upstream's own body; it is not charged.",
+            "description": "`invalid_request`: the body is not one JSON object, has no `model`, has an output limit above the largest one sold, `n` above 1, or a key two JSON parsers could read differently. Malformed payment headers on a bodyless request also return 400. An upstream 4xx or 5xx may be passed through after payment.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
@@ -105,13 +121,13 @@
             }
           },
           "404": {
-            "description": "`model_not_found`: the upstream does not list the model, or it has no price.",
+            "description": "`model_not_found`: the upstream does not list the model, or it has no price. `not_found`: no completion was found for the payment on a bodyless POST.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
           },
           "409": {
-            "description": "`payment_replayed`: the payment is in flight, was already presented without being served, or was served for another request body; or its settled transaction was already used here. A served payment sent again with the same body gets its 200 again instead.",
+            "description": "`payment_replayed`: the transaction ID is already reserved or the signed transfer differs from the original. Reusing the signed payment with a different body returns 409 with code `invalid_request`.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
@@ -129,19 +145,19 @@
             }
           },
           "502": {
-            "description": "Not charged: `facilitator_unavailable` (verify failed), `upstream_unavailable` (no model list, or the upstream failed). The payment may have been taken and the answer is withheld: `settlement_failed`, `transaction_rejected`, `payment_unconfirmed`.",
+            "description": "`facilitator_unavailable` (verify failed) or `upstream_unavailable` (no model list, or the upstream failed).",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
           },
           "503": {
-            "description": "`overloaded`: too many paid requests in progress. Sent with `Retry-After`; the payment was not taken.",
+            "description": "`overloaded`: too many paid requests in progress, with `Retry-After`. `internal_error`: the completion store is unavailable. Retry with the original signed payment.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
           },
           "504": {
-            "description": "`upstream_timeout`: the upstream did not answer within `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT`. Not charged.",
+            "description": "`upstream_timeout`: the upstream did not answer within `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT`. The payment was confirmed before inference.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
             }
@@ -385,9 +401,6 @@
                   "method_not_allowed",
                   "payment_replayed",
                   "facilitator_unavailable",
-                  "settlement_failed",
-                  "transaction_rejected",
-                  "payment_unconfirmed",
                   "upstream_unavailable",
                   "upstream_timeout",
                   "overloaded",

@@ -125,8 +125,8 @@ func TestSpecEnums(t *testing.T) {
 	}{
 		{"error codes", get(t, schemas, "Error", "properties", "error", "properties", "code", "enum"), []string{
 			codeInvalidRequest, codeBodyTooLarge, codeModelNotFound, codeNotFound, codeMethodNotAllowed,
-			codePaymentReplayed, codeFacilitatorUnavailable, codeSettlementFailed, codeTransactionRejected,
-			codePaymentUnconfirmed, codeUpstreamUnavailable, codeUpstreamTimeout, codeOverloaded, codeInternal,
+			codePaymentReplayed, codeFacilitatorUnavailable,
+			codeUpstreamUnavailable, codeUpstreamTimeout, codeOverloaded, codeInternal,
 		}},
 		{"error types", get(t, schemas, "Error", "properties", "error", "properties", "type", "enum"), []string{
 			typeInvalidRequest, typeNotFound, typeAPI,

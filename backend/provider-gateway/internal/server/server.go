@@ -41,9 +41,6 @@ const (
 	codeMethodNotAllowed       = "method_not_allowed"
 	codePaymentReplayed        = "payment_replayed"
 	codeFacilitatorUnavailable = "facilitator_unavailable"
-	codeSettlementFailed       = "settlement_failed"
-	codeTransactionRejected    = "transaction_rejected"
-	codePaymentUnconfirmed     = "payment_unconfirmed"
 	codeUpstreamUnavailable    = "upstream_unavailable"
 	codeUpstreamTimeout        = "upstream_timeout"
 	codeOverloaded             = "overloaded"
@@ -85,22 +82,10 @@ const (
 	// upstream is not called once per incoming request.
 	modelsRetry = 5 * time.Second
 
-	// claimRetention is how long a payment that reached settle stays refused.
-	claimRetention = 5 * time.Minute
-	// A settled transaction is accepted only with a valid start inside
-	// [now-txMaxAge, now+txMaxAhead]; a Hedera transaction lives 180 s at most.
-	txMaxAge   = 5 * time.Minute
+	// A new payment's valid start may lead the gateway clock by up to a minute.
 	txMaxAhead = time.Minute
-	// txRetention exceeds txMaxAge+txMaxAhead: by the time an ID is forgotten
-	// its valid start is too old to be accepted again.
-	txRetention = 10 * time.Minute
-	// consensusSkew is how far before the settle call the Mirror Node's
-	// consensus time may lie: the allowance for this host's clock running
-	// ahead of the network's. A payment settled earlier than that is an old
-	// one presented again, for example after a restart emptied the guard.
+	// Allow clock skew when comparing consensus time with the settlement attempt.
 	consensusSkew = 30 * time.Second
-	// sweepInterval is how often expired guard entries are dropped.
-	sweepInterval = time.Minute
 
 	// maxLogValue caps caller- or peer-supplied strings in a log line and in
 	// the PAYMENT-RESPONSE header.
@@ -150,9 +135,9 @@ type Server struct {
 	now    func() time.Time
 	// receipts is nil when the gateway posts no receipts.
 	receipts Receipts
+	calls    *completionWorker
 
 	catalog catalog
-	guard   guard
 	// slots is nil without a cap; otherwise a paid request holds one token.
 	slots chan struct{}
 }
@@ -166,10 +151,6 @@ func New(cfg Config, prices pricing.Table, f Facilitator, m Confirmer, u Upstrea
 		slots: slots,
 		cfg:   cfg, prices: prices, f: f, m: m, u: u, log: log,
 		now: time.Now,
-		guard: guard{
-			claims: make(map[string]claim),
-			txs:    make(map[string]time.Time),
-		},
 	}
 }
 
@@ -309,112 +290,6 @@ func (s *Server) listedModels(ctx context.Context) (models []upstream.Model, ids
 	return
 }
 
-// guard is the in-memory replay guard.
-type guard struct {
-	mu sync.Mutex
-	// claims maps a payment fingerprint to its entry.
-	claims map[string]claim
-	// txs maps a settled transaction ID to the time its entry expires.
-	txs       map[string]time.Time
-	nextSweep time.Time
-}
-
-// claim is one payment's entry in the guard.
-type claim struct {
-	// expires is the zero time for a request in flight, which does not expire.
-	expires time.Time
-	// served is the answer this payment bought, nil unless it was served.
-	served *served
-}
-
-// served is a paid answer kept for a caller that sends its payment again.
-type served struct {
-	// request is the SHA-256 of the request body the payment was served for.
-	request  [sha256.Size]byte
-	response string
-	answer   upstream.Result
-}
-
-// sweep drops expired entries, at most once per sweepInterval, so the maps
-// stay bounded by the request rate times the retention. Callers hold g.mu.
-func (g *guard) sweep(now time.Time) {
-	if now.Before(g.nextSweep) {
-		return
-	}
-	g.nextSweep = now.Add(sweepInterval)
-	for k, c := range g.claims {
-		if !c.expires.IsZero() && !now.Before(c.expires) {
-			delete(g.claims, k)
-		}
-	}
-	for k, exp := range g.txs {
-		if !now.Before(exp) {
-			delete(g.txs, k)
-		}
-	}
-}
-
-// claim takes the fingerprint for a request in flight. It reports false when
-// the fingerprint is in flight or kept from a settle attempt.
-func (g *guard) claim(fingerprint string, now time.Time) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.sweep(now)
-	if c, held := g.claims[fingerprint]; held && (c.expires.IsZero() || now.Before(c.expires)) {
-		return false
-	}
-	g.claims[fingerprint] = claim{}
-	return true
-}
-
-// answer returns what the payment was served, or nil when it was not served
-// or its entry has expired.
-func (g *guard) answer(fingerprint string, now time.Time) *served {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if c, held := g.claims[fingerprint]; held && !c.expires.IsZero() && now.Before(c.expires) {
-		return c.served
-	}
-	return nil
-}
-
-// release frees a claim whose payment was not sent to settle.
-func (g *guard) release(fingerprint string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	delete(g.claims, fingerprint)
-}
-
-// keep turns a claim into an entry that expires after claimRetention.
-func (g *guard) keep(fingerprint string, now time.Time) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.claims[fingerprint] = claim{expires: now.Add(claimRetention)}
-}
-
-// serve attaches the served answer to a kept claim, until that claim expires.
-func (g *guard) serve(fingerprint string, answer *served) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if c, held := g.claims[fingerprint]; held {
-		c.served = answer
-		g.claims[fingerprint] = c
-	}
-}
-
-// recordTx records a settled transaction. It reports false when the
-// transaction was recorded before.
-func (g *guard) recordTx(id string, now time.Time) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.sweep(now)
-	if exp, seen := g.txs[id]; seen && now.Before(exp) {
-		return false
-	}
-	g.txs[id] = now.Add(txRetention)
-	return true
-}
-
 // parseTxID reads "<shard.realm.num>@<seconds.nanos>". key is rebuilt from the
 // parsed numbers, so two spellings of one transaction share a key.
 func parseTxID(id string) (key string, validStart int64, ok bool) {
@@ -475,10 +350,6 @@ func (x *exchange) add(key string, value any) {
 
 func (x *exchange) addErr(err error) {
 	x.add("err", clip(err.Error(), maxLogError))
-}
-
-func (x *exchange) since(key string, from time.Time) {
-	x.add(key, x.s.now().Sub(from).Milliseconds())
 }
 
 func (x *exchange) done(level slog.Level, outcome string, status int) {
@@ -549,6 +420,48 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		x.fail(slog.LevelInfo, "body_unreadable", http.StatusBadRequest, typeInvalidRequest, codeInvalidRequest, "request body could not be read")
 		return
 	}
+	headers := r.Header.Values(x402.HeaderSignature)
+	hasPayment := len(headers) != 0 && (len(headers) != 1 || headers[0] != "")
+	var payload x402.Payload
+	var id, fingerprint string
+	var expires time.Time
+	var validStart int64
+	var paymentErr error
+	if hasPayment {
+		x.w.Header().Set(headerCacheControl, "no-store")
+		payload, paymentErr = readPayment(headers)
+		if paymentErr == nil {
+			id, expires, paymentErr = payload.TransferID()
+			if paymentErr == nil {
+				var ok bool
+				id, validStart, ok = parseTxID(id)
+				if !ok {
+					paymentErr = errors.New("payment transaction ID is invalid")
+				}
+			}
+		}
+		if paymentErr == nil && s.calls != nil {
+			fingerprint = payload.Fingerprint()
+			key := completionKey(payload.Accepted.Network, id)
+			if s.loadCompletion(x, key, fingerprint, body) {
+				return
+			}
+		}
+	}
+	if s.loadLegacyCompletion(x, r.Header.Values("Idempotency-Key"), body) {
+		return
+	}
+	if len(body) == 0 && hasPayment {
+		if paymentErr != nil {
+			x.fail(slog.LevelInfo, "invalid_payment", http.StatusBadRequest, typeInvalidRequest, codeInvalidRequest, "a valid PAYMENT-SIGNATURE is required to retrieve a completion")
+		} else if s.calls == nil {
+			x.fail(slog.LevelError, "completion_store_unavailable", http.StatusServiceUnavailable, typeAPI, codeInternal, "completion storage is unavailable")
+		} else {
+			x.fail(slog.LevelInfo, "completion_not_found", http.StatusNotFound, typeNotFound, codeNotFound, "no completion was found for this payment")
+		}
+		return
+	}
+
 	req, err := pricing.Inspect(body)
 	if err != nil {
 		// Inspect's messages are fixed and never quote the body.
@@ -587,66 +500,39 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 	x.add("amount", quote.Amount)
 	want := s.requirements(quote.Amount)
 
-	headers := r.Header.Values(x402.HeaderSignature)
-	if len(headers) == 0 || (len(headers) == 1 && headers[0] == "") {
+	if !hasPayment {
 		x.paymentRequired(slog.LevelInfo, "payment_required", want, reasonPaymentRequired)
 		return
 	}
-	if len(headers) > 1 {
-		x.paymentRequired(slog.LevelInfo, "invalid_payment", want, reasonInvalidPayment)
-		return
-	}
-	payload, err := x402.DecodePayload(headers[0])
-	if err != nil {
-		// DecodePayload's errors are fixed strings without header content.
-		x.addErr(err)
-		x.paymentRequired(slog.LevelInfo, "invalid_payment", want, reasonInvalidPayment)
-		return
-	}
-	if !want.Matches(payload.Accepted) {
+	if payload.X402Version == x402.Version && !want.Matches(payload.Accepted) {
 		x.paymentRequired(slog.LevelInfo, "payment_mismatch", want, reasonMismatch)
 		return
 	}
-
-	fingerprint := payload.Fingerprint()
-	x.add("payment", clip(fingerprint, 12))
-	// A caller that lost the answer sends the same payment with the same
-	// request and gets the same answer; nothing is charged or asked again.
-	requestSum := sha256.Sum256(body)
-	if again := s.guard.answer(fingerprint, s.now()); again != nil && again.request == requestSum {
-		x.done(slog.LevelInfo, "served_again", again.answer.Status)
-		if again.response != "" {
-			x.w.Header().Set(x402.HeaderResponse, again.response)
+	now := s.now()
+	if paymentErr != nil || !expires.After(now) || validStart > now.Add(txMaxAhead).Unix() {
+		if paymentErr != nil {
+			x.addErr(paymentErr)
 		}
-		x.w.Header().Set(headerCacheControl, "private")
-		writeUpstream(x.w, again.answer)
+		x.paymentRequired(slog.LevelInfo, "invalid_payment", want, reasonInvalidPayment)
+		return
+	}
+	if s.calls == nil {
+		x.fail(slog.LevelError, "completion_store_unavailable", http.StatusServiceUnavailable, typeAPI, codeInternal, "completion storage is unavailable")
 		return
 	}
 
-	// Checked only now, so that an unpaid caller cannot use up the slots.
 	if s.slots != nil {
 		select {
 		case s.slots <- struct{}{}:
 			defer func() { <-s.slots }()
 		default:
 			x.w.Header().Set("Retry-After", "5")
-			x.fail(slog.LevelWarn, "overloaded", http.StatusServiceUnavailable, typeAPI, codeOverloaded, "too many paid requests in progress, retry later; the payment was not taken")
+			x.fail(slog.LevelWarn, "overloaded", http.StatusServiceUnavailable, typeAPI, codeOverloaded, "too many paid requests in progress, retry with the same payment")
 			return
 		}
 	}
 
-	if !s.guard.claim(fingerprint, s.now()) {
-		x.fail(slog.LevelInfo, "replay", http.StatusConflict, typeInvalidRequest, codePaymentReplayed, "this payment was already presented")
-		return
-	}
-	// Until settle is attempted the payment is unspent, so every exit before
-	// that point lets the payer retry with it.
-	settleAttempted := false
-	defer func() {
-		if !settleAttempted {
-			s.guard.release(fingerprint)
-		}
-	}()
+	x.add("payment", clip(fingerprint, 12))
 
 	vctx, cancel := context.WithTimeout(r.Context(), facilitatorTimeout)
 	verified, err := s.f.Verify(vctx, payload, want)
@@ -669,127 +555,18 @@ func (s *Server) serveChat(x *exchange, r *http.Request) {
 		return
 	}
 
-	uctx, cancel := context.WithTimeout(r.Context(), s.cfg.UpstreamTimeout)
-	upstreamStart := s.now()
-	answer, err := s.u.ChatCompletions(uctx, quote.Body)
-	cancel()
-	x.since("upstream_ms", upstreamStart)
-	if err != nil {
-		x.addErr(err)
-		switch {
-		case r.Context().Err() != nil:
-			x.fail(slog.LevelInfo, "client_gone", http.StatusBadGateway, typeAPI, codeUpstreamUnavailable, "the request was cancelled")
-		case errors.Is(err, context.DeadlineExceeded):
-			x.fail(slog.LevelWarn, "upstream_timeout", http.StatusGatewayTimeout, typeAPI, codeUpstreamTimeout, "the model did not answer in time; the payment was not taken")
-		default:
-			x.fail(slog.LevelError, "upstream_failed", http.StatusBadGateway, typeAPI, codeUpstreamUnavailable, "the model is unavailable; the payment was not taken")
-		}
-		return
-	}
-	x.add("upstream_status", answer.Status)
-	switch {
-	case answer.Status >= 200 && answer.Status <= 299:
-	case answer.Status == http.StatusUnauthorized || answer.Status == http.StatusForbidden:
-		// About the gateway's own key, and vendors quote the key in such
-		// bodies: the caller gets a fixed answer instead.
-		x.fail(slog.LevelError, "upstream_auth", http.StatusBadGateway, typeAPI, codeUpstreamUnavailable, "the model is unavailable; the payment was not taken")
-		return
-	case answer.Status >= 400 && answer.Status <= 599:
-		x.done(slog.LevelWarn, "upstream_error", answer.Status)
-		x.w.Header().Set(headerCacheControl, "no-store")
-		writeUpstream(x.w, answer)
-		return
-	default:
-		x.fail(slog.LevelError, "upstream_failed", http.StatusBadGateway, typeAPI, codeUpstreamUnavailable, "the model is unavailable; the payment was not taken")
-		return
-	}
-
-	// The model has answered, so the caller is charged even if it has gone:
-	// settle and confirm no longer follow the request's cancellation.
-	paid := context.WithoutCancel(r.Context())
-	settleAttempted = true
-	s.guard.keep(fingerprint, s.now())
-	sctx, cancel := context.WithTimeout(paid, facilitatorTimeout)
-	settleStart := s.now()
-	settled, err := s.f.Settle(sctx, payload, want)
-	cancel()
-	x.since("settle_ms", settleStart)
-	if err != nil {
-		x.addErr(err)
-		x.fail(slog.LevelError, "settle_failed", http.StatusBadGateway, typeAPI, codeSettlementFailed, "the payment could not be settled; the answer is withheld")
-		return
-	}
-	if !settled.Success {
-		x.add("reason", clip(settled.ErrorReason, maxLogValue))
-		x.paymentRequired(slog.LevelWarn, "settle_rejected", want, reasonSettleRejected)
-		return
-	}
-	x.add("transaction", clip(settled.Transaction, maxLogValue))
-	response, ok := paymentResponse(settled)
-	if ok {
-		x.w.Header().Set(x402.HeaderResponse, response)
-	}
-
-	now := s.now()
-	txKey, validStart, ok := parseTxID(settled.Transaction)
-	if !ok {
-		x.fail(slog.LevelError, "transaction_malformed", http.StatusBadGateway, typeAPI, codeTransactionRejected, "the settled transaction was not accepted; the answer is withheld")
-		return
-	}
-	if validStart < now.Add(-txMaxAge).Unix() || validStart > now.Add(txMaxAhead).Unix() {
-		x.fail(slog.LevelError, "transaction_stale", http.StatusBadGateway, typeAPI, codeTransactionRejected, "the settled transaction was not accepted; the answer is withheld")
-		return
-	}
-	// A second payload can carry the same transaction under other bytes, and a
-	// facilitator may report an old settlement as a new success.
-	if !s.guard.recordTx(txKey, now) {
-		x.fail(slog.LevelWarn, "transaction_replay", http.StatusConflict, typeInvalidRequest, codePaymentReplayed, "this payment was already used")
-		return
-	}
-
-	cctx, cancel := context.WithTimeout(paid, s.cfg.ConfirmTimeout)
-	confirmStart := s.now()
-	err = s.m.Confirm(cctx, mirror.Expect{
-		TransactionID: settled.Transaction,
-		PayTo:         s.cfg.PayTo,
-		Asset:         s.cfg.Asset,
-		Amount:        quote.Amount,
-		NotBefore:     settleStart.Add(-consensusSkew),
+	s.admitCompletion(x, completionKey(want.Network, id), &completionCall{
+		State: callPrepared, RequestHash: sha256.Sum256(body), Transaction: id, Expires: expires,
+		PaymentFingerprint: fingerprint, Requirements: want, Payment: &payload, Payer: verified.Payer,
+		Model: req.Model, Request: body, Forwarded: quote.Body,
 	})
-	cancel()
-	x.since("confirm_ms", confirmStart)
-	if err != nil {
-		// A payment may have been taken without an answer: the operator needs
-		// the transaction ID, which is in this log line.
-		x.addErr(err)
-		x.fail(slog.LevelError, "confirm_failed", http.StatusBadGateway, typeAPI, codePaymentUnconfirmed, "the payment could not be confirmed; the answer is withheld")
-		return
-	}
+}
 
-	// Queued before the answer is sent, so a served call always has its
-	// receipt on disk. A failure here does not withhold a paid answer.
-	level := slog.LevelInfo
-	if s.receipts != nil {
-		err := s.receipts.Record(receipt.Call{
-			Transaction: settled.Transaction,
-			Model:       req.Model,
-			Amount:      quote.Amount,
-			Request:     body,
-			Answer:      answer.Body,
-			ContentType: answer.ContentType,
-		})
-		if err != nil {
-			level = slog.LevelError
-			x.add("receipt_err", clip(err.Error(), maxLogError))
-		} else {
-			x.add("receipt", "queued")
-		}
+func readPayment(headers []string) (x402.Payload, error) {
+	if len(headers) != 1 {
+		return x402.Payload{}, errors.New("exactly one PAYMENT-SIGNATURE is required")
 	}
-
-	s.guard.serve(fingerprint, &served{request: requestSum, response: response, answer: answer})
-	x.done(level, "served", answer.Status)
-	x.w.Header().Set(headerCacheControl, "private")
-	writeUpstream(x.w, answer)
+	return x402.DecodePayload(headers[0])
 }
 
 // paymentResponse encodes the PAYMENT-RESPONSE header from the fields a caller

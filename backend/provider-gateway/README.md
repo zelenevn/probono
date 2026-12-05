@@ -5,7 +5,7 @@ What a provider runs in front of its own model to sell chat completions on the m
 - OpenAI-compatible: `POST /v1/chat/completions` and `GET /v1/models`.
 - One upstream per gateway: any OpenAI-compatible server on the provider's side, such as Ollama, vLLM, a third-party API or the [simple adapter](../simple-adapter).
 - Fixed price per request by output-size tier, from a JSON price file. HBAR by default, or a token.
-- The upstream runs before the payment is settled, so a failed call is not charged. The answer is sent only after the Mirror Node shows the payment as `SUCCESS`.
+- The gateway confirms payment through the Mirror Node before running inference. The original `PAYMENT-SIGNATURE` retrieves the saved result after a restart.
 - The gateway holds no Hedera key. It names the payee account; the facilitator's fee payer pays the network fee.
 
 Decisions: [x402 payer and wire format](../../docs/decisions/0001-x402-payer.md), [provider gateway and upstreams](../../docs/decisions/0003-provider-gateway-and-upstreams.md).
@@ -14,7 +14,7 @@ Decisions: [x402 payer and wire format](../../docs/decisions/0001-x402-payer.md)
 
 1. The caller sends an ordinary chat completion request. The gateway prices it and answers 402 with the price.
 2. The caller signs a Hedera transfer for that price and sends the same request again with the payment in `PAYMENT-SIGNATURE`.
-3. The gateway checks the payment against its own requirements, has the facilitator verify it, calls the upstream, has the facilitator settle it, waits for the Mirror Node, then sends the upstream's answer with `PAYMENT-RESPONSE`.
+3. The gateway verifies the payment, saves the request, and confirms the transfer before calling the upstream. It saves the upstream result and sends it with `PAYMENT-RESPONSE`.
 
 Unpaid request:
 
@@ -74,7 +74,7 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 
 - Any other path is 404 `not_found`. A wrong method on these paths is 405 `method_not_allowed` with `Allow`.
 - The request body is passed to the upstream as sent. The gateway reads only `model`, `max_tokens`, `max_completion_tokens`, `stream` and `n`, and adds `max_tokens` when the request has no output limit.
-- Streaming is buffered: with `"stream": true` the gateway reads the whole upstream stream, settles, waits for the Mirror Node, then sends every event at once.
+- With `"stream": true` the gateway buffers the whole upstream stream and sends every event at once after payment confirmation.
 - Swagger UI cannot sign a payment: "Try it out" on the chat endpoint shows the 402 and the price, unless a `PAYMENT-SIGNATURE` built by an x402 client is pasted in. Swagger UI 5.35.0 loads from jsDelivr with integrity hashes, so the browser needs internet access. Tests check that the spec's paths, error codes, 402 reasons and schema fields match the code; update `openapi.json` along with them.
 - The model list is the upstream's `GET {upstream}/models`, cached. It is fetched on the first request that needs it and again when the copy is older than `PROVIDER_GATEWAY_MODELS_REFRESH`; there is no background refresh. If a refresh fails, the stale copy is used and the refresh is retried after 5 s at the earliest. With no copy at all, both endpoints answer 502 `upstream_unavailable`.
 
@@ -102,11 +102,11 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | `PROVIDER_GATEWAY_ACCOUNT_KEY` | empty | Private key of `PROVIDER_GATEWAY_PAY_TO`: hex, raw or DER. Setting it turns receipts on (see "Receipts"). |
 | `PROVIDER_GATEWAY_PROVIDER_NAME` | required with the key | The provider's ENS name, as receipts carry it: lowercase, ending in `.eth`, at most 80 characters |
 | `PROVIDER_GATEWAY_RECEIPT_TOPIC` | required with the key | Topic ID of the receipt log, from [`packages/shared/config/probono.json`](../../packages/shared/config/probono.json) |
-| `PROVIDER_GATEWAY_RECEIPTS_DIR` | `receipts` | Where receipts wait until they are posted. The Docker image sets `/var/lib/provider-gateway/receipts`. |
+| `PROVIDER_GATEWAY_RECEIPTS_DIR` | `receipts` | Directory for the receipt outbox and `completions.db`. Keep it on a persistent volume, even with receipts disabled. The Docker image sets `/var/lib/provider-gateway/receipts`. |
 
 - The gateway checks every setting at start and reports all errors at once.
 - Account and token IDs are written without leading zeros (`0.0.1234`, not `0.0.01234`); the gateway does not start otherwise.
-- The payment is settled only after the upstream answers. The caller's transaction is valid for about 112 s after it signs (decision 0001, "Timing and validity window"), and verify, the upstream call and settle must all fit. Keep `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT` well below that.
+- Verification and submission must fit within the signed transaction's validity window. Inference starts after the transfer is confirmed.
 - The payee must not be the facilitator's fee payer; the gateway does not start if it is. The Mirror Node check requires the payee's net credit to equal the price, and a fee payer's net includes the fee. The one allowance is a staked payee: its credit may exceed the price by exactly the staking reward the Mirror Node lists for it.
 
 ## Prices
@@ -192,40 +192,35 @@ Errors use the OpenAI shape, `{"error": {"message": "...", "type": "...", "code"
 | 400 | `invalid_request` | Body unreadable, refused by the pricing rules above, limit above the top tier, `n` above 1 |
 | 402 | none: an x402 body | No payment, or a payment that is invalid, mismatched, rejected at verify or refused at settle (see "Request flow") |
 | 404 | `model_not_found` | The model is not listed by the upstream or has no price |
-| 404 | `not_found` | No such endpoint |
+| 404 | `not_found` | Unknown endpoint or no completion for the payment on a bodyless POST |
 | 405 | `method_not_allowed` | Wrong method on a known path |
-| 409 | `payment_replayed` | The payment is in flight, was already presented without being served, or was served for another request body; or the settled transaction was already used here. A served payment sent again with the same body gets its answer again instead (see "Replay"). |
+| 409 | `payment_replayed` | The transaction is already reserved or the signed bytes differ from the ones originally submitted |
+| 409 | `invalid_request` | The payment matches but the request body differs |
 | 413 | `body_too_large` | Body over `PROVIDER_GATEWAY_MAX_BODY_BYTES` |
 | 503 | `overloaded` | `PROVIDER_GATEWAY_MAX_IN_FLIGHT` paid requests are already in progress. Sent with `Retry-After`. Not charged; the payment can be sent again. |
 | 500 | `internal_error` | The 402 could not be encoded |
 | 502 | `facilitator_unavailable` | `/verify` failed: unreachable, 5xx or an unexpected answer |
-| 502 | `upstream_unavailable` | No model list; the upstream failed, redirected, answered 401 or 403, or sent more than 16 MiB. Not charged. |
-| 504 | `upstream_timeout` | No upstream answer within `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT`. Not charged. |
-| upstream's 4xx or 5xx | upstream's | Passed through with the upstream's body and `Cache-Control: no-store`, except 401 and 403. Not charged. |
-| 502 | `settlement_failed` | `/settle` failed: unreachable, 5xx or an unexpected answer. The answer is withheld. |
-| 502 | `transaction_rejected` | The settled transaction ID is malformed, or its valid start is more than 5 minutes back or 1 minute ahead. The answer is withheld. |
-| 502 | `payment_unconfirmed` | The Mirror Node did not show the expected payment as `SUCCESS` within `PROVIDER_GATEWAY_CONFIRM_TIMEOUT`, or showed another result, payee or amount, or a consensus time more than 30 s before the gateway asked for the settle. The answer is withheld. |
+| 502 | `upstream_unavailable` | No model list; the upstream failed, redirected, answered 401 or 403, or sent more than 16 MiB. |
+| 504 | `upstream_timeout` | No upstream answer within `PROVIDER_GATEWAY_UPSTREAM_TIMEOUT`. |
+| upstream's 4xx or 5xx | upstream's | Passed through with the upstream's body and `Cache-Control: no-store`, except 401 and 403. |
+| 503 | `internal_error` | Completion storage is unavailable. Retry with the same payment. |
 
 Types are `invalid_request_error` (400, 405, 409, 413), `not_found_error` (404) and `api_error` (5xx). An upstream 401 or 403 is about the gateway's own key, and vendors quote the key in such bodies, so the caller gets the fixed 502.
 
-## What the caller pays for
+## Recovering a completion by payment
 
-- The payment is settled only after the upstream has answered with a 2xx. The caller pays for any 2xx answer, whatever it contains.
-- Not charged: a refused request, a rejected payment, an upstream error, timeout or non-2xx status, and a caller that disconnects before the upstream answers (the upstream call is cancelled).
-- Charged: a caller that disconnects after the upstream answered. Settle and the Mirror Node wait no longer follow the caller's cancellation, so a settle is never abandoned halfway.
-- A payment can be taken and the answer withheld: after a `settlement_failed` (the facilitator may or may not have submitted it), `transaction_rejected`, a `payment_replayed` on the settled transaction, or a `payment_unconfirmed`, for example when the Mirror Node shows the payment only after `PROVIDER_GATEWAY_CONFIRM_TIMEOUT`. From `transaction_rejected` on, the response normally carries `PAYMENT-RESPONSE` with the transaction ID (it is left out if a field is over 128 bytes).
-- What the operator sees: one log line at level `ERROR` with `outcome` `settle_failed`, `transaction_malformed`, `transaction_stale` or `confirm_failed` (`WARN` and `transaction_replay` for the repeat), the model, the amount, the payer and, after a settle, the transaction ID. For `confirm_failed`, `err` says what the Mirror Node last showed. The gateway has no refund: the operator looks the transaction up and settles it with the caller by hand.
+Keep the original `PAYMENT-SIGNATURE` until you retrieve the result. After a disconnect or gateway restart, send `POST /v1/chat/completions` with that header and either omit the body or send the original body byte for byte.
 
-## Replay
+```sh
+curl -i -X POST http://127.0.0.1:8083/v1/chat/completions \
+  -H "PAYMENT-SIGNATURE: $PAYMENT_SIGNATURE"
+```
 
-- A payment is identified by the SHA-256 of its decoded transaction bytes. Only canonical standard Base64 is accepted, so one transaction has one fingerprint.
-- While a payment is in flight, the same payment gets 409.
-- If settle is never attempted (bad request, rejected payment, upstream failure), the payment is released and the caller may send it again while it is still valid.
-- Once settle has been attempted, the payment is kept for 5 minutes.
-- If it was served, the same payment with the same request body (byte for byte) gets the stored answer again in those 5 minutes: the same status, body and `PAYMENT-RESPONSE`. Nothing is charged, the model is not asked and no second receipt is written. A caller that lost the answer can therefore retry safely. The log line has `outcome` `served_again`.
-- Otherwise it gets 409: another body under a served payment, or a payment whose answer was withheld after the settle.
-- Each settled transaction ID is kept for 10 minutes and accepted once. A settled transaction whose valid start is more than 5 minutes back or 1 minute ahead is not accepted, so it cannot come back after it is forgotten.
-- The guard is in memory, in one process, and so are the stored answers: up to 5 minutes of served bodies. It is lost on restart and not shared between replicas. What still holds then: the Mirror Node must show the payment reaching consensus no earlier than 30 s before this gateway asked for its settle, so a payment that another gateway or an earlier run served more than 30 s ago is not accepted again. Inside those 30 s, two gateways with the same payee and price depend on the facilitator refusing to settle one transaction twice. Keep the host's clock in sync: one running more than 30 s ahead of the network withholds every answer.
+The gateway finds the job by network and transaction ID and compares the fingerprint of the signed transfer before returning the result. Keep the header private because it grants access to the completion. A different body with the same payment returns `409`. An unknown payment on a bodyless POST returns `404`. An existing job returns its saved result or `202` with `Retry-After` and a status of `payment_pending` or `processing`. A second transfer with a fresh transaction ID starts a separate job.
+
+The gateway saves a new request and its signed transaction before settlement. If payment is refused, it returns `402`. If submission is uncertain, the gateway checks the original transaction in the background and can resubmit that same signed transfer while valid. It continues to check for delayed confirmation after expiry. If the gateway stops after calling the upstream and before saving the result, recovery may run inference again under the same confirmed payment. Final upstream errors are saved and returned on retry. Refunds are handled manually.
+
+Run one gateway process per database and preserve the volume across container replacements. The database contains private prompts, responses and pending signed payments. Completed results have no automatic expiry. Jobs created by versions that used `Idempotency-Key` still use their original key for retrieval.
 
 ## Log
 
@@ -235,18 +230,15 @@ One `chat completion` line per chat request:
 
 | Field | Value |
 | --- | --- |
-| `outcome` | `served`, `served_again`, `payment_required`, or what stopped the request, such as `upstream_timeout` or `confirm_failed` |
+| `outcome` | `completion_result`, `payment_pending`, `processing`, `payment_required`, or the reason a request failed |
 | `status` | HTTP status sent |
 | `model`, `amount` | Requested model; price in smallest units |
 | `payment` | First 12 hex characters of the payment fingerprint |
 | `payer` | Payer account, as the facilitator's `/verify` reported it |
-| `reason` | The facilitator's reason for a rejected verify or settle |
-| `upstream_status` | Upstream HTTP status |
+| `reason` | The facilitator's reason for a rejected verification |
 | `transaction` | Settled transaction ID |
-| `upstream_ms`, `settle_ms`, `confirm_ms`, `duration_ms` | Durations |
+| `duration_ms` | HTTP request duration |
 | `err` | Error text, capped at 512 bytes |
-| `receipt` | `queued` when the call's receipt was written to the outbox |
-| `receipt_err` | Why it was not; the line is then `ERROR` |
 
 Level is `INFO` for a served or refused request, `WARN` for an upstream error status, a timeout and a refused settle, `ERROR` when a payment may have been taken without an answer or a dependency failed. `GET /v1/models` and `/healthz` are not logged per request. The line never holds the request or response body, the payment header or a key.
 
@@ -343,5 +335,5 @@ docker run --rm -p 127.0.0.1:8083:8083 --env-file .env \
 - The replay guard is in memory: lost on restart, not shared between replicas.
 - One upstream per gateway.
 - No rate limiting. `PROVIDER_GATEWAY_MAX_IN_FLIGHT` caps paid requests in progress, but a caller with a funded account can make the model run without paying: by presenting one transaction under several byte forms, by emptying the account before the settle, or with a request the upstream fails on. The answer is never sent in those cases, and the model's time is lost.
-- No refund for a payment taken without an answer; see "What the caller pays for".
+- No refund for a payment taken without an answer; see "Recovering a completion by payment".
 - The Docker image has not been built in this change.

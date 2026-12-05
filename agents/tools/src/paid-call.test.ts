@@ -205,7 +205,7 @@ describe('paidCall retries', () => {
     expect(signer.signed).toHaveLength(1)
   })
 
-  it.each([408, 425, 429])('retries HTTP %i with the same payment', async (status) => {
+  it.each([202, 408, 425, 429])('retries HTTP %i with the same payment', async (status) => {
     world.providerReplies = [() => json({ error: 'slow down' }, status)]
     const result = await paidCall(ENDPOINT, sampleRequest, signer, options())
     expect(result.answer).toBe('2')

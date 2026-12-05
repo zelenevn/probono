@@ -65,7 +65,7 @@ type Config struct {
 	ProviderName string
 	// ReceiptTopic is the HCS topic receipts are posted to.
 	ReceiptTopic string
-	// ReceiptsDir holds the receipts that are not on the topic yet.
+	// ReceiptsDir holds the receipt outbox and the completion journal.
 	ReceiptsDir string
 }
 

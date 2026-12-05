@@ -2,7 +2,10 @@ module github.com/zelenevn/probono/backend/provider-gateway
 
 go 1.26.5
 
-require github.com/hiero-ledger/hiero-sdk-go/v2 v2.85.1
+require (
+	github.com/hiero-ledger/hiero-sdk-go/v2 v2.85.1
+	go.etcd.io/bbolt v1.5.0
+)
 
 require (
 	github.com/btcsuite/btcd/btcec/v2 v2.5.0 // indirect
