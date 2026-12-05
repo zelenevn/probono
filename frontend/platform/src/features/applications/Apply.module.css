@@ -72,6 +72,9 @@
   color: var(--color-text);
   font-family: var(--font-display);
   font-size: var(--text-base);
+  line-height: 1;
+  /* Newsreader's figures sit high in their line box: nudge them to the ring's centre. */
+  padding-top: 0.1em;
 }
 
 .body {

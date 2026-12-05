@@ -273,6 +273,9 @@ li[data-state="pending"] .stepTitle {
   border: 1px solid var(--color-border-strong);
   font-family: var(--font-display);
   font-size: var(--text-base);
+  line-height: 1;
+  /* Newsreader's figures sit high in their line box: nudge them to the ring's centre. */
+  padding-top: 0.1em;
 }
 
 .steps > li > * {
