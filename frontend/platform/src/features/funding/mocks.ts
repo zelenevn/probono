@@ -3,6 +3,7 @@ import { decodeFunctionData, encodeFunctionResult } from 'viem'
 import { platformUrl } from '../../integrations/platform'
 import { MOCK_ACCOUNT } from '../../shared/wallet/mockDriver'
 import { sampleGrants } from '../grants/fixtures'
+import { SAMPLE_OWNER_KEY } from '../owner/mocks'
 import { routerAbi } from './math'
 import { mirrorUrl } from './mirror'
 
@@ -78,6 +79,8 @@ export const handlers: HttpHandler[] = [
           account: MOCK_ACCOUNT,
           balance: { balance: WALLET_TINYBAR },
           evm_address: `0x${(4823001).toString(16).padStart(40, '0')}`,
+          // The owner page reads the wallet's key from the same record.
+          key: { _type: 'ED25519', key: SAMPLE_OWNER_KEY },
         })
       : passthrough(),
   ),
