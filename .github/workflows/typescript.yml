@@ -1,0 +1,92 @@
+name: typescript
+
+# Unit tests of the TypeScript packages outside frontend/. Offline only: the network suites
+# (npm run test:network) need testnet accounts and are not run here.
+#
+# The packages depend on each other through file: links, so one change can break another:
+#   packages/shared        built to dist/, which the others import
+#   agents/tools           imports shared
+#   backend/policy-signer  imports shared
+#   agents/grant-tools     imports shared and agents/tools (its sources)
+# Every package is therefore tested on a change to any of them.
+#
+# The repository only allows actions owned by zelenevn, so every step is shell: git for the
+# checkout and a checksum-verified Node tarball for the runtime.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/shared/**
+      - agents/tools/**
+      - agents/grant-tools/**
+      - backend/policy-signer/**
+      - .github/workflows/typescript.yml
+      - .github/scripts/install-node.sh
+  pull_request:
+    paths:
+      - packages/shared/**
+      - agents/tools/**
+      - agents/grant-tools/**
+      - backend/policy-signer/**
+      - .github/workflows/typescript.yml
+      - .github/scripts/install-node.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: typescript-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The lowest Node the packages support (engines: >=22.18); same version as frontend.yml.
+  NODE_VERSION: v22.23.5
+
+jobs:
+  test:
+    name: test (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - packages/shared
+          - agents/tools
+          - backend/policy-signer
+          - agents/grant-tools
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" clone -q --no-checkout --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          git -c http.extraheader="$auth" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Node
+        run: .github/scripts/install-node.sh "$NODE_VERSION"
+
+      - name: Install and build packages/shared
+        working-directory: packages/shared
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install agents/tools (grant-tools runs its sources)
+        if: matrix.package == 'agents/grant-tools'
+        working-directory: agents/tools
+        run: npm ci --no-audit --no-fund
+
+      - name: Install ${{ matrix.package }}
+        if: matrix.package != 'packages/shared'
+        working-directory: ${{ matrix.package }}
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        working-directory: ${{ matrix.package }}
+        run: npm test
