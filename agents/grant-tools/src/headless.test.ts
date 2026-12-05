@@ -349,11 +349,13 @@ describe('run-lab', () => {
     expect(JSON.parse(run.stdout)).toMatchObject({ completed: true, resultPosted: false })
   })
 
-  it('exits 2 without starting the agent when the task file is missing or empty', () => {
+  it.each([
+    ['not named', () => []],
+    ['missing', (dir: string) => ['--task', join(dir, 'none.md')]],
+    ['empty', (dir: string) => ['--task', taskFile(dir, '  \n')]],
+  ])('exits 2 without starting the agent when the task file is %s', (_name, args) => {
     const dir = fresh()
-    expect(runLab(dir, { decisions: finished }).status).toBe(2)
-    expect(runLab(dir, { decisions: finished }, ['--task', join(dir, 'none.md')]).status).toBe(2)
-    expect(runLab(dir, { decisions: finished }, ['--task', taskFile(dir, '  \n')]).status).toBe(2)
+    expect(runLab(dir, { decisions: finished }, args(dir)).status).toBe(2)
     expect(existsSync(join(dir, 'args.json'))).toBe(false)
   })
 
