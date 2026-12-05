@@ -154,6 +154,39 @@ describe('signerClient', () => {
     expect(String(error)).not.toContain(TOKEN)
   })
 
+  it.each([
+    ['lab_delisted', 403],
+    ['lab_name_mismatch', 403],
+    ['lab_name_invalid', 400],
+    ['lab_key_not_on_account', 403],
+    ['names_not_from_ens', 403],
+    ['ens_unavailable', 502],
+    ['too_many_open_grants', 409],
+    ['too_many_open_grants_for_lab', 409],
+    ['too_many_grants_for_lab_today', 429],
+  ] as const)('passes the signer’s %s through as its own reason', async (code, status) => {
+    const error = await failure(
+      client(() => json({ error: code, detail: 'refused' }, status)).openGrant(
+        'ab'.repeat(32),
+        '0.0.4004',
+      ),
+    )
+    expect(error).toBeInstanceOf(SignerAnswerError)
+    expect(error.reason).toBe(code)
+    expect((error as SignerAnswerError).status).toBe(status)
+    expect(error.detail).toContain(`${status} ${code}`)
+  })
+
+  it('keeps any other error code as signer_error', async () => {
+    const error = await failure(
+      client(() => json({ error: 'nonce_reused', detail: 'again' }, 409)).openGrant(
+        'ab'.repeat(32),
+        '0.0.4004',
+      ),
+    )
+    expect(error.reason).toBe('signer_error')
+  })
+
   it('reports a signer it cannot reach as signer_unreachable', async () => {
     const error = await failure(
       client(() => {

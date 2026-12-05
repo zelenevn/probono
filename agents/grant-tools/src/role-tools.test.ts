@@ -76,6 +76,15 @@ const cases: Case[] = [
       ...signer,
       'grant_key_invalid',
       'mirror_error',
+      'lab_delisted',
+      'lab_name_mismatch',
+      'lab_name_invalid',
+      'lab_key_not_on_account',
+      'names_not_from_ens',
+      'ens_unavailable',
+      'too_many_open_grants',
+      'too_many_open_grants_for_lab',
+      'too_many_grants_for_lab_today',
     ],
     check: (data) => expect(data).toEqual({ grantId: GRANT_ID, account: '0.0.9001' }),
   },
@@ -471,5 +480,21 @@ describe('applying for a name', () => {
       ['apply_for_name', 'agent_paused'],
       ['application_status', null],
     ])
+  })
+})
+
+describe('the signer’s refusals of open_grant', () => {
+  it.each([
+    ['lab_delisted', /do not retry/i],
+    ['lab_name_mismatch', /do not retry/i],
+    ['lab_name_invalid', /do not retry/i],
+    ['ens_unavailable', /later/i],
+    ['too_many_open_grants_for_lab', /wait/i],
+    ['too_many_grants_for_lab_today', /wait/i],
+  ] as const)('gives %s its own next step', async (reason, next) => {
+    const { runtime } = testRuntime(labTools, failing('openGrant', reason))
+    const result = await callTool('open_grant', {}, runtime)
+    expect(result).toMatchObject({ ok: false, reason })
+    if (!result.ok) expect(result.next).toMatch(next)
   })
 })

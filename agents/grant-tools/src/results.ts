@@ -87,6 +87,23 @@ const nextSteps: Record<ReasonCode, string> = {
     'The platform API did not answer. Nothing was submitted, uploaded or posted; try once more later.',
   platform_error:
     'The platform API refused or failed for the reason in the detail. Nothing was posted; fix what it names, or stop and tell the owner.',
+  lab_delisted:
+    'The lab’s name is delisted, so the signer opens no grant for it. Do not retry; tell the owner.',
+  lab_name_mismatch:
+    'The configured lab name does not resolve in ENS to this agent’s account. Do not retry; tell the owner to check the name and the account.',
+  lab_name_invalid:
+    'The configured name is not a lab name under labs.probono.eth. Do not retry; tell the owner, or apply for a lab name with apply_for_name.',
+  lab_key_not_on_account:
+    'This agent’s key is not a key of the lab’s account that may sign alone. Do not retry; tell the owner.',
+  names_not_from_ens:
+    'This policy signer does not read names from ENS, so it opens grants only with its token. Do not retry; tell the owner.',
+  ens_unavailable: 'The signer could not read ENS just now; nothing was created. Try again later.',
+  too_many_open_grants:
+    'The signer has as many grants open as it allows. Nothing was created; wait until grants close, then try again.',
+  too_many_open_grants_for_lab:
+    'This lab already has as many open grants as the signer allows. Nothing was created; wait until one of its grants closes, then try again.',
+  too_many_grants_for_lab_today:
+    'This lab has opened as many grants in the last 24 hours as the signer allows. Nothing was created; wait until an earlier grant is a day old, then try again.',
   signer_unreachable: 'The policy signer did not answer. Try once more later; nothing was spent.',
   signer_error:
     'The policy signer answered with an error. Check the grant ID; report it if it persists.',

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { canonicalBytes, entityIdPattern } from '@probono/shared'
-import { ToolsError } from './errors.ts'
+import { ToolsError, type ToolsReasonCode } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions, RequestFailedError } from './http.ts'
 import { amountPattern, isOneOf, isRecord, transactionIdPattern } from './patterns.ts'
 
@@ -72,14 +72,34 @@ const grantIdForm = /^[a-z0-9-]{4,40}$/
 const anyText = /^[\s\S]+$/
 const base64 = /^[A-Za-z0-9+/]+={0,2}$/
 
+export const passedThroughCodes = [
+  'lab_delisted',
+  'lab_name_mismatch',
+  'lab_name_invalid',
+  'lab_key_not_on_account',
+  'names_not_from_ens',
+  'ens_unavailable',
+  'too_many_open_grants',
+  'too_many_open_grants_for_lab',
+  'too_many_grants_for_lab_today',
+] as const satisfies readonly ToolsReasonCode[]
+
 export class SignerAnswerError extends ToolsError {
   override name = 'SignerAnswerError'
   readonly status: number
 
-  constructor(status: number, detail: string, options: { cause?: unknown } = {}) {
-    super('signer_error', detail, options)
+  constructor(
+    status: number,
+    detail: string,
+    options: { cause?: unknown; reason?: ToolsReasonCode } = {},
+  ) {
+    super(options.reason ?? 'signer_error', detail, { cause: options.cause })
     this.status = status
   }
+}
+
+function reasonOf(code: string): ToolsReasonCode {
+  return passedThroughCodes.find((candidate) => candidate === code) ?? 'signer_error'
 }
 
 function signerError(detail: string): ToolsError {
@@ -119,6 +139,7 @@ async function readAnswer(response: Response, what: string): Promise<Answer> {
     throw new SignerAnswerError(
       response.status,
       `${what} answered ${response.status} ${code}${detail}`,
+      { reason: reasonOf(code) },
     )
   }
   if (!isRecord(body)) throw signerError(`the signer's answer to ${what} is not an object`)

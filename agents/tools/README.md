@@ -487,6 +487,7 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `grant_key_invalid` | The grant account's key is not `policy AND (lab OR refund)` with the configured policy key and this grant's lab key |
 | `signer_unreachable` | The policy signer could not be reached or timed out |
 | `signer_error` | The policy signer answered with an error status or a malformed answer |
+| `lab_delisted`, `lab_name_mismatch`, `lab_name_invalid`, `lab_key_not_on_account`, `names_not_from_ens`, `ens_unavailable`, `too_many_open_grants`, `too_many_open_grants_for_lab`, `too_many_grants_for_lab_today` | The policy signer refused `POST /grants` with that code; it is passed through unchanged (a `SignerAnswerError` with the HTTP status), and any other error code stays `signer_error` |
 | `platform_unreachable` | The platform API could not be reached or timed out |
 | `platform_error` | The platform API answered with an error status or a malformed answer; the detail carries its code |
 | `signer_refused` | The policy signer refused the payment; the detail is its reason code |

@@ -88,7 +88,7 @@ A refusal or failure is a normal result (`isError` set, nothing thrown) with its
 | `tool_not_in_role` | The tool belongs to another role, or does not exist |
 | `decision_log_failed` | The decision log could not be written before a money-moving call, or failed earlier in this session; nothing was called |
 
-`platform_unreachable` and `platform_error` come from `agents/tools`: the platform API could not be reached, or refused with the code in the detail.
+`platform_unreachable` and `platform_error` come from `agents/tools`: the platform API could not be reached, or refused with the code in the detail. The policy signer's refusals of `open_grant` keep their own codes, each with its own next step: `lab_delisted`, `lab_name_mismatch`, `lab_name_invalid`, `lab_key_not_on_account` and `names_not_from_ens` (do not retry, tell the owner), `ens_unavailable` (try again later), and `too_many_open_grants`, `too_many_open_grants_for_lab` and `too_many_grants_for_lab_today` (wait, then try again).
 
 Every result that moved money or posted a message lists the transaction IDs with their HashScan links, also on failures that carry one. A result whose line in the decision log could not be written carries a `notice` saying so.
 
