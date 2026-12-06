@@ -228,3 +228,10 @@
 .anotherHead p {
   margin: var(--space-1) 0 0;
 }
+
+/* A name that already points to an account: said in the hint, before submitting. */
+.fieldNote {
+  display: block;
+  color: var(--tone-danger-fg);
+  font-weight: var(--weight-medium);
+}
