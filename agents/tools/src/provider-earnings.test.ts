@@ -73,6 +73,7 @@ const RATE = { centEquivalent: 126_000, hbarEquivalent: 30_000 }
 function deps(
   pages: [unknown, unknown] = [firstPage, secondPage],
   exchangeRate: EarningsDeps['exchangeRate'] = async () => RATE,
+  feePerCall = 200n,
 ): EarningsDeps {
   const fetch = (async (input: string | URL) => {
     const url = new URL(input)
@@ -86,6 +87,7 @@ function deps(
     now: () => NOW_MS,
     mirror: { fetch, mirrorNodeUrl: 'http://mirror.test' },
     exchangeRate,
+    feePerCall,
   }
 }
 
@@ -209,6 +211,20 @@ describe('providerEarnings', () => {
     await expect(providerEarnings(24, deps(undefined, failing))).rejects.toMatchObject({
       reason: 'mirror_error',
     })
+  })
+
+  it('warns when the observed fee per credit is more than 20% above the policy’s', async () => {
+    await served(APPLIED_MS)
+    expect((await providerEarnings(24, deps())).warnings).toEqual([])
+    expect((await providerEarnings(24, deps(undefined, undefined, 175n))).warnings).toEqual([])
+    const warned = await providerEarnings(24, deps(undefined, undefined, 174n))
+    expect(warned.warnings).toHaveLength(1)
+    expect(warned.warnings[0]).toMatch(/0\.00021 USDC.*0\.000174 USDC.*feePerCallUsdc/)
+  })
+
+  it('judges the fee from the whole window when nothing has been applied', async () => {
+    const warned = await providerEarnings(24, deps(undefined, undefined, 0n))
+    expect(warned.warnings[0]).toMatch(/0\.00021 USDC/)
   })
 
   it('refuses a window outside 1 to 720 hours', async () => {

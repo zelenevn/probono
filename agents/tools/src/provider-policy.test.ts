@@ -16,6 +16,7 @@ import {
 
 const minimal = {
   costPerHourUsdc: '0.001',
+  feePerCallUsdc: '0',
   minUnitPriceUsdc: '0.0005',
   maxUnitPriceUsdc: '0.01',
   defaultUnitPriceUsdc: '0.001',
@@ -39,7 +40,7 @@ function rejects(document: unknown, detail: RegExp) {
 }
 
 describe('parseProviderPolicy', () => {
-  it('fills every default the brief names', () => {
+  it('fills every default the brief names, and needs the fee per call', () => {
     expect(parseProviderPolicy(minimal)).toEqual({
       costPerHour: 1_000n,
       feePerCall: 0n,
@@ -91,6 +92,7 @@ describe('parseProviderPolicy', () => {
     ['not an object', [], /JSON object/],
     ['an unknown field', { ...minimal, colour: 'red' }, /unknown fields: colour/],
     ['a missing field', without(minimal, 'costPerHourUsdc'), /missing costPerHourUsdc/],
+    ['no fee per call', without(minimal, 'feePerCallUsdc'), /missing feePerCallUsdc/],
     ['an amount as a number', { ...minimal, costPerHourUsdc: 1 }, /costPerHourUsdc/],
     ['seven decimals', { ...minimal, minUnitPriceUsdc: '0.0000001' }, /minUnitPriceUsdc/],
     ['min above max', { ...minimal, minUnitPriceUsdc: '0.02' }, /minUnitPriceUsdc/],

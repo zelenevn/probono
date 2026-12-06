@@ -14,7 +14,7 @@ Both are published on 127.0.0.1 only. The gateway reads its upstream as `http://
 ## Start it
 
 1. Copy `.env.example` to `.env` and fill it in: the provider's testnet account and its key, its ENS name and the receipt topic. `.env` is git-ignored and readable by you only (`chmod 600 .env`); never commit it.
-2. Copy `provider-policy.example.json` somewhere outside the repository and set your own figures, above all `costPerHourUsdc`, what one hour of this machine costs you, and `maxModelGb`.
+2. Copy `provider-policy.example.json` somewhere outside the repository and set your own figures, above all `costPerHourUsdc`, what one hour of this machine costs you, `feePerCallUsdc`, what each served call costs you in fees, and `maxModelGb`. The example's fee per call, 0.0005 USDC, is the fee per credit measured on a local stack, rounded up; `probono provider-earnings` prints the observed fee per credit to set it from, and warns when it is more than 20% above the policy's.
 3. Start the model server: `docker compose up -d ollama`. The gateway does not start before the agent has written a price file.
 4. Point the agent at this folder and at the policy: `PROBONO_PROVIDER_NODE_DIR=<this folder>`, `PROBONO_PROVIDER_POLICY=<the policy file>`, and `PROBONO_OLLAMA_URL` if you moved the port. The agent's account (`AGENT_ACCOUNT_ID`) must be the gateway's payee, `PROVIDER_GATEWAY_PAY_TO`.
 

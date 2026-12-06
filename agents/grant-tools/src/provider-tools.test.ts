@@ -253,6 +253,7 @@ describe('provider_earnings', () => {
         },
         beforeDecision: { revenueUsdc: '0.117', credits: 117, note: 'not part of the profit' },
         exchangeRate: { centEquivalent: 126_000, hbarEquivalent: 30_000 },
+        warnings: ['The observed fee per credit is above the policy’s.'],
       },
     })
     expect(runtime.session.calls).toBe(0)

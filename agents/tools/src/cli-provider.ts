@@ -181,6 +181,7 @@ export function printEarnings(earnings: ProviderEarnings, context: CliContext): 
       `expected    ${signedUsdc(part.expected.profitUnits.toString())} USDC profit, ${part.expected.calls} calls (decision ${part.expected.decisionId})`,
     )
   }
+  for (const warning of earnings.warnings) context.stderr(`warning     ${warning}`)
   const before = earnings.beforeDecision
   const rate = earnings.exchangeRate
   print(

@@ -84,7 +84,7 @@
     "provider_policy": {
       "type": "file",
       "title": "Provider policy file (provider only)",
-      "description": "JSON with costPerHourUsdc, minUnitPriceUsdc, maxUnitPriceUsdc, defaultUnitPriceUsdc and maxModelGb, and optional limits: what running this machine costs and the prices and models the provider's decision function may choose."
+      "description": "JSON with costPerHourUsdc, feePerCallUsdc, minUnitPriceUsdc, maxUnitPriceUsdc, defaultUnitPriceUsdc and maxModelGb, and optional limits: what running this machine costs and the prices and models the provider's decision function may choose."
     },
     "provider_node_dir": {
       "type": "string",

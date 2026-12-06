@@ -49,6 +49,7 @@ export type CatalogModel = {
 
 const required = [
   'costPerHourUsdc',
+  'feePerCallUsdc',
   'minUnitPriceUsdc',
   'maxUnitPriceUsdc',
   'defaultUnitPriceUsdc',
@@ -56,7 +57,6 @@ const required = [
 ]
 
 const optional = [
-  'feePerCallUsdc',
   'undercutBps',
   'minMarginBps',
   'lookbackHours',
@@ -152,7 +152,7 @@ export function parseProviderPolicy(document: unknown): ProviderPolicy {
   }
   return {
     costPerHour: usdcField(document, 'costPerHourUsdc'),
-    feePerCall: usdcField(document, 'feePerCallUsdc', '0'),
+    feePerCall: usdcField(document, 'feePerCallUsdc'),
     minUnitPrice,
     maxUnitPrice,
     defaultUnitPrice,

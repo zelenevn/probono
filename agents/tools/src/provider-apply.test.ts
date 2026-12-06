@@ -34,6 +34,7 @@ const catalog = parseCatalog({
 
 const policyDocument = {
   costPerHourUsdc: '0.001',
+  feePerCallUsdc: '0',
   minUnitPriceUsdc: '0.0005',
   maxUnitPriceUsdc: '0.01',
   defaultUnitPriceUsdc: '0.001',

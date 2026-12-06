@@ -459,5 +459,6 @@ export const providerEarningsFor = testnetOnly(async (context, sinceHours: numbe
     now: Date.now,
     mirror,
     exchangeRate: () => ledger.exchangeRate(),
+    feePerCall: (await loadProviderPolicy(configured(context.env, PROVIDER_POLICY_ENV))).feePerCall,
   })
 })

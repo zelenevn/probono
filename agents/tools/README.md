@@ -410,7 +410,7 @@ The policy file ([example](../../deploy/provider-node/provider-policy.example.js
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `costPerHourUsdc` | required | What one hour of this machine costs its owner. The owner's own figure |
-| `feePerCallUsdc` | `"0"` | The provider's own cost per served call |
+| `feePerCallUsdc` | required | The provider's own cost per served call, above all the HBAR fee of posting its receipt. `provider-earnings` prints the observed fee per credit in USDC to set it from, and warns when that is more than 20% above this figure |
 | `minUnitPriceUsdc`, `maxUnitPriceUsdc` | required | The lowest and highest price for the reference tier |
 | `defaultUnitPriceUsdc` | required | The price for a model nobody has priced yet |
 | `undercutBps` | 500 | How far below the cheapest competitor to price |
@@ -458,7 +458,7 @@ Pure: no clock, network or randomness, and all money in integer micro-USDC. For 
 
 ### Earnings (`providerEarnings`)
 
-From the Mirror Node, not from the agent's own records: the USDC credited to the provider's account in the window and the number of credits, and the HBAR fees of the transactions the account paid. Beside them, the owner's declared cost for the hours served under the applied decision (from `serving.json`), the profit (USDC revenue less that cost; HBAR fees are not converted) and what the decision expected for the same hours. Revenue and fees are ledger facts; the cost is the owner's figure. Every USDC credit counts, including one that is not a paid call.
+From the Mirror Node, not from the agent's own records. The profit is counted over one window, from the later of the hours asked for and the time the current decision was applied (`serving.json`): the USDC credited to the provider's account and the number of credits, the HBAR fees of the transactions the account paid, converted to USDC at Hedera's exchange rate (the rate and when it was read are in the answer; a rate that cannot be read fails the report), and the owner's declared cost for those hours. Profit is revenue less fees less that cost, beside what the decision expected for the same hours and the observed fee per credit. Credits and fees inside the hours asked for but before the decision are returned apart, as not part of the profit; with nothing applied there is no profit part. Revenue and fees are ledger facts; the cost is the owner's figure. Every USDC credit to the account counts, including one that is not a paid call.
 
 ### Limits
 

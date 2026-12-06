@@ -293,6 +293,7 @@ const providerEarningsTool = defineTool({
           : null,
         sinceDecisionNote: earnings.sinceDecisionNote,
         exchangeRate: earnings.exchangeRate,
+        warnings: earnings.warnings,
         beforeDecision: {
           from: before.from,
           until: before.until,

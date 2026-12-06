@@ -4,7 +4,7 @@ import { integerAmount, type MirrorOptions, mirrorGet, mirrorUrl } from './mirro
 import { isRecord } from './patterns.ts'
 import { readServing } from './provider-store.ts'
 import { type ReferenceRate, referenceOut } from './treasury-policy.ts'
-import { usdcUnits } from './usdc.ts'
+import { formatUsdc, usdcUnits } from './usdc.ts'
 
 const HOUR_MS = 3_600_000
 const MAX_WINDOW_HOURS = 720
@@ -18,6 +18,7 @@ export type EarningsDeps = {
   now: () => number
   mirror: MirrorOptions
   exchangeRate: () => Promise<ReferenceRate>
+  feePerCall: bigint
 }
 
 type Tally = { credited: bigint; credits: number; fees: bigint; feeTransactions: number }
@@ -54,6 +55,7 @@ export type ProviderEarnings = {
   sinceDecisionNote: string | null
   beforeDecision: BeforeDecision
   exchangeRate: EarningsRate
+  warnings: string[]
 }
 
 const BEFORE_NOTE =
@@ -67,6 +69,15 @@ function feePerCredit(tally: Tally, rate: ReferenceRate): bigint | null {
   const num = tally.fees * BigInt(rate.centEquivalent)
   const den = BigInt(rate.hbarEquivalent) * 10_000n * BigInt(tally.credits)
   return (num + den - 1n) / den
+}
+
+const WARN_ABOVE_BPS = 12_000n
+
+function feeWarnings(observed: bigint | null, policyFee: bigint, where: string): string[] {
+  if (observed === null || observed * 10_000n <= policyFee * WARN_ABOVE_BPS) return []
+  return [
+    `The fees came to ${formatUsdc(observed)} USDC per credit ${where}, more than 20% above the policy’s feePerCallUsdc of ${formatUsdc(policyFee)} USDC; the decision function counts the policy’s figure, so set feePerCallUsdc from the observed one.`,
+  ]
 }
 
 function emptyTally(): Tally {
@@ -189,12 +200,25 @@ export async function providerEarnings(
     exchangeRate,
   }
   if (!serving) {
-    return { ...base, serving: null, sinceDecision: null, sinceDecisionNote: NOTHING_APPLIED }
+    return {
+      ...base,
+      serving: null,
+      sinceDecision: null,
+      sinceDecisionNote: NOTHING_APPLIED,
+      warnings: feeWarnings(
+        beforeDecision.feePerCreditUnits,
+        deps.feePerCall,
+        'over the hours asked for',
+      ),
+    }
   }
   const servedMs = Math.max(0, untilMs - startMs)
   const perHour = usdcUnits(serving.costPerHourUsdc) ?? 0n
   const cost = (perHour * BigInt(servedMs)) / BigInt(HOUR_MS)
   const feesUsdc = referenceOut(since.fees, rate)
+  const sincePerCredit = feePerCredit(since, rate)
+  const observed = sincePerCredit ?? beforeDecision.feePerCreditUnits
+  const where = sincePerCredit === null ? 'over the hours asked for' : 'since the decision'
   return {
     ...base,
     serving: { model: serving.model, decisionId: serving.decisionId, appliedAt: serving.appliedAt },
@@ -208,7 +232,7 @@ export async function providerEarnings(
         usdcUnits: feesUsdc,
         source: mirrorSource,
       },
-      feePerCreditUnits: feePerCredit(since, rate),
+      feePerCreditUnits: sincePerCredit,
       cost: {
         units: cost,
         costPerHourUsdc: serving.costPerHourUsdc,
@@ -223,5 +247,6 @@ export async function providerEarnings(
       },
     },
     sinceDecisionNote: null,
+    warnings: feeWarnings(observed, deps.feePerCall, where),
   }
 }
