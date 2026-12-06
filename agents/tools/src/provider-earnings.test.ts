@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { config } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { ToolsError } from './errors.ts'
 import { type EarningsDeps, providerEarnings } from './provider-earnings.ts'
 import { writeServing } from './provider-store.ts'
 
@@ -43,7 +44,7 @@ const firstPage = {
         [ACCOUNT, 1_000],
       ],
     }),
-    tx(`${ACCOUNT}-1796406600-000000002`, NOW_MS - 4 * HOUR_MS, { fee: 50_000 }),
+    tx(`${ACCOUNT}-1796406600-000000002`, NOW_MS - 4 * HOUR_MS, { fee: 500_000 }),
     tx(`${FACILITATOR}-1796410000-000000003`, NOW_MS - 3 * HOUR_MS, {
       result: 'INSUFFICIENT_TOKEN_BALANCE',
       usdc: [[ACCOUNT, 5_000]],
@@ -56,7 +57,7 @@ const secondPage = {
   transactions: [
     tx(`${FACILITATOR}-1796413800-000000004`, APPLIED_MS, { usdc: [[ACCOUNT, 1_900]] }),
     tx(`${ACCOUNT}-1796417400-000000005`, NOW_MS - HOUR_MS, {
-      fee: 70_000,
+      fee: 1_000_000,
       usdc: [[ACCOUNT, -200]],
     }),
     tx(`${FACILITATOR}-1796419200-000000006`, NOW_MS - HOUR_MS / 2, { usdc: [[ACCOUNT, 600]] }),
@@ -67,11 +68,16 @@ const secondPage = {
 let asked: URL[]
 let dir: string
 
-function deps(): EarningsDeps {
+const RATE = { centEquivalent: 126_000, hbarEquivalent: 30_000 }
+
+function deps(
+  pages: [unknown, unknown] = [firstPage, secondPage],
+  exchangeRate: EarningsDeps['exchangeRate'] = async () => RATE,
+): EarningsDeps {
   const fetch = (async (input: string | URL) => {
     const url = new URL(input)
     asked.push(url)
-    const body = url.searchParams.get('page') === '2' ? secondPage : firstPage
+    const body = url.searchParams.get('page') === '2' ? pages[1] : pages[0]
     return new Response(JSON.stringify(body), { status: 200 })
   }) as typeof globalThis.fetch
   return {
@@ -79,6 +85,7 @@ function deps(): EarningsDeps {
     dir,
     now: () => NOW_MS,
     mirror: { fetch, mirrorNodeUrl: 'http://mirror.test' },
+    exchangeRate,
   }
 }
 
@@ -121,9 +128,10 @@ describe('providerEarnings', () => {
         from: new Date(APPLIED_MS).toISOString(),
         hours: '2.000',
         revenue: { units: 2_500n, credits: 2 },
-        fees: { tinybar: 70_000n, transactions: 1 },
+        fees: { tinybar: 1_000_000n, transactions: 1, usdcUnits: 420n },
+        feePerCreditUnits: 210n,
         cost: { units: 2_000n, costPerHourUsdc: '0.001' },
-        profit: { units: 500n },
+        profit: { units: 80n },
         expected: { profitUnits: 1_800n, calls: '2.000', decisionId: 'serve-0123456789abcdef' },
       },
       sinceDecisionNote: null,
@@ -131,8 +139,10 @@ describe('providerEarnings', () => {
         from: new Date(NOW_MS - 24 * HOUR_MS).toISOString(),
         until: new Date(APPLIED_MS).toISOString(),
         revenue: { units: 1_000n, credits: 1 },
-        fees: { tinybar: 50_000n, transactions: 1 },
+        fees: { tinybar: 500_000n, transactions: 1, usdcUnits: 210n },
+        feePerCreditUnits: 210n,
       },
+      exchangeRate: { ...RATE, readAt: new Date(NOW_MS).toISOString() },
     })
     expect(earnings.sinceDecision?.revenue.source).toMatch(/Mirror Node.*ledger/)
     expect(earnings.sinceDecision?.cost.source).toMatch(/owner/)
@@ -168,7 +178,36 @@ describe('providerEarnings', () => {
     expect(earnings.beforeDecision).toMatchObject({
       until: new Date(NOW_MS).toISOString(),
       revenue: { units: 3_500n, credits: 3 },
-      fees: { tinybar: 120_000n, transactions: 2 },
+      fees: { tinybar: 1_500_000n, transactions: 2, usdcUnits: 630n },
+    })
+  })
+
+  it('subtracts fees larger than the revenue, giving a negative profit', async () => {
+    await served(APPLIED_MS)
+    const page = {
+      transactions: [
+        tx(`${FACILITATOR}-1796415000-000000007`, NOW_MS - HOUR_MS, { usdc: [[ACCOUNT, 100]] }),
+        tx(`${ACCOUNT}-1796415001-000000008`, NOW_MS - HOUR_MS, { fee: 5_000_000 }),
+      ],
+      links: { next: null },
+    }
+    const earnings = await providerEarnings(24, deps([page, page]))
+    expect(earnings.sinceDecision).toMatchObject({
+      revenue: { units: 100n },
+      fees: { usdcUnits: 2_100n },
+      cost: { units: 2_000n },
+      profit: { units: -4_000n },
+      feePerCreditUnits: 2_100n,
+    })
+  })
+
+  it('fails when the exchange rate cannot be read, instead of counting no fee', async () => {
+    await served(APPLIED_MS)
+    const failing = async () => {
+      throw new ToolsError('mirror_error', 'the exchange rate is malformed')
+    }
+    await expect(providerEarnings(24, deps(undefined, failing))).rejects.toMatchObject({
+      reason: 'mirror_error',
     })
   })
 

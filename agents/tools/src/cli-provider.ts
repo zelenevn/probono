@@ -166,17 +166,26 @@ export function printEarnings(earnings: ProviderEarnings, context: CliContext): 
       `revenue     ${formatUsdc(part.revenue.units)} USDC in ${plural(part.revenue.credits, 'credit')} (${part.revenue.source})`,
     )
     print(
-      `fees        ${formatHbar(part.fees.tinybar)} HBAR in ${plural(part.fees.transactions, 'transaction')} paid by the account (ledger fact)`,
+      `fees        ${formatHbar(part.fees.tinybar)} HBAR in ${plural(part.fees.transactions, 'transaction')} paid by the account (ledger fact), ${formatUsdc(part.fees.usdcUnits)} USDC at the rate below`,
     )
+    if (part.feePerCreditUnits !== null) {
+      print(`per credit  ${formatUsdc(part.feePerCreditUnits)} USDC of fees for each credit`)
+    }
     print(
       `cost        ${formatUsdc(part.cost.units)} USDC (owner’s figure: ${part.cost.costPerHourUsdc} USDC/h)`,
     )
-    print(`profit      ${signedUsdc(part.profit.units.toString())} USDC`)
+    print(
+      `profit      ${signedUsdc(part.profit.units.toString())} USDC (revenue less fees less the owner’s cost)`,
+    )
     print(
       `expected    ${signedUsdc(part.expected.profitUnits.toString())} USDC profit, ${part.expected.calls} calls (decision ${part.expected.decisionId})`,
     )
   }
   const before = earnings.beforeDecision
+  const rate = earnings.exchangeRate
+  print(
+    `rate        ${rate.centEquivalent} US cents per ${rate.hbarEquivalent} HBAR, read ${rate.readAt} (${rate.source})`,
+  )
   print(
     `before      ${formatUsdc(before.revenue.units)} USDC in ${plural(before.revenue.credits, 'credit')} and ${formatHbar(before.fees.tinybar)} HBAR in ${plural(before.fees.transactions, 'transaction')}, ${before.from} to ${before.until}: ${before.note}`,
   )

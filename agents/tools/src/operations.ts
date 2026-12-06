@@ -450,11 +450,14 @@ export const applyServingFor = testnetOnly(async (context, decisionId: string) =
   })
 })
 
-export const providerEarningsFor = testnetOnly(async (context, sinceHours: number) =>
-  providerEarnings(sinceHours, {
+export const providerEarningsFor = testnetOnly(async (context, sinceHours: number) => {
+  const mirror: MirrorOptions = { fetch: context.fetch, mirrorTries: MIRROR_TRIES }
+  const ledger = context.ledger ?? mirrorLedger(mirror)
+  return providerEarnings(sinceHours, {
     account: setting(context.env, PAYER_ID_ENV),
     dir: providerDirOf(context.env),
     now: Date.now,
-    mirror: { fetch: context.fetch, mirrorTries: MIRROR_TRIES },
-  }),
-)
+    mirror,
+    exchangeRate: () => ledger.exchangeRate(),
+  })
+})

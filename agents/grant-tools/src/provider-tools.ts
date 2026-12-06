@@ -269,10 +269,13 @@ const providerEarningsTool = defineTool({
               },
               fees: {
                 hbar: formatHbar(part.fees.tinybar),
+                usdc: formatUsdc(part.fees.usdcUnits),
                 transactions: part.fees.transactions,
-                kind: 'ledger fact',
+                kind: 'ledger fact, converted at the exchange rate below',
                 source: part.fees.source,
               },
+              feePerCreditUsdc:
+                part.feePerCreditUnits === null ? null : formatUsdc(part.feePerCreditUnits),
               cost: {
                 usdc: formatUsdc(part.cost.units),
                 costPerHourUsdc: part.cost.costPerHourUsdc,
@@ -280,6 +283,7 @@ const providerEarningsTool = defineTool({
                 source: part.cost.source,
               },
               profitUsdc: signedUsdc(part.profit.units.toString()),
+              profitIs: 'revenue less fees less the owner’s declared cost',
               expected: {
                 profitUsdc: signedUsdc(part.expected.profitUnits.toString()),
                 calls: part.expected.calls,
@@ -288,13 +292,17 @@ const providerEarningsTool = defineTool({
             }
           : null,
         sinceDecisionNote: earnings.sinceDecisionNote,
+        exchangeRate: earnings.exchangeRate,
         beforeDecision: {
           from: before.from,
           until: before.until,
           revenueUsdc: formatUsdc(before.revenue.units),
           credits: before.revenue.credits,
           feesHbar: formatHbar(before.fees.tinybar),
+          feesUsdc: formatUsdc(before.fees.usdcUnits),
           feeTransactions: before.fees.transactions,
+          feePerCreditUsdc:
+            before.feePerCreditUnits === null ? null : formatUsdc(before.feePerCreditUnits),
           note: before.note,
         },
       },

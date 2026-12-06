@@ -3,6 +3,7 @@ import { ToolsError } from './errors.ts'
 import { integerAmount, type MirrorOptions, mirrorGet, mirrorUrl } from './mirror.ts'
 import { isRecord } from './patterns.ts'
 import { readServing } from './provider-store.ts'
+import { type ReferenceRate, referenceOut } from './treasury-policy.ts'
 import { usdcUnits } from './usdc.ts'
 
 const HOUR_MS = 3_600_000
@@ -16,6 +17,7 @@ export type EarningsDeps = {
   dir: string
   now: () => number
   mirror: MirrorOptions
+  exchangeRate: () => Promise<ReferenceRate>
 }
 
 type Tally = { credited: bigint; credits: number; fees: bigint; feeTransactions: number }
@@ -24,7 +26,8 @@ export type SinceDecision = {
   from: string
   hours: string
   revenue: { units: bigint; credits: number; source: string }
-  fees: { tinybar: bigint; transactions: number; source: string }
+  fees: { tinybar: bigint; transactions: number; usdcUnits: bigint; source: string }
+  feePerCreditUnits: bigint | null
   cost: { units: bigint; costPerHourUsdc: string; source: string }
   profit: { units: bigint }
   expected: { profitUnits: bigint; calls: string; decisionId: string }
@@ -34,9 +37,12 @@ export type BeforeDecision = {
   from: string
   until: string
   revenue: { units: bigint; credits: number }
-  fees: { tinybar: bigint; transactions: number }
+  fees: { tinybar: bigint; transactions: number; usdcUnits: bigint }
+  feePerCreditUnits: bigint | null
   note: string
 }
+
+export type EarningsRate = ReferenceRate & { readAt: string; source: string }
 
 export type ProviderEarnings = {
   account: string
@@ -47,6 +53,7 @@ export type ProviderEarnings = {
   sinceDecision: SinceDecision | null
   sinceDecisionNote: string | null
   beforeDecision: BeforeDecision
+  exchangeRate: EarningsRate
 }
 
 const BEFORE_NOTE =
@@ -54,6 +61,13 @@ const BEFORE_NOTE =
 
 const NOTHING_APPLIED =
   'No decision has been applied, so there is no profit to report: everything in the window is listed as before the decision.'
+
+function feePerCredit(tally: Tally, rate: ReferenceRate): bigint | null {
+  if (tally.credits === 0) return null
+  const num = tally.fees * BigInt(rate.centEquivalent)
+  const den = BigInt(rate.hbarEquivalent) * 10_000n * BigInt(tally.credits)
+  return (num + den - 1n) / den
+}
 
 function emptyTally(): Tally {
   return { credited: 0n, credits: 0, fees: 0n, feeTransactions: 0 }
@@ -143,6 +157,12 @@ export async function providerEarnings(
   const untilMs = deps.now()
   const fromMs = untilMs - sinceHours * HOUR_MS
   const serving = await readServing(deps.dir)
+  const rate = await deps.exchangeRate()
+  const exchangeRate: EarningsRate = {
+    ...rate,
+    readAt: new Date(untilMs).toISOString(),
+    source: `Hedera's exchange rate from the Mirror Node, as the swap's reference price reads it`,
+  }
   const startMs = serving ? Math.max(Date.parse(serving.appliedAt), fromMs) : untilMs + 1
   const { before, since } = await readLedger(deps.account, fromMs, startMs, deps.mirror)
   const mirrorNode = deps.mirror.mirrorNodeUrl ?? config.mirrorNodeUrl
@@ -152,7 +172,12 @@ export async function providerEarnings(
     from: new Date(fromMs).toISOString(),
     until: new Date(beforeUntil).toISOString(),
     revenue: { units: before.credited, credits: before.credits },
-    fees: { tinybar: before.fees, transactions: before.feeTransactions },
+    fees: {
+      tinybar: before.fees,
+      transactions: before.feeTransactions,
+      usdcUnits: referenceOut(before.fees, rate),
+    },
+    feePerCreditUnits: feePerCredit(before, rate),
     note: BEFORE_NOTE,
   }
   const base = {
@@ -161,6 +186,7 @@ export async function providerEarnings(
     from: new Date(fromMs).toISOString(),
     until: new Date(untilMs).toISOString(),
     beforeDecision,
+    exchangeRate,
   }
   if (!serving) {
     return { ...base, serving: null, sinceDecision: null, sinceDecisionNote: NOTHING_APPLIED }
@@ -168,6 +194,7 @@ export async function providerEarnings(
   const servedMs = Math.max(0, untilMs - startMs)
   const perHour = usdcUnits(serving.costPerHourUsdc) ?? 0n
   const cost = (perHour * BigInt(servedMs)) / BigInt(HOUR_MS)
+  const feesUsdc = referenceOut(since.fees, rate)
   return {
     ...base,
     serving: { model: serving.model, decisionId: serving.decisionId, appliedAt: serving.appliedAt },
@@ -175,14 +202,20 @@ export async function providerEarnings(
       from: new Date(startMs).toISOString(),
       hours: (servedMs / HOUR_MS).toFixed(3),
       revenue: { units: since.credited, credits: since.credits, source: mirrorSource },
-      fees: { tinybar: since.fees, transactions: since.feeTransactions, source: mirrorSource },
+      fees: {
+        tinybar: since.fees,
+        transactions: since.feeTransactions,
+        usdcUnits: feesUsdc,
+        source: mirrorSource,
+      },
+      feePerCreditUnits: feePerCredit(since, rate),
       cost: {
         units: cost,
         costPerHourUsdc: serving.costPerHourUsdc,
         source:
           'the owner’s declared costPerHourUsdc, as serving.json recorded it when the decision was applied',
       },
-      profit: { units: since.credited - cost },
+      profit: { units: since.credited - feesUsdc - cost },
       expected: {
         profitUnits: (BigInt(serving.expected.profitPerHour) * BigInt(servedMs)) / BigInt(HOUR_MS),
         calls: ((Number(serving.expected.callsPerHour) * servedMs) / HOUR_MS).toFixed(3),

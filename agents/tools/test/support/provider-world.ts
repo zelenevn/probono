@@ -131,6 +131,9 @@ export function worldFetch(world: ProviderWorld): typeof fetch {
     }
     if (url.host === 'ollama.test') return ollama(world, url.pathname, init)
     if (url.host === 'mirror.test' || url.host === new URL(config.mirrorNodeUrl).host) {
+      if (url.pathname === '/api/v1/network/exchangerate') {
+        return json({ current_rate: { cent_equivalent: 126_000, hbar_equivalent: 30_000 } })
+      }
       if (url.pathname === '/api/v1/transactions') {
         return json(world.mirror.transactions ?? { transactions: [], links: { next: null } })
       }

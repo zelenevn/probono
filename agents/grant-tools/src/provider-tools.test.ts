@@ -245,12 +245,14 @@ describe('provider_earnings', () => {
         sinceDecision: {
           from: '2026-12-04T10:00:00.000Z',
           revenue: { usdc: '0.0029', credits: 2, kind: 'ledger fact' },
-          fees: { hbar: '0.0013', transactions: 3, kind: 'ledger fact' },
+          fees: { hbar: '0.01', usdc: '0.00042', transactions: 3 },
+          feePerCreditUsdc: '0.00021',
           cost: { usdc: '0.002', kind: 'owner’s figure' },
-          profitUsdc: '0.0009',
+          profitUsdc: '0.00048',
           expected: { profitUsdc: '0.0018', calls: '2.000' },
         },
         beforeDecision: { revenueUsdc: '0.117', credits: 117, note: 'not part of the profit' },
+        exchangeRate: { centEquivalent: 126_000, hbarEquivalent: 30_000 },
       },
     })
     expect(runtime.session.calls).toBe(0)
