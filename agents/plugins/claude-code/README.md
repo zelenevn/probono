@@ -59,7 +59,7 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 | `provider_policy` | provider | Path of the provider's policy file (see [`deploy/provider-node`](../../../deploy/provider-node)); without it the provider tools refuse with `config_invalid` |
 | `provider_node_dir` | provider | The node folder made from `deploy/provider-node`; `apply_serving` refuses without it |
 | `ollama_url`, `provider_gateway_url` | provider | The node's Ollama and gateway. Empty: `http://127.0.0.1:11434` and `http://127.0.0.1:8093` |
-| `indexer_url` | provider | The indexer the market is read from. Empty: the public indexer |
+| `indexer_url` | provider | The indexer the market is read from. Empty: the public indexer, allowed only with `name_source=ens`; with `file` the provider tools refuse with `config_invalid` until it is set |
 | `request_topic`, `receipt_topic` | lab, donor | Leave empty for the shared Probono topics |
 | `session_max_usdc` | all | The most USDC the agent may spend or give in one session. Default 0.1 |
 | `session_max_hbar` | donor | The most HBAR the donor may swap for USDC in one session. Default 10 |

@@ -398,7 +398,7 @@ A provider earns by serving models: grants pay its gateway per call, in USDC. Th
 | --- | --- | --- |
 | `PROBONO_PROVIDER_POLICY` | all provider commands | Path of the owner's policy file, below. Required. |
 | `PROBONO_PROVIDER_DIR` | all provider commands | The provider's data folder: `decisions/`, `serving.json`, `benchmarks.json`. Default `agents/tools/.provider`, git-ignored; the tools server uses `<data>/provider` |
-| `PROBONO_INDEXER_URL` | plan, propose | The indexer the market is read from. Default `https://probono-indexer.zlnck.dev`; set your own with scratch topics |
+| `PROBONO_INDEXER_URL` | plan, propose | The indexer the market is read from. With names from ENS the default is `https://probono-indexer.zlnck.dev`; with `PROBONO_NAME_SOURCE=file` it is required (`config_invalid` without it), so demand and competitors come from one market |
 | `PROBONO_OLLAMA_URL` | plan, propose, apply | The node's Ollama. Default `http://127.0.0.1:11434` |
 | `PROBONO_PROVIDER_GATEWAY_URL` | apply, status | The node's own gateway as this machine reaches it. Default `http://127.0.0.1:8093` |
 | `PROBONO_PROVIDER_NODE_DIR` | apply | The node folder with `compose.yaml`, `.env` and `state/`. Required to apply |

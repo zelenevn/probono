@@ -367,10 +367,22 @@ export const executeSwapFor = testnetOnly(
 export const PROVIDER_GATEWAY_URL_ENV = 'PROBONO_PROVIDER_GATEWAY_URL'
 export const DEFAULT_PROVIDER_GATEWAY_URL = 'http://127.0.0.1:8093'
 
+function indexerUrlOf(env: ToolsContext['env']): string {
+  const url = configured(env, INDEXER_URL_ENV)
+  if (url) return url
+  if (nameSourceFrom(env).source === 'file') {
+    throw new ToolsError(
+      'config_invalid',
+      `names are read from the stand-in file, so ${INDEXER_URL_ENV} must name the indexer of the same scratch topics; the public indexer would mix another market's demand with these names`,
+    )
+  }
+  return DEFAULT_INDEXER_URL
+}
+
 export async function providerDepsFrom(context: ToolsContext): Promise<ProviderDeps> {
   const { env, fetch } = context
   const dir = providerDirOf(env)
-  const indexer = indexerClient(configured(env, INDEXER_URL_ENV) ?? DEFAULT_INDEXER_URL, { fetch })
+  const indexer = indexerClient(indexerUrlOf(env), { fetch })
   const listNames = nameListerFrom(env)
   const ownName = configured(env, AGENT_NAME_ENV)
   const ownAccount = configured(env, PAYER_ID_ENV)

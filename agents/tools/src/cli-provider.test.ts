@@ -125,6 +125,14 @@ describe('probono provider-plan', () => {
     expect(parsed.capacity.installedCatalog).toEqual(['llama3.2:3b'])
   })
 
+  it('refuses names from a file with the indexer left at its public default', async () => {
+    const ctx = context()
+    delete ctx.env.PROBONO_INDEXER_URL
+    expect(await runCli(['provider-plan'], ctx)).toBe(1)
+    expect(err.join('\n')).toMatch(/config_invalid.*PROBONO_INDEXER_URL/)
+    expect(world.asked).toEqual([])
+  })
+
   it('refuses without a policy file', async () => {
     const ctx = context()
     delete ctx.env.PROBONO_PROVIDER_POLICY

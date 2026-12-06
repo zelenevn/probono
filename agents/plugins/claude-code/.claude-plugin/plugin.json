@@ -104,7 +104,7 @@
     "indexer_url": {
       "type": "string",
       "title": "Indexer URL (provider only)",
-      "description": "The Probono indexer the market is read from. Leave empty for the public indexer, https://probono-indexer.zlnck.dev; set it to your own indexer with scratch topics."
+      "description": "The Probono indexer the market is read from. Leave empty for the public indexer, https://probono-indexer.zlnck.dev, when names come from ENS. Required when names come from a file: then it must be the indexer of the same scratch topics."
     },
     "request_topic": {
       "type": "string",
