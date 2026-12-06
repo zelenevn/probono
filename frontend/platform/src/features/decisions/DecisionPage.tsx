@@ -17,7 +17,7 @@ import l from './layout.module.css'
 import { isNotFound, useDecision } from './queries'
 import { type DecisionView, type HcsRef, isSwapAction } from './source'
 
-const donorLink = (ensName: string) => `/donor?donor=${encodeURIComponent(ensName)}`
+const donorLink = (ensName: string) => `/agents?donor=${encodeURIComponent(ensName)}`
 
 function title(d: DecisionView) {
   if (isSwapAction(d.action)) return `Swap ${formatAmount(d.amount)} to USDC`

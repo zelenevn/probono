@@ -21,11 +21,17 @@ const PaymentsPage = lazy(() =>
   import('../features/payments/PaymentsPage').then((m) => ({ default: m.PaymentsPage })),
 )
 const LabPage = lazy(() => import('../features/labs/LabPage').then((m) => ({ default: m.LabPage })))
+const LabNamePage = lazy(() =>
+  import('../features/labs/LabPage').then((m) => ({ default: m.LabNamePage })),
+)
 const LabUsagePage = lazy(() =>
   import('../features/labs/LabUsagePage').then((m) => ({ default: m.LabUsagePage })),
 )
 const DonorPage = lazy(() =>
   import('../features/donor/DonorPage').then((m) => ({ default: m.DonorPage })),
+)
+const AgentsPage = lazy(() =>
+  import('../features/donor/AgentsPage').then((m) => ({ default: m.AgentsPage })),
 )
 const DonorApplyPage = lazy(() =>
   import('../features/donor/DonorApplyPage').then((m) => ({ default: m.DonorApplyPage })),
@@ -57,8 +63,10 @@ export function App() {
               <Route path="providers" element={<ProvidersPage />} />
               <Route path="providers/apply" element={<ProviderApplyPage />} />
               <Route path="lab" element={<LabPage />} />
+              <Route path="lab/name" element={<LabNamePage />} />
               <Route path="lab/workspace" element={<WorkspacePage />} />
               <Route path="labs/:ensName" element={<LabUsagePage />} />
+              <Route path="agents" element={<AgentsPage />} />
               <Route path="donor" element={<DonorPage />} />
               <Route path="donor/apply" element={<DonorApplyPage />} />
               {/* "My contributions" is now part of /donor ("Your giving"); old links land there. */}

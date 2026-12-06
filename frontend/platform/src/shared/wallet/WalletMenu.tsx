@@ -3,7 +3,10 @@ import { Link } from 'react-router'
 import s from './WalletMenu.module.css'
 import { useWallet } from './WalletProvider'
 
-/** Connected account in the nav, with a small menu to disconnect. Renders nothing otherwise. */
+/**
+ * The wallet in the nav: a Connect button, or the connected account with a menu for "Your
+ * giving" and Disconnect. Renders nothing when wallet sign-in is not configured.
+ */
 export function WalletMenu() {
   const wallet = useWallet()
   const [open, setOpen] = useState(false)
@@ -29,7 +32,28 @@ export function WalletMenu() {
     }
   }, [open])
 
-  if (wallet.status !== 'connected' || !wallet.accountId) return null
+  if (wallet.availability === 'unconfigured') return null
+  if (wallet.status !== 'connected' || !wallet.accountId) {
+    const busy = wallet.status === 'connecting'
+    return (
+      <div className={s.root}>
+        <button
+          type="button"
+          className="pb-btn pb-btn--primary pb-btn--sm"
+          disabled={busy}
+          aria-describedby={wallet.error ? `${menuId}-error` : undefined}
+          onClick={() => void wallet.connect()}
+        >
+          {busy ? 'Connecting…' : 'Connect wallet'}
+        </button>
+        {wallet.error && (
+          <p id={`${menuId}-error`} className={`pb-error ${s.error}`} role="alert">
+            {wallet.error}
+          </p>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className={s.root} ref={rootRef}>

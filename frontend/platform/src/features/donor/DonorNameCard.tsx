@@ -48,7 +48,7 @@ export function DonorNameStatus({ name }: { name: DonorName }) {
           <Chip status="name_issued" /> Your gifts from this wallet show under this name.
         </p>
         <p className={g.links}>
-          <Link to={`/donor?donor=${encodeURIComponent(name.application.ensName)}#lookup`}>
+          <Link to={`/agents?donor=${encodeURIComponent(name.application.ensName)}`}>
             See its public activity
           </Link>
           <Link to="/donor/apply">Name settings and agent files</Link>

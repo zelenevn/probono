@@ -81,8 +81,8 @@ export function GrantListPage() {
             USDC, and every payment links to HashScan.
           </p>
         </div>
-        <Link className="pb-btn pb-btn--secondary" to="/donor">
-          Set up donations <ArrowRight />
+        <Link className="pb-btn pb-btn--secondary" to="/agents">
+          Give through an agent <ArrowRight />
         </Link>
       </div>
 
