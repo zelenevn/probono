@@ -436,86 +436,23 @@ a.note {
   max-width: 60ch;
 }
 
-/* Receipts that do not count: one box per reason */
-.groups {
-  display: flex;
+/* Receipts: the result, and the reason a receipt does not count */
+.result {
+  display: inline-flex;
   flex-direction: column;
-  gap: var(--space-4);
+  align-items: flex-start;
+  gap: var(--space-1);
 }
 
-.group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-5) var(--space-6);
-  border: var(--border-width) solid var(--tone-danger-border);
-  border-radius: var(--radius-lg);
-  background: var(--tone-danger-bg);
-}
-
-.groupText {
-  margin: 0;
-  font-size: var(--text-base);
-}
-
-.groupText strong {
-  color: var(--tone-danger-fg);
-}
-
-.groupMeta {
-  margin: 0;
-  font-size: var(--text-sm);
+.reason {
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
+  white-space: nowrap;
 }
 
-.groupName {
-  color: var(--color-text);
-}
-
-.details {
-  min-width: 0;
-}
-
-.details summary {
-  width: fit-content;
-  padding: var(--space-1) 0;
-  color: var(--color-link);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.details summary:hover {
-  color: var(--color-link-hover);
-}
-
-.details summary:focus-visible {
-  outline: var(--focus-ring-width) solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.details[open] summary {
-  margin-bottom: var(--space-3);
-}
-
-.table.compact {
-  border-top: var(--border-width) solid var(--tone-danger-border);
-}
-
-.table.compact tbody th,
-.table.compact td {
-  padding-top: var(--space-2);
-  padding-bottom: var(--space-2);
-  border-bottom-color: var(--tone-danger-border);
-}
-
-.table.compact thead th {
-  border-bottom-color: var(--tone-danger-border);
-}
-
-.table.compact tbody tr:last-child th,
-.table.compact tbody tr:last-child td {
-  border-bottom: 0;
+/* Receipts that do not count recede; the ones that count read first. */
+.table tr[data-state="invalid"] > :not(:nth-last-child(-n + 2)) {
+  opacity: 0.6;
 }
 
 /* How it works: one strip of three short notes */
@@ -600,18 +537,8 @@ a.note {
     margin-top: var(--space-2);
   }
 
-  .table.compact tr {
-    border-bottom-color: var(--tone-danger-border);
-  }
-
-  .table.compact tbody tr:last-child {
-    border-bottom: 0;
-  }
-
   .table tbody th,
-  .table td,
-  .table.compact tbody th,
-  .table.compact td {
+  .table td {
     padding: 0;
     border: 0;
   }
@@ -653,9 +580,5 @@ a.note {
   .call {
     flex-wrap: wrap;
     white-space: normal;
-  }
-
-  .group {
-    padding: var(--space-4);
   }
 }

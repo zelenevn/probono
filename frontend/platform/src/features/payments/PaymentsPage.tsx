@@ -1,11 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
-import { probono } from '../../integrations/probono'
 import { formatAmount, formatMoney } from '../../shared/amount'
 import { hashscanAccount, hashscanTopic, hashscanTransaction } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
-import { formatDay, formatDayClock, formatDayTime, formatTime } from '../../shared/time'
+import { formatDayClock, formatDayTime, formatTime } from '../../shared/time'
 import { shortTxId, toDisplayTxId } from '../../shared/txid'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
@@ -657,15 +656,24 @@ function Money({ value, unit }: { value: bigint; unit: { decimals: number; symbo
 // ---------------------------------------------------------------------------------------------
 // Receipts tab
 
+/** The same reasons in a few words, for the receipts table; the full sentence is its title. */
+const SHORT_PROBLEMS: Record<ReceiptCheck, string> = {
+  no_transfer: 'No such payment',
+  not_from_payee: 'Not posted by the payee',
+  amount_mismatch: 'Wrong amount',
+  late: 'Posted too late',
+  'no-payment': 'No such payment',
+  'wrong-provider': 'Wrong provider account',
+  'wrong-amount': 'Wrong amount',
+  duplicate: 'Payment already matched',
+}
+
 function ReceiptsPanel({ data, view, setParam }: { data: Data; view: View; setParam: SetParam }) {
   const { receipts, ignored, receiptTopic } = data
-  // The indexer may read another topic than the shared receipt log, such as the gateway's scratch
-  // topic. Say so, so the topic link is not taken for the shared log.
-  const sharedLog = receiptTopic === probono.topics.receipts.id
   const counted = receipts.filter((r) => !r.problem)
   const notCounted = receipts.filter((r) => r.problem)
-  const showCounted = view.check !== 'not-counted'
-  const showNot = view.check !== 'counts'
+  const shown =
+    view.check === 'counts' ? counted : view.check === 'not-counted' ? notCounted : receipts
   // "receipt #16" on a payment links here with #receipt-16: bring that row into view.
   const { hash } = useLocation()
   useEffect(() => {
@@ -675,12 +683,12 @@ function ReceiptsPanel({ data, view, setParam }: { data: Data; view: View; setPa
   return (
     <>
       <p className={s.meta}>
-        {sharedLog ? 'From the receipt log, topic' : 'From the receipt topic'}{' '}
+        Read from topic{' '}
         <ExtLink className="pb-hash" href={hashscanTopic(receiptTopic)}>
           {receiptTopic}
         </ExtLink>
-        {!sharedLog && <> (not the shared receipt log {probono.topics.receipts.id})</>}
-        {ignored > 0 && <> · {plural(ignored, 'ignored message')}</>}
+        {ignored > 0 && <> · {plural(ignored, 'ignored message')}</>}. Anyone can post here; a
+        receipt counts only if it names a real payment for the same amount.
       </p>
 
       {receipts.length === 0 ? (
@@ -702,19 +710,11 @@ function ReceiptsPanel({ data, view, setParam }: { data: Data; view: View; setPa
               onChange={(v) => setParam({ check: v })}
             />
           </div>
-          {showNot && notCounted.length > 0 && <NotCounted data={data} receipts={notCounted} />}
-          {showCounted && counted.length > 0 && (
+          {shown.length > 0 ? (
             <div className={s.tableBox}>
-              <ReceiptTable
-                data={data}
-                receipts={counted}
-                caption="Usage receipts that count, newest first"
-                counted
-              />
+              <ReceiptTable data={data} receipts={shown} />
             </div>
-          )}
-          {((view.check === 'counts' && counted.length === 0) ||
-            (view.check === 'not-counted' && notCounted.length === 0)) && (
+          ) : (
             <div className={s.empty}>
               <h3 className="pb-card__title">
                 {view.check === 'counts' ? 'No receipt counts yet' : 'Every receipt counts'}
@@ -734,72 +734,10 @@ function ReceiptsPanel({ data, view, setParam }: { data: Data; view: View; setPa
   )
 }
 
-/** Receipts that do not count, one box per reason, so each reason is said once. */
-function NotCounted({ data, receipts }: { data: Data; receipts: PageReceipt[] }) {
-  const groups = new Map<ReceiptCheck, PageReceipt[]>()
-  for (const r of receipts) {
-    if (!r.problem) continue
-    groups.set(r.problem, [...(groups.get(r.problem) ?? []), r])
-  }
-  const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
+function ReceiptTable({ data, receipts }: { data: Data; receipts: PageReceipt[] }) {
   return (
-    <div className={s.groups}>
-      {sorted.map(([problem, list]) => {
-        const byProvider = new Map<string, number>()
-        for (const r of list)
-          byProvider.set(r.body.provider, (byProvider.get(r.body.provider) ?? 0) + 1)
-        const providers = [...byProvider.entries()].sort((a, b) => b[1] - a[1])
-        const times = list.map((r) => r.consensusAt)
-        const first = formatDay(Math.min(...times))
-        const last = formatDay(Math.max(...times))
-        return (
-          <section key={problem} className={s.group} aria-label={PROBLEMS[problem]}>
-            <p className={s.groupText}>
-              <strong>
-                {plural(list.length, 'receipt')} {list.length === 1 ? 'does' : 'do'} not count.
-              </strong>{' '}
-              {PROBLEMS[problem]}.
-            </p>
-            <p className={s.groupMeta}>
-              From{' '}
-              {providers.map(([name, n], i) => (
-                <span key={name}>
-                  {i > 0 && (i === providers.length - 1 ? ' and ' : ', ')}
-                  <span className={s.groupName}>{name}</span> ({n})
-                </span>
-              ))}
-              , posted {first === last ? first : `${first} to ${last}`}.
-            </p>
-            <details className={s.details}>
-              <summary>Show the {plural(list.length, 'receipt')}</summary>
-              <ReceiptTable
-                data={data}
-                receipts={list}
-                caption={`Receipts that do not count: ${PROBLEMS[problem]}`}
-                counted={false}
-              />
-            </details>
-          </section>
-        )
-      })}
-    </div>
-  )
-}
-
-function ReceiptTable({
-  data,
-  receipts,
-  caption,
-  counted,
-}: {
-  data: Data
-  receipts: PageReceipt[]
-  caption: string
-  counted: boolean
-}) {
-  return (
-    <table className={`${s.table} ${counted ? '' : s.compact}`}>
-      <caption className="pb-visually-hidden">{caption}</caption>
+    <table className={s.table}>
+      <caption className="pb-visually-hidden">Usage receipts, newest first</caption>
       <thead>
         <tr>
           <th scope="col">#</th>
@@ -811,30 +749,23 @@ function ReceiptTable({
           <th scope="col" className={s.right}>
             Amount
           </th>
-          <th scope="col">{counted ? 'Matches' : 'Payment named'}</th>
+          <th scope="col">Result</th>
+          <th scope="col">Payment named</th>
         </tr>
       </thead>
       <tbody>
         {receipts.map((r) => (
-          <ReceiptRow key={r.sequence} receipt={r} data={data} counted={counted} />
+          <ReceiptRow key={r.sequence} receipt={r} data={data} />
         ))}
       </tbody>
     </table>
   )
 }
 
-function ReceiptRow({
-  receipt: r,
-  data,
-  counted,
-}: {
-  receipt: PageReceipt
-  data: Data
-  counted: boolean
-}) {
+function ReceiptRow({ receipt: r, data }: { receipt: PageReceipt; data: Data }) {
   const { body } = r
   const unit = r.unit ?? data.token
-  const payment = counted ? data.payments.find((p) => p.txId === body.txId) : undefined
+  const payment = r.problem ? undefined : data.payments.find((p) => p.txId === body.txId)
   return (
     <tr id={`receipt-${r.sequence}`} data-state={r.problem ? 'invalid' : 'matched'}>
       <th scope="row" className={s.seq}>
@@ -871,11 +802,27 @@ function ReceiptRow({
       >
         <Money value={BigInt(body.amount)} unit={unit} />
       </td>
-      <td data-label={counted ? 'Matches' : 'Payment named'}>
-        <span className={s.receipt}>
-          {payment && <span className={s.note}>{formatDayClock(payment.consensusAt)} payment</span>}
-          <TxCell txId={body.txId} />
-        </span>
+      <td data-label="Result">
+        {r.problem ? (
+          <span className={s.result}>
+            <Chip tone="neutral">Not counted</Chip>
+            <span className={s.reason} title={PROBLEMS[r.problem]}>
+              {SHORT_PROBLEMS[r.problem]}
+            </span>
+          </span>
+        ) : (
+          <span className={s.result}>
+            <Chip tone="success">Counts</Chip>
+            {payment && (
+              <span className={s.reason}>
+                Matches the {formatDayClock(payment.consensusAt)} payment
+              </span>
+            )}
+          </span>
+        )}
+      </td>
+      <td data-label="Payment named">
+        <TxCell txId={body.txId} />
       </td>
     </tr>
   )
