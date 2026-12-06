@@ -13,8 +13,9 @@ async function checkAndConnect(page: Page, code: string) {
   await expect(page.getByTestId('fingerprint')).toHaveText('6668-7aad-f862-bd77')
   await page.getByRole('checkbox', { name: /my terminal shows the same fingerprint/ }).check()
   // The sample wallet session survives navigations; connect only when it is not there yet.
-  const connect = page.getByRole('button', { name: 'Connect wallet' })
-  const connected = page.getByText('Connected as 0.0.4823001.')
+  const wallet = step(page, 'Your wallet')
+  const connect = wallet.getByRole('button', { name: 'Connect wallet' })
+  const connected = wallet.getByText('Connected as 0.0.4823001.')
   await expect(connect.or(connected)).toBeVisible()
   if (await connect.isVisible()) await connect.click()
   await expect(connected).toBeVisible()
