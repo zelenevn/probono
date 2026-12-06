@@ -68,7 +68,10 @@ export function accountIntent(
 ): AccountCreateIntent {
   return {
     kind: 'accountCreate',
-    keys: [{ type: 'ED25519', hex: pairing.agentPublicKey }, walletKey],
+    keys: [
+      { type: 'ED25519', hex: pairing.agentPublicKey, label: 'Agent' },
+      { ...walletKey, label: 'Your wallet' },
+    ],
     threshold: 1,
     initialTinybars: toTinybars(hbar),
     maxAutoAssociations: 1,

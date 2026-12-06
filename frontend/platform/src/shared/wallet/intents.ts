@@ -45,7 +45,12 @@ export type KeyUpdateIntent = {
 }
 
 /** A public key as raw hex: ED25519 (64 hex) or compressed ECDSA secp256k1 (66 hex). */
-export type PublicKeyHex = { type: 'ED25519' | 'ECDSA_SECP256K1'; hex: string }
+export type PublicKeyHex = {
+  type: 'ED25519' | 'ECDSA_SECP256K1'
+  hex: string
+  /** Whose key this is, shown on the confirm card ("Agent", "Your wallet"). */
+  label?: string
+}
 
 export type AccountCreateIntent = {
   kind: 'accountCreate'
@@ -143,7 +148,7 @@ export function describeIntent(intent: TransactionIntent): {
           ['For', intent.label],
           [
             'Key',
-            `${intent.threshold} of ${intent.keys.length}: ${intent.keys.map((k) => `${k.type} ${k.hex.slice(0, 8)}…`).join(', ')}`,
+            `${intent.threshold === 1 && intent.keys.length > 1 ? 'Any one of' : `${intent.threshold} of ${intent.keys.length}:`} ${intent.keys.map((k) => (k.label ? `${k.label} (${k.type} ${k.hex.slice(0, 8)}…)` : `${k.type} ${k.hex.slice(0, 8)}…`)).join(', ')}`,
           ],
           ['Starting balance', formatHbar(intent.initialTinybars)],
           ['Memo', intent.accountMemo],

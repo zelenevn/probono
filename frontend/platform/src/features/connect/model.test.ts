@@ -75,7 +75,10 @@ describe('accountIntent', () => {
     const intent = accountIntent(pairing({ role: 'donor' }), WALLET_KEY, 12.5)
     expect(intent).toEqual({
       kind: 'accountCreate',
-      keys: [{ type: 'ED25519', hex: ZERO_KEY }, WALLET_KEY],
+      keys: [
+        { type: 'ED25519', hex: ZERO_KEY, label: 'Agent' },
+        { ...WALLET_KEY, label: 'Your wallet' },
+      ],
       threshold: 1,
       initialTinybars: '1250000000',
       maxAutoAssociations: 1,

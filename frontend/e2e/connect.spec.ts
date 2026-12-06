@@ -29,7 +29,7 @@ test('a lab creates its agent account, applies for the name, and a reload keeps 
   // What the wallet signs, before it signs: a 1-of-2 key, the starting balance and the memo.
   const confirm = page.getByTestId('confirm-transaction')
   await expect(confirm).toContainText('Create an account')
-  await expect(confirm).toContainText('1 of 2')
+  await expect(confirm).toContainText('Any one of Agent')
   await expect(confirm).toContainText('3 HBAR')
   await expect(confirm).toContainText('probono:agent:lab')
   await page.getByLabel('Starting balance').fill('25')
