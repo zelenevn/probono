@@ -9,7 +9,14 @@ test.skip(Boolean(process.env.PLATFORM_URL), 'needs the local sample-data platfo
 
 test('a lab applies, follows the status and sees both ways to work', async ({ page }) => {
   await page.goto(`${platform}/lab`)
+  await expect(page.getByText(/Already have a lab name\?/)).toBeVisible()
   await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
+
+  // The sample wallet's lab name points to its own account: /lab opens the workspace, and the
+  // name page is one link away.
+  await expect(page.getByTestId('lab-check')).toContainText('genomics-lab.labs.probono.eth')
+  await page.getByRole('link', { name: 'Name and agent setup' }).click()
+  await expect(page).toHaveURL(/\/lab\/name$/)
 
   // The issued sample name leads the page, every step of the progress done, with the two ways
   // to work as tabs.
