@@ -27,12 +27,23 @@ export type IndexedGrant = {
   fundBy: number
   spendBy: number
   request: { postedAt: string }
-  result: unknown
-  closed: unknown
+  /** The result and closing notices, null while there is none. */
+  result: Notice | null
+  closed: Notice | null
 }
+type Notice = { consensusTimestamp: string }
 
 /** The grant account's USDC: credits from donors, debits to providers or back to donors. */
-export type Ledger = { raised: bigint; spent: bigint; refunded: bigint; donors: number }
+export type Ledger = {
+  raised: bigint
+  spent: bigint
+  refunded: bigint
+  donors: number
+  /** Debits that paid someone other than a donor, and how many accounts they paid. */
+  payments: number
+  providers: number
+}
+const EMPTY: Ledger = { raised: 0n, spent: 0n, refunded: 0n, donors: 0, payments: 0, providers: 0 }
 export type CardState = 'open' | 'active' | 'closed' | 'expired'
 
 /** The platform's rule (features/grants/derive.ts), from what the landing can read cheaply. */
@@ -64,6 +75,76 @@ export function pickGrants(
     .slice(0, count)
 }
 
+/**
+ * The hero's grant: the one furthest along (a result, then payments, then gifts), newest first,
+ * so the trail shows as many real steps as there are.
+ */
+export function pickTrail<T extends { grant: IndexedGrant; ledger: Ledger }>(
+  read: T[],
+): T | undefined {
+  const stage = (r: T) =>
+    r.grant.result != null ? 3 : r.ledger.payments > 0 ? 2 : r.ledger.raised > 0n ? 1 : 0
+  return [...read].sort(
+    (a, b) =>
+      stage(b) - stage(a) || b.grant.request.postedAt.localeCompare(a.grant.request.postedAt),
+  )[0]
+}
+
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+
+export type TrailStep = { title: string; detail: string; pending: boolean; link?: string }
+
+/** The hero's three steps for a live grant: gifts, payments, report. Steps not reached are pending. */
+export function trailSteps(g: IndexedGrant, l: Ledger): TrailStep[] {
+  const budget = BigInt(g.budget.value)
+  const funded = l.raised >= budget
+  const of = `${formatUsdc(l.raised)} of ${formatUsdc(budget)} USDC`
+  const gifts: TrailStep = funded
+    ? { title: `Funded by ${plural(l.donors, 'donor')}`, detail: of, pending: false }
+    : l.raised > 0n
+      ? {
+          title: `${plural(l.donors, 'donor')} so far`,
+          detail: `${of}, closes ${day(g.fundBy)}`,
+          pending: false,
+        }
+      : {
+          title: 'Waiting for the first gift',
+          detail: `${of}, closes ${day(g.fundBy)}`,
+          pending: true,
+        }
+  const payments: TrailStep =
+    l.payments > 0
+      ? {
+          title: `${plural(l.payments, 'payment')} to ${plural(l.providers, 'provider')}`,
+          detail: `${formatUsdc(l.spent)} of ${formatUsdc(l.raised)} USDC spent`,
+          pending: false,
+        }
+      : {
+          title: 'No payments yet',
+          detail: funded
+            ? `Spending until ${day(g.spendBy)}`
+            : 'Calls start once the grant is funded',
+          pending: true,
+        }
+  const refund = l.refunded > 0n ? `, ${formatUsdc(l.refunded)} USDC refunded` : ''
+  const report: TrailStep = g.result
+    ? {
+        title: `Report published${refund}`,
+        detail: `On ${day(Number(g.result.consensusTimestamp.split('.')[0]))}`,
+        pending: false,
+        link: 'Read the report',
+      }
+    : g.closed
+      ? {
+          title: `Closed without a report${refund}`,
+          detail: `On ${day(Number(g.closed.consensusTimestamp.split('.')[0]))}`,
+          pending: false,
+        }
+      : { title: 'Report not published yet', detail: `Due by ${day(g.spendBy)}`, pending: true }
+  return [gifts, payments, report]
+}
+
 type MirrorTx = {
   result: string
   token_transfers?: { token_id: string; account: string; amount: number }[]
@@ -91,11 +172,17 @@ export function ledgerFrom(transactions: MirrorTx[], account: string): Ledger {
   }
   let spent = 0n
   let refunded = 0n
+  let payments = 0
+  const providers = new Set<string>()
   for (const d of debits) {
     if (d.to.some((a) => donors.has(a))) refunded += d.amount
-    else spent += d.amount
+    else {
+      spent += d.amount
+      payments += 1
+      for (const a of d.to) providers.add(a)
+    }
   }
-  return { raised, spent, refunded, donors: donors.size }
+  return { raised, spent, refunded, donors: donors.size, payments, providers: providers.size }
 }
 
 export function formatUsdc(value: bigint, decimals = probono.usdc.decimals): string {
@@ -277,6 +364,47 @@ function card(g: IndexedGrant, state: CardState, ledger: Ledger): HTMLElement {
   )
 }
 
+/** The hero's "start to finish" panel, filled with a live grant. Built before anything is swapped. */
+function trail(aside: HTMLElement, g: IndexedGrant, state: CardState, l: Ledger): () => void {
+  const href = `${PLATFORM}/grants/${encodeURIComponent(g.grantId)}`
+  const when =
+    state === 'open'
+      ? `closes ${day(g.fundBy)}`
+      : state === 'active'
+        ? `until ${day(g.spendBy)}`
+        : state === 'expired'
+          ? `ended ${day(g.fundBy)}`
+          : day(Number((g.result ?? g.closed)?.consensusTimestamp.split('.')[0] ?? g.spendBy))
+  const stateNode = [chip(state), when]
+  const title = el('p', { class: 'lp-trail-title' }, el('a', { href }, g.title))
+  const steps = trailSteps(g, l).map((step, i) =>
+    el(
+      'li',
+      step.pending ? { 'data-pending': '' } : {},
+      el('span', { class: 'lp-num', 'aria-hidden': 'true' }, String(i + 1)),
+      el(
+        'div',
+        {},
+        el('p', { class: 'lp-step-t' }, step.title),
+        el(
+          'p',
+          { class: 'lp-step-s pb-numeric' },
+          step.detail,
+          ...(step.link ? [' · ', el('a', { href }, step.link)] : []),
+        ),
+      ),
+    ),
+  )
+  return () => {
+    aside.querySelector('#trail-title')?.replaceChildren('Live grant')
+    aside.querySelector('.lp-trail-state')?.replaceChildren(...stateNode)
+    aside.querySelector('.lp-trail-title')?.remove()
+    aside.querySelector('.lp-trail-head')?.after(title)
+    aside.querySelector('.lp-trail')?.replaceChildren(...steps)
+    aside.setAttribute('data-live', '')
+  }
+}
+
 /** Swap the example cards for live ones; leave them in place on any failure. */
 export async function showLiveGrants(list: HTMLElement): Promise<void> {
   const controller = new AbortController()
@@ -296,21 +424,22 @@ export async function showLiveGrants(list: HTMLElement): Promise<void> {
       }),
     )
     const picked = pickGrants(read)
+    const hero = pickTrail(read)
+    const aside = document.querySelector<HTMLElement>('[data-live-trail]')
+    // Build the hero first: its chip borrows an icon from the example cards about to go.
+    const showTrail = hero && aside ? trail(aside, hero.grant, hero.state, hero.ledger) : null
     const cards = picked.map(({ grant, state }) => {
       const ledger = read.find((r) => r.grant === grant)?.ledger
-      return el(
-        'li',
-        { 'data-revealed': '' },
-        card(grant, state, ledger ?? { raised: 0n, spent: 0n, refunded: 0n, donors: 0 }),
-      )
+      return el('li', { 'data-revealed': '' }, card(grant, state, ledger ?? EMPTY))
     })
+    showTrail?.()
     list.replaceChildren(...cards)
     list.setAttribute('data-live', '')
-    // "Follow a live grant" now has a live grant to follow: the first card shown.
-    const first = picked[0]
+    // "Follow a live grant" now has a live grant to follow: the one in the hero beside it.
+    const target = hero ?? picked[0]
     const follow = document.querySelector<HTMLAnchorElement>('[data-follow-live]')
-    if (first && follow)
-      follow.href = `${PLATFORM}/grants/${encodeURIComponent(first.grant.grantId)}`
+    if (target && follow)
+      follow.href = `${PLATFORM}/grants/${encodeURIComponent(target.grant.grantId)}`
   } catch {
     // The examples stay.
   } finally {
