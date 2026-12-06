@@ -4,6 +4,7 @@ import { ToolsError } from './errors.ts'
 import { hashscanUrl } from './paid-call.ts'
 import { wholeNumberPattern } from './patterns.ts'
 import type { PlatformClient } from './platform.ts'
+import type { ComposeRunner } from './provider-apply.ts'
 import type { PostMessage, SubmitTransfer } from './publish.ts'
 import type { SignerClient } from './signer-client.ts'
 import type { TreasuryLedger } from './treasury.ts'
@@ -18,6 +19,7 @@ export type ToolsContext = {
   readTopic?: (topicId: string, fromSequence: number) => Promise<TopicRead>
   ledger?: TreasuryLedger
   platform?: PlatformClient
+  compose?: ComposeRunner
 }
 
 export type CliContext = ToolsContext & {

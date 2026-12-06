@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describeNames, hbarUnits, nameSourceFrom, ToolsError, usdcUnits } from '@probono/tools'
 
-export const roles = ['lab', 'donor', 'buyer'] as const
+export const roles = ['lab', 'donor', 'provider', 'buyer'] as const
 
 export type Role = (typeof roles)[number]
 
@@ -160,6 +160,7 @@ export function toolsEnv(env: Env, config: ServerConfig): Env {
     PROBONO_DONATIONS_PATH: inData('PROBONO_DONATIONS_PATH', 'donations.json'),
     PROBONO_RECORDS_DIR: inData('PROBONO_RECORDS_DIR', 'records'),
     PROBONO_SWAPS_PATH: inData('PROBONO_SWAPS_PATH', 'swaps.json'),
+    PROBONO_PROVIDER_DIR: inData('PROBONO_PROVIDER_DIR', 'provider'),
   }
 }
 

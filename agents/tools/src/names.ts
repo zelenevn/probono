@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { config, entityIdPattern } from '@probono/shared'
-import { PUBLIC_SEPOLIA_RPC } from '@probono/shared/ens'
+import { EnsReadError, PUBLIC_SEPOLIA_RPC } from '@probono/shared/ens'
 import { configured } from './cli-support.ts'
 import {
   agentIn,
@@ -181,4 +181,59 @@ export function nameResolverFrom(env: Env): NameResolver {
   return names.source === 'file'
     ? nameDirectoryStandIn(names.path)
     : ensNameResolver(sepoliaEnsReader(names.rpcUrl))
+}
+
+export type ListedName = {
+  name: string
+  account: string | null
+  status: NameStatus
+  endpoint?: string
+}
+
+export async function listStandInNames(path: string, namespace: Namespace): Promise<ListedName[]> {
+  const names = await readDirectory(path)
+  return Object.keys(names)
+    .filter((name) => agentIn(name, namespace) !== null)
+    .map((name) => ({ name, ...readEntry(path, name, names[name]) }))
+    .map(({ name, account, status, endpoint }) => ({
+      name,
+      account,
+      status,
+      ...(endpoint ? { endpoint } : {}),
+    }))
+}
+
+async function listEnsNames(rpcUrl: string | null, namespace: Namespace): Promise<ListedName[]> {
+  let agents: Awaited<ReturnType<ReturnType<typeof sepoliaEnsReader>['resolveNamespace']>>['agents']
+  try {
+    agents = (await sepoliaEnsReader(rpcUrl).resolveNamespace(namespace)).agents
+  } catch (error) {
+    if (error instanceof EnsReadError) {
+      throw new ToolsError(
+        'resolver_failed',
+        `cannot list ${namespaceName(namespace)}: ${error.message}`,
+        {
+          cause: error,
+        },
+      )
+    }
+    throw error
+  }
+  return agents.map((agent) => {
+    const endpoint = callableEndpoint(agent.endpoints as EndpointRecords)
+    return {
+      name: agent.name,
+      account: agent.account,
+      status: agent.status,
+      ...(endpoint ? { endpoint } : {}),
+    }
+  })
+}
+
+export function nameListerFrom(env: Env): (namespace: Namespace) => Promise<ListedName[]> {
+  const names = nameSourceFrom(env)
+  return (namespace) =>
+    names.source === 'file'
+      ? listStandInNames(names.path, namespace)
+      : listEnsNames(names.rpcUrl, namespace)
 }

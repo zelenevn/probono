@@ -115,6 +115,20 @@ const nextSteps: Record<ReasonCode, string> = {
     'The account the wallet created does not let this agent’s key sign, so nothing was saved. Tell the user, and start a new pairing only if they ask.',
   name_rejected:
     'The application for the agent’s name was rejected. Report the reason to the user; they may apply again for another name on the platform.',
+  indexer_error:
+    'The indexer could not be read, so the market figures are unknown. Try once more later; nothing on the node changed.',
+  model_server_error:
+    'The model server on this node did not answer as expected. Check that Ollama is running at the configured address; nothing on the node changed.',
+  decision_superseded:
+    'A newer serving decision was proposed after this one. Apply only the newest: call propose_serving again if needed, then apply_serving with its ID.',
+  decision_not_serve:
+    'The decision is keep or idle, so there is nothing to apply. Report the decision and its reason; do not apply anything.',
+  model_unavailable:
+    'The model server could not pull the model; nothing else on the node changed. Report it to the owner; do not retry in this round.',
+  decision_changed:
+    'The model’s real speed overturned the decision, so nothing on the node changed. Report the measured speed; a new round starts from fresh readings.',
+  apply_failed:
+    'The gateway did not come back as decided. The detail says whether the previous prices were put back; report it to the owner, who should check the node before the next round.',
   signer_unreachable: 'The policy signer did not answer. Try once more later; nothing was spent.',
   signer_error:
     'The policy signer answered with an error. Check the grant ID; report it if it persists.',

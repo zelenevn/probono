@@ -2,9 +2,11 @@ import type { GrantRequest, GrantResult, InferenceRequest } from '@probono/share
 import {
   type ApplicationInput,
   type ApplicationSummary,
+  type AppliedServing,
   advancePairing,
   applicationsFor,
   applyFor,
+  applyServingFor,
   type ConnectionRole,
   checkReceiptFor,
   type DonorStanding,
@@ -26,8 +28,12 @@ import {
   type Listing,
   type LivePrice,
   listRequestsFor,
+  type MarketSnapshot,
+  marketSnapshotFor,
+  type NodeCapacityReport,
   namedCallFor,
   namedQuoteFor,
+  nodeCapacityFor,
   type OpenedGrant,
   openGrantFor,
   type PaidCallResult,
@@ -35,16 +41,23 @@ import {
   type PostRequestInput,
   type Proposal,
   type Proposed,
+  type ProposedServing,
+  type ProviderEarnings,
   type Published,
   postRequestFor,
   postResultFor,
   priceOf,
+  proposeServingFor,
   proposeSwapFor,
+  providerEarningsFor,
   type Quote,
   type ReceiptCheck,
   type ResultInput,
   readUsdcBalance,
+  type ServingHint,
+  type ServingStatus,
   type Started,
+  servingStatusFor,
   startPairing,
   type ToolsContext,
   ToolsError,
@@ -83,6 +96,12 @@ export type Backend = {
   applications(id?: string): Promise<{ account: string; applications: ApplicationSummary[] }>
   startPairing(role: ConnectionRole): Promise<Started>
   pairingStatus(role: ConnectionRole): Promise<PairingState>
+  marketSnapshot(): Promise<MarketSnapshot>
+  nodeCapacity(): Promise<NodeCapacityReport>
+  proposeServing(hints: ServingHint[]): Promise<ProposedServing>
+  servingStatus(): Promise<ServingStatus>
+  applyServing(decisionId: string): Promise<AppliedServing>
+  providerEarnings(sinceHours: number): Promise<ProviderEarnings>
 }
 
 export type AppliedName = {
@@ -120,6 +139,12 @@ export function liveBackend(context: ToolsContext): Backend {
     apply: bound(applyFor),
     upload: bound(uploadFor),
     applications: bound(applicationsFor),
+    marketSnapshot: bound(marketSnapshotFor),
+    nodeCapacity: bound(nodeCapacityFor),
+    proposeServing: bound(proposeServingFor),
+    servingStatus: bound(servingStatusFor),
+    applyServing: bound(applyServingFor),
+    providerEarnings: bound(providerEarningsFor),
     startPairing: (role) =>
       startPairing(context.env, role, { replace: false, reuse: true }, { fetch: context.fetch }),
     pairingStatus: (role) => advancePairing(context.env, role, { fetch: context.fetch }),

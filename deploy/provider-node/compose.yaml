@@ -1,0 +1,59 @@
+name: probono-provider-node
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  ollama:
+    <<: *hardened
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:${PROVIDER_NODE_OLLAMA_PORT:-11434}:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  provider-gateway:
+    <<: *hardened
+    build:
+      context: ../../backend/provider-gateway
+    image: probono-provider-node/provider-gateway:dev
+    read_only: true
+    cap_drop: [ALL]
+    env_file:
+      - path: ./.env
+        required: true
+      - path: ./state/gateway.env
+        required: false
+    environment:
+      PROVIDER_GATEWAY_ADDR: 0.0.0.0:8093
+      PROVIDER_GATEWAY_PUBLIC_URL: ${PROVIDER_GATEWAY_PUBLIC_URL:-http://127.0.0.1:8093}
+      PROVIDER_GATEWAY_UPSTREAM_URL: http://ollama:11434/v1
+      PROVIDER_GATEWAY_ASSET: 0.0.429274
+      PROVIDER_GATEWAY_PRICES_FILE: /etc/provider-gateway/prices.json
+      PROVIDER_GATEWAY_RECEIPTS_DIR: /var/lib/provider-gateway/receipts
+    volumes:
+      - ./state:/etc/provider-gateway:ro
+      - receipts:/var/lib/provider-gateway/receipts
+    ports:
+      - "127.0.0.1:8093:8093"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/provider-gateway", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  ollama:
+  receipts:

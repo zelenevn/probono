@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { totalmem } from 'node:os'
+import { join } from 'node:path'
 import type { InferenceRequest } from '@probono/shared'
 import { loadPayerAccount, PAYER_ID_ENV } from './account.ts'
 import {
@@ -28,7 +31,8 @@ import { hederaPoster, hederaSubmitter } from './hedera-post.ts'
 import { describeRequest, findRequest, listRequests } from './list-requests.ts'
 import { loadMandate, MANDATE_ENV } from './mandate.ts'
 import { MIRROR_TRIES, type MirrorOptions, sharingReads, type TopicReader } from './mirror.ts'
-import { nameResolverFrom } from './names.ts'
+import { describeNames, nameListerFrom, nameResolverFrom, nameSourceFrom } from './names.ts'
+import { DEFAULT_OLLAMA_URL, OLLAMA_URL_ENV, ollamaClient } from './ollama.ts'
 import { openGrant } from './open-grant.ts'
 import { paidCall } from './paid-call.ts'
 import { type PaymentSigner, singleKeyPaymentSigner } from './payer.ts'
@@ -43,6 +47,26 @@ import {
 } from './platform.ts'
 import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
+import { applyServing, dockerCompose, NODE_DIR_ENV } from './provider-apply.ts'
+import { providerEarnings } from './provider-earnings.ts'
+import {
+  DEFAULT_INDEXER_URL,
+  gatewayModels,
+  gatewayQuote,
+  INDEXER_URL_ENV,
+  indexerClient,
+  type ServingHint,
+} from './provider-market.ts'
+import { loadCatalog, loadProviderPolicy, PROVIDER_POLICY_ENV } from './provider-policy.ts'
+import {
+  type ProviderDeps,
+  planServing,
+  proposeServing,
+  readCapacity,
+  readMarket,
+  servingStatus,
+} from './provider-serving.ts'
+import { benchmarksPathOf, providerDirOf } from './provider-store.ts'
 import { quoteProvider } from './quote.ts'
 import { checkReceipt, postResult, type ResultInput } from './results.ts'
 import { type LabSigner, SIGNER_TOKEN_ENV } from './signer-client.ts'
@@ -339,3 +363,114 @@ export const executeSwapFor = testnetOnly(
   async (context, decisionId: string, reserve?: (tinybar: bigint) => void | Promise<void>) =>
     executeSwap({ decisionId, ...(reserve ? { reserve } : {}) }, await treasuryDepsFrom(context)),
 )
+
+export const PROVIDER_GATEWAY_URL_ENV = 'PROBONO_PROVIDER_GATEWAY_URL'
+export const DEFAULT_PROVIDER_GATEWAY_URL = 'http://127.0.0.1:8093'
+
+function indexerUrlOf(env: ToolsContext['env']): string {
+  const url = configured(env, INDEXER_URL_ENV)
+  if (url) return url
+  if (nameSourceFrom(env).source === 'file') {
+    throw new ToolsError(
+      'config_invalid',
+      `names are read from the stand-in file, so ${INDEXER_URL_ENV} must name the indexer of the same scratch topics; the public indexer would mix another market's demand with these names`,
+    )
+  }
+  return DEFAULT_INDEXER_URL
+}
+
+export async function providerDepsFrom(context: ToolsContext): Promise<ProviderDeps> {
+  const { env, fetch } = context
+  const dir = providerDirOf(env)
+  const indexer = indexerClient(indexerUrlOf(env), { fetch })
+  const listNames = nameListerFrom(env)
+  const ownName = configured(env, AGENT_NAME_ENV)
+  const ownAccount = configured(env, PAYER_ID_ENV)
+  return {
+    policy: await loadProviderPolicy(configured(env, PROVIDER_POLICY_ENV)),
+    catalog: await loadCatalog(),
+    dir,
+    now: Date.now,
+    gatewayUrl: configured(env, PROVIDER_GATEWAY_URL_ENV) ?? DEFAULT_PROVIDER_GATEWAY_URL,
+    market: {
+      grants: () => indexer.grants(),
+      receipts: () => indexer.receipts(),
+      providers: () => listNames('providers'),
+      namesSource: describeNames(nameSourceFrom(env)),
+      indexerUrl: indexer.url,
+      models: (endpoint) => gatewayModels(endpoint, { fetch }),
+      quote: (endpoint, model, maxTokens) => gatewayQuote(endpoint, model, maxTokens, { fetch }),
+      own: {
+        ...(ownName ? { name: ownName } : {}),
+        ...(ownAccount ? { account: ownAccount } : {}),
+      },
+      now: Date.now,
+    },
+    capacity: {
+      ollama: ollamaClient(configured(env, OLLAMA_URL_ENV) ?? DEFAULT_OLLAMA_URL, { fetch }),
+      cachePath: benchmarksPathOf(dir),
+      now: Date.now,
+      totalMemoryBytes: totalmem,
+    },
+  }
+}
+
+export const providerPlanFor = testnetOnly(async (context, hints: ServingHint[] = []) =>
+  planServing(await providerDepsFrom(context), hints),
+)
+
+export const marketSnapshotFor = testnetOnly(async (context) =>
+  readMarket(await providerDepsFrom(context)),
+)
+
+export const nodeCapacityFor = testnetOnly(async (context) =>
+  readCapacity(await providerDepsFrom(context)),
+)
+
+export const proposeServingFor = testnetOnly(async (context, hints: ServingHint[] = []) =>
+  proposeServing(await providerDepsFrom(context), hints),
+)
+
+export const servingStatusFor = testnetOnly(async (context) =>
+  servingStatus(await providerDepsFrom(context)),
+)
+
+const COMPOSE_FILE = 'compose.yaml'
+
+export const applyServingFor = testnetOnly(async (context, decisionId: string) => {
+  const deps = await providerDepsFrom(context)
+  const nodeDir = configured(context.env, NODE_DIR_ENV)
+  if (!nodeDir) {
+    throw new ToolsError(
+      'config_invalid',
+      `the provider node folder is not configured (${NODE_DIR_ENV})`,
+    )
+  }
+  if (!context.compose && !existsSync(join(nodeDir, COMPOSE_FILE))) {
+    throw new ToolsError(
+      'config_invalid',
+      `${NODE_DIR_ENV} names ${nodeDir}, which holds no ${COMPOSE_FILE}`,
+    )
+  }
+  const providerName = configured(context.env, AGENT_NAME_ENV)
+  return applyServing(decisionId, {
+    ...deps,
+    nodeDir,
+    account: setting(context.env, PAYER_ID_ENV),
+    ...(providerName ? { providerName } : {}),
+    compose: context.compose ?? dockerCompose(nodeDir),
+  })
+})
+
+export const providerEarningsFor = testnetOnly(async (context, sinceHours: number) => {
+  const mirror: MirrorOptions = { fetch: context.fetch, mirrorTries: MIRROR_TRIES }
+  const ledger = context.ledger ?? mirrorLedger(mirror)
+  return providerEarnings(sinceHours, {
+    account: setting(context.env, PAYER_ID_ENV),
+    dir: providerDirOf(context.env),
+    now: Date.now,
+    mirror,
+    exchangeRate: () => ledger.exchangeRate(),
+    feePerCall: (await loadProviderPolicy(configured(context.env, PROVIDER_POLICY_ENV))).feePerCall,
+  })
+})

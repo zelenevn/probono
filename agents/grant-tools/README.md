@@ -10,6 +10,7 @@ The MCP server behind the [Claude Code plugin](../plugins/claude-code): it expos
 | --- | --- |
 | `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
 | `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
+| `provider` | `market_snapshot`, `node_capacity`, `propose_serving`, `serving_status`, `apply_serving`, `provider_earnings`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
 | `buyer` | `quote_question`, `ask`, `budget`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
 
 The unattended runs allow every tool of their role except the two pairing tools: nobody is there to open a link.
@@ -82,6 +83,21 @@ The donor swaps HBAR for USDC on SaucerSwap when a verified grant needs USDC it 
 
 A rejected proposal is a normal result (`ok: true`, `verdict: "rejected"`, `failedRule`), not a refusal: the decision was made and published. **After a swap proposal is rejected, the session refuses further swap proposals** (`proposal_after_rejection`); waiting and skipping are still accepted. Without this an agent could walk the amount down until something passed, which turns the limits into a search. The next session starts fresh.
 
+## Provider
+
+The provider chooses which open model its node serves and at which prices, through six tools over the functions in `agents/tools` (see its README, "Provider: which open model to serve"). The model proposes, the owner's fixed function decides, and the tools enforce. No owner command is a provider tool.
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `market_snapshot` | read | Per allowed catalog model: calls paid in the lookback and their mean output, calls live grants still plan and their unit prices, and the competitors with their reference-tier price; unreachable providers named; every figure with its source and time |
+| `node_capacity` | read | The machine's memory, the installed and loaded models, and each catalog model's speed, measured or estimated |
+| `propose_serving` | read | Optional `hints` (`grant_id`, `model`, `reason`, at most 20). Runs both readers and the decision function and saves the decision; returns its ID, the verdict and reason, the prices in USDC, the expected profit and the ranking. Changes nothing on the node |
+| `serving_status` | read | What `serving.json` says the node serves, and whether the node's gateway answers, lists the model and asks what price of whom |
+| `apply_serving` | post | `decision_id` only. Applies the newest `serve` decision as `applyServing` does; refused while paused, logged before and after, and counted against `AGENT_SESSION_MAX_CALLS` like a money-moving call, though it moves no money |
+| `provider_earnings` | read | `since_hours` (1 to 720, default 24). The USDC credited and the HBAR fees from the Mirror Node, labelled ledger facts, beside the owner's declared cost, labelled the owner's figure, the profit and what the decision expected |
+
+Refusals keep the codes of `agents/tools`, each with its own next step: `decision_unknown`, `decision_superseded`, `decision_not_serve`, `decision_stale`, `policy_changed`, `model_unavailable`, `decision_changed`, `apply_failed`, and `indexer_error` and `model_server_error` from the readers.
+
 ## Results
 
 Every call returns JSON, also as MCP `structuredContent`:
@@ -114,14 +130,14 @@ Every result that moved money or posted a message lists the transaction IDs with
 
 The server adds its own controls, from configuration, on top of the limits enforced elsewhere; for what enforces each limit (the ledger, the policy signer, tool code or this server's process), see ["Spending controls"](../README.md#spending-controls) in `agents/README.md`. The server's own controls:
 
-- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_HBAR` caps, separately, the HBAR `execute_swap` may swap; `AGENT_SESSION_MAX_CALLS` caps how many money-moving calls, swaps included, it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
+- **Session ceilings.** `AGENT_SESSION_MAX_USDC` caps the USDC that money-moving tools (`paid_call`, `fund_grant`, `ask`) may spend or give while this server process runs; `AGENT_SESSION_MAX_HBAR` caps, separately, the HBAR `execute_swap` may swap; `AGENT_SESSION_MAX_CALLS` caps how many money-moving calls, swaps and `apply_serving` included, it lets through. A call refused further down still counts as a call. Before a call, the most it can move is held: the `max_usdc` the agent must give for a paid call, or the `amount_usdc` of a gift. A gift without an amount holds nothing at first; `fundGrant` works out the amount inside its funding lock and, before signing anything, asks the server to hold exactly that amount (`reserve`), which refuses with `session_spend_ceiling` if it does not fit. Holds make parallel calls unable to overspend together. After the call the hold is released and what actually moved is counted:
   - on success, the amount paid or given;
   - on a failure, the `amount` the error carries. `agents/tools` sets it only on errors raised after this call's payment or transfer was signed, so a refusal made before that (`funding_pending` names an earlier gift but moved nothing) counts zero. An outcome that is unknown (`paid_but_no_answer`, `mirror_error`, `funding_unconfirmed`, `post_failed` and the like) counts the amount of that call or gift, not the whole hold. `payment_failed`, `payment_expired`, `payment_invalid` and `funding_failed` count zero, because the money certainly did not move;
   - if the tool fails after the backend call returned, the amount that call moved.
 
   A swap is held and counted the same way in HBAR: `execute_swap` holds nothing at first, `executeSwap` reads the approved amount from the decision and, inside the swap lock and before signing, asks the server to hold it, which refuses with `session_hbar_ceiling` if it does not fit. An unknown outcome (`swap_unconfirmed`, `post_failed`, `mirror_error`) counts the swap's amount; `swap_failed` counts zero, because the ledger refused it.
-- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`), and `apply_for_name` and `start_pairing`, refuse with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
-- **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). Lines are appended, mode 0600: `time`, `role`, `tool`, `stage`, `inputs`, `ok`, `reason`, `transactions`. A money-moving call gets a line with `stage: "before"` (and `ok: null`) before anything is called, and one with `stage: "after"` with its outcome; every other call gets one `after` line, refused and malformed calls included. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. If the line before cannot be written, the call is refused with `decision_log_failed` and nothing is called. If a line after cannot be written, the result says so in `notice`, and every later money-moving call in that session is refused with `decision_log_failed`.
+- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`), and `apply_for_name`, `start_pairing` and `apply_serving`, refuse with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
+- **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). Lines are appended, mode 0600: `time`, `role`, `tool`, `stage`, `inputs`, `ok`, `reason`, `transactions`. A money-moving call, and `apply_serving`, gets a line with `stage: "before"` (and `ok: null`) before anything is called, and one with `stage: "after"` with its outcome; every other call gets one `after` line, refused and malformed calls included. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. If the line before cannot be written, the call is refused with `decision_log_failed` and nothing is called. If a line after cannot be written, the result says so in `notice`, and every later money-moving call in that session is refused with `decision_log_failed`.
 
 Results and log lines go through one redaction step: the configured `AGENT_ACCOUNT_KEY` and `POLICY_SIGNER_TOKEN`, with or without `0x`, and any DER-encoded ED25519 or secp256k1 private key are replaced by `[redacted]`. The functions already never put keys in errors; this is a second guard.
 
@@ -129,7 +145,7 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 
 | Variable | Default | |
 | --- | --- | --- |
-| `AGENT_ROLE` | required | `lab`, `donor` or `buyer` |
+| `AGENT_ROLE` | required | `lab`, `donor`, `provider` or `buyer` |
 | `AGENT_DATA_DIR` | `~/.probono/<role>` | The plugin passes `${CLAUDE_PLUGIN_DATA}` |
 | `AGENT_PAUSE_FILE` | `<data>/PAUSED` | |
 | `AGENT_DECISION_LOG` | `<data>/decisions.jsonl` | Reports of unattended runs are written next to it |
@@ -145,7 +161,8 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `PROBONO_CONNECTION_FILE` | `~/.probono/connections/<role>.json` | The connection file pairing writes and the server reads empty settings from |
 | `PROBONO_AGENT_KEYS_DIR` | `~/.probono/agent-keys` | Where `start_pairing` writes the agent's key, mode 0600 |
 | `PROBONO_RESULT_BASE_URL` | unset | `http` or `https`, no query, fragment or credentials; the report's public address is `<base>/<grantId>.html`. Malformed stops the server at start |
-| `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
+| `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH`, `PROBONO_PROVIDER_DIR` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
+| `PROBONO_PROVIDER_POLICY`, `PROBONO_PROVIDER_NODE_DIR`, `PROBONO_OLLAMA_URL`, `PROBONO_PROVIDER_GATEWAY_URL`, `PROBONO_INDEXER_URL` | | The provider's policy file, node folder, model server, gateway and indexer, as in [`agents/tools`](../tools/README.md#provider-which-open-model-to-serve). An unattended run passes them through to the tools server |
 | `PROBONO_NAME_SOURCE` | `ens` | Where names are read: `ens`, or `file` for the stand-in directory, which is refused unless `REQUEST_FEED_TOPIC_ID` and `RECEIPT_LOG_TOPIC_ID` are both scratch topics. Checked at start: a wrong combination stops the server (exit `2` for an unattended run), and the startup line names the source in `names` |
 | `SEPOLIA_RPC_URL` | the public Sepolia RPC | The only RPC ENS names are read through. Counted among the secrets, so it is redacted from the decision log and run reports; the startup line says "the configured RPC" and shows no part of the URL |
 | `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY`, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `POLICY_SIGNER_TOKEN` (optional: without it `open_grant` signs with the account key and sends `AGENT_ENS_NAME`), `PROBONO_POLICY_KEY`, `PROBONO_NAME_DIRECTORY`, `PROBONO_DONOR_MANDATE`, `PROBONO_TREASURY_POLICY`, `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID`, `HEDERA_NETWORK` | | As in [`agents/tools`](../tools/README.md#names) |

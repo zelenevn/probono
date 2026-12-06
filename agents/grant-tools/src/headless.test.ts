@@ -126,6 +126,29 @@ describe('the headless run', () => {
     })
   })
 
+  it('passes the provider’s settings through to the tools server', () => {
+    const names = [
+      'PROBONO_PROVIDER_POLICY',
+      'PROBONO_PROVIDER_NODE_DIR',
+      'PROBONO_PROVIDER_DIR',
+      'PROBONO_OLLAMA_URL',
+      'PROBONO_PROVIDER_GATEWAY_URL',
+      'PROBONO_INDEXER_URL',
+    ]
+    const config = mcpConfig(Object.fromEntries(names.map((name) => [name, '/somewhere'])))
+    const reference = (name: string) => `\${${name}}`
+    expect(JSON.parse(config).mcpServers.probono.env).toEqual(
+      Object.fromEntries(names.map((name) => [name, reference(name)])),
+    )
+  })
+
+  it('reads the provider’s instruction file and allows its tools', async () => {
+    expect((await roleInstructions('provider')).startsWith('You act for a provider')).toBe(true)
+    expect(allowedToolNames('provider')).toEqual(
+      expect.arrayContaining(['mcp__probono__propose_serving', 'mcp__probono__apply_serving']),
+    )
+  })
+
   it('reads the role’s instruction file without its front matter', async () => {
     const text = await roleInstructions('donor')
     expect(text.startsWith('You act for a donor')).toBe(true)

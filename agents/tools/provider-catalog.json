@@ -1,0 +1,52 @@
+{
+  "models": [
+    {
+      "tag": "llama3.2:1b",
+      "sizeGb": 1.32,
+      "parametersBillions": 1.2,
+      "tasks": ["summarise", "classify", "general"]
+    },
+    {
+      "tag": "qwen2.5:3b",
+      "sizeGb": 1.93,
+      "parametersBillions": 3.1,
+      "tasks": ["summarise", "extract", "classify", "general"]
+    },
+    {
+      "tag": "llama3.2:3b",
+      "sizeGb": 2.02,
+      "parametersBillions": 3.2,
+      "tasks": ["summarise", "extract", "classify", "general"]
+    },
+    {
+      "tag": "phi4-mini:3.8b",
+      "sizeGb": 2.49,
+      "parametersBillions": 3.8,
+      "tasks": ["extract", "reason", "general"]
+    },
+    {
+      "tag": "gemma3:4b",
+      "sizeGb": 3.35,
+      "parametersBillions": 3.9,
+      "tasks": ["summarise", "classify", "general"]
+    },
+    {
+      "tag": "qwen2.5-coder:7b",
+      "sizeGb": 4.68,
+      "parametersBillions": 7.6,
+      "tasks": ["code"]
+    },
+    {
+      "tag": "deepseek-r1:7b",
+      "sizeGb": 4.68,
+      "parametersBillions": 7.6,
+      "tasks": ["reason"]
+    },
+    {
+      "tag": "llama3.1:8b",
+      "sizeGb": 4.92,
+      "parametersBillions": 8,
+      "tasks": ["summarise", "extract", "reason", "general"]
+    }
+  ]
+}

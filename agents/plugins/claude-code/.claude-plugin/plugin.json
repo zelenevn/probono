@@ -1,7 +1,7 @@
 {
   "name": "probono",
-  "version": "0.6.0",
-  "description": "Agent tools for Probono, the market where donors fund AI compute for research labs: a lab agent opens and spends grants, a donor agent checks and funds them. Every limit is enforced in the tools; keys stay on this machine.",
+  "version": "0.7.0",
+  "description": "Agent tools for Probono, the market where donors fund AI compute for research labs: a lab agent opens and spends grants, a donor agent checks and funds them, a provider agent chooses which open model its node serves. Every limit is enforced in the tools; keys stay on this machine.",
   "author": {
     "name": "Probono"
   },
@@ -11,7 +11,7 @@
       "type": "string",
       "title": "Role",
       "description": "Which side this agent acts for. The tools server exposes only this role's tools.",
-      "options": ["lab", "donor", "buyer"],
+      "options": ["lab", "donor", "provider", "buyer"],
       "required": true
     },
     "account_id": {
@@ -80,6 +80,31 @@
       "type": "file",
       "title": "Treasury policy file (donor only)",
       "description": "JSON with maxSwapHbar, maxDailyHbar, maxSlippageBps, maxDeviationBps, maxQuoteAgeSeconds, minReserveHbar and verifiedGrantsOnly: the limits every HBAR-for-USDC swap is decided against."
+    },
+    "provider_policy": {
+      "type": "file",
+      "title": "Provider policy file (provider only)",
+      "description": "JSON with costPerHourUsdc, feePerCallUsdc, minUnitPriceUsdc, maxUnitPriceUsdc, defaultUnitPriceUsdc and maxModelGb, and optional limits: what running this machine costs and the prices and models the provider's decision function may choose."
+    },
+    "provider_node_dir": {
+      "type": "string",
+      "title": "Provider node folder (provider only)",
+      "description": "The folder made from deploy/provider-node that holds the node's compose file, its .env and its state folder. apply_serving writes the gateway's prices there and restarts the gateway with docker compose."
+    },
+    "ollama_url": {
+      "type": "string",
+      "title": "Model server URL (provider only)",
+      "description": "The node's Ollama. Leave empty for http://127.0.0.1:11434."
+    },
+    "provider_gateway_url": {
+      "type": "string",
+      "title": "Provider gateway URL (provider only)",
+      "description": "The node's own provider gateway, as this machine reaches it. Leave empty for http://127.0.0.1:8093."
+    },
+    "indexer_url": {
+      "type": "string",
+      "title": "Indexer URL (provider only)",
+      "description": "The Probono indexer the market is read from. Leave empty for the public indexer, https://probono-indexer.zlnck.dev, when names come from ENS. Required when names come from a file: then it must be the indexer of the same scratch topics."
     },
     "request_topic": {
       "type": "string",

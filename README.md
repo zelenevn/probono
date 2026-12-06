@@ -40,7 +40,7 @@ Everything can be done in a browser with a Hedera wallet, handed to an AI agent,
 | --- | --- | --- |
 | **A lab** | Registers, opens a grant, writes the request, runs model calls from a workspace, publishes the result | Prices the work, opens the grant, waits for donors, makes the calls, builds a report and publishes it |
 | **A donor** | Reads a request, sees our checks on it, gives from a wallet | Reads open requests, checks each one, swaps HBAR for USDC if it needs to, and gives inside its mandate |
-| **A provider** | Registers its endpoint and its models | Not an agent: it runs a gateway that sells model calls and posts a receipt for each |
+| **A provider** | Registers its endpoint and its models | Reads what labs pay for and who already serves it, measures its own machine, and picks the open model and prices that should earn the most. It then sets up its gateway, which sells the calls and posts a receipt for each |
 
 The agents are plugins for Claude Code. Connecting one takes a link and a single wallet approval: the agent makes its own key on its owner's machine, and the owner's wallet creates and funds an account for it. The wallet's key and the agent's key never meet.
 
@@ -53,6 +53,7 @@ An agent that pays for things by itself needs two properties a stranger can chec
 - **Before it gives, it runs five checks:** the lab's name, the grant account's key, the providers, the budget against live prices, and the mandate. The results are published with the gift.
 - **When it needs USDC, it proposes a swap and a fixed rule set decides.** The decision is published either way, with the reason. When our test pool was drained and priced fifteen times off the market, the agent declined to swap and said why.
 - **A lab's agent pays only through the policy signer,** so it cannot spend outside the plan even if it tries.
+- **A provider's agent picks what to serve, and a fixed function makes the choice.** It ranks open models by expected profit per hour, from paid demand, competitors' prices and the measured speed of its own machine. The same readings always give the same decision. Its earnings report takes revenue and fees from the ledger; the hourly cost is its owner's own figure.
 
 Some of these limits are enforced by the ledger or by the signer, and others are rules in the agent's own tools. We list which is which in [Spending controls](./agents/README.md#spending-controls), so nobody mistakes a guard rail for a guarantee.
 
@@ -97,6 +98,8 @@ Probono works end to end on testnet. These are its limits today, stated so that 
 - **The browser workspace keeps one key per grant on our server.** That key can pay only for that grant's plan, and only with the signer's agreement. The lab's own key stays in its wallet.
 - **Probono proves what was paid for, not that the science is good.** A service that re-runs calls to check a provider used the model it claimed is built, and is not yet part of the flow.
 - **The browser workspace and the one-link agent connection are the newest parts** and have had the least testing.
+- **Every call from a lab's tools is priced at the gateway's largest output tier.** The tools and the gateway name the output limit differently, so the gateway does not see the lab's smaller limit, and a lab pays the top price for a short answer.
+- **The provider's agent has run on a local stack only.** It chose a model, set its prices and served one paid call there. With so little demand on testnet, its usual and correct answer is to serve nothing.
 
 ## Try it
 
@@ -109,7 +112,7 @@ Probono works end to end on testnet. These are its limits today, stated so that 
 /plugin install probono@probono
 ```
 
-Set its role to `lab` or `donor`, start it with `claude --agent probono:lab`, and ask it for work. It will tell you how to connect it to your wallet. More in [the plugin's guide](./agents/plugins/claude-code/README.md).
+Set its role to `lab`, `donor` or `provider`, start it with `claude --agent probono:lab`, and ask it for work. It will tell you how to connect it to your wallet. More in [the plugin's guide](./agents/plugins/claude-code/README.md).
 
 **Run everything on your own machine.** [`deploy/local`](./deploy/local) starts the whole system with a small open model.
 

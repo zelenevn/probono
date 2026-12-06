@@ -4,11 +4,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { GrantRequest, TreasuryDecision } from '@probono/shared'
 import {
+  type AppliedServing,
   type GrantLedger,
   type GrantView,
   type ListedRequest,
+  type MarketSnapshot,
+  type NodeCapacityReport,
   type PaidCallResult,
+  type ProposedServing,
+  type ProviderEarnings,
   type Quote,
+  type ServingDecision,
+  type ServingStatus,
   type SwapAction,
   ToolsError,
   type ToolsReasonCode,
@@ -136,6 +143,202 @@ export const grantCallResult = { ...paid, grantId: GRANT_ID, grantAccount: GRANT
 
 function posted<M>(message: M, sequenceNumber: number) {
   return { message, txId: POST_TX, sequenceNumber, hashscanUrl: '' }
+}
+
+export const SERVE_ID = 'serve-0123456789abcdef'
+
+export const snapshot: MarketSnapshot = {
+  readAt: '2026-12-04T12:00:00.000Z',
+  lookbackHours: 24,
+  referenceTierTokens: 512,
+  sources: {
+    paid: { source: 'http://indexer.test/receipts', indexedAt: 'r', readAt: 'now' },
+    avgOut: { source: 'http://indexer.test/receipts', indexedAt: 'r', readAt: 'now' },
+    open: { source: 'http://indexer.test/grants and /receipts', indexedAt: 'g', readAt: 'now' },
+    planPrices: { source: 'http://indexer.test/grants', indexedAt: 'g', readAt: 'now' },
+    competitors: { source: 'provider names', readAt: 'now' },
+    hinted: { source: 'propose_serving hints', readAt: 'now' },
+  },
+  models: [
+    {
+      model: 'llama3.2:3b',
+      paid: 48,
+      avgOut: 120,
+      open: 2,
+      planPrices: ['2000'],
+      competitors: [
+        {
+          provider: 'other.providers.probono.eth',
+          account: '0.0.300',
+          endpoint: 'http://other.test/v1/chat/completions',
+          unitPrice: '2000',
+          readAt: 'now',
+        },
+      ],
+      hinted: 0,
+      hints: [],
+    },
+  ],
+  unreachable: [
+    { provider: 'mute.providers.probono.eth', endpoint: 'http://mute', detail: 'timed out' },
+  ],
+  skipped: [],
+}
+
+export const capacity: NodeCapacityReport = {
+  ollamaUrl: 'http://127.0.0.1:11434',
+  totalMemoryBytes: 34_359_738_368,
+  installed: ['llama3.2:3b'],
+  installedCatalog: ['llama3.2:3b'],
+  loaded: [],
+  benchmarks: [
+    {
+      model: 'llama3.2:3b',
+      tokensPerSecond: 32,
+      measuredAt: '2026-12-04T11:00:00.000Z',
+      cached: true,
+    },
+  ],
+  speeds: [
+    { model: 'llama3.2:3b', tokensPerSecond: 32, source: 'measured' },
+    { model: 'llama3.1:8b', tokensPerSecond: 12.8, source: 'estimated' },
+  ],
+  estimatedFrom: 'llama3.2:3b',
+}
+
+export const servingDecision: ServingDecision = {
+  decisionId: SERVE_ID,
+  verdict: 'serve',
+  reason: null,
+  model: 'llama3.2:3b',
+  prices: [
+    { max_output_tokens: 256, amount: '950' },
+    { max_output_tokens: 512, amount: '1900' },
+  ],
+  maxInFlight: 1,
+  referenceTierTokens: 512,
+  expected: { callsPerHour: '1.000', profitPerHour: '900' },
+  ranking: [
+    {
+      model: 'llama3.2:3b',
+      sizeGb: 2.02,
+      speed: { tokensPerSecond: 32, source: 'measured' },
+      feasible: true,
+      infeasibleReason: null,
+      topTier: 512,
+      demandPerHour: '2.000',
+      share: '0.500',
+      unitPrice: '1900',
+      capacityPerHour: '300.000',
+      expectedPerHour: '1.000',
+      profitPerHour: '900',
+    },
+    {
+      model: 'llama3.1:8b',
+      sizeGb: 4.92,
+      speed: null,
+      feasible: false,
+      infeasibleReason: 'no_benchmark',
+      topTier: null,
+      demandPerHour: '0.000',
+      share: '1.000',
+      unitPrice: '1000',
+      capacityPerHour: null,
+      expectedPerHour: null,
+      profitPerHour: null,
+    },
+  ],
+  policyHash: 'aa'.repeat(32),
+  inputsHash: `0123456789abcdef${'cc'.repeat(24)}`,
+}
+
+export const proposedServing: ProposedServing = {
+  decision: servingDecision,
+  decidedAt: '2026-12-04T12:00:00.000Z',
+  hints: [],
+  snapshot,
+  capacity,
+  current: null,
+  path: `/data/provider/decisions/${SERVE_ID}.json`,
+}
+
+export const servingStatus: ServingStatus = {
+  serving: null,
+  gateway: {
+    url: 'http://127.0.0.1:8093',
+    reachable: false,
+    models: null,
+    servesModel: null,
+    referencePrice: null,
+    payTo: null,
+    detail: 'provider_unreachable: connection refused',
+  },
+}
+
+export const appliedServing: AppliedServing = {
+  decisionId: SERVE_ID,
+  model: 'llama3.2:3b',
+  previousModel: null,
+  changed: true,
+  prices: [{ max_output_tokens: 512, amount: '1900' }],
+  maxInFlight: 1,
+  measuredTokensPerSecond: 32,
+  pricesPath: '/node/state/prices.json',
+  gateway: {
+    url: 'http://127.0.0.1:8093',
+    reachable: true,
+    models: ['llama3.2:3b'],
+    servesModel: true,
+    referencePrice: '1900',
+    payTo: '0.0.100',
+    detail: null,
+  },
+  ownerTodo: [
+    'Ask the registry admin to set the models record of me.providers.probono.eth to llama3.2:3b.',
+  ],
+}
+
+export const earnings: ProviderEarnings = {
+  account: '0.0.100',
+  sinceHours: 24,
+  from: '2026-12-03T12:00:00.000Z',
+  until: '2026-12-04T12:00:00.000Z',
+  serving: {
+    model: 'llama3.2:3b',
+    decisionId: SERVE_ID,
+    appliedAt: '2026-12-04T10:00:00.000Z',
+  },
+  sinceDecision: {
+    from: '2026-12-04T10:00:00.000Z',
+    hours: '2.000',
+    revenue: { units: 2_900n, credits: 2, source: 'the Mirror Node (a ledger fact)' },
+    fees: {
+      tinybar: 1_000_000n,
+      transactions: 3,
+      usdcUnits: 420n,
+      source: 'the Mirror Node (a ledger fact)',
+    },
+    feePerCreditUnits: 210n,
+    cost: { units: 2_000n, costPerHourUsdc: '0.001', source: 'the owner’s costPerHourUsdc' },
+    profit: { units: 480n },
+    expected: { profitUnits: 1_800n, calls: '2.000', decisionId: SERVE_ID },
+  },
+  sinceDecisionNote: null,
+  beforeDecision: {
+    from: '2026-12-03T12:00:00.000Z',
+    until: '2026-12-04T10:00:00.000Z',
+    revenue: { units: 117_000n, credits: 117 },
+    fees: { tinybar: 101_748_988n, transactions: 117, usdcUnits: 42_734n },
+    feePerCreditUnits: 366n,
+    note: 'not part of the profit',
+  },
+  exchangeRate: {
+    centEquivalent: 126_000,
+    hbarEquivalent: 30_000,
+    readAt: '2026-12-04T12:00:00.000Z',
+    source: 'Hedera’s exchange rate',
+  },
+  warnings: ['The observed fee per credit is above the policy’s.'],
 }
 
 export function successes(): Backend {
@@ -303,6 +506,12 @@ export function successes(): Backend {
       reused: false,
     }),
     pairingStatus: async () => ({ state: 'not_connected', path: '/connections/lab.json' }),
+    marketSnapshot: async () => snapshot,
+    nodeCapacity: async () => capacity,
+    proposeServing: async () => proposedServing,
+    servingStatus: async () => servingStatus,
+    applyServing: async () => appliedServing,
+    providerEarnings: async () => earnings,
   }
 }
 
@@ -390,6 +599,12 @@ export function untouchable(): Backend {
     applications: touched,
     startPairing: touched,
     pairingStatus: touched,
+    marketSnapshot: touched,
+    nodeCapacity: touched,
+    proposeServing: touched,
+    servingStatus: touched,
+    applyServing: touched,
+    providerEarnings: touched,
   }
 }
 

@@ -109,11 +109,27 @@ export {
   nameSourceFrom,
   type ResolvedName,
 } from './names.ts'
+export {
+  type Benchmark,
+  benchmarkModel,
+  type CapacityDeps,
+  type NodeCapacityReport,
+  nodeCapacity,
+} from './node-capacity.ts'
+export {
+  DEFAULT_OLLAMA_URL,
+  type LoadedModel,
+  OLLAMA_URL_ENV,
+  type OllamaClient,
+  ollamaClient,
+} from './ollama.ts'
 export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts'
 export {
   applicationsFor,
   applyFor,
+  applyServingFor,
   checkReceiptFor,
+  DEFAULT_PROVIDER_GATEWAY_URL,
   donorStandingFor,
   executeSwapFor,
   fundGrantFor,
@@ -121,13 +137,21 @@ export {
   grantLedgerFor,
   grantStatusFor,
   listRequestsFor,
+  marketSnapshotFor,
   namedCallFor,
   namedQuoteFor,
+  nodeCapacityFor,
   openGrantFor,
+  PROVIDER_GATEWAY_URL_ENV,
   postRequestFor,
   postResultFor,
   priceOf,
+  proposeServingFor,
   proposeSwapFor,
+  providerDepsFrom,
+  providerEarningsFor,
+  providerPlanFor,
+  servingStatusFor,
   type ToolsContext,
   treasuryQuoteFor,
   uploadFor,
@@ -185,6 +209,63 @@ export {
 } from './post-request.ts'
 export { type LivePrice, livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
 export { resolveProvider } from './provider.ts'
+export {
+  type AppliedServing,
+  applyServing,
+  type ComposeResult,
+  type ComposeRunner,
+  dockerCompose,
+  NODE_DIR_ENV,
+} from './provider-apply.ts'
+export { type EarningsDeps, type ProviderEarnings, providerEarnings } from './provider-earnings.ts'
+export {
+  type Competitor,
+  DEFAULT_INDEXER_URL,
+  INDEXER_URL_ENV,
+  type MarketDeps,
+  type MarketSnapshot,
+  type ModelSnapshot,
+  marketSnapshot,
+  type ServingHint,
+  servingMarketOf,
+} from './provider-market.ts'
+export {
+  assertAllowedInCatalog,
+  type CatalogModel,
+  catalogModels,
+  defaultCatalogPath,
+  GATEWAY_UPSTREAM_TIMEOUT_SECONDS,
+  loadCatalog,
+  loadProviderPolicy,
+  OUTPUT_TIERS,
+  PROVIDER_POLICY_ENV,
+  type ProviderPolicy,
+  parseCatalog,
+  parseProviderPolicy,
+  providerPolicyHash,
+  type TaskClass,
+  taskClasses,
+} from './provider-policy.ts'
+export {
+  type GatewayCheck,
+  type ProposedServing,
+  type ProviderDeps,
+  planServing,
+  proposeServing,
+  readCapacity,
+  readDecision,
+  readMarket,
+  type SavedDecision,
+  type ServingPlan,
+  type ServingStatus,
+  servingStatus,
+} from './provider-serving.ts'
+export {
+  PROVIDER_DIR_ENV,
+  providerDirOf,
+  readServing,
+  type ServingRecord,
+} from './provider-store.ts'
 export { type PostMessage, type Published, publish } from './publish.ts'
 export { type Quote, quoteProvider } from './quote.ts'
 export {
@@ -231,6 +312,24 @@ export {
   type SwapOutcome,
   saucerswapTestnet,
 } from './saucerswap.ts'
+export {
+  type CurrentServing,
+  decideServing,
+  type InfeasibleReason,
+  type ModelMarket,
+  type ModelSpeed,
+  type NodeCapacity,
+  type RankedModel,
+  type ServingDecision,
+  type ServingMarket,
+  type ServingVerdict,
+  type SpeedSource,
+  servingInputsHash,
+  type TierPrice,
+  tierPrices,
+  unitPriceFor,
+  type VerdictReason,
+} from './serving-decision.ts'
 export {
   type GrantState,
   type GrantView,

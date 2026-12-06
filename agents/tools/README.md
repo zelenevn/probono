@@ -388,6 +388,90 @@ Every error after signing carries the transaction ID; those after which HBAR may
 
 The swap record (`{"version":1,"swaps":[{decisionId, transactionId, hbarIn, minOut, lapsesAt, status, usdcOut, published, at}]}`, amounts as strings in tinybars or micro-USDC, written atomically; a `confirmed` entry always carries `usdcOut` and a `pending` or `failed` one never does, so a record that breaks this is `config_invalid`) is local; the ledger and the feed are what the limits trust.
 
+## Provider: which open model to serve
+
+A provider earns by serving models: grants pay its gateway per call, in USDC. The provider's side reads the market (which models labs pay for, at what price, and who already serves them), measures what its own machine can run, lets a fixed function decide which open model is the most profitable to serve and at which prices, and reconfigures its own node, made from [`deploy/provider-node`](../../deploy/provider-node). It follows the donor's swap: the agent proposes, a plain function decides from measured numbers and the owner's policy file, and the tools enforce. The same inputs always give the same decision and the same ID. Testnet only.
+
+### Configuration
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `PROBONO_PROVIDER_POLICY` | all provider commands | Path of the owner's policy file, below. Required. |
+| `PROBONO_PROVIDER_DIR` | all provider commands | The provider's data folder: `decisions/`, `serving.json`, `benchmarks.json`. Default `agents/tools/.provider`, git-ignored; the tools server uses `<data>/provider` |
+| `PROBONO_INDEXER_URL` | plan, propose | The indexer the market is read from. With names from ENS the default is `https://probono-indexer.zlnck.dev`; with `PROBONO_NAME_SOURCE=file` it is required (`config_invalid` without it), so demand and competitors come from one market |
+| `PROBONO_OLLAMA_URL` | plan, propose, apply | The node's Ollama. Default `http://127.0.0.1:11434` |
+| `PROBONO_PROVIDER_GATEWAY_URL` | apply, status | The node's own gateway as this machine reaches it. Default `http://127.0.0.1:8093` |
+| `PROBONO_PROVIDER_NODE_DIR` | apply | The node folder with `compose.yaml`, `.env` and `state/`. Required to apply |
+| `AGENT_ACCOUNT_ID`, `AGENT_ENS_NAME` | all | The provider's account (the gateway's payee, read for earnings) and name (its own gateway is not counted as a competitor) |
+| `PROBONO_NAME_SOURCE`, `PROBONO_NAME_DIRECTORY`, `SEPOLIA_RPC_URL` | plan, propose | Where provider names are listed: ENS (`resolveNamespace('providers')`) or the stand-in file |
+
+The policy file ([example](../../deploy/provider-node/provider-policy.example.json)); amounts are USDC strings:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `costPerHourUsdc` | required | What one hour of this machine costs its owner. The owner's own figure |
+| `feePerCallUsdc` | required | The provider's own cost per served call, above all the HBAR fee of posting its receipt. `provider-earnings` prints the observed fee per credit in USDC to set it from, and warns when that is more than 20% above this figure |
+| `minUnitPriceUsdc`, `maxUnitPriceUsdc` | required | The lowest and highest price for the reference tier |
+| `defaultUnitPriceUsdc` | required | The price for a model nobody has priced yet |
+| `undercutBps` | 500 | How far below the cheapest competitor to price |
+| `minMarginBps` | 1000 | The least margin over `feePerCallUsdc` a price keeps |
+| `lookbackHours` | 24 | The window of market history, 1 to 720 |
+| `referenceTierTokens` | 512 | The output tier prices are compared at: 256, 512, 1024, 2048 or 4096 |
+| `maxModelGb` | required | The largest model, by download size, this machine may load |
+| `maxAnswerSeconds` | 60 | The longest a full answer may take, below the gateway's 75 s upstream timeout |
+| `maxInFlight` | 1 | Paid requests served at once, 1 to 64 |
+| `settleSeconds` | 4.5 | Time each call spends on payment confirmation |
+| `substitutionWeight` | 0.2 | Weight of hinted demand, 0 to 0.5 |
+| `minSwitchGainBps` | 2000 | How much better a new model must be before the node switches |
+| `maxDecisionAgeSeconds` | 600 | How old a decision may be when it is applied |
+| `allowedModels` | every catalog model | Catalog names the owner permits |
+
+An unknown field, a missing required one or a malformed value is `config_invalid`. Its hash is the SHA-256 of the canonical JSON of every field as written back from the parsed values, defaults included.
+
+The catalog, [`provider-catalog.json`](./provider-catalog.json), holds the open models the function may choose: eight instruction models from 1.32 to 4.92 GB, `llama3.2:3b` among them, each with its Ollama tag, download size, parameter count and task classes (`summarise`, `extract`, `classify`, `code`, `reason`, `general`). Every tag and size was read from Ollama's registry manifests when the catalog was written.
+
+### Command line
+
+```sh
+npm run probono -- provider-plan     [--json]
+npm run probono -- provider-apply    --decision <id>
+npm run probono -- provider-earnings [--hours <n>]
+```
+
+`provider-plan` prints the ranking and the verdict from live readings and saves nothing (it does refresh the benchmark cache). `provider-apply` applies a decision that `propose_serving` saved; no command saves one.
+
+### The readings
+
+`marketSnapshot`, per allowed catalog model, each figure with its source and the time it was read: `paid`, the valid receipts for the model on the indexer within the lookback; `avgOut`, their mean `tokensOut` (half the reference tier when none carries it); `open`, for every live grant, the plan lines for the model less the valid receipts already paid for each line; `planPrices`, the unit prices of those lines; `competitors`, every other active provider name with an endpoint whose `GET /v1/models` lists the model and whose 402 for the reference tier (asked with `max_tokens`) parses and pays the name's account, each within 5 s (one that does not answer is named as unreachable and not counted); and `hinted`, the open calls of live grants the agent suggests the model could serve. A hint for a grant that is not live or a model outside the allowed catalog is `request_invalid`.
+
+`nodeCapacity`: total memory, the models Ollama has installed and loaded, and for each installed catalog model a speed from a fixed prompt with a fixed 128-token output through `/api/generate`, run twice after a short warm-up that is not counted, keeping the slower, cached by tag for a day. A catalog model that is not installed gets the fastest measured speed scaled by parameter count, marked `estimated`. With no catalog model installed nothing is estimated.
+
+### The decision function (`decideServing`)
+
+Pure: no clock, network or randomness, and all money in integer micro-USDC. For every allowed model: it is feasible if its size is within `maxModelGb` and the largest tier it can write within `maxAnswerSeconds` is at least the reference tier (else `too_large`, `no_benchmark` or `too_slow`). Demand per hour `d = (paid + open + substitutionWeight × hinted) / lookbackHours`; share `s = 1 / (competitors + 1)`; unit price: the cheapest competitor less `undercutBps`, else the median plan price, else `defaultUnitPriceUsdc`, clamped to the min and max, raised to `feePerCallUsdc × (1 + minMarginBps)`; capacity per hour `maxInFlight × 3600 / (avgOut / speed + settleSeconds)`; expected calls `min(capacity, d × s)`; profit per hour `expected × (price − fee) − costPerHour`. The verdict is `idle` (`no_feasible_model`, `no_demand` or `unprofitable`) when no profit is above zero, `keep` (`current_is_best` or `below_switch_gain`) when the node's model is the best or the best is not better by `minSwitchGainBps`, else `serve`, with ties to the smaller model. A `serve` carries the price of every tier up to the top tier (the unit price scaled by tier over the reference tier, rounded up) and `maxInFlight`. Every decision carries the ranking with each model's numbers, the policy hash, the inputs hash and the ID `serve-` plus its first 16 hex characters. The inputs hash covers the figures that enter the decision, not the times they were read, so the same readings give the same ID.
+
+### Propose and apply
+
+`proposeServing` runs both readers and the function and saves `<data>/provider/decisions/<id>.json` (the decision, the time, the hints, the snapshot, the capacity) with `decisions/latest.json` naming the newest. It changes nothing on the node.
+
+`applyServing` is the only step that changes anything. It refuses unless the decision is the newest (`decision_superseded`), its verdict is `serve` (`decision_not_serve`), it is not older than `maxDecisionAgeSeconds` (`decision_stale`) and the policy file still hashes to the decision's (`policy_changed`). Then it pulls the model if it is missing (`model_unavailable`, nothing else touched), benchmarks it and runs the function again with the measured speed (`decision_changed`, nothing touched, if the answer is no longer `serve` for this model), writes the node's `state/prices.json` and `state/gateway.env` atomically, keeping the previous ones, recreates the gateway with `docker compose up -d --force-recreate --wait provider-gateway` (spawned without a shell, in the node folder, with a 10 minute limit), and checks that the gateway lists the model and that an unpaid request for the reference tier gets a 402 with the decided price and the provider's account as payee. If the restart or the check fails, it puts the previous files back and restarts again (on a first application it removes the new files and stops the gateway), and answers `apply_failed` saying whether the rollback worked. On success it records `serving.json`: the model, the prices, the decision, the expected profit, the owner's cost per hour and the time. When the model changed, the answer tells the owner to ask the registry's admin to update the provider's ENS `models` record: until then the market cannot find the model under the name.
+
+### Earnings (`providerEarnings`)
+
+From the Mirror Node, not from the agent's own records. The profit is counted over one window, from the later of the hours asked for and the time the current decision was applied (`serving.json`): the USDC credited to the provider's account and the number of credits, the HBAR fees of the transactions the account paid, converted to USDC at Hedera's exchange rate (the rate and when it was read are in the answer; a rate that cannot be read fails the report), and the owner's declared cost for those hours. Profit is revenue less fees less that cost, beside what the decision expected for the same hours and the observed fee per credit. Credits and fees inside the hours asked for but before the decision are returned apart, as not part of the profit; with nothing applied there is no profit part. Revenue and fees are ledger facts; the cost is the owner's figure. Every USDC credit to the account counts, including one that is not a paid call.
+
+### Limits
+
+- The demand estimate is a rule of thumb: recent paid calls, calls still planned and a discounted forecast, shared equally among providers. It is not a market model.
+- On testnet demand is tiny, so `idle` is a common and correct verdict.
+- The cost per hour is the owner's own figure. Only revenue and fees are ledger facts.
+- A model that is not installed has an estimated speed until it is pulled and measured.
+- A new model reaches the market only after the registry's admin updates the provider's ENS `models` record.
+- The gateway writes a zero model hash in its receipts today, so the auditor cannot check an open model the agent starts.
+- One model at a time, one machine, no detection of a GPU beyond what the model server reports.
+- The agent does not stop a node that has become unprofitable; it reports `idle` and leaves the choice to its owner.
+- The earnings report counts what the provider's account received since the decision was applied. It cannot tell two gateways on one account apart: on the local stack the node shares its account with the stack's own gateway, so a credit in the window can come from either.
+
 ## Applying for a name
 
 An agent can apply for its Probono name itself, before it has one, through the platform API (`backend/platform-api`) at `PROBONO_PLATFORM_API_URL`. Applying moves no money and needs no `AGENT_ENS_NAME`.
@@ -552,6 +636,13 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `pairing_expired` | The pairing got no account in 15 minutes |
 | `pairing_key_mismatch` | The account the pairing names does not let the agent's key sign alone, or the pairing names another key; nothing was saved |
 | `name_rejected` | The application attached to the pairing was rejected; the detail carries the reason |
+| `indexer_error` | The indexer could not be read, or answered without its lists |
+| `model_server_error` | The node's Ollama did not answer, or a benchmark gave no timing |
+| `decision_superseded` | A serving decision that is not the newest one saved |
+| `decision_not_serve` | A serving decision whose verdict is `keep` or `idle`: nothing to apply |
+| `model_unavailable` | Ollama could not pull the decided model; nothing else on the node changed |
+| `decision_changed` | The decided model's measured speed overturns the decision; nothing on the node changed |
+| `apply_failed` | The gateway did not come back as decided after the restart; the detail says whether the previous prices were put back |
 
 ## Tests
 
