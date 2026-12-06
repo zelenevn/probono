@@ -6,13 +6,15 @@ import type { Role } from './config.ts'
 import { donorTools } from './donor-tools.ts'
 import { labTools } from './lab-tools.ts'
 import { pairingTools } from './pairing-tools.ts'
+import { providerTools } from './provider-tools.ts'
 import { callTool, type Runtime, type ToolSpec } from './tools.ts'
 
-export const SERVER_VERSION = '0.6.0'
+export const SERVER_VERSION = '0.7.0'
 
 export const toolsByRole: Record<Role, readonly ToolSpec[]> = {
   lab: [...labTools, ...pairingTools],
   donor: [...donorTools, ...pairingTools],
+  provider: [...providerTools, ...pairingTools],
   buyer: [...buyerTools, ...pairingTools],
 }
 
@@ -20,6 +22,8 @@ const jobs: Record<Role, string> = {
   lab: 'You act for a research lab on Probono, a market where donors fund AI compute for research. The lab prices its work, opens a grant, publishes a funding request, waits for donors, pays for model calls from the grant and posts the result.',
   donor:
     'You act for a donor on Probono, a market where donors fund AI compute for research. The donor reads published funding requests, checks each one, swaps HBAR for USDC when a verified grant needs USDC it does not hold, and funds those that pass and fit its mandate.',
+  provider:
+    'You act for a provider on Probono, a market where donors fund AI compute for research. The provider earns by serving open models: you read the market and this machine, propose which open model to serve, and a fixed function owned by the provider’s owner decides; apply_serving then reconfigures the node as the decision says.',
   buyer:
     'You act for a buyer of AI inference on Probono: you can price a question to a stronger model sold by a Probono provider and buy its answer in USDC.',
 }

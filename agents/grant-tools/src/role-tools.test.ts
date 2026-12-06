@@ -428,6 +428,16 @@ describe('roles', () => {
       'start_pairing',
       'connection_status',
     ],
+    provider: [
+      'market_snapshot',
+      'node_capacity',
+      'propose_serving',
+      'serving_status',
+      'apply_for_name',
+      'application_status',
+      'start_pairing',
+      'connection_status',
+    ],
     buyer: [
       'quote_question',
       'ask',
@@ -450,6 +460,10 @@ describe('roles', () => {
     expect(donor).not.toEqual(expect.arrayContaining(['open_grant']))
     expect(donor).not.toContain('paid_call')
     expect(toolsByRole.buyer.map((tool) => tool.name)).not.toContain('fund_grant')
+    const provider = toolsByRole.provider.map((tool) => tool.name)
+    for (const name of ['fund_grant', 'paid_call', 'open_grant', 'execute_swap', 'ask']) {
+      expect(provider).not.toContain(name)
+    }
   })
 
   it('takes no key, file path or check result as input', () => {

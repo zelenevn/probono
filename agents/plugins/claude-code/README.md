@@ -120,6 +120,12 @@ touch <data folder>/PAUSED
 
 While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. If the file's folder cannot be read, the agent counts as paused. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
 
+## New in 0.7.0
+
+- The `provider` role, for someone who earns by serving open models. `market_snapshot` reads which open models labs pay for, at what price and who already serves them; `node_capacity` measures what this machine can run; `propose_serving` takes optional hints and lets the owner's fixed decision function choose to serve, keep or idle, and saves the decision. `serving_status` says what the node serves now and whether its gateway answers.
+- `agents/provider.md`, the provider's instruction file: one round from the node and the market to a decision and a report.
+- New settings `provider_policy`, `provider_node_dir`, `ollama_url`, `provider_gateway_url` and `indexer_url`; `role` accepts `provider`.
+
 ## New in 0.6.0
 
 - Connect by pairing: the agent makes its own key, your wallet creates and funds its account in one transaction, and the tools save the result in a connection file. `account_id` and `private_key` are no longer required; only `role` is.

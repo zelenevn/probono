@@ -54,7 +54,14 @@ import {
   type ServingHint,
 } from './provider-market.ts'
 import { loadCatalog, loadProviderPolicy, PROVIDER_POLICY_ENV } from './provider-policy.ts'
-import { type ProviderDeps, planServing } from './provider-serving.ts'
+import {
+  type ProviderDeps,
+  planServing,
+  proposeServing,
+  readCapacity,
+  readMarket,
+  servingStatus,
+} from './provider-serving.ts'
 import { benchmarksPathOf, providerDirOf } from './provider-store.ts'
 import { quoteProvider } from './quote.ts'
 import { checkReceipt, postResult, type ResultInput } from './results.ts'
@@ -353,6 +360,9 @@ export const executeSwapFor = testnetOnly(
     executeSwap({ decisionId, ...(reserve ? { reserve } : {}) }, await treasuryDepsFrom(context)),
 )
 
+export const PROVIDER_GATEWAY_URL_ENV = 'PROBONO_PROVIDER_GATEWAY_URL'
+export const DEFAULT_PROVIDER_GATEWAY_URL = 'http://127.0.0.1:8093'
+
 export async function providerDepsFrom(context: ToolsContext): Promise<ProviderDeps> {
   const { env, fetch } = context
   const dir = providerDirOf(env)
@@ -365,6 +375,7 @@ export async function providerDepsFrom(context: ToolsContext): Promise<ProviderD
     catalog: await loadCatalog(),
     dir,
     now: Date.now,
+    gatewayUrl: configured(env, PROVIDER_GATEWAY_URL_ENV) ?? DEFAULT_PROVIDER_GATEWAY_URL,
     market: {
       grants: () => indexer.grants(),
       receipts: () => indexer.receipts(),
@@ -390,4 +401,20 @@ export async function providerDepsFrom(context: ToolsContext): Promise<ProviderD
 
 export const providerPlanFor = testnetOnly(async (context, hints: ServingHint[] = []) =>
   planServing(await providerDepsFrom(context), hints),
+)
+
+export const marketSnapshotFor = testnetOnly(async (context) =>
+  readMarket(await providerDepsFrom(context)),
+)
+
+export const nodeCapacityFor = testnetOnly(async (context) =>
+  readCapacity(await providerDepsFrom(context)),
+)
+
+export const proposeServingFor = testnetOnly(async (context, hints: ServingHint[] = []) =>
+  proposeServing(await providerDepsFrom(context), hints),
+)
+
+export const servingStatusFor = testnetOnly(async (context) =>
+  servingStatus(await providerDepsFrom(context)),
 )
