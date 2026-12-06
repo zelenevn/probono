@@ -462,6 +462,7 @@ function toDetail(g: DerivedGrant, ctx: Context, warnings: string[]): GrantDetai
       topicId: m.topicId,
       sequence: m.sequence,
       at: iso(m.consensusAt),
+      consensusTimestamp: m.consensusTimestamp,
     })),
     report: g.result
       ? {

@@ -24,20 +24,18 @@ export function FundGrant({ grant }: { grant: GrantDetail }) {
   const fundable = grant.status === 'open' && Date.parse(grant.fundingDeadline) > Date.now()
   if (!fundable) return <FundingClosed grant={grant} />
   return (
-    <section className={`pb-card ${s.card}`} aria-labelledby="fund">
-      <div className="pb-card__header">
-        <h2 id="fund" className="pb-card__title">
-          Fund this grant
-        </h2>
-        <span className="pb-hint">Funding closes {formatDayTime(grant.fundingDeadline)}</span>
-      </div>
+    <section className={`pb-card ${s.card} ${open ? '' : s.strip}`} aria-labelledby="fund">
       {!open ? (
         <>
-          <p className="pb-hint">
-            Send USDC from your Hedera wallet straight to the grant account. You see the request's
-            checks first, and you confirm the transfer in your wallet. If the grant falls short of
-            its budget, your whole gift comes back.
-          </p>
+          <div className={s.stripText}>
+            <h2 id="fund" className="pb-card__title">
+              Fund this grant
+            </h2>
+            <p className="pb-hint">
+              Funding closes {formatDayTime(grant.fundingDeadline)}. USDC goes from your wallet
+              straight to the grant account; if it falls short of its budget, your gift comes back.
+            </p>
+          </div>
           <div className={s.actions}>
             <button type="button" className="pb-btn pb-btn--primary" onClick={() => setOpen(true)}>
               Fund this grant
@@ -48,7 +46,15 @@ export function FundGrant({ grant }: { grant: GrantDetail }) {
           </div>
         </>
       ) : (
-        <FundingDialog grant={grant} onClose={() => setOpen(false)} />
+        <>
+          <div className="pb-card__header">
+            <h2 id="fund" className="pb-card__title">
+              Fund this grant
+            </h2>
+            <span className="pb-hint">Funding closes {formatDayTime(grant.fundingDeadline)}</span>
+          </div>
+          <FundingDialog grant={grant} onClose={() => setOpen(false)} />
+        </>
       )}
     </section>
   )
@@ -63,10 +69,10 @@ function FundingClosed({ grant }: { grant: GrantDetail }) {
         ? 'The work is done; money left unspent goes back to its donors.'
         : 'Its funding window has passed; a transfer now would only be refunded.'
   return (
-    <section className={`pb-card ${s.card} ${s.closed}`} aria-labelledby="fund">
-      <div className={s.closedText}>
+    <section className={`pb-card ${s.card} ${s.strip}`} aria-labelledby="fund">
+      <div className={s.stripText}>
         <h2 id="fund" className="pb-card__title">
-          Funding closed {formatDayTime(grant.fundingDeadline)}
+          Funding closed {formatDayTime(grant.fundingClosedAt ?? grant.fundingDeadline)}
         </h2>
         <p className="pb-hint">{why}</p>
       </div>

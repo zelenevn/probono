@@ -1,9 +1,11 @@
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { formatAmount, formatMoney } from '../../shared/amount'
 import {
   ensExplorerName,
   hashscanAccount,
+  hashscanAtTimestamp,
   hashscanTopic,
   hashscanTransaction,
 } from '../../shared/explorer'
@@ -22,6 +24,7 @@ import { labPath } from './GrantCard'
 import s from './GrantPage.module.css'
 import { isNotFound, useGrant } from './queries'
 import { ReportHashCheck } from './ReportHashCheck'
+import { readSpec, type SpecBlock, specBlocks } from './spec'
 
 const PAYMENTS_SHOWN = 5
 const DONORS_SHOWN = 5
@@ -142,7 +145,7 @@ function Task({ grant: g }: { grant: GrantDetail }) {
         Task
       </h2>
       {g.task !== null && <p className={s.taskText}>{g.task}</p>}
-      {g.spec && <Spec spec={g.spec} />}
+      {g.spec && <Spec spec={g.spec} request={g.records?.find((r) => r.label === 'Request')} />}
       {g.inputs.length > 0 && (
         <p className={s.note}>
           Inputs:{' '}
@@ -735,22 +738,112 @@ function Notices({ grant: g }: { grant: GrantDetail }) {
   )
 }
 
-function Spec({ spec }: { spec: NonNullable<GrantDetail['spec']> }) {
+type GrantRecord = NonNullable<GrantDetail['records']>[number]
+
+/** A live grant's task: the lab's specification read here, its hash checked, and its request. */
+function Spec({
+  spec,
+  request,
+}: {
+  spec: NonNullable<GrantDetail['spec']>
+  request: GrantRecord | undefined
+}) {
   const href = safeHref(spec.uri)
+  const read = useQuery({
+    queryKey: ['grant-spec', href, spec.sha256],
+    queryFn: ({ signal }) => readSpec(href ?? '', spec.sha256, signal),
+    enabled: href !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 1,
+  })
+  const [whole, setWhole] = useState(false)
+  const blocks = read.data ? specBlocks(read.data.text) : []
+  const long = (read.data?.text.length ?? 0) > 700
+
   return (
     <>
-      <p className={s.body}>
-        The task is described in the lab's specification:{' '}
+      {read.isPending && href !== null && (
+        <p className={s.note} role="status">
+          Reading the lab's specification…
+        </p>
+      )}
+      {read.data && (
+        <div className={s.specBox} data-clipped={long && !whole ? '' : undefined}>
+          <SpecText blocks={blocks} />
+        </div>
+      )}
+      {read.data && long && (
+        <button
+          type="button"
+          className="pb-btn pb-btn--ghost pb-btn--sm"
+          aria-expanded={whole}
+          onClick={() => setWhole((w) => !w)}
+        >
+          {whole ? 'Show less' : 'Show the whole specification'}
+        </button>
+      )}
+      {read.isError && (
+        <p className={s.body}>
+          The specification could not be read here ({(read.error as Error).message}). Open it
+          directly:
+        </p>
+      )}
+      <p className={s.specLinks}>
+        {read.data &&
+          (read.data.matches ? (
+            <Chip tone="success">Matches the hash in the request</Chip>
+          ) : (
+            <Chip tone="danger">Does not match the hash in the request</Chip>
+          ))}
         {href ? (
-          <ExtLink href={href}>{spec.uri}</ExtLink>
+          <ExtLink href={href}>Specification file</ExtLink>
         ) : (
           <span className={s.file}>{spec.uri}</span>
         )}
+        {request?.consensusTimestamp && (
+          <ExtLink href={hashscanAtTimestamp(request.consensusTimestamp)}>
+            Request transaction on HashScan
+          </ExtLink>
+        )}
       </p>
-      <div className={s.hashBlock}>
-        <p className="pb-eyebrow">SHA-256 of the specification</p>
+      <details className={s.hashDetails}>
+        <summary>SHA-256 of the specification</summary>
         <HashId value={spec.sha256} label="specification hash" wrap />
-      </div>
+      </details>
+    </>
+  )
+}
+
+function SpecText({ blocks }: { blocks: SpecBlock[] }) {
+  return (
+    <>
+      {blocks.map((b, i) => {
+        const key = `${b.kind}-${i}`
+        if (b.kind === 'heading')
+          return b.level === 1 ? (
+            <h3 key={key} className={s.specTitle}>
+              {b.text}
+            </h3>
+          ) : (
+            <h4 key={key} className={s.specHeading}>
+              {b.text}
+            </h4>
+          )
+        if (b.kind === 'list')
+          return (
+            <ul key={key} className={s.specList}>
+              {b.items.map((item, j) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the list is static text
+                <li key={j}>{item}</li>
+              ))}
+            </ul>
+          )
+        return (
+          <p key={key} className={s.specPara}>
+            {b.text}
+          </p>
+        )
+      })}
     </>
   )
 }

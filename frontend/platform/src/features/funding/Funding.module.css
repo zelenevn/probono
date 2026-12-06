@@ -11,8 +11,8 @@
   align-items: center;
 }
 
-/* Funding closed: one line of why, the ways on beside it. */
-.closed {
+/* One row: what to know on the left, the ways to give on the right. */
+.strip {
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -20,7 +20,7 @@
   gap: var(--space-4) var(--space-8);
 }
 
-.closedText {
+.stripText {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);

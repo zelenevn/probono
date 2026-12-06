@@ -166,6 +166,8 @@ export const grantDetail = grantSummary.extend({
         topicId: hederaAccountId,
         sequence: z.number().int(),
         at: isoDate,
+        /** The message's consensus timestamp: HashScan opens its transaction by it. */
+        consensusTimestamp: z.string().optional(),
       }),
     )
     .optional(),
