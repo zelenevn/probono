@@ -248,40 +248,55 @@ const providerEarningsTool = defineTool({
   }),
   run: async (input, { backend }) => {
     const earnings = await backend.providerEarnings(input.since_hours)
+    const part = earnings.sinceDecision
+    const before = earnings.beforeDecision
     return {
       data: {
         account: earnings.account,
         sinceHours: earnings.sinceHours,
         from: earnings.from,
         until: earnings.until,
-        revenue: {
-          usdc: formatUsdc(earnings.revenue.units),
-          credits: earnings.revenue.credits,
-          kind: 'ledger fact',
-          source: earnings.revenue.source,
-        },
-        fees: {
-          hbar: formatHbar(earnings.fees.tinybar),
-          transactions: earnings.fees.transactions,
-          kind: 'ledger fact',
-          source: earnings.fees.source,
-        },
         serving: earnings.serving,
-        servedHours: earnings.served.hours,
-        cost: {
-          usdc: formatUsdc(earnings.cost.units),
-          costPerHourUsdc: earnings.cost.costPerHourUsdc,
-          kind: 'owner’s figure',
-          source: earnings.cost.source,
-        },
-        profitUsdc: signedUsdc(earnings.profit.units.toString()),
-        expected: earnings.expected
+        sinceDecision: part
           ? {
-              profitUsdc: signedUsdc(earnings.expected.profitUnits.toString()),
-              calls: earnings.expected.calls,
-              decisionId: earnings.expected.decisionId,
+              from: part.from,
+              hours: part.hours,
+              revenue: {
+                usdc: formatUsdc(part.revenue.units),
+                credits: part.revenue.credits,
+                kind: 'ledger fact',
+                source: part.revenue.source,
+              },
+              fees: {
+                hbar: formatHbar(part.fees.tinybar),
+                transactions: part.fees.transactions,
+                kind: 'ledger fact',
+                source: part.fees.source,
+              },
+              cost: {
+                usdc: formatUsdc(part.cost.units),
+                costPerHourUsdc: part.cost.costPerHourUsdc,
+                kind: 'owner’s figure',
+                source: part.cost.source,
+              },
+              profitUsdc: signedUsdc(part.profit.units.toString()),
+              expected: {
+                profitUsdc: signedUsdc(part.expected.profitUnits.toString()),
+                calls: part.expected.calls,
+                decisionId: part.expected.decisionId,
+              },
             }
           : null,
+        sinceDecisionNote: earnings.sinceDecisionNote,
+        beforeDecision: {
+          from: before.from,
+          until: before.until,
+          revenueUsdc: formatUsdc(before.revenue.units),
+          credits: before.revenue.credits,
+          feesHbar: formatHbar(before.fees.tinybar),
+          feeTransactions: before.fees.transactions,
+          note: before.note,
+        },
       },
     }
   },

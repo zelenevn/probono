@@ -181,17 +181,19 @@ describe('probono provider-apply', () => {
 })
 
 describe('probono provider-earnings', () => {
-  it('prints the ledger’s revenue and fees and the owner’s cost', async () => {
+  it('prints what came in before any decision apart from the profit', async () => {
     world.mirror.transactions = {
       transactions: [
         {
           transaction_id: '0.0.7162784-1796420000-000000001',
+          consensus_timestamp: `${Math.floor(Date.now() / 1000) - 60}.000000001`,
           result: 'SUCCESS',
           charged_tx_fee: 1_000,
           token_transfers: [{ token_id: config.usdc.tokenId, account: OWN_ACCOUNT, amount: 1_900 }],
         },
         {
           transaction_id: `${OWN_ACCOUNT}-1796420001-000000002`,
+          consensus_timestamp: `${Math.floor(Date.now() / 1000) - 30}.000000002`,
           result: 'SUCCESS',
           charged_tx_fee: 50_000,
           token_transfers: [],
@@ -200,11 +202,10 @@ describe('probono provider-earnings', () => {
       links: { next: null },
     }
     expect(await runCli(['provider-earnings', '--hours', '6'], context())).toBe(0)
-    expect(out.find((line) => line.startsWith('revenue'))).toMatch(
-      /0\.0019 USDC in 1 credit.*ledger/,
-    )
-    expect(out.find((line) => line.startsWith('fees'))).toMatch(/0\.0005 HBAR in 1 transaction/)
-    expect(out.find((line) => line.startsWith('cost'))).toMatch(/0 USDC.*owner/)
     expect(out.find((line) => line.startsWith('window'))).toMatch(/^window {6}6 h/)
+    expect(out.find((line) => line.startsWith('profit'))).toMatch(/none: no decision/i)
+    expect(out.find((line) => line.startsWith('before'))).toMatch(
+      /0\.0019 USDC in 1 credit and 0\.0005 HBAR in 1 transaction.*not part of the profit/,
+    )
   })
 })

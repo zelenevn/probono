@@ -154,26 +154,32 @@ export function printEarnings(earnings: ProviderEarnings, context: CliContext): 
   const print = context.stdout
   print(`window      ${earnings.sinceHours} h, from ${earnings.from} to ${earnings.until}`)
   print(`account     ${earnings.account}`)
-  print(
-    `revenue     ${formatUsdc(earnings.revenue.units)} USDC in ${plural(earnings.revenue.credits, 'credit')} (${earnings.revenue.source})`,
-  )
-  print(
-    `fees        ${formatHbar(earnings.fees.tinybar)} HBAR in ${plural(earnings.fees.transactions, 'transaction')} paid by the account (ledger fact)`,
-  )
+  const part = earnings.sinceDecision
   const serving = earnings.serving
-  print(
-    `served      ${earnings.served.hours} h${serving ? ` of ${serving.model} since ${serving.appliedAt}` : ', nothing applied'}`,
-  )
-  const rate = earnings.cost.costPerHourUsdc ? `${earnings.cost.costPerHourUsdc} USDC/h` : 'none'
-  print(`cost        ${formatUsdc(earnings.cost.units)} USDC (owner’s figure: ${rate})`)
-  print(
-    `profit      ${signedUsdc(earnings.profit.units.toString())} USDC (revenue less the owner’s cost; HBAR fees not included)`,
-  )
-  if (earnings.expected) {
+  if (!part || !serving) {
+    print(`profit      none: ${earnings.sinceDecisionNote}`)
+  } else {
     print(
-      `expected    ${signedUsdc(earnings.expected.profitUnits.toString())} USDC profit, ${earnings.expected.calls} calls (decision ${earnings.expected.decisionId})`,
+      `since       ${part.from}, ${part.hours} h of ${serving.model} under ${serving.decisionId}`,
+    )
+    print(
+      `revenue     ${formatUsdc(part.revenue.units)} USDC in ${plural(part.revenue.credits, 'credit')} (${part.revenue.source})`,
+    )
+    print(
+      `fees        ${formatHbar(part.fees.tinybar)} HBAR in ${plural(part.fees.transactions, 'transaction')} paid by the account (ledger fact)`,
+    )
+    print(
+      `cost        ${formatUsdc(part.cost.units)} USDC (owner’s figure: ${part.cost.costPerHourUsdc} USDC/h)`,
+    )
+    print(`profit      ${signedUsdc(part.profit.units.toString())} USDC`)
+    print(
+      `expected    ${signedUsdc(part.expected.profitUnits.toString())} USDC profit, ${part.expected.calls} calls (decision ${part.expected.decisionId})`,
     )
   }
+  const before = earnings.beforeDecision
+  print(
+    `before      ${formatUsdc(before.revenue.units)} USDC in ${plural(before.revenue.credits, 'credit')} and ${formatHbar(before.fees.tinybar)} HBAR in ${plural(before.fees.transactions, 'transaction')}, ${before.from} to ${before.until}: ${before.note}`,
+  )
 }
 
 export async function runProviderCommand(

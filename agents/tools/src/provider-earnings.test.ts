@@ -10,15 +10,21 @@ const ACCOUNT = '0.0.100'
 const FACILITATOR = '0.0.7162784'
 const NOW_MS = 1_796_421_000_000
 const HOUR_MS = 3_600_000
+const APPLIED_MS = NOW_MS - 2 * HOUR_MS
 const USDC = config.usdc.tokenId
+
+function at(ms: number): string {
+  return `${Math.floor(ms / 1000)}.${String((ms % 1000) * 1_000_000).padStart(9, '0')}`
+}
 
 function tx(
   id: string,
+  ms: number,
   extra: { result?: string; fee?: number; usdc?: [string, number][] } = {},
 ): Record<string, unknown> {
   return {
     transaction_id: id,
-    consensus_timestamp: '1796420000.000000001',
+    consensus_timestamp: at(ms),
     result: extra.result ?? 'SUCCESS',
     charged_tx_fee: extra.fee ?? 100_000,
     token_transfers: (extra.usdc ?? []).map(([account, amount]) => ({
@@ -31,14 +37,14 @@ function tx(
 
 const firstPage = {
   transactions: [
-    tx(`${FACILITATOR}-1796420000-000000001`, {
+    tx(`${FACILITATOR}-1796403000-000000001`, NOW_MS - 5 * HOUR_MS, {
       usdc: [
         ['0.0.9001', -1_000],
         [ACCOUNT, 1_000],
       ],
     }),
-    tx(`${ACCOUNT}-1796420001-000000002`, { fee: 50_000 }),
-    tx(`${FACILITATOR}-1796420002-000000003`, {
+    tx(`${ACCOUNT}-1796406600-000000002`, NOW_MS - 4 * HOUR_MS, { fee: 50_000 }),
+    tx(`${FACILITATOR}-1796410000-000000003`, NOW_MS - 3 * HOUR_MS, {
       result: 'INSUFFICIENT_TOKEN_BALANCE',
       usdc: [[ACCOUNT, 5_000]],
     }),
@@ -48,9 +54,12 @@ const firstPage = {
 
 const secondPage = {
   transactions: [
-    tx(`${FACILITATOR}-1796420003-000000004`, { usdc: [[ACCOUNT, 1_900]] }),
-    tx(`${ACCOUNT}-1796420004-000000005`, { fee: 70_000, usdc: [[ACCOUNT, -200]] }),
-    tx(`${ACCOUNT}-1796420005-000000006`, { result: 'INVALID_SIGNATURE', fee: 10_000 }),
+    tx(`${FACILITATOR}-1796413800-000000004`, APPLIED_MS, { usdc: [[ACCOUNT, 1_900]] }),
+    tx(`${ACCOUNT}-1796417400-000000005`, NOW_MS - HOUR_MS, {
+      fee: 70_000,
+      usdc: [[ACCOUNT, -200]],
+    }),
+    tx(`${FACILITATOR}-1796419200-000000006`, NOW_MS - HOUR_MS / 2, { usdc: [[ACCOUNT, 600]] }),
   ],
   links: { next: null },
 }
@@ -73,13 +82,16 @@ function deps(): EarningsDeps {
   }
 }
 
-const serving = {
-  model: 'llama3.2:3b',
-  prices: [{ max_output_tokens: 512, amount: '1900' }],
-  maxInFlight: 1,
-  decisionId: 'serve-0123456789abcdef',
-  expected: { callsPerHour: '1.000', profitPerHour: '900' },
-  costPerHourUsdc: '0.001',
+async function served(appliedMs: number): Promise<void> {
+  await writeServing(dir, {
+    model: 'llama3.2:3b',
+    prices: [{ max_output_tokens: 512, amount: '1900' }],
+    maxInFlight: 1,
+    decisionId: 'serve-0123456789abcdef',
+    expected: { callsPerHour: '1.000', profitPerHour: '900' },
+    costPerHourUsdc: '0.001',
+    appliedAt: new Date(appliedMs).toISOString(),
+  })
 }
 
 beforeEach(async () => {
@@ -88,17 +100,8 @@ beforeEach(async () => {
 })
 
 describe('providerEarnings', () => {
-  it('reads the USDC credited and the HBAR fees paid from the Mirror Node', async () => {
-    const earnings = await providerEarnings(24, deps())
-    expect(earnings).toMatchObject({
-      account: ACCOUNT,
-      sinceHours: 24,
-      from: new Date(NOW_MS - 24 * HOUR_MS).toISOString(),
-      until: new Date(NOW_MS).toISOString(),
-      revenue: { units: 2_900n, credits: 2 },
-      fees: { tinybar: 130_000n, transactions: 3 },
-    })
-    expect(earnings.revenue.source).toMatch(/Mirror Node.*ledger/)
+  it('reads the whole window asked for from the Mirror Node, page by page', async () => {
+    await providerEarnings(24, deps())
     const first = asked[0] as URL
     expect(first.pathname).toBe('/api/v1/transactions')
     expect(first.searchParams.get('account.id')).toBe(ACCOUNT)
@@ -107,40 +110,66 @@ describe('providerEarnings', () => {
     expect(asked).toHaveLength(2)
   })
 
-  it('charges no cost and expects nothing when the node has served nothing', async () => {
+  it('counts revenue, fees and cost from the decision on, and keeps what came before apart', async () => {
+    await served(APPLIED_MS)
     const earnings = await providerEarnings(24, deps())
     expect(earnings).toMatchObject({
-      serving: null,
-      served: { hours: '0.000' },
-      cost: { units: 0n },
-      profit: { units: 2_900n },
-      expected: null,
-    })
-  })
-
-  it('adds the owner’s cost for the hours served and what the decision expected', async () => {
-    await writeServing(dir, {
-      ...serving,
-      appliedAt: new Date(NOW_MS - 2 * HOUR_MS).toISOString(),
-    })
-    const earnings = await providerEarnings(24, deps())
-    expect(earnings).toMatchObject({
+      from: new Date(NOW_MS - 24 * HOUR_MS).toISOString(),
+      until: new Date(NOW_MS).toISOString(),
       serving: { model: 'llama3.2:3b', decisionId: 'serve-0123456789abcdef' },
-      served: { hours: '2.000' },
-      cost: { units: 2_000n },
-      profit: { units: 900n },
-      expected: { profitUnits: 1_800n, calls: '2.000', decisionId: 'serve-0123456789abcdef' },
+      sinceDecision: {
+        from: new Date(APPLIED_MS).toISOString(),
+        hours: '2.000',
+        revenue: { units: 2_500n, credits: 2 },
+        fees: { tinybar: 70_000n, transactions: 1 },
+        cost: { units: 2_000n, costPerHourUsdc: '0.001' },
+        profit: { units: 500n },
+        expected: { profitUnits: 1_800n, calls: '2.000', decisionId: 'serve-0123456789abcdef' },
+      },
+      sinceDecisionNote: null,
+      beforeDecision: {
+        from: new Date(NOW_MS - 24 * HOUR_MS).toISOString(),
+        until: new Date(APPLIED_MS).toISOString(),
+        revenue: { units: 1_000n, credits: 1 },
+        fees: { tinybar: 50_000n, transactions: 1 },
+      },
     })
-    expect(earnings.cost.source).toMatch(/owner/)
+    expect(earnings.sinceDecision?.revenue.source).toMatch(/Mirror Node.*ledger/)
+    expect(earnings.sinceDecision?.cost.source).toMatch(/owner/)
+    expect(earnings.beforeDecision.note).toMatch(/not part of the profit/)
   })
 
-  it('counts only the hours inside the window', async () => {
-    await writeServing(dir, {
-      ...serving,
-      appliedAt: new Date(NOW_MS - 100 * HOUR_MS).toISOString(),
-    })
+  it('counts a credit made exactly when the decision was applied as earned under it', async () => {
+    await served(APPLIED_MS)
+    const earnings = await providerEarnings(24, deps())
+    expect(earnings.sinceDecision?.revenue.units).toBe(2_500n)
+    expect(earnings.beforeDecision.revenue.units).toBe(1_000n)
+  })
+
+  it('starts at the window when the decision is older than it', async () => {
+    await served(NOW_MS - 100 * HOUR_MS)
     const earnings = await providerEarnings(6, deps())
-    expect(earnings).toMatchObject({ served: { hours: '6.000' }, cost: { units: 6_000n } })
+    expect(earnings).toMatchObject({
+      sinceDecision: {
+        from: new Date(NOW_MS - 6 * HOUR_MS).toISOString(),
+        hours: '6.000',
+        revenue: { units: 3_500n, credits: 3 },
+        cost: { units: 6_000n },
+      },
+      beforeDecision: { revenue: { units: 0n, credits: 0 }, fees: { tinybar: 0n } },
+    })
+  })
+
+  it('has no profit part when nothing has been applied, and says so', async () => {
+    const earnings = await providerEarnings(24, deps())
+    expect(earnings.serving).toBeNull()
+    expect(earnings.sinceDecision).toBeNull()
+    expect(earnings.sinceDecisionNote).toMatch(/no decision has been applied/i)
+    expect(earnings.beforeDecision).toMatchObject({
+      until: new Date(NOW_MS).toISOString(),
+      revenue: { units: 3_500n, credits: 3 },
+      fees: { tinybar: 120_000n, transactions: 2 },
+    })
   })
 
   it('refuses a window outside 1 to 720 hours', async () => {

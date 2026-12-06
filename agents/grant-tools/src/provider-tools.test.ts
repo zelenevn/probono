@@ -233,7 +233,7 @@ describe('apply_serving', () => {
 })
 
 describe('provider_earnings', () => {
-  it('reports the ledger’s revenue and fees beside the owner’s declared cost', async () => {
+  it('reports the ledger’s revenue and fees since the decision beside the owner’s cost', async () => {
     const providerEarnings = vi.fn(async () => earnings)
     const { runtime } = provider({ providerEarnings })
     const result = await callTool('provider_earnings', {}, runtime)
@@ -242,11 +242,15 @@ describe('provider_earnings', () => {
       ok: true,
       data: {
         sinceHours: 24,
-        revenue: { usdc: '0.0029', credits: 2, kind: 'ledger fact' },
-        fees: { hbar: '0.0013', transactions: 3, kind: 'ledger fact' },
-        cost: { usdc: '0.002', kind: 'owner’s figure' },
-        profitUsdc: '0.0009',
-        expected: { profitUsdc: '0.0018', calls: '2.000' },
+        sinceDecision: {
+          from: '2026-12-04T10:00:00.000Z',
+          revenue: { usdc: '0.0029', credits: 2, kind: 'ledger fact' },
+          fees: { hbar: '0.0013', transactions: 3, kind: 'ledger fact' },
+          cost: { usdc: '0.002', kind: 'owner’s figure' },
+          profitUsdc: '0.0009',
+          expected: { profitUsdc: '0.0018', calls: '2.000' },
+        },
+        beforeDecision: { revenueUsdc: '0.117', credits: 117, note: 'not part of the profit' },
       },
     })
     expect(runtime.session.calls).toBe(0)

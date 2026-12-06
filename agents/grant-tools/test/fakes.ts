@@ -303,17 +303,28 @@ export const earnings: ProviderEarnings = {
   sinceHours: 24,
   from: '2026-12-03T12:00:00.000Z',
   until: '2026-12-04T12:00:00.000Z',
-  revenue: { units: 2_900n, credits: 2, source: 'the Mirror Node (a ledger fact)' },
-  fees: { tinybar: 130_000n, transactions: 3, source: 'the Mirror Node (a ledger fact)' },
   serving: {
     model: 'llama3.2:3b',
     decisionId: SERVE_ID,
     appliedAt: '2026-12-04T10:00:00.000Z',
   },
-  served: { hours: '2.000' },
-  cost: { units: 2_000n, costPerHourUsdc: '0.001', source: 'the owner’s costPerHourUsdc' },
-  profit: { units: 900n },
-  expected: { profitUnits: 1_800n, calls: '2.000', decisionId: SERVE_ID },
+  sinceDecision: {
+    from: '2026-12-04T10:00:00.000Z',
+    hours: '2.000',
+    revenue: { units: 2_900n, credits: 2, source: 'the Mirror Node (a ledger fact)' },
+    fees: { tinybar: 130_000n, transactions: 3, source: 'the Mirror Node (a ledger fact)' },
+    cost: { units: 2_000n, costPerHourUsdc: '0.001', source: 'the owner’s costPerHourUsdc' },
+    profit: { units: 900n },
+    expected: { profitUnits: 1_800n, calls: '2.000', decisionId: SERVE_ID },
+  },
+  sinceDecisionNote: null,
+  beforeDecision: {
+    from: '2026-12-03T12:00:00.000Z',
+    until: '2026-12-04T10:00:00.000Z',
+    revenue: { units: 117_000n, credits: 117 },
+    fees: { tinybar: 101_748_988n, transactions: 117 },
+    note: 'not part of the profit',
+  },
 }
 
 export function successes(): Backend {
