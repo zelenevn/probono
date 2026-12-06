@@ -260,10 +260,7 @@ function StageIntro({ stage, application }: { stage: Stage; application: Applica
         <p className="pb-eyebrow">Under review</p>
         <h1 className="pb-title">Your application is in</h1>
         <p className={a.name}>{ensName}</p>
-        <p className={a.lede}>
-          Next, a person reviews it. You can leave this page: it shows the decision whenever you
-          come back.
-        </p>
+        <p className={a.lede}>Next, it is reviewed. Once it is approved, your name is issued.</p>
       </header>
     )
   }
@@ -301,8 +298,7 @@ function WhatHappensNext({ role }: { role: ApplicationRole }) {
       </h2>
       <ul className={s.points}>
         <li>
-          A person reviews each application. There is no set time, and nothing more is needed from
-          you until then.
+          There is no set time for the review, and nothing more is needed from you until then.
         </li>
         <li>
           This page updates by itself when the application is decided. You can close it and come
@@ -331,7 +327,7 @@ function AfterYouApply({ parent }: { parent: string }) {
       <ol className={s.timeline}>
         {[
           ['Submitted', 'Signed by your wallet and public from the start.'],
-          ['Approved', 'A reviewer checks the application.'],
+          ['Approved', 'Your application is checked first.'],
           ['Name issued', `Your name under ${parent} points to your account.`],
           ['Start working', 'In the browser or with an agent. This page shows both.'],
         ].map(([title, detail]) => (
@@ -434,16 +430,13 @@ function AgentAccountHelp({ role }: { role: ApplicationRole }) {
     <details className={a.disclosure}>
       <summary>Running an agent instead?</summary>
       <p className={a.small}>
-        An agent works best from its own account. Run{' '}
-        <span className="mono">probono connect --role {role}</span> on the agent’s machine and open
-        the link it prints: your wallet creates the agent’s account in one transaction, and that
-        page applies for the name with it filled in. The account’s key is 1 of 2, either the agent’s
-        key or your wallet’s, so you can always withdraw the funds or revoke the agent.
+        An agent works best from its own account. Start the Probono {role} agent without one and it
+        gives you a link: your wallet creates the agent’s account in one transaction, and that page
+        applies for the name with the account filled in. The account’s key is 1 of 2, the agent’s or
+        your wallet’s, so you can always withdraw the funds or remove the agent’s key.
       </p>
       <p className={a.small}>
-        Or by hand: create the account with <span className="mono">probono owner-create-agent</span>{' '}
-        from <span className="mono">agents/tools</span> and enter its ID above instead of your
-        wallet account.
+        Already made an account for the agent? Enter its ID above instead of your wallet account.
       </p>
     </details>
   )

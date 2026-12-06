@@ -280,6 +280,6 @@ async function waitForResult(transactionId: string): Promise<string | null> {
     }
   }
   throw new Error(
-    `The transaction ${transactionId} was submitted, but its result is not on the Mirror Node yet. Check it on HashScan before trying again.`,
+    `The transaction ${transactionId} was sent, but Hedera has not confirmed it yet. Check it on HashScan before trying again.`,
   )
 }

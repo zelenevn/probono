@@ -32,9 +32,9 @@ const STEPS: StepCopy[] = [
   {
     title: 'Review',
     detail: {
-      lab: 'A person checks it',
-      donor: 'A person checks it',
-      provider: 'A person checks your gateway',
+      lab: 'Your application is checked',
+      donor: 'Your application is checked',
+      provider: 'Your application is checked',
     },
   },
   {

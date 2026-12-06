@@ -143,12 +143,12 @@ export function checkOwnerKey(mirrorKey: MirrorKeyLike, ownerHex: string): Owner
       ok: false,
       detail:
         simple.hex === owner
-          ? "The account's key is your key alone: the agent's key has already been taken off."
+          ? "The account's key is your key alone: the agent's key has already been removed."
           : "The account's key is a single key that is not yours.",
     }
   }
   if (mirrorKey?._type !== 'ProtobufEncoded')
-    return { ok: false, detail: "The account's key is not a threshold key." }
+    return { ok: false, detail: "The account's key is not a 1-of-2 key." }
   const bytes = fromHex(mirrorKey.key)
   let decoded: DecodedKey | null = null
   try {
@@ -158,7 +158,7 @@ export function checkOwnerKey(mirrorKey: MirrorKeyLike, ownerHex: string): Owner
   }
   if (!decoded) return { ok: false, detail: "The account's key could not be read." }
   if (decoded.kind !== 'threshold')
-    return { ok: false, detail: "The account's key is not a threshold key." }
+    return { ok: false, detail: "The account's key is not a 1-of-2 key." }
   if (decoded.threshold !== 1 || decoded.keys.length !== 2)
     return {
       ok: false,
@@ -166,7 +166,7 @@ export function checkOwnerKey(mirrorKey: MirrorKeyLike, ownerHex: string): Owner
     }
   const [first, second] = decoded.keys.map(memberOf)
   if (!first || !second)
-    return { ok: false, detail: "A member of the account's key is not a simple key." }
+    return { ok: false, detail: "One of the account's two keys is not a single key." }
   const owned = [first, second].filter((m) => m.hex === owner).length
   if (owned !== 1)
     return {

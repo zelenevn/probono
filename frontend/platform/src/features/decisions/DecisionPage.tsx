@@ -58,10 +58,9 @@ export function DecisionPage() {
         <header className={s.header}>
           <h1 className="pb-title">Decision not found</h1>
           <p className={s.meta}>
-            The request feed has no treasury decision with the ID{' '}
-            <span className="pb-hash">{decisionId}</span>. Decisions appear here once a donor's
-            agent posts a <span className={`pb-hash ${s.type}`}>treasury.decision</span> record.
-            This page checks again every 10 seconds.
+            No swap decision has the ID <span className="pb-hash">{decisionId}</span> yet. A
+            decision shows here once a donor's agent posts it. This page checks again every 10
+            seconds.
           </p>
         </header>
       ) : (
@@ -78,9 +77,9 @@ function Notices({ d }: { d: DecisionView }) {
     <div className={s.notices}>
       {unverified && (
         <div className={s.notice} role="note">
-          <strong>Unverified decision.</strong> {unverified.reason}. Anyone can post on the request
-          feed; a decision counts only when it comes from the Hedera account in the donor's name
-          under donors.probono.eth. Swaps are not matched to unverified decisions.
+          <strong>Unverified decision.</strong> {unverified.reason}. Anyone can post a decision; it
+          counts only when it comes from the Hedera account the donor's name points to. Swaps are
+          not matched to unverified decisions.
         </div>
       )}
       {d.notes.map((n) => (
@@ -185,7 +184,7 @@ function DecisionBody({ d }: { d: DecisionView }) {
                   <span className={s.sub}>
                     {d.quote.venue ? `${d.quote.venue}, ` : ''}quoted{' '}
                     {formatDayTime(d.quote.at, true)}
-                    {d.quote.ageSec !== null && `, ${d.quote.ageSec} s before the decision record`}
+                    {d.quote.ageSec !== null && `, ${d.quote.ageSec} s before the decision`}
                   </span>
                 </dd>
               </div>
@@ -199,8 +198,8 @@ function DecisionBody({ d }: { d: DecisionView }) {
               <div>
                 <dt>Reference price</dt>
                 <dd>
-                  Not in the record
-                  <span className={s.sub}>Part of the inputs committed by the inputs hash</span>
+                  Not published
+                  <span className={s.sub}>Covered by the inputs hash</span>
                 </dd>
               </div>
             </dl>
@@ -237,9 +236,8 @@ function DecisionBody({ d }: { d: DecisionView }) {
               />
             ) : (
               <p className={`${s.note} ${s.muted}`}>
-                The record carries the slippage limit. The donor's other limits (swap size, daily
-                cap, reserve, quote age) are committed by the policy hash, not published in the
-                record.
+                Only the slippage limit is published. The donor's other limits, such as swap size,
+                daily limit, HBAR reserve and quote age, are covered by the policy hash.
               </p>
             )}
             <Source refs={[d.record]} />
@@ -326,7 +324,7 @@ function DecisionBody({ d }: { d: DecisionView }) {
                 {d.verdict === 'rejected'
                   ? `Nothing was swapped. The ${formatAmount(d.amount)} stay in the donor's agent account.`
                   : isSwapAction(d.action)
-                    ? "The swap is approved. Its result appears here once the donor's agent posts treasury.swap."
+                    ? "The swap is approved. Its result shows here once the donor's agent reports it."
                     : 'No swap was proposed.'}
               </p>
             )}
@@ -348,7 +346,9 @@ function DecisionBody({ d }: { d: DecisionView }) {
                   <span className="pb-hash">
                     topic {d.record.topicId} · sequence {d.record.sequence}
                   </span>
-                  <ExtLink href={hashscanTopic(d.record.topicId)}>HCS record on HashScan</ExtLink>
+                  <ExtLink href={hashscanTopic(d.record.topicId)}>
+                    Decision record on HashScan
+                  </ExtLink>
                 </dd>
               </div>
             </dl>
@@ -362,8 +362,7 @@ function DecisionBody({ d }: { d: DecisionView }) {
               Record inputs
             </h2>
             <p className={`${s.note} ${s.muted}`}>
-              The hashes tie this decision to the donor's policy and to the inputs the agent saw,
-              including the reference price.
+              The hashes tie this decision to the donor's policy and to the inputs the agent saw.
             </p>
             <dl className="pb-facts">
               <div className="pb-facts__wide">

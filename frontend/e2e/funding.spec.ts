@@ -41,7 +41,7 @@ test.describe('funding an open grant', () => {
 
   test('shows the checks, then sends a USDC transfer with the grant as memo', async ({ page }) => {
     const dialog = page.getByRole('region', { name: 'Funding' })
-    const checks = dialog.getByRole('list', { name: 'Request checks' })
+    const checks = dialog.getByRole('list', { name: 'Grant checks' })
     await expect(checks.getByRole('listitem')).toHaveCount(4)
     await expect(dialog.getByText(/do not assess scientific merit/)).toBeVisible()
     // 0151 already has donors: no "first contribution" fee notice, and the amount starts at
@@ -56,7 +56,7 @@ test.describe('funding an open grant', () => {
     await expect(confirm.getByText('0151', { exact: true })).toBeVisible()
     await confirm.getByRole('button', { name: 'Sign in wallet' }).click()
     await expect(dialog.getByTestId('contribution-status')).toContainText(
-      "Waiting for the grant's ledger",
+      'Waiting for your gift to show',
     )
   })
 
@@ -87,7 +87,7 @@ test('old My contributions links open Your giving with the wallet’s gifts and 
     gifts.getByRole('link', { name: 'Variant effect prediction for rare kidney disease' }),
   ).toBeVisible({ timeout: 45_000 })
   await expect(gifts.getByText(/Unspent share returned/)).toBeVisible()
-  await expect(gifts.getByRole('link', { name: 'Read the result' })).toBeVisible()
+  await expect(gifts.getByRole('link', { name: 'Read the report' })).toBeVisible()
   // Its sample donor name is issued; its agent's activity is on /agents.
   await expect(page.getByRole('heading', { name: 'Your donor name' })).toBeVisible()
   await page.getByRole('link', { name: 'See its public activity' }).click()

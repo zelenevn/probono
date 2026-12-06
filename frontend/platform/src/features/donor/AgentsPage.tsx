@@ -23,13 +23,12 @@ import { SAMPLE_DONOR } from './fixtures'
 import g from './Giving.module.css'
 import { useAgentAccount, useDonorActivity } from './queries'
 
-const MERIT_NOTE =
-  'The agent checks identity, accounts, providers, budget and mandate. It cannot judge scientific merit.'
+const MERIT_NOTE = 'These checks cannot judge scientific merit.'
 
 const PROBLEMS = {
-  'not-under-donors': 'This name is not under donors.probono.eth, so no message can count as its.',
+  'not-under-donors': 'This is not a donor name: donor names end in donors.probono.eth.',
   unresolved:
-    'This name has no hedera.account record in ENS, so no message on the feed can be checked as its.',
+    'This donor name does not point to a Hedera account, so no gift can be checked as its.',
   'account-mismatch': '',
 } as const
 
@@ -64,8 +63,8 @@ export function AgentsPage() {
       <header className={s.header}>
         <h1 className="pb-title">Donor agents</h1>
         <p className={s.lede}>
-          Let an AI agent fund grants for you. It reads every new request, checks it, and funds the
-          ones that pass, within limits you set. Everything it does is public.
+          Let an AI agent fund grants for you. It checks every open grant and funds the ones that
+          pass, within limits you set. Every gift and swap it makes is public.
         </p>
       </header>
 
@@ -86,20 +85,20 @@ export function AgentsPage() {
             </li>
             <li>
               <div>
-                <strong>It checks every request</strong>
+                <strong>It checks every grant</strong>
                 <span>
                   The lab’s name, the grant account’s key, the providers, the budget at live prices
-                  and your mandate. It funds only when all five pass; whether the research is worth
+                  and your limits. It funds only when all five pass; whether the research is worth
                   doing stays your call.
                 </span>
               </div>
             </li>
             <li>
               <div>
-                <strong>Everything is on the record</strong>
+                <strong>Every gift is on the record</strong>
                 <span>
                   Each gift and each swap is posted to Hedera with its checks, so anyone can see
-                  what your agent did and why. Your wallet can always empty its account.
+                  what your agent did and why.
                 </span>
               </div>
             </li>
@@ -165,7 +164,7 @@ function DonorLookup({ initial, onSubmit }: { initial: string; onSubmit: (name: 
     <form className={`pb-card pb-card--boxed ${s.lookup}`} onSubmit={submit}>
       <div className="pb-field">
         <label className="pb-label" htmlFor={id}>
-          Donor ENS name
+          Donor name
         </label>
         <input
           className="pb-input pb-input--mono"
@@ -178,8 +177,7 @@ function DonorLookup({ initial, onSubmit }: { initial: string; onSubmit: (name: 
           aria-describedby={`${id}-hint`}
         />
         <p className="pb-hint" id={`${id}-hint`}>
-          The platform has no donor sign-in. Enter the name your agent was registered under; its
-          activity is read from the request feed on Hedera.
+          The donor name your agent gives under. Its gifts are read from Hedera.
         </p>
       </div>
       <div>
@@ -217,29 +215,25 @@ function DonorView({ activity }: { activity: DonorActivity }) {
         <section className={s.requests} aria-labelledby="requests">
           <div className={s.sectionHead}>
             <h2 id="requests" className="pb-card__title">
-              Grants your agent funded
+              Grants this agent funded
             </h2>
             <span className={s.muted}>
-              {fundings.length} funded · read from HCS topic{' '}
-              <ExtLink href={hashscanTopic(topicId)}>{topicId}</ExtLink>
+              {fundings.length} funded ·{' '}
+              <ExtLink href={hashscanTopic(topicId)}>Public record on HashScan</ExtLink>
             </span>
           </div>
-          <p className={s.merit}>
-            Each <span className="pb-hash">grant.funding</span> message records the five checks the
-            agent ran before it paid. It cannot judge scientific merit: whether the research is
-            worth doing is your call when you choose your fields.
-          </p>
+          <p className={s.merit}>Each gift records the five checks the agent ran before it paid.</p>
           {activity.foreign > 0 && (
             <p className={s.muted} role="status">
-              {activity.foreign} {activity.foreign === 1 ? 'message names' : 'messages name'} this
+              {activity.foreign} {activity.foreign === 1 ? 'record names' : 'records name'} this
               donor but {activity.foreign === 1 ? 'was' : 'were'} posted from another account, so{' '}
               {activity.foreign === 1 ? 'it is' : 'they are'} not shown.
             </p>
           )}
           {fundings.length === 0 ? (
             <p className={s.muted}>
-              Your agent has not funded a grant yet. A funding appears here when it posts{' '}
-              <span className="pb-hash">grant.funding</span> from the account in your donor name.
+              This agent has not funded a grant yet. Its gifts appear here once it gives from the
+              account its donor name points to.
             </p>
           ) : (
             <ul className="pb-payments">
@@ -256,8 +250,7 @@ function DonorView({ activity }: { activity: DonorActivity }) {
                     <summary>
                       <span className="pb-payment__who">{f.title ?? `Grant ${f.grantId}`}</span>
                       <span className="pb-payment__meta">
-                        Grant {f.grantId}
-                        {f.lab && ` · ${f.lab.split('.')[0]}`} ·{' '}
+                        {f.lab && `${f.lab.split('.')[0]} · `}
                         {formatDayTime(new Date(f.at).toISOString())}
                       </span>
                       <span className="pb-payment__amount">
@@ -291,17 +284,12 @@ function DonorView({ activity }: { activity: DonorActivity }) {
                       <p className="pb-checks__note">{MERIT_NOTE}</p>
                       {!f.paidByDonor && (
                         <p className="pb-notice" role="status">
-                          The transfer {f.txId} was paid by another account than the donor's.
+                          This transfer was paid by another account than the donor’s.
                         </p>
                       )}
                       <p className={s.links}>
-                        <Link to={`/grants/${encodeURIComponent(f.grantId)}`}>
-                          Grant {f.grantId}
-                        </Link>
-                        <ExtLink href={hashscanTransaction(f.txId)}>
-                          Funding payment on HashScan
-                        </ExtLink>
-                        <span className={s.muted}>HCS #{f.sequence}</span>
+                        <Link to={`/grants/${encodeURIComponent(f.grantId)}`}>Grant page</Link>
+                        <ExtLink href={hashscanTransaction(f.txId)}>Gift on HashScan</ExtLink>
                       </p>
                     </div>
                   </details>
@@ -312,7 +300,7 @@ function DonorView({ activity }: { activity: DonorActivity }) {
         </section>
       </div>
 
-      <aside className={l.side} aria-label="Agent account and mandate">
+      <aside className={l.side} aria-label="Agent account and limits">
         <AgentCard account={activity.account} />
 
         <section className="pb-card" aria-labelledby="given">
@@ -333,19 +321,16 @@ function DonorView({ activity }: { activity: DonorActivity }) {
               <dd>{largest !== null ? formatAmount(usdc(largest)) : '—'}</dd>
             </div>
           </dl>
-          <p className={s.muted}>
-            Refunds to the agent appear on each grant's page; this list holds what the agent
-            reported funding.
-          </p>
+          <p className={s.muted}>Refunds to the agent show on each grant’s page.</p>
         </section>
 
         <section className="pb-card" aria-labelledby="mandate-hash">
           <h2 id="mandate-hash" className="pb-card__title">
-            Mandate in force
+            Swap limits in force
           </h2>
           <p className={s.body}>
-            The mandate stays with your agent and is never published. Each swap decision records its
-            hash, so you can check the agent used the one you gave it.
+            The swap limits stay with the agent and are never published. Each swap decision records
+            their hash, so you can check the agent used the ones you gave it.
           </p>
           {activity.policyHash ? (
             <dl className={l.rows}>
@@ -389,12 +374,12 @@ function AgentCard({ account }: { account: string | null }) {
         Fund your agent
       </h2>
       <p className={s.body}>
-        Top up your agent's account with HBAR from your wallet. It swaps HBAR to USDC only when a
-        request passes all five checks.
+        Top up your agent's account with HBAR from your wallet. It swaps HBAR for USDC only within
+        your swap limits.
       </p>
       {account === null ? (
         <p className={s.muted}>
-          The donor name has no hedera.account record, so there is no agent account to show.
+          This donor name does not point to a Hedera account, so there is no agent account to show.
         </p>
       ) : (
         <>
@@ -424,7 +409,7 @@ function AgentCard({ account }: { account: string | null }) {
               Agent account on HashScan
             </ExtLink>
             <Link to={`/owner?account=${encodeURIComponent(account)}`} className={s.sideLink}>
-              Withdraw or revoke as owner
+              Withdraw or remove its key
             </Link>
           </p>
         </>

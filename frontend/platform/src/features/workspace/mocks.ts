@@ -287,7 +287,7 @@ async function upload(kind: 'spec' | 'report', grantId: string, request: Request
     contentBase64?: string
   }
   if (body.accountId !== MOCK_ACCOUNT)
-    return fail(403, 'not_lab_account', "Only the grant's lab may upload.")
+    return fail(403, 'not_grant_lab', "Only the grant's lab may upload.")
   if (!body.message?.includes(`Kind: ${kind}`) || !body.message.includes(`Grant: ${grantId}`))
     return fail(400, 'message_invalid', 'The signed text does not match this upload.')
   const bytes = Uint8Array.from(atob(body.contentBase64 ?? ''), (c) => c.charCodeAt(0))

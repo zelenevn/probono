@@ -22,10 +22,7 @@ function Row({ d }: { d: DecisionView }) {
           </Link>{' '}
           · {formatAmount(d.amount)}
         </span>
-        <span className={s.when}>
-          {formatDayTime(d.proposedAt)}
-          {!d.sample && ` · HCS #${d.record.sequence}`}
-        </span>
+        <span className={s.when}>{formatDayTime(d.proposedAt)}</span>
       </span>
       <span className={s.badges}>
         {d.sample && <span className="pb-sample">Sample</span>}
@@ -34,17 +31,6 @@ function Row({ d }: { d: DecisionView }) {
       </span>
     </li>
   )
-}
-
-function Counts({ data }: { data: List }) {
-  const skipped = [
-    data.other > 0 && `${data.other} other ${data.other === 1 ? 'message' : 'messages'}`,
-    data.invalid > 0 && `${data.invalid} invalid`,
-    data.duplicates > 0 && `${data.duplicates} duplicate`,
-    data.orphanSwaps > 0 &&
-      `${data.orphanSwaps} unmatched ${data.orphanSwaps === 1 ? 'swap' : 'swaps'}`,
-  ].filter(Boolean)
-  return skipped.length > 0 ? <>, skipping {skipped.join(', ')}</> : null
 }
 
 /**
@@ -62,10 +48,8 @@ export function DecisionListCard({ donor }: { donor: string | null }) {
         {(data) => (
           <>
             <p className={s.status} aria-live="polite">
-              Read live from HCS topic{' '}
-              <ExtLink href={hashscanTopic(data.topicId)}>{data.topicId}</ExtLink> at{' '}
-              {formatTime(query.dataUpdatedAt, true)}
-              <Counts data={data} />.{' '}
+              Read live from the <ExtLink href={hashscanTopic(data.topicId)}>public feed</ExtLink>{' '}
+              at {formatTime(query.dataUpdatedAt, true)}.{' '}
               <button
                 type="button"
                 className={s.linkButton}
@@ -82,10 +66,8 @@ export function DecisionListCard({ donor }: { donor: string | null }) {
             )}
             {data.decisions.length === 0 ? (
               <p className={s.empty}>
-                No treasury decisions{donor ? ' for this donor' : ''} yet. A decision appears here
-                when a donor's agent posts{' '}
-                <span className={`pb-hash ${s.type}`}>treasury.decision</span> on the request feed
-                from the account in its donors.probono.eth name.
+                No swap decisions{donor ? ' for this donor' : ''} yet. A decision shows here once a
+                donor's agent posts one from the account its donor name points to.
               </p>
             ) : (
               <ul className={s.list}>
@@ -119,8 +101,7 @@ function Unverified({ data }: { data: List }) {
                 {d.decisionId}
               </Link>
               <span className={s.when}>
-                {d.donor} · posted by <span className="pb-hash">{d.postedBy ?? 'unknown'}</span> ·
-                HCS #{d.record.sequence}
+                {d.donor} · posted by <span className="pb-hash">{d.postedBy ?? 'unknown'}</span>
               </span>
               {d.verification.state === 'unverified' && (
                 <span className={s.reason}>{d.verification.reason}</span>

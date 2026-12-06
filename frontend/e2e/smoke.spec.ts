@@ -18,11 +18,11 @@ test('the landing has a way in for donors, labs and providers', async ({ page })
     'href',
     `${platform}/`,
   )
-  await expect(start.getByRole('link', { name: 'Register a provider' })).toHaveAttribute(
+  await expect(start.getByRole('link', { name: 'Apply as a provider' })).toHaveAttribute(
     'href',
     `${platform}/providers/apply`,
   )
-  await start.getByRole('link', { name: 'Register a lab' }).click()
+  await start.getByRole('link', { name: 'Apply as a lab' }).click()
   await expect(page).toHaveURL(`${platform}/lab`)
   await expect(page.getByRole('list', { name: 'Your progress' })).toBeVisible()
 })

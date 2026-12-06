@@ -10,7 +10,7 @@ test('the agents page shows funded grants with five checks and the agent balance
   page,
 }) => {
   await page.goto(`${platform}/agents`)
-  await expect(page.getByRole('heading', { name: 'Grants your agent funded' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Grants this agent funded' })).toBeVisible()
   const checks = page.getByRole('list', { name: /^Checks for grant/ }).first()
   await expect(checks.getByRole('listitem')).toHaveCount(5)
   // One sample message names the donor from another account: counted, not shown.
@@ -18,7 +18,7 @@ test('the agents page shows funded grants with five checks and the agent balance
   const agent = page.getByRole('region', { name: 'Fund your agent' })
   await expect(agent.getByText('1,240.50 HBAR')).toBeVisible()
   await expect(agent.getByText(/Top up your agent's account with HBAR/)).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Mandate in force' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Swap limits in force' })).toBeVisible()
 })
 
 test('the lab page shows grants with signer figures and calls per provider', async ({ page }) => {
@@ -28,7 +28,7 @@ test('the lab page shows grants with signer figures and calls per provider', asy
   await expect(grants.getByRole('link', { name: /^0142 ·/ })).toBeVisible({ timeout: 45_000 })
   await expect(page.getByText(/llama-3\.3-70b/).first()).toBeVisible()
   // 0163 is not a grant the sample signer opened: its figures come from the feed.
-  await expect(grants.getByText(/the signer has no figures/)).toBeVisible()
+  await expect(grants.getByText(/balance and calls not available/)).toBeVisible()
 })
 
 test('the owner sees the agent balances and confirms a withdrawal before signing', async ({

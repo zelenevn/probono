@@ -30,8 +30,8 @@ export function ThankYou({ grant, gift }: { grant: GrantDetail; gift: Gift }) {
       </p>
       <p className={g.muted} role="status" aria-live="polite" data-testid="contribution-status">
         {accepted
-          ? "Accepted: the grant's ledger shows your gift. It counts toward the budget."
-          : "Waiting for the grant's ledger to show it; this usually takes a few seconds. It counts once it appears on this page."}
+          ? 'Received: your gift now shows on this grant.'
+          : 'Waiting for your gift to show on this grant; this usually takes a few seconds.'}
       </p>
       <p className={g.links}>
         <ExtLink href={hashscanTransaction(gift.txId)}>Your transfer on HashScan</ExtLink>
@@ -42,14 +42,17 @@ export function ThankYou({ grant, gift }: { grant: GrantDetail; gift: Gift }) {
       <ol className={g.steps}>
         <li>
           <div>
-            <strong>Funding stays open until {formatDayTime(grant.fundingDeadline)}</strong>
+            <strong>
+              Funding closes {formatDayTime(grant.fundingDeadline)}, or sooner if the budget is
+              reached
+            </strong>
             <span>Other donors can add to the budget until then.</span>
           </div>
         </li>
         <li>
           <div>
             <strong>If the budget is reached, the lab does the work</strong>
-            <span>Every model call it pays for, and the result, appear on this page.</span>
+            <span>Every model call it pays for, and the report, appear on this page.</span>
           </div>
         </li>
         <li>

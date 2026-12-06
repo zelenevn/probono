@@ -48,7 +48,11 @@ export const platformApiConfigured = (): boolean => Boolean(env.platformApiUrl)
 
 export function platformUrl(path: string): string {
   if (!env.platformApiUrl) {
-    throw new ServiceError(null, 'not_configured', 'The platform API address is not configured.')
+    throw new ServiceError(
+      null,
+      'not_configured',
+      'This site is not set up to reach the platform service.',
+    )
   }
   return `${env.platformApiUrl}${path}`
 }

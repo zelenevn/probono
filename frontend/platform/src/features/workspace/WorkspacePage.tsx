@@ -38,7 +38,7 @@ export function WorkspacePage() {
     return (
       <Setup>
         <p className="pb-notice" role="status">
-          The platform API address is not configured on this site, so the workspace cannot start.
+          This site is not set up for the lab workspace.
         </p>
       </Setup>
     )
@@ -46,7 +46,7 @@ export function WorkspacePage() {
   if (config.isPending) {
     return (
       <Setup>
-        <p className="pb-hint">Loading the platform configuration…</p>
+        <p className="pb-hint">Loading the workspace…</p>
       </Setup>
     )
   }
@@ -85,7 +85,7 @@ function Setup({ children }: { children: ReactNode }) {
       </header>
       <div className={s.setup}>
         <div className={s.setupMain}>{children}</div>
-        <aside className={s.aside} aria-label="About the web runner">
+        <aside className={s.aside} aria-label="About the workspace">
           <RunnerFacts />
         </aside>
       </div>
@@ -138,7 +138,7 @@ function NoLab({ labs, accountId }: { labs: LabApplication[]; accountId: string 
       {elsewhere.length > 0 ? (
         <p>
           Your lab name {elsewhere[0]?.ensName} points to the agent account{' '}
-          {elsewhere[0]?.agentAccount}, not to {accountId}. The browser workspace needs the lab's
+          {elsewhere[0]?.agentAccount}, not to {accountId}. The lab workspace needs the lab's
           account in this wallet, because only that account can publish the request. Run the agent
           instead, or connect the wallet that holds {elsewhere[0]?.agentAccount}.
         </p>
@@ -165,15 +165,15 @@ function SignedIn({ config, lab }: { config: PlatformConfig; lab: LabApplication
           Requests and results you publish here will be accepted as the lab's.{' '}
           <Link to="/lab/name">Name and agent setup</Link>
         </p>
-        <Step n={2} title="Sign in to the web runner">
+        <Step n={2} title="Sign in">
           {session.ended === 'expired' && (
             <p className="pb-notice" role="status">
-              Your session has ended (sessions last two hours). Sign in again to continue.
+              Your session has ended. Sign in again to continue.
             </p>
           )}
           <SignCard
-            what="A Probono sign-in for the web runner."
-            why="It proves to the web runner that you control this account, so it opens grants and runs calls for your lab. It moves no money. The session lasts two hours and is kept only in this tab."
+            what="A Probono sign-in."
+            why="It proves you control this account, so the workspace can open grants and run calls for your lab. It moves no money. The session lasts two hours and is kept only in this tab."
             rows={[
               ['Account', wallet.accountId ?? ''],
               ['Network', 'hedera:testnet'],

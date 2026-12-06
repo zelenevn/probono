@@ -26,6 +26,15 @@ export const ACTION_LABELS: Record<Action, string> = {
 
 /** Human names for the treasury policy rules. Unknown rules show their key. */
 export const RULE_LABELS: Record<string, string> = {
+  // The donor agent's rule keys (agents/tools/src/treasury-policy.ts)
+  proposal: 'Proposal',
+  verified_grants: 'Verified grant',
+  quote_age: 'Fresh quote',
+  max_swap: 'Swap size',
+  max_daily: 'Daily limit',
+  hbar_reserve: 'HBAR reserve',
+  max_deviation: 'Price deviation',
+  // Sample records
   mandate: 'Mandate',
   onlyForVerifiedGrants: 'Verified grant',
   maxQuoteAgeSec: 'Fresh quote',

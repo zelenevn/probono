@@ -28,11 +28,11 @@ import { ResultSteps } from './ResultSteps'
 import s from './Workspace.module.css'
 
 const STATE_TEXT: Record<SignerState, string> = {
-  awaiting_request: 'The signer is waiting for the request on the topic.',
+  awaiting_request: 'Waiting for your request to be published.',
   open: 'Donors can contribute until funding closes.',
   active: 'Funded. Calls can be paid within the plan.',
-  closed: 'Closed. The signer returned what was left to donors.',
-  expired: 'The budget was not raised in time; contributions were returned.',
+  closed: 'Closed. What was left went back to donors.',
+  expired: 'The budget was not raised in time, so every gift goes back to its donor.',
 }
 
 export const SIGNER_POLL_MS = 5_000
@@ -111,7 +111,7 @@ export function GrantPanel({
       title: 'Funding',
       state: funded ? 'done' : state === 'expired' ? 'failed' : state === 'open' ? 'now' : 'next',
       detail: grant?.terms
-        ? `${formatUsdc(grant.accepted)} of ${formatUsdc(grant.terms.budget)} USDC from ${plural(grant.contributions.length, 'donor')}`
+        ? `${formatUsdc(grant.accepted)} of ${formatUsdc(grant.terms.budget)} USDC from ${plural(grant.contributions.length, 'gift')}`
         : 'Opens with the request',
       action: published && <Link to={`/grants/${grantId}`}>Public page</Link>,
     },
@@ -199,7 +199,7 @@ export function GrantPanel({
           <dt>Raised</dt>
           <dd>
             {formatUsdc(grant?.accepted ?? '0')}{' '}
-            <small>from {plural(grant?.contributions.length ?? 0, 'donor')}</small>
+            <small>from {plural(grant?.contributions.length ?? 0, 'gift')}</small>
           </dd>
         </div>
         <div>
@@ -222,7 +222,7 @@ export function GrantPanel({
           </dd>
         </div>
       </dl>
-      {signer.isPending && <p className="pb-hint">Reading the grant from the policy signer…</p>}
+      {signer.isPending && <p className="pb-hint">Reading the grant…</p>}
       {signer.isError && !grant && (
         <Problem error={signer.error} onRetry={() => void signer.refetch()} />
       )}
@@ -275,7 +275,7 @@ export function GrantPanel({
               (grant ? (
                 <Funding grant={grant} />
               ) : (
-                <p className="pb-hint">The funding shows once the signer knows the grant.</p>
+                <p className="pb-hint">Funding shows here once the grant can be read.</p>
               ))}
             {tab === 'steps' && (
               <div className={s.stepsTab}>
@@ -306,8 +306,9 @@ export function GrantPanel({
                 )}
                 {!progress?.draft && state === 'awaiting_request' && (
                   <p className="pb-notice">
-                    This grant was opened in another browser or before a reload cleared its draft.
-                    Its request can only be published from where the draft is.
+                    This grant was opened in another browser, or this browser’s saved draft was
+                    cleared. Its request can only be published from the browser that holds the
+                    draft.
                   </p>
                 )}
                 {funded && grant && (
@@ -373,7 +374,7 @@ function Funding({ grant }: { grant: SignerGrant }) {
           {formatDayTime(grant.terms.spendBy * 1000)}.
         </p>
       )}
-      <h3 className={s.sub}>Contributions</h3>
+      <h3 className={s.sub}>Gifts</h3>
       {grant.contributions.length === 0 ? (
         <p className="pb-hint">
           None yet. They appear here as donors send USDC to the grant account.
@@ -395,7 +396,7 @@ function Funding({ grant }: { grant: SignerGrant }) {
       )}
       {grant.returns.length > 0 && (
         <>
-          <h3 className={s.sub}>Returned by the signer</h3>
+          <h3 className={s.sub}>Returned to donors</h3>
           <ul className={s.rows}>
             {grant.returns.map((r) => (
               <li key={r.transactionId}>
@@ -533,18 +534,17 @@ function RequestStep({
     kind: 'topicMessage',
     topicId: config.topics.requestFeed,
     message: built.bytes,
-    label: `grant.request for ${grantId}`,
+    label: `Grant request for ${grantId}`,
   }
   return (
     <Step n={2} title="Request" done={Boolean(progress.requestTx)}>
       <p className="pb-hint">
-        Sent from <strong>{wallet.accountId}</strong>, the account {labName} points to. Donors and
-        the signer accept a request only from the lab's own account, so your wallet publishes it,
-        not the web runner.
+        Sent from <strong>{wallet.accountId}</strong>, the account {labName} points to. A request
+        counts only when the lab’s own account publishes it, so your wallet sends it.
       </p>
       <p>
         Budget {formatUsdc(built.message.budget)} USDC over {built.message.plan.length} plan line
-        {built.message.plan.length === 1 ? '' : 's'}, {built.bytes.length} bytes of canonical JSON.{' '}
+        {built.message.plan.length === 1 ? '' : 's'}.{' '}
         <button
           type="button"
           className="pb-btn pb-btn--ghost pb-btn--sm"
@@ -556,7 +556,7 @@ function RequestStep({
       {showJson && <pre className={s.json}>{new TextDecoder().decode(built.bytes)}</pre>}
       <ConfirmTransaction
         intent={intent}
-        why="This posts your grant request on the public request feed. Donors read it there, and the signer takes the plan and budget from it."
+        why="This publishes your grant request on Hedera, where donors read it. Payments from the grant are then held to its plan and budget."
         phase={progress.requestTx ? 'sent' : tx.phase}
         error={tx.error}
         tx={tx.tx ?? (progress.requestTx ? { transactionId: progress.requestTx } : null)}

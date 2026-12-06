@@ -178,7 +178,7 @@ export async function fetchReport(
       headers: { authorization: `Bearer ${token}`, accept: 'text/html' },
     })
   } catch {
-    throw new ServiceError(null, 'unreachable', 'The web runner could not be reached.')
+    throw new ServiceError(null, 'unreachable', 'The service could not be reached.')
   }
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
@@ -188,7 +188,7 @@ export async function fetchReport(
     throw new ServiceError(
       response.status,
       body?.error ?? `http_${response.status}`,
-      body?.detail ?? `The web runner answered ${response.status}.`,
+      body?.detail ?? `The service answered ${response.status}.`,
     )
   }
   return new Uint8Array(await response.arrayBuffer())

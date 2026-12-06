@@ -139,7 +139,7 @@ export function NewGrantForm({
         id={`${id}-spec`}
         label="Specification"
         error={errors.spec}
-        hint={`What the compute is for, in Markdown. Uploaded to the platform and hashed into the request. ${specBytes.toLocaleString('en-US')} bytes of 1 MB.`}
+        hint={`What the compute is for, in Markdown. It is published for donors to read. ${specBytes.toLocaleString('en-US')} bytes of 1 MB.`}
       >
         <textarea
           id={`${id}-spec`}
@@ -251,7 +251,10 @@ export function NewGrantForm({
         {errors.plan && <p className="pb-error">{errors.plan}</p>}
         <p className={s.budget} data-testid="budget">
           Budget: <strong>{budget === null ? '—' : `${formatUsdc(budget)} USDC`}</strong>
-          <span className="pb-hint"> Σ calls × live price per call. Donors fund exactly this.</span>
+          <span className="pb-hint">
+            {' '}
+            Calls × price per call, added up. The grant starts once donors fund all of it.
+          </span>
         </p>
       </fieldset>
 
@@ -260,7 +263,7 @@ export function NewGrantForm({
           id={`${id}-fund`}
           label="Funding closes"
           error={errors.fundBy}
-          hint="If the budget is not raised by then, the signer returns every contribution."
+          hint="If the budget is not raised by then, every contribution goes back to its donor."
         >
           <input
             id={`${id}-fund`}
@@ -298,8 +301,8 @@ export function NewGrantForm({
         )}
       </p>
       <p className="pb-hint">
-        Opening asks the web runner to create the grant account and its key. Nothing is signed by
-        your wallet yet, and no money moves.
+        Opening creates the grant account and a key Probono keeps to pay for its calls. Your wallet
+        signs nothing yet, and no money moves.
       </p>
     </form>
   )

@@ -119,10 +119,9 @@ export function YourGiving({ account, name }: { account: string; name: DonorName
                     When money comes back
                   </h3>
                   <p className={g.muted}>
-                    The policy signer returns unused money to the account it came from: excess at
-                    once, everything if a grant expires short of its budget, and your share of what
-                    is left when a grant ends. Its returns carry the memo
-                    <span className="mono"> probono:return:&lt;kind&gt;:&lt;grant&gt;</span>.
+                    Unused money goes back to the account it came from: what a grant did not need,
+                    at once; everything if it does not reach its budget by its funding deadline; and
+                    your share of what is left when it ends.
                   </p>
                 </section>
               </aside>
@@ -174,7 +173,7 @@ export function ConnectToGive() {
             <li>
               <div>
                 <strong>Pick an open grant</strong>
-                <span>Read its plan and the checks on the request.</span>
+                <span>Read its plan, its budget and its checks.</span>
               </div>
             </li>
             <li>
@@ -187,7 +186,7 @@ export function ConnectToGive() {
               <div>
                 <strong>Follow it here</strong>
                 <span>
-                  Unused money comes back to you. The result is published on the grant page.
+                  Unused money comes back to you. The report is published on the grant page.
                 </span>
               </div>
             </li>

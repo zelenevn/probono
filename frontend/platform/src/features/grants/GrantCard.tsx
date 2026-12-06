@@ -16,14 +16,14 @@ function when(g: GrantSummary): string {
   switch (g.status) {
     case 'open':
       return fundingPassed(g)
-        ? `Funding closed ${formatDay(g.fundingDeadline)} · settling`
+        ? `Deadline passed ${formatDay(g.fundingDeadline)}`
         : `Raising funds · closes ${formatDay(g.fundingDeadline)}`
     case 'active':
       return `Spending · ends ${formatDay(g.spendingDeadline)}`
     case 'closed':
       return `Closed ${formatDay(g.closedAt ?? g.spendingDeadline)}`
     case 'expired':
-      return `Expired ${formatDay(g.closedAt ?? g.fundingDeadline)} · funding fell short`
+      return `Funding fell short ${formatDay(g.closedAt ?? g.fundingDeadline)}`
   }
 }
 
@@ -93,7 +93,7 @@ function next(g: GrantSummary): {
               {capitalise(formatFileOr(g.report.mediaType, g.report.sizeBytes))} <Download />
             </a>
           ) : (
-            <span>Published, link not http(s)</span>
+            <span>Published, no web link</span>
           ),
         }
       : { label: 'Report', value: <span>Not published yet</span> },

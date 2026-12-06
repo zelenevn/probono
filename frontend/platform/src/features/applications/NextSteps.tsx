@@ -15,7 +15,7 @@ const BROWSER_POINTS = {
     'Publish the report as the result.',
   ],
   donor: [
-    'Open a grant that is collecting funds and read its checks.',
+    'Open a grant that is raising funds and read its checks.',
     'Press "Fund this grant": your wallet sends USDC straight to the grant account.',
     'Anything left unspent comes back to the same account.',
   ],
@@ -95,7 +95,7 @@ export function NextSteps({
           <>
             <p className={s.small}>
               {role === 'lab'
-                ? 'Work on this site with your wallet. It confirms every step, and the page says what you sign first.'
+                ? 'Work on this site with your wallet. The page says what you sign before every signature.'
                 : 'Give from this site with your wallet. It confirms every payment, and the page says what you sign first.'}
             </p>
             <ul className={s.points}>
@@ -105,13 +105,13 @@ export function NextSteps({
             </ul>
             {role === 'lab' && (
               <p className={s.small}>
-                The paid calls go through the web runner: one key per grant that moves only that
-                grant’s money, within the plan and with the policy signer’s approval.
+                Paid calls need no signature: Probono keeps a key for each grant that moves only
+                that grant’s money, and only within the plan.
               </p>
             )}
             {role === 'lab' && !sameAccount && (
               <p className="pb-notice">
-                The browser workspace needs your name to point to the connected wallet’s account.
+                The lab workspace needs your name to point to the connected wallet’s account.
                 {` ${application.ensName}`} points to {application.agentAccount}
                 {walletAccount ? `, your wallet is ${walletAccount}` : ''}.
               </p>
@@ -148,9 +148,7 @@ export function KeyFacts({ application }: { application: ApplicationRecord }) {
       <dl className={s.factList}>
         <div>
           <dt>Your key stays with you</dt>
-          <dd>
-            The wallet and the agent sign on your side. The platform only knows the account ID.
-          </dd>
+          <dd>In your wallet or on the agent’s machine. The platform never sees it.</dd>
         </div>
         <div>
           <dt>Change agent settings later</dt>
@@ -159,8 +157,11 @@ export function KeyFacts({ application }: { application: ApplicationRecord }) {
           </dd>
         </div>
         <div>
-          <dt>Mix both ways</dt>
-          <dd>Both act for {application.ensName}, so you can switch whenever you like.</dd>
+          <dt>One name for both</dt>
+          <dd>
+            The browser and an agent both act for {application.ensName}, through the account it
+            points to.
+          </dd>
         </div>
         {tx && (
           <div>

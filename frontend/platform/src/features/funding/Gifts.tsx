@@ -18,8 +18,8 @@ const KIND_TEXT: Record<NonNullable<MyRefund['kind']>, string> = {
 const STATUS_TEXT: Record<MyGrantRow['status'], string> = {
   open: 'Raising funds',
   active: 'Funded, work under way',
-  closed: 'Ended',
-  expired: 'Expired short of its budget',
+  closed: 'Spending finished',
+  expired: 'Fell short of its budget',
 }
 
 /** The wallet's gifts, one row per grant: what it gave, the grant's state and what came back. */
@@ -48,7 +48,7 @@ function GiftRow({ row: r }: { row: MyGrantRow }) {
         {r.excess && ` · ${formatAmount(r.excess)} above the budget or late, due back`}
       </p>
       {r.txIds.length > 0 && (
-        <ul className={s.txs} aria-label={`Contributions to ${r.grantId}`}>
+        <ul className={s.txs} aria-label={`Your gifts to ${r.title}`}>
           {r.txIds.map((id) => (
             <li key={id}>
               <ExtLink href={hashscanTransaction(id)}>{toDisplayTxId(id)}</ExtLink>
@@ -57,13 +57,11 @@ function GiftRow({ row: r }: { row: MyGrantRow }) {
         </ul>
       )}
       {r.refunds.length > 0 && (
-        <ul className={s.txs} aria-label={`Refunds from ${r.grantId}`}>
+        <ul className={s.txs} aria-label={`Refunds from ${r.title}`}>
           {r.refunds.map((x) => (
             <li key={`${x.txId}/${x.amount.value}`}>
               <span className="pb-numeric">{formatAmount(x.amount)}</span> back ·{' '}
-              {x.kind ? KIND_TEXT[x.kind] : 'Transfer back without a Probono return memo'} ·{' '}
-              {formatDayTime(x.at)}
-              {x.paidBy && ` · fee paid by ${x.paidBy}`}{' '}
+              {x.kind ? KIND_TEXT[x.kind] : 'Other transfer'} · {formatDayTime(x.at)}{' '}
               <ExtLink href={hashscanTransaction(x.txId)}>HashScan</ExtLink>
             </li>
           ))}
@@ -71,7 +69,7 @@ function GiftRow({ row: r }: { row: MyGrantRow }) {
       )}
       {r.hasResult && (
         <p className={s.row}>
-          <Link to={`${grantPath(r.grantId)}#report`}>Read the result</Link>
+          <Link to={`${grantPath(r.grantId)}#report`}>Read the report</Link>
         </p>
       )}
     </article>

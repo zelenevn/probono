@@ -95,7 +95,7 @@ export async function mirrorGet<T>(path: string, schema: z.ZodType<T>, signal?: 
     headers: { accept: 'application/json' },
   })
   if (res.status === 404) return null
-  if (!res.ok) throw new Error(`The Mirror Node answered ${res.status} for ${path.split('?')[0]}.`)
+  if (!res.ok) throw new Error(`Reading from Hedera failed (HTTP ${res.status}).`)
   return schema.parse(await res.json())
 }
 
@@ -243,7 +243,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 
 const REASONS: Record<UnverifiedReason, string> = {
   'not-under-labs': 'Lab name is not under labs.probono.eth',
-  unresolved: 'Lab name does not resolve to a Hedera account',
+  unresolved: 'Lab name has no Hedera account',
   'account-mismatch': "Posted from an account other than the one in the lab's name",
 }
 export const unverifiedReason = (r: UnverifiedReason) => REASONS[r]
@@ -272,7 +272,7 @@ type Context = {
 function planSummary(g: DerivedGrant): string {
   const r = g.request.body
   const lines = r.plan.map((l) => `${l.calls} ${l.calls === 1 ? 'call' : 'calls'} to ${l.model}`)
-  return `${lines.join(', ')} on ${r.plan.length === 1 ? 'one provider' : `${r.plan.length} providers`}, budget fixed in the lab's request.`
+  return `${lines.join(', ')} on ${r.plan.length === 1 ? 'one provider' : `${r.plan.length} providers`}.`
 }
 
 function payments(g: DerivedGrant, ctx: Context) {
@@ -386,7 +386,7 @@ function toDetail(g: DerivedGrant, ctx: Context, warnings: string[]): GrantDetai
   const label = {
     'grant.request': 'Request',
     'grant.funding': 'Funding',
-    'grant.result': 'Result',
+    'grant.result': 'Report',
     'grant.closed': 'Closing summary',
   } as Record<string, string>
 

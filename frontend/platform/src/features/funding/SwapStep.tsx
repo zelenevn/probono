@@ -118,9 +118,9 @@ export function SwapStep({
       <p className="pb-eyebrow">Swap HBAR for USDC</p>
       <p className="pb-hint">
         Short by {formatAmount(usdc(shortUsdc))}. You can swap HBAR for USDC on SaucerSwap here. The
-        pool (WHBAR/USDC, pair {net.swap.pair}) was created by the Probono team on testnet and holds
-        only the team's liquidity, so its price is not a market price; the swap is refused if it is
-        more than 8% from Hedera's own rate.
+        pool was created by the Probono team on testnet and holds only the team's funds, so its
+        price is not a market price. The swap is refused if the price is more than 8% from Hedera's
+        own rate.
       </p>
       <div className="pb-field">
         <label className="pb-label" htmlFor={inputId}>
@@ -197,8 +197,8 @@ export function SwapStep({
             <div className="pb-facts__wide">
               <dt>Minimum you accept</dt>
               <dd className="pb-numeric">
-                {formatAmount(usdc(verdict.minOut))}, the quote less 1%. Below that the ledger
-                reverts the swap and only the fee is spent.
+                {formatAmount(usdc(verdict.minOut))}, the quote less 1%. If the pool would pay less,
+                the swap fails and you pay only the network fee.
               </dd>
             </div>
           )}
@@ -215,7 +215,7 @@ export function SwapStep({
         ) : (
           <ConfirmTransaction
             intent={intent}
-            why="Calls the SaucerSwap router: your HBAR goes into the pool and USDC comes back to your account. The swap is valid for two minutes."
+            why="Swaps on SaucerSwap: your HBAR goes into the pool and USDC comes back to your account. The swap is valid for two minutes."
             phase={tx.phase}
             error={tx.error}
             tx={tx.tx}
@@ -242,7 +242,7 @@ export function SwapStep({
         ))}
       {tx.phase === 'sent' && (
         <p className="pb-hint" role="status">
-          Swap sent. Your USDC balance above refreshes from the Mirror Node in a few seconds.
+          Swap sent. Your USDC balance above updates in a few seconds.
         </p>
       )}
     </div>

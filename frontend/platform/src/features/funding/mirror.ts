@@ -35,12 +35,12 @@ async function mirror<T>(path: string, schema: z.ZodType<T>, init?: RequestInit)
     })
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === 'AbortError') throw cause
-    throw new Error('The Hedera Mirror Node could not be reached.')
+    throw new Error('Hedera could not be reached.')
   }
   if (res.status === 404) throw new MirrorNotFound(path)
-  if (!res.ok) throw new Error(`The Hedera Mirror Node answered ${res.status}.`)
+  if (!res.ok) throw new Error(`Reading from Hedera failed (HTTP ${res.status}).`)
   const parsed = schema.safeParse(await res.json().catch(() => null))
-  if (!parsed.success) throw new Error('The Hedera Mirror Node sent an unexpected answer.')
+  if (!parsed.success) throw new Error('Hedera sent an unexpected answer.')
   return parsed.data
 }
 

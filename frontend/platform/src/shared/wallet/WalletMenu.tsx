@@ -73,7 +73,7 @@ export function WalletMenu() {
       </button>
       <div id={menuId} className={s.panel} hidden={!open}>
         <p className={s.meta}>
-          Signed in with a Hedera wallet on <span className="mono">{wallet.network}</span>
+          Connected to Hedera <span className="mono">{wallet.network}</span>
         </p>
         <Link
           to="/donor"

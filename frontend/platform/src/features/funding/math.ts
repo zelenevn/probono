@@ -121,7 +121,7 @@ export function decodeQuote(result: `0x${string}`, tinybarIn: bigint): bigint {
   })
   const out = amounts[1]
   if (amounts.length !== 2 || amounts[0] !== tinybarIn || out === undefined)
-    throw new Error('The router quoted another amount than the one asked for.')
+    throw new Error('The quote was for a different amount than the one asked for.')
   return out
 }
 
@@ -183,13 +183,13 @@ export function swapVerdict(input: {
     return {
       ok: false,
       deviation,
-      error: 'Not enough HBAR for this swap and its network fee (about 0.3 HBAR).',
+      error: 'Not enough HBAR for this swap plus the 0.5 HBAR kept for its network fee.',
     }
   if (deviation > MAX_DEVIATION_BPS)
     return {
       ok: false,
       deviation,
-      error: `The pool's price is ${formatBps(deviation)} from Hedera's rate, more than the 8% the donor agent accepts. Swap a smaller amount or try later.`,
+      error: `The pool's price is ${formatBps(deviation)} from Hedera's rate, more than the 8% limit. Swap a smaller amount or try later.`,
     }
   return { ok: true, minOut: minOutOf(quote), deviation }
 }

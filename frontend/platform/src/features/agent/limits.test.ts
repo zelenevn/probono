@@ -71,7 +71,7 @@ describe('the setup command', () => {
     const sh = setupCommand(DEFAULT_DRAFT, 'posix', install)
     expect(sh).toContain('claude plugin marketplace add zelenevn/probono')
     expect(sh).toContain(
-      'claude plugin install probono@probono --config role=donor --config "donor_mandate=$HOME/.probono/mandate.json" --config "treasury_policy=$HOME/.probono/treasury-policy.json"',
+      'claude plugin install probono@probono --config role=donor --config "donor_mandate=$HOME/.probono/mandate.json" --config "treasury_policy=$HOME/.probono/treasury-policy.json" --config session_max_usdc=1.00 --config session_max_hbar=50',
     )
     expect(sh).not.toContain('printf')
     const ps = setupCommand(DEFAULT_DRAFT, 'powershell', install)

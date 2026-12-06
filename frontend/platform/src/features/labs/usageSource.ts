@@ -18,13 +18,13 @@ async function signerUrl(): Promise<{ url: string | null; problem: string | null
   if (!platformApiConfigured())
     return {
       url: null,
-      problem: 'The platform API is not configured, so the policy signer is unknown.',
+      problem: 'This site is not set up to read grant figures.',
     }
   try {
     const config = await loadConfig()
     return { url: config.policySigner.url, problem: null }
   } catch (err) {
-    return { url: null, problem: `The platform configuration could not be read: ${message(err)}` }
+    return { url: null, problem: `The site settings could not be read: ${message(err)}` }
   }
 }
 
@@ -59,7 +59,7 @@ export async function fetchLabUsage(
     )
     const failed = [...reads.values()].filter((r) => r.kind === 'error')
     if (failed.length === reads.size && failed[0]?.kind === 'error')
-      signerProblem = `The policy signer did not answer: ${failed[0].message}`
+      signerProblem = `Grant figures could not be read: ${failed[0].message}`
   }
 
   const providers = new Set<string>()
