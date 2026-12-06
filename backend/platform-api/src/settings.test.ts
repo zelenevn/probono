@@ -16,11 +16,12 @@ describe('loadSettings', () => {
       signerUrl: 'http://localhost:8081',
       signerPublicUrl: 'http://localhost:8081',
       webRunnerUrl: 'http://localhost:8088',
+      frontendUrl: 'https://probono-lab.app',
       allowedOrigins: [ORIGIN],
       adminToken: TOKEN,
       requestTopicId: config.topics.requests.id,
       receiptTopicId: config.topics.receipts.id,
-      pluginVersion: '0.5.0',
+      pluginVersion: '0.6.0',
     })
     expect(settings.stateDir).toBe(resolve(import.meta.dirname, '..', '.data'))
   })
@@ -38,6 +39,7 @@ describe('loadSettings', () => {
       REQUEST_FEED_TOPIC_ID: '0.0.5001',
       RECEIPT_LOG_TOPIC_ID: '0.0.5002',
       PROBONO_PLUGIN_VERSION: '0.6.1',
+      PLATFORM_FRONTEND_URL: 'http://localhost:5173/',
     })
     expect(settings).toMatchObject({
       host: '0.0.0.0',
@@ -51,6 +53,7 @@ describe('loadSettings', () => {
       requestTopicId: '0.0.5001',
       receiptTopicId: '0.0.5002',
       pluginVersion: '0.6.1',
+      frontendUrl: 'http://localhost:5173',
     })
   })
 
@@ -76,5 +79,6 @@ describe('loadSettings', () => {
       loadSettings({ ...base, PLATFORM_ALLOWED_ORIGINS: 'https://a.example/path' }),
     ).toThrow(/origin/)
     expect(() => loadSettings({ ...base, REQUEST_FEED_TOPIC_ID: 'topic' })).toThrow(SettingsError)
+    expect(() => loadSettings({ ...base, PLATFORM_FRONTEND_URL: 'nope' })).toThrow(SettingsError)
   })
 })

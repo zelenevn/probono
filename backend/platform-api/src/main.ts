@@ -4,10 +4,13 @@ import { nameResolverFrom } from '@probono/tools'
 import { ApplicationStore } from './application-store.ts'
 import { applicationRoutes } from './applications.ts'
 import { configRoutes } from './config-route.ts'
+import { mirrorCreations } from './creations.ts'
 import { topicFeed } from './feed.ts'
 import { errorMessage } from './http.ts'
 import { mirrorAccounts } from './mirror.ts'
 import { NonceBook } from './nonces.ts'
+import { PairingStore } from './pairing-store.ts'
+import { pairingRoutes } from './pairings.ts'
 import { policyKeySource } from './policy-key.ts'
 import { createPlatformServer } from './server.ts'
 import { loadSettings } from './settings.ts'
@@ -24,6 +27,7 @@ async function start(): Promise<void> {
   )
   const nonces = new NonceBook(join(settings.stateDir, 'nonces.json'))
   const accounts = mirrorAccounts()
+  const applications = new ApplicationStore(join(settings.stateDir, 'applications.json'))
   const allowedDomains = settings.allowedOrigins.map((origin) => new URL(origin).host)
   const server = createPlatformServer({
     routes: [
@@ -31,10 +35,17 @@ async function start(): Promise<void> {
       ...applicationRoutes({
         accounts,
         resolveName,
-        store: new ApplicationStore(join(settings.stateDir, 'applications.json')),
+        store: applications,
         nonces,
         allowedDomains,
         adminToken: settings.adminToken,
+      }),
+      ...pairingRoutes({
+        store: new PairingStore(join(settings.stateDir, 'pairings.json')),
+        applications,
+        accounts,
+        creations: mirrorCreations(),
+        frontendUrl: settings.frontendUrl,
       }),
       ...verificationRoutes({ feed, verify: toolsVerifier({ resolve: resolveName, policyKey }) }),
       ...uploadRoutes({

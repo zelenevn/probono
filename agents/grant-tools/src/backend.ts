@@ -2,8 +2,10 @@ import type { GrantRequest, GrantResult, InferenceRequest } from '@probono/share
 import {
   type ApplicationInput,
   type ApplicationSummary,
+  advancePairing,
   applicationsFor,
   applyFor,
+  type ConnectionRole,
   checkReceiptFor,
   type DonorStanding,
   donorStandingFor,
@@ -29,6 +31,7 @@ import {
   type OpenedGrant,
   openGrantFor,
   type PaidCallResult,
+  type PairingState,
   type PostRequestInput,
   type Proposal,
   type Proposed,
@@ -41,6 +44,8 @@ import {
   type ReceiptCheck,
   type ResultInput,
   readUsdcBalance,
+  type Started,
+  startPairing,
   type ToolsContext,
   ToolsError,
   type TreasuryQuote,
@@ -76,6 +81,8 @@ export type Backend = {
   apply(input: ApplicationInput): Promise<AppliedName>
   upload(kind: UploadKind, grantId: string, bytes: Uint8Array): Promise<Uploaded>
   applications(id?: string): Promise<{ account: string; applications: ApplicationSummary[] }>
+  startPairing(role: ConnectionRole): Promise<Started>
+  pairingStatus(role: ConnectionRole): Promise<PairingState>
 }
 
 export type AppliedName = {
@@ -113,6 +120,9 @@ export function liveBackend(context: ToolsContext): Backend {
     apply: bound(applyFor),
     upload: bound(uploadFor),
     applications: bound(applicationsFor),
+    startPairing: (role) =>
+      startPairing(context.env, role, { replace: false, reuse: true }, { fetch: context.fetch }),
+    pairingStatus: (role) => advancePairing(context.env, role, { fetch: context.fetch }),
     usdcBalance: async () => {
       const account = context.env.AGENT_ACCOUNT_ID?.trim()
       if (!account) throw new ToolsError('payer_invalid', 'AGENT_ACCOUNT_ID is not set')

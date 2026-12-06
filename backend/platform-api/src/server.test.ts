@@ -89,7 +89,7 @@ describe('platform HTTP server', () => {
         donors: 'donors.probono.eth',
         providers: 'providers.probono.eth',
       },
-      plugin: { marketplace: 'zelenevn/probono', name: 'probono', version: '0.5.0' },
+      plugin: { marketplace: 'zelenevn/probono', name: 'probono', version: '0.6.0' },
     })
   })
 

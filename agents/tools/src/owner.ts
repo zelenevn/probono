@@ -190,7 +190,7 @@ export type CreatedAgent = {
   steps: Step[]
 }
 
-async function writeAgentKey(keysDir: string, key: PrivateKey): Promise<string> {
+export async function writeAgentKey(keysDir: string, key: PrivateKey): Promise<string> {
   const repository = insideGitWorkTree(keysDir)
   if (repository) {
     throw new ToolsError(
