@@ -173,6 +173,12 @@ function GrantsTable({ rows }: { rows: UsageRow[] }) {
                       {grantNote(g)}
                       {g.source === 'feed' && ' · from the feed; the signer has no figures'}
                     </span>
+                    {!g.sample && (
+                      <>
+                        {' '}
+                        <Link to={`/payments?grant=${encodeURIComponent(g.id)}`}>Payments</Link>
+                      </>
+                    )}
                   </td>
                   <td>
                     <Chip status={g.state} />

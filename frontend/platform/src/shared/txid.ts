@@ -22,3 +22,11 @@ export function toDisplayTxId(id: string): string {
 }
 
 export const isHederaTxId = (id: string): boolean => SDK_FORM.test(id) || MIRROR_FORM.test(id)
+
+/** "0.0.7162784@…1393.46": the payer account and the tail of the valid-start time, for tables.
+ * Show it with the full ID in a tooltip and copy button (HashId's `display`). */
+export function shortTxId(id: string): string {
+  const [account = '', start = ''] = toDisplayTxId(id).split('@')
+  const [sec = '', nanos = ''] = start.split('.')
+  return `${account}@…${sec.slice(-4)}.${nanos.slice(0, 2)}`
+}

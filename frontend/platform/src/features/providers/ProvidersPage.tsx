@@ -258,9 +258,17 @@ function ProviderRow({ provider: p }: { provider: ProviderRecords }) {
       </td>
       <td data-label="Hedera account">
         {p.hederaAccount ? (
-          <ExtLink className="pb-hash" href={hashscanAccount(p.hederaAccount)}>
-            {p.hederaAccount}
-          </ExtLink>
+          <span className={s.stack}>
+            <ExtLink className="pb-hash" href={hashscanAccount(p.hederaAccount)}>
+              {p.hederaAccount}
+            </ExtLink>
+            <Link
+              className={s.small}
+              to={`/payments?provider=${encodeURIComponent(p.hederaAccount)}`}
+            >
+              Payments
+            </Link>
+          </span>
         ) : (
           <NotSet />
         )}

@@ -31,6 +31,8 @@ const listMeta = {
 export const indexerPaymentStatus = z.enum(['settled', 'matched', 'unmatched'])
 
 export const indexerPayment = z.object({
+  /** The grant whose account paid, when the indexer knows it. */
+  grantId: z.string().min(1).nullish(),
   txId: hederaTxId,
   consensusTimestamp,
   settledAt: isoDate,
@@ -92,7 +94,8 @@ export type IndexerReceiptList = z.infer<typeof indexerReceiptList>
 /** The unit an amount is written in. */
 export type Unit = { decimals: number; symbol: string }
 
-export type IndexedPayment = MatchedPayment & { unit: Unit }
+/** `grantId` is the indexer's; the Mirror Node fallback has none (the page maps the payer). */
+export type IndexedPayment = MatchedPayment & { unit: Unit; grantId?: string | null }
 export type IndexedReceipt = Receipt & { problem: IndexerReceiptReason | null; unit: Unit | null }
 
 /**
@@ -116,6 +119,7 @@ export function toPayment(p: IndexerPayment): IndexedPayment {
     unit: { decimals: p.amount.decimals, symbol: p.amount.symbol },
     state: STATES[p.status],
     receipt: p.status === 'matched' ? (p.receipt?.sequence ?? null) : null,
+    grantId: p.grantId ?? null,
   }
 }
 

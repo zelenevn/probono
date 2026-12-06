@@ -246,7 +246,15 @@ function Payments({ grant: g }: { grant: GrantDetail }) {
         <h2 id="payments" className="pb-card__title">
           Payments
         </h2>
-        <span className={s.note}>{tally.join(' · ')}</span>
+        <span className={s.note}>
+          {tally.join(' · ')}
+          {!g.sample && (
+            <>
+              {' · '}
+              <Link to={`/payments?grant=${encodeURIComponent(g.id)}`}>On the payments page</Link>
+            </>
+          )}
+        </span>
       </div>
       {c.total === 0 ? (
         <p className={s.note}>
