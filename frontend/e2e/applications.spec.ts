@@ -11,7 +11,11 @@ test('a lab applies, follows the status and sees both ways to work', async ({ pa
   await page.goto(`${platform}/lab`)
   await page.getByRole('button', { name: 'Connect wallet' }).click()
 
-  // The issued sample name leads the page, with the two ways to work as tabs.
+  // The issued sample name leads the page, every step of the progress done, with the two ways
+  // to work as tabs.
+  const progress = page.getByRole('list', { name: 'Your progress' })
+  await expect(progress.getByText('Name issued (done)')).toBeVisible()
+  await expect(progress.locator('[aria-current="step"]')).toHaveCount(0)
   await expect(
     page.getByRole('heading', { level: 1, name: 'genomics-lab.labs.probono.eth' }),
   ).toBeVisible()
@@ -45,6 +49,9 @@ test('a lab applies, follows the status and sees both ways to work', async ({ pa
 
   await expect(page.getByText('Application received')).toBeVisible()
   await expect(page.getByText('app-sample-0001')).toBeVisible()
+  // The new application is under review: the progress says so, and what happens next.
+  await expect(progress.locator('[aria-current="step"]')).toContainText('Review')
+  await expect(page.getByRole('heading', { name: 'What happens next' })).toBeVisible()
   await page.getByText('What you signed').click()
   await expect(page.getByText('Requested name: kidney-lab.labs.probono.eth')).toBeVisible()
   // The status card follows the new application; the issued one stays in the list.
@@ -95,8 +102,18 @@ test('a donor sees field errors, applies, and gets the two agent files', async (
 
 test('a provider sees a taken name in plain words, then applies', async ({ page }) => {
   await page.goto(`${platform}/providers/apply`)
+  // Before the form: what a provider needs, with the gateway's README.
+  const checklist = page.getByRole('region', { name: 'Before you apply' })
+  await expect(checklist.getByText('A public HTTPS address')).toBeVisible()
+  await expect(
+    checklist.getByRole('link', { name: /Provider gateway README on GitHub/ }),
+  ).toHaveAttribute('href', /github\.com\/zelenevn\/probono\/.*backend\/provider-gateway/)
   await page.getByRole('button', { name: 'Connect wallet' }).click()
-  await expect(page.getByText('backend/provider-gateway')).toBeVisible()
+  // The sample provider name is under review: the checklist folds away beside it.
+  await expect(page.getByRole('heading', { name: 'What happens next' })).toBeVisible()
+  await expect(page.getByText('A public HTTPS address')).toBeHidden()
+  await page.getByText('What a provider runs').click()
+  await expect(page.getByText('A public HTTPS address')).toBeVisible()
   await page.getByRole('button', { name: 'Open the form' }).click()
   await page.getByLabel('Provider name').fill('Node B Compute')
   await page.getByLabel('Website').fill('https://node-b.example.org')

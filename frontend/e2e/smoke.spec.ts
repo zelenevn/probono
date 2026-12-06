@@ -11,6 +11,22 @@ test('landing links to the platform', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Grants' })).toBeVisible()
 })
 
+test('the landing has a way in for donors, labs and providers', async ({ page }) => {
+  await page.goto(landing)
+  const start = page.getByRole('region', { name: 'Pick your part' })
+  await expect(start.getByRole('link', { name: 'Browse grants' })).toHaveAttribute(
+    'href',
+    `${platform}/`,
+  )
+  await expect(start.getByRole('link', { name: 'Register a provider' })).toHaveAttribute(
+    'href',
+    `${platform}/providers/apply`,
+  )
+  await start.getByRole('link', { name: 'Register a lab' }).click()
+  await expect(page).toHaveURL(`${platform}/lab`)
+  await expect(page.getByRole('list', { name: 'Your progress' })).toBeVisible()
+})
+
 test('a direct grant URL survives a reload', async ({ page }) => {
   await page.goto(`${platform}/grants/${grantId}`)
   await expect(page.getByRole('heading', { name: 'Payments' })).toBeVisible()
