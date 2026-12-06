@@ -11,14 +11,18 @@ import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
+import { useWallet } from '../../shared/wallet/WalletProvider'
 import { MandateFiles } from '../agent/MandateFiles'
 import { CheckList } from '../decisions/CheckList'
 import { DecisionListCard } from '../decisions/DecisionList'
 import l from '../decisions/layout.module.css'
 import { type DonorActivity, FUNDING_CHECK_TITLES, totalGiven } from './activity'
 import s from './DonorPage.module.css'
+import { useDonorName } from './donorName'
 import { SAMPLE_DONOR } from './fixtures'
+import g from './Giving.module.css'
 import { useAgentAccount, useDonorActivity } from './queries'
+import { ConnectToGive, YourGiving } from './YourGiving'
 
 const MERIT_NOTE =
   'The agent checks identity, accounts, providers, budget and mandate. It cannot judge scientific merit.'
@@ -40,48 +44,85 @@ const usdc = (value: bigint): Amount => ({
 const hbar = (value: bigint): Amount => ({ value, decimals: 8, symbol: 'HBAR' })
 
 export function DonorPage() {
+  const wallet = useWallet()
+  const account = wallet.status === 'connected' ? wallet.accountId : null
+  const name = useDonorName(account)
   const [params, setParams] = useSearchParams()
-  const ensName = params.get('donor')?.trim() || (env.mocks ? SAMPLE_DONOR : '')
+  const { hash } = useLocation()
+  // The lookup starts on ?donor=, else the wallet's own issued name, else the sample donor.
+  const ownName = name.state === 'issued' ? name.application.ensName : ''
+  const ensName = params.get('donor')?.trim() || ownName || (env.mocks ? SAMPLE_DONOR : '')
   const query = useDonorActivity(ensName)
+
+  // "See its public activity" links to #lookup.
+  useEffect(() => {
+    if (hash === '#lookup') document.getElementById('lookup')?.scrollIntoView()
+  }, [hash])
 
   return (
     <Page>
       <header className={s.header}>
-        <h1 className="pb-title">For donors</h1>
+        <h1 className="pb-title">Your giving</h1>
         <p className={s.lede}>
-          Set your mandate, fund your agent with HBAR, and review the five checks it runs before it
-          funds a request.
+          {account
+            ? 'What this wallet gave to research grants, what came back, and your donor name.'
+            : 'Fund research grants straight from your Hedera wallet. Every gift is public, and unused money comes back to you.'}
         </p>
-        <p className={s.muted}>
-          New donor? <Link to="/donor/apply">Apply for a donor name</Link> with your Hedera wallet.
-        </p>
-        {ensName !== '' && (
-          <div className={s.meta}>
-            <span className={s.metaItem}>
-              Donor <EnsName name={ensName} />
-            </span>
-            {query.data?.account && (
-              <span className={s.metaItem}>
-                Agent account <HashId value={query.data.account} label="agent account ID" />
-              </span>
-            )}
-          </div>
-        )}
       </header>
 
-      <DonorLookup
-        key={ensName}
-        initial={ensName}
-        onSubmit={(name) => setParams({ donor: name })}
-      />
+      {account ? <YourGiving account={account} name={name} /> : <ConnectToGive />}
 
-      {ensName === '' ? (
-        <div className={s.standalone}>
-          <DecisionListCard donor={null} />
-        </div>
-      ) : (
-        <QueryState query={query}>{(activity) => <DonorView activity={activity} />}</QueryState>
-      )}
+      <div className={g.advanced}>
+        <section id="lookup" className={g.section} aria-labelledby="lookup-title">
+          <div className={g.stack}>
+            <p className="pb-eyebrow">More for donors</p>
+            <h2 id="lookup-title" className={g.sectionTitle}>
+              Look up a donor
+            </h2>
+            <p className={s.lede}>
+              A donor name's agent activity is public: the grants it funded, the checks it ran, and
+              its agent account.
+            </p>
+          </div>
+          <DonorLookup
+            key={ensName}
+            initial={ensName}
+            onSubmit={(next) => setParams({ donor: next })}
+          />
+          {ensName !== '' && (
+            <div className={s.meta}>
+              <span className={s.metaItem}>
+                Donor <EnsName name={ensName} />
+              </span>
+              {query.data?.account && (
+                <span className={s.metaItem}>
+                  Agent account <HashId value={query.data.account} label="agent account ID" />
+                </span>
+              )}
+            </div>
+          )}
+          {ensName !== '' && (
+            <QueryState query={query}>{(activity) => <DonorView activity={activity} />}</QueryState>
+          )}
+        </section>
+
+        <section className={g.section} aria-labelledby="agent-title">
+          <div className={g.stack}>
+            <h2 id="agent-title" className={g.sectionTitle}>
+              Give through an agent
+            </h2>
+            <p className={s.lede}>
+              An agent can fund grants for you within a mandate you set. It needs a donor name;{' '}
+              <Link to="/donor/apply">apply for one</Link> with your wallet, then give it the two
+              files below.
+            </p>
+          </div>
+          <MandateFiles />
+          <div className={s.standalone}>
+            <DecisionListCard donor={ensName === '' ? null : (query.data?.donor ?? null)} />
+          </div>
+        </section>
+      </div>
     </Page>
   )
 }
@@ -145,8 +186,6 @@ function DonorView({ activity }: { activity: DonorActivity }) {
             {PROBLEMS[activity.problem]}
           </p>
         )}
-
-        <MandateFiles />
 
         <section className={s.requests} aria-labelledby="requests">
           <div className={s.sectionHead}>
@@ -310,8 +349,6 @@ function DonorView({ activity }: { activity: DonorActivity }) {
             <p className={s.muted}>No swap decision yet, so no policy hash is recorded.</p>
           )}
         </section>
-
-        <DecisionListCard donor={activity.donor} />
       </aside>
     </div>
   )

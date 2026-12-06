@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { lazy } from 'react'
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { WalletProvider } from '../shared/wallet/WalletProvider'
 import { Layout } from './Layout'
 import { NotFoundPage } from './NotFoundPage'
@@ -33,11 +33,6 @@ const DonorApplyPage = lazy(() =>
 const ProviderApplyPage = lazy(() =>
   import('../features/providers/ProviderApplyPage').then((m) => ({ default: m.ProviderApplyPage })),
 )
-const MyContributionsPage = lazy(() =>
-  import('../features/funding/MyContributionsPage').then((m) => ({
-    default: m.MyContributionsPage,
-  })),
-)
 const WorkspacePage = lazy(() =>
   import('../features/workspace/WorkspacePage').then((m) => ({ default: m.WorkspacePage })),
 )
@@ -66,7 +61,8 @@ export function App() {
               <Route path="labs/:ensName" element={<LabUsagePage />} />
               <Route path="donor" element={<DonorPage />} />
               <Route path="donor/apply" element={<DonorApplyPage />} />
-              <Route path="donor/contributions" element={<MyContributionsPage />} />
+              {/* "My contributions" is now part of /donor ("Your giving"); old links land there. */}
+              <Route path="donor/contributions" element={<Navigate to="/donor" replace />} />
               <Route path="decisions/:decisionId" element={<DecisionPage />} />
               <Route path="owner" element={<OwnerPage />} />
               <Route path="*" element={<NotFoundPage />} />

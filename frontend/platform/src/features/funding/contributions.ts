@@ -20,6 +20,8 @@ export type MyGrantRow = {
   excess: Amount | null
   txIds: string[]
   refunds: MyRefund[]
+  /** The grant published its result (report). */
+  hasResult: boolean
 }
 
 export type MyRefund = {
@@ -53,16 +55,18 @@ export function myContributions(grants: GrantSummary[], account: string): MyGran
   for (const g of grants) {
     if (!hasLedger(g)) continue
     const mine = g.contributions.find((c) => c.donor === account)
-    const refunds = (g.refunds ?? [])
-      .filter((r) => r.to === account)
-      .map((r) => ({
-        txId: toMirrorTxId(r.txId),
-        amount: r.amount,
-        at: r.at,
-        kind: returnKind(r.memo, g.id),
-        memo: r.memo ?? null,
-        paidBy: payerOf(r.txId),
-      }))
+    const refunds = g.refunds
+      ? g.refunds
+          .filter((r) => r.to === account)
+          .map((r) => ({
+            txId: toMirrorTxId(r.txId),
+            amount: r.amount,
+            at: r.at,
+            kind: returnKind(r.memo, g.id),
+            memo: r.memo ?? null,
+            paidBy: payerOf(r.txId),
+          }))
+      : indexerRefund(g, mine)
     if (!mine && refunds.length === 0) continue
     rows.push({
       grantId: g.id,
@@ -73,9 +77,29 @@ export function myContributions(grants: GrantSummary[], account: string): MyGran
       excess: mine?.excess ?? null,
       txIds: (mine?.txIds ?? []).map(toMirrorTxId),
       refunds,
+      hasResult: g.report !== null,
     })
   }
   return rows
+}
+
+/**
+ * Indexer-format grants (the samples) carry no refund transfers, only each contribution's share
+ * of the grant's one sent refund.
+ */
+function indexerRefund(g: GrantDetail, mine: GrantDetail['contributions'][number] | undefined) {
+  const sent = g.refund?.state === 'sent' ? g.refund : null
+  if (!mine?.refund || mine.refund.value === 0n || !sent?.txId || !sent.sentAt) return []
+  return [
+    {
+      txId: toMirrorTxId(sent.txId),
+      amount: mine.refund,
+      at: sent.sentAt,
+      kind: (g.status === 'expired' ? 'expired' : 'unspent') as ReturnKind,
+      memo: null,
+      paidBy: payerOf(sent.txId),
+    },
+  ]
 }
 
 export function totals(rows: MyGrantRow[], like: Amount) {

@@ -52,11 +52,11 @@ export function WalletMenu() {
           Signed in with a Hedera wallet on <span className="mono">{wallet.network}</span>
         </p>
         <Link
-          to="/donor/contributions"
+          to="/donor"
           className="pb-btn pb-btn--secondary pb-btn--sm pb-btn--block"
           onClick={() => setOpen(false)}
         >
-          My contributions
+          Your giving
         </Link>
         <button
           type="button"

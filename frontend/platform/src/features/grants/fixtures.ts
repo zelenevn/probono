@@ -31,6 +31,9 @@ const labs = {
   structure: { ensName: 'structure-lab.labs.probono.eth', account: '0.0.4846120' },
 }
 
+/** The mock wallet (shared/wallet/mockDriver.ts): its gifts show on /donor as "Your giving". */
+const SAMPLE_WALLET = '0.0.4823001'
+
 const RECEIPT_TOPIC = '0.0.4790500'
 const REPORT_TOPIC = '0.0.4790501'
 
@@ -227,7 +230,12 @@ export const kidneyGrant = {
     { donor: '0.0.4795560', amount: usdc('75.00'), refund: usdc('11.22') },
     { donor: '0.0.4812904', amount: usdc('50.00'), refund: usdc('7.48') },
     { donor: '0.0.4788431', amount: usdc('40.00'), refund: usdc('5.98') },
-    { donor: '0.0.4803316', amount: usdc('20.00'), refund: usdc('2.99') },
+    {
+      donor: SAMPLE_WALLET,
+      amount: usdc('20.00'),
+      refund: usdc('2.99'),
+      txIds: [tx(SAMPLE_WALLET, '2025-12-01T15:20:00Z', '118204551')],
+    },
     { donor: '0.0.4797284', amount: usdc('15.00'), refund: usdc('2.24') },
     { donor: '0.0.4810752', amount: usdc('15.00'), refund: usdc('2.24') },
     { donor: '0.0.4791845', amount: usdc('10.00'), refund: usdc('1.50') },
@@ -412,7 +420,12 @@ export const sodiumGrant = {
     { donor: '0.0.4818342', amount: usdc('80.00'), refund: null },
     { donor: '0.0.4795560', amount: usdc('50.00'), refund: null },
     { donor: '0.0.4788431', amount: usdc('40.00'), refund: null },
-    { donor: '0.0.4820117', amount: usdc('20.00'), refund: null },
+    {
+      donor: SAMPLE_WALLET,
+      amount: usdc('20.00'),
+      refund: null,
+      txIds: [tx(SAMPLE_WALLET, '2025-12-02T08:45:00Z', '402117390')],
+    },
     { donor: '0.0.4791845', amount: usdc('10.00'), refund: null },
   ],
   refund: null,
