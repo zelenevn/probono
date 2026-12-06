@@ -16,7 +16,7 @@ describe('loadSettings', () => {
       signerUrl: 'http://localhost:8081',
       signerPublicUrl: 'http://localhost:8081',
       webRunnerUrl: 'http://localhost:8088',
-      frontendUrl: 'https://probono-lab.app',
+      frontendUrl: 'https://platform.probono-lab.app',
       allowedOrigins: [ORIGIN],
       adminToken: TOKEN,
       requestTopicId: config.topics.requests.id,

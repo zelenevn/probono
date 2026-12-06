@@ -43,7 +43,7 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | `POLICY_SIGNER_URL` | `http://localhost:8081` | Where the service reaches the signer for `/policy-key` and `/grants/{id}` |
 | `POLICY_SIGNER_PUBLIC_URL` | `POLICY_SIGNER_URL` | The signer's address shown in `/config` |
 | `WEB_RUNNER_URL` | `http://localhost:8088` | The web runner's address shown in `/config` |
-| `PLATFORM_FRONTEND_URL` | `https://probono-lab.app` | The platform's address; a new pairing's `url` is `<address>/connect/<code>` |
+| `PLATFORM_FRONTEND_URL` | `https://platform.probono-lab.app` | The platform's address; a new pairing's `url` is `<address>/connect/<code>` |
 | `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | the shared topics | The topics shown in `/config`; the request feed is also read for verification and uploads |
 | `PROBONO_NAME_SOURCE`, `SEPOLIA_RPC_URL` | `ens`, the public RPC | How names are read, as in `agents/tools` |
 | `PROBONO_PLUGIN_VERSION` | `0.6.0` | The plugin version shown in `/config` |
@@ -181,7 +181,7 @@ A pairing:
 ```sh
 curl -X POST https://probono-platform-api.zlnck.dev/pairings -H 'content-type: application/json' \
   -d '{"role":"donor","agentPublicKey":"<64 hex>"}'
-{"code":"7F3K-Q2XM","role":"donor",…,"status":"waiting",…,"url":"https://probono-lab.app/connect/7F3K-Q2XM"}
+{"code":"7F3K-Q2XM","role":"donor",…,"status":"waiting",…,"url":"https://platform.probono-lab.app/connect/7F3K-Q2XM"}
 ```
 
 **`GET /pairings/{code}`**: the pairing, or `404 pairing_unknown`. When the pairing has an application, `status` and `ensName` are read from the application store each time: the pairing reads `name_issued`, with the name, as soon as the application does. While the application is submitted, approved or rejected the pairing reads `applied`; the agent reads `GET /applications/{applicationId}` to learn of a rejection and its reason.

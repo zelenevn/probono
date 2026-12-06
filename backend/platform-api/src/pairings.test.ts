@@ -22,7 +22,7 @@ import { UpstreamError } from './upstream.ts'
 const START = Date.parse('2026-12-06T10:00:00.000Z')
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
-const FRONTEND = 'https://probono-lab.app'
+const FRONTEND = 'https://platform.probono-lab.app'
 
 const agentKey = ed25519Key()
 const ownerKey = ecdsaKey()

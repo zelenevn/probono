@@ -290,7 +290,7 @@ export function successes(): Backend {
       pending: {
         role,
         code: PAIRING_CODE,
-        url: `https://probono-lab.app/connect/${PAIRING_CODE}`,
+        url: `https://platform.probono-lab.app/connect/${PAIRING_CODE}`,
         fingerprint: 'a1b2-c3d4-e5f6-0718',
         agentPublicKey: 'cd'.repeat(32),
         keyFile: '/keys/agent-cdcdcdcdcdcdcdcd.key',
