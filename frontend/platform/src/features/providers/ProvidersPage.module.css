@@ -3,6 +3,43 @@ main.page {
   gap: var(--space-10);
 }
 
+/* The intro on the left, the call to providers on the right; stacked on narrow screens. */
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+  align-items: end;
+  gap: var(--space-6) var(--space-10);
+}
+
+.join {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-6);
+  border: var(--border-width) solid var(--tone-accent-border);
+  border-radius: var(--radius-lg);
+  background: var(--tone-accent-bg);
+}
+
+.joinTitle {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+}
+
+.joinText {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 48rem) {
+  .head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .intro {
   display: flex;
   flex-direction: column;

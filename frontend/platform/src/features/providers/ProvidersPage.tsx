@@ -13,6 +13,7 @@ import { formatTime } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
+import { ArrowRight } from '../../shared/ui/icons'
 import { Page } from '../../shared/ui/Page'
 import { filterProviders, parseStatusFilter, type StatusFilter } from './filter'
 import s from './ProvidersPage.module.css'
@@ -57,16 +58,26 @@ export function ProvidersPage() {
 
   return (
     <Page className={s.page}>
-      <div className={s.intro}>
-        <h1 className="pb-title">Providers</h1>
-        <p className={s.lede}>
-          Labs pay providers approved under <span className="mono">{PROVIDERS_NAME}</span>. Each row
-          is read live from the provider's ENS records on Sepolia.
-        </p>
-        <p className={s.muted}>
-          Run a model gateway? <Link to="/providers/apply">Apply for a provider name</Link> with
-          your Hedera wallet.
-        </p>
+      <div className={s.head}>
+        <div className={s.intro}>
+          <h1 className="pb-title">Providers</h1>
+          <p className={s.lede}>
+            Labs pay providers approved under <span className="mono">{PROVIDERS_NAME}</span>. Each
+            row is read live from the provider's ENS records on Sepolia.
+          </p>
+        </div>
+        <aside className={s.join} aria-labelledby="join-title">
+          <h2 id="join-title" className={s.joinTitle}>
+            Run a model gateway?
+          </h2>
+          <p className={s.joinText}>
+            Get listed here and paid in USDC per call. Apply with your Hedera wallet; a person
+            reviews every provider.
+          </p>
+          <Link className="pb-btn pb-btn--primary" to="/providers/apply">
+            Apply as a provider <ArrowRight />
+          </Link>
+        </aside>
       </div>
 
       <search className={s.tools}>
