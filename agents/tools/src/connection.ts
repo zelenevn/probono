@@ -8,7 +8,6 @@ import { PAYER_ID_ENV, PAYER_KEY_ENV } from './account.ts'
 import { configured } from './cli-support.ts'
 import { ToolsError } from './errors.ts'
 import { POLICY_KEY_ENV } from './grant-account.ts'
-import { OWNER_ID_ENV } from './owner.ts'
 import { isRecord } from './patterns.ts'
 import { PLATFORM_URL_ENV } from './platform.ts'
 import { SIGNER_URL_ENV } from './signer-client.ts'
@@ -229,7 +228,6 @@ export function connectedEnv(env: Env, place: ConnectionPlace = {}): Env {
   fill(SIGNER_URL_ENV, connection.policySignerUrl)
   fill(POLICY_KEY_ENV, connection.policyKey)
   fill(PLATFORM_URL_ENV, connection.platformApiUrl)
-  fill(OWNER_ID_ENV, connection.ownerAccount)
   return filled
 }
 

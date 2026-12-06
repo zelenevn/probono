@@ -21,7 +21,7 @@ describe('loadSettings', () => {
       adminToken: TOKEN,
       requestTopicId: config.topics.requests.id,
       receiptTopicId: config.topics.receipts.id,
-      pluginVersion: '0.5.0',
+      pluginVersion: '0.6.0',
     })
     expect(settings.stateDir).toBe(resolve(import.meta.dirname, '..', '.data'))
   })

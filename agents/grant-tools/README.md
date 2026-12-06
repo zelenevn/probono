@@ -16,7 +16,7 @@ The unattended runs allow every tool of their role except the two pairing tools:
 
 ## Starting without an account
 
-The server starts with no account. Before it reads its settings it fills every one left empty (`AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` from the key file, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `PROBONO_POLICY_KEY`, `PROBONO_PLATFORM_API_URL`, `OWNER_ACCOUNT_ID`) from the role's connection file, `~/.probono/connections/<role>.json` or `PROBONO_CONNECTION_FILE` (see "Connecting by pairing" in [`agents/tools`](../tools/README.md#connecting-by-pairing)). A setting that is present always wins. A connection file that names a key file it cannot read stops the server at start.
+The server starts with no account. Before it reads its settings it fills every one left empty (`AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` from the key file, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `PROBONO_POLICY_KEY`, `PROBONO_PLATFORM_API_URL`) from the role's connection file, `~/.probono/connections/<role>.json` or `PROBONO_CONNECTION_FILE` (see "Connecting by pairing" in [`agents/tools`](../tools/README.md#connecting-by-pairing)). A setting that is present always wins. A connection file that names a key file it cannot read stops the server at start.
 
 When there is still no `AGENT_ACCOUNT_ID`, the server is **not connected**: its instructions say so, and every tool except these two answers with the refusal `not_connected`, whose next step is to connect:
 

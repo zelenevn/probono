@@ -28,7 +28,7 @@ const DEFAULT_API_URL = 'http://localhost:8087'
 const DEFAULT_SIGNER_URL = 'http://localhost:8081'
 const DEFAULT_WEB_RUNNER_URL = 'http://localhost:8088'
 const DEFAULT_FRONTEND_URL = 'https://probono-lab.app'
-const DEFAULT_PLUGIN_VERSION = '0.5.0'
+const DEFAULT_PLUGIN_VERSION = '0.6.0'
 const MIN_TOKEN_LENGTH = 32
 const defaultStateDir = resolve(import.meta.dirname, '..', '.data')
 

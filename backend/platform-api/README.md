@@ -46,7 +46,7 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | `PLATFORM_FRONTEND_URL` | `https://probono-lab.app` | The platform's address; a new pairing's `url` is `<address>/connect/<code>` |
 | `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | the shared topics | The topics shown in `/config`; the request feed is also read for verification and uploads |
 | `PROBONO_NAME_SOURCE`, `SEPOLIA_RPC_URL` | `ens`, the public RPC | How names are read, as in `agents/tools` |
-| `PROBONO_PLUGIN_VERSION` | `0.5.0` | The plugin version shown in `/config` |
+| `PROBONO_PLUGIN_VERSION` | `0.6.0` | The plugin version shown in `/config` |
 | `PROBONO_PLATFORM_API_URL` | `http://localhost:8087` | Read by the admin's command only: the service it talks to |
 
 Values like `0.0.xxxxx` count as unset. Without `PLATFORM_ADMIN_TOKEN` or `PLATFORM_ALLOWED_ORIGINS` the service refuses to start and names the setting. When the signer's policy key cannot be read, the service logs why, once each time that changes, and never logs the key.

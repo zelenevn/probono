@@ -11,6 +11,44 @@ cd packages/shared && npm install && npm run build
 cd ../../agents/tools && npm install
 ```
 
+## Connecting an agent by pairing
+
+The first way to set an agent up. The agent makes its own key on this machine and a wallet creates its account; no private key leaves the wallet or the machine, and nothing is copied by hand. It works like `gh auth login`:
+
+```sh
+npm run probono -- connect --role donor
+```
+
+1. `connect` generates an ED25519 key and writes it, DER hex, to `agent-<first 16 hex of the public key>.key` in the agent key folder (`--key-dir`, else `PROBONO_AGENT_KEYS_DIR`, else `~/.probono/agent-keys`) with mode 0600, before anything is sent. A folder inside a git work tree is refused.
+2. It opens a pairing on the platform API (`PROBONO_PLATFORM_API_URL`, default `https://probono-platform-api.zlnck.dev`) and prints the link, the code and the fingerprint (the first 16 hex characters of the SHA-256 of the public key), with one warning: continue in the browser only if you started this command yourself and the page shows the same fingerprint.
+3. You open the link and connect a wallet. The page shows what will happen, and the wallet signs one transaction that creates and funds an account whose key is "1 of 2: the agent's key or the wallet's key". The wallet's account pays, so it becomes the owner. The platform API checks this on the Mirror Node before it accepts the account (see "Pairings" in [`backend/platform-api`](../../backend/platform-api/README.md#pairings)).
+4. `connect` reads the pairing every 3 seconds. When the account is set it checks on the Mirror Node itself that the account's key lets its own key sign alone, and refuses to save anything if it does not (`pairing_key_mismatch`). Then it renames the key file to `<account>.key`, reads the signer's address and policy key from the platform API's `/config`, and writes the connection file.
+5. In the same visit you apply for the agent's name with the platform's form. `connect` keeps reading until the name is issued, and writes it into the connection file. It stops at a rejection (`name_rejected`, with the reason), after 15 minutes with no account (`pairing_expired`), or at Ctrl-C. A buyer needs no name, so it stops after the account.
+
+```sh
+npm run probono -- connect --status [--role <role>]
+```
+
+reads the pairing again, finishes a connection whose account arrived after `connect` stopped, writes a newly issued name into the connection file and prints where things stand. It is safe to run any number of times. `connect` refuses when the role already has a connection file (`already_connected`); `--new` pairs again and keeps the old file as `<role>.<time>.json`.
+
+**The connection file**, `~/.probono/connections/<role>.json` or `PROBONO_CONNECTION_FILE`, mode 0600, holds what pairing produced, never the key itself:
+
+```json
+{"role":"donor","accountId":"0.0.11753999","keyFile":"/Users/me/.probono/agent-keys/0.0.11753999.key","ownerAccount":"0.0.11753998","ensName":"kind-donor.donors.probono.eth","platformApiUrl":"https://probono-platform-api.zlnck.dev","policySignerUrl":"https://probono-signer.zlnck.dev","policyKey":"54570ecb…","code":"N2V4-XH4D","pairedAt":"2026-12-06T00:23:26.821Z"}
+```
+
+While a pairing waits for its account, `<role>.pending.json` next to it holds the code, the link, the fingerprint and the key file's path.
+
+**Every command and the tools server fall back to it.** When `AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` (read from `keyFile`), `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `PROBONO_POLICY_KEY` or `PROBONO_PLATFORM_API_URL` is empty, it is taken from the connection file of the configured role: `PROBONO_CONNECTION_FILE` if set, else the file of `AGENT_ROLE`, else the only connection file in `~/.probono/connections` when there is exactly one. A setting that is present always wins, so a setup that sets everything by hand works as before. On the command line the owner commands also take an empty `OWNER_ACCOUNT_ID` from the connection's `ownerAccount`, so `owner-check-agent` works with no settings at all; the tools server never reads an owner setting, and `OWNER_ACCOUNT_KEY` is never filled: the owner's key stays in the wallet.
+
+Pairing moves no money from the agent. Each step (`pairing_started`, `account_saved`, `name_saved`, `account_refused`) is a line of the decision log, `AGENT_DECISION_LOG` or `<AGENT_DATA_DIR or ~/.probono/<role>>/decisions.jsonl`.
+
+Planned next: spending from the owner's wallet through a token allowance, so an agent can pay from funds the owner keeps in the wallet instead of from its own account.
+
+### Setting the account by hand
+
+The manual way still works: create the account with `probono owner-create-agent` (see "Owner commands") or any wallet, and set the variables below.
+
 The payer account is read from the repo-root `.env`, using the names already in `.env.example`:
 
 | Variable | Used by | Notes |
@@ -510,6 +548,10 @@ Every refusal or failure is a `ToolsError` whose `reason` is one of the codes be
 | `swap_unconfirmed` | The Mirror Node does not show the swap yet; it stays pending and counts as swapped; carries the transaction ID and the amount |
 | `swaps_locked` | Another run holds the swap record's lock |
 | `swap_unpublished` | An earlier swap settled but its `treasury.swap` could not be published; no new swap until it is; carries that swap's transaction ID |
+| `already_connected` | `connect` found a connection file for the role; `--new` pairs again |
+| `pairing_expired` | The pairing got no account in 15 minutes |
+| `pairing_key_mismatch` | The account the pairing names does not let the agent's key sign alone, or the pairing names another key; nothing was saved |
+| `name_rejected` | The application attached to the pairing was rejected; the detail carries the reason |
 
 ## Tests
 

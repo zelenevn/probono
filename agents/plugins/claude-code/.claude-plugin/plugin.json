@@ -1,6 +1,6 @@
 {
   "name": "probono",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Agent tools for Probono, the market where donors fund AI compute for research labs: a lab agent opens and spends grants, a donor agent checks and funds them. Every limit is enforced in the tools; keys stay on this machine.",
   "author": {
     "name": "Probono"

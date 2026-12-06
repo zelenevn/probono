@@ -8,7 +8,7 @@ import { labTools } from './lab-tools.ts'
 import { pairingTools } from './pairing-tools.ts'
 import { callTool, type Runtime, type ToolSpec } from './tools.ts'
 
-export const SERVER_VERSION = '0.5.0'
+export const SERVER_VERSION = '0.6.0'
 
 export const toolsByRole: Record<Role, readonly ToolSpec[]> = {
   lab: [...labTools, ...pairingTools],

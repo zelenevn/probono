@@ -16,6 +16,7 @@ import {
   ownerUsage,
   parseOwnerArgs,
   runOwnerCommand,
+  withConnectionOwner,
 } from './cli-owner.ts'
 import {
   assertTestnet,
@@ -184,6 +185,7 @@ export async function runConnectedCli(
   let env: OwnerContext['env']
   try {
     env = connectedEnv(context.env, place)
+    if (ownerCommands.has(args[0] ?? '')) env = withConnectionOwner(env, place)
   } catch (error) {
     return reportFailure(error, context, usage)
   }

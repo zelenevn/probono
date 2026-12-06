@@ -69,8 +69,8 @@ describe('connectedEnv', () => {
       POLICY_SIGNER_URL: 'https://signer.example',
       PROBONO_POLICY_KEY: 'ab'.repeat(32),
       PROBONO_PLATFORM_API_URL: 'http://127.0.0.1:8087',
-      OWNER_ACCOUNT_ID: '0.0.7000',
     })
+    expect(env.OWNER_ACCOUNT_ID).toBeUndefined()
     expect(env.OWNER_ACCOUNT_KEY).toBeUndefined()
   })
 
@@ -84,7 +84,6 @@ describe('connectedEnv', () => {
       POLICY_SIGNER_URL: 'http://localhost:8081',
       PROBONO_POLICY_KEY: 'cd'.repeat(32),
       PROBONO_PLATFORM_API_URL: 'https://platform.example',
-      OWNER_ACCOUNT_ID: '0.0.43',
     }
     expect(connectedEnv(present, { dir })).toEqual(present)
   })
@@ -119,7 +118,7 @@ describe('connectedEnv', () => {
     expect(activeConnectionPath({}, { dir })).toBeNull()
   })
 
-  it('lets a command run on the connection alone', async () => {
+  it('lets an owner command read the owner account from the connection, on the command line only', async () => {
     const path = join(dir, 'donor.json')
     await writeConnection(path, connection())
     const out: string[] = []

@@ -45,6 +45,7 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 | `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` | for the platform API | The admin token (32+ characters) and the frontend's origins, comma-separated; without either only the platform API fails to start. `PLATFORM_API_PUBLIC_URL`, `POLICY_SIGNER_PUBLIC_URL` and `WEB_RUNNER_URL` have defaults in `compose.yaml` |
 | `WEB_RUNNER_ALLOWED_ORIGINS`, `PROBONO_POLICY_KEY` | for the web runner | The platform's origins, comma-separated, and the policy public key as raw hex (the signer's `GET /policy-key`); it also uses `POLICY_SIGNER_TOKEN`. Without them only the web runner fails to start |
+| `PLATFORM_FRONTEND_URL` | no | The platform's address, default `https://probono-lab.app` in `compose.yaml`; a pairing's link is `<address>/connect/<code>` |
 
 A change to a variable takes effect at the next deploy (Dokploy → Deploy, or run the workflow).
 

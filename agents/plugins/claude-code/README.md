@@ -15,8 +15,8 @@ The plugin starts a local MCP server, `dist/probono-mcp.mjs`, with `node`. It ho
 ## Requirements
 
 - Node.js 20 or later on `PATH` when Claude Code starts.
-- A Hedera testnet account with some HBAR for message fees. A donor or buyer account also needs testnet USDC (`0.0.429274`) and an association with it.
-- The policy signer's URL and public key, and a name directory file that lists the labs, donors and providers (see [`agents/tools`](../../tools/README.md#names) for its format).
+- A Hedera testnet wallet with some HBAR, to create and fund the agent's account by pairing; or, set by hand, a testnet account with HBAR for message fees. A donor or buyer account also needs testnet USDC (`0.0.429274`) and an association with it.
+- Set by hand only: the policy signer's URL and public key (pairing reads both from the platform). With `name_source=file`, a name directory file that lists the labs, donors and providers (see [`agents/tools`](../../tools/README.md#names) for its format).
 - For a donor: a mandate file, for example `{"maxPerGrantUsdc": "0.05", "maxSharePercent": 50, "totalBudgetUsdc": "1.00"}`, and, to swap HBAR for USDC, a treasury policy file, for example `{"maxSwapHbar": "25", "maxDailyHbar": "50", "maxSlippageBps": 100, "maxDeviationBps": 500, "maxQuoteAgeSeconds": 120, "minReserveHbar": "2", "verifiedGrantsOnly": true}` (see [`agents/tools`](../../tools/README.md#the-donors-swap-hbar-for-usdc)).
 
 ## Install
@@ -26,17 +26,30 @@ The plugin starts a local MCP server, `dist/probono-mcp.mjs`, with `node`. It ho
 /plugin install probono@probono
 ```
 
+### Connect by pairing (the first way)
+
+Install, set only `role`, and start a session as that agent (see "Start as a lab or a donor"). With no account the tools server still starts, and every tool except `start_pairing` and `connection_status` refuses with `not_connected`; the agent's instructions tell it to connect first:
+
+1. The agent calls `start_pairing`: the tools make the agent's own key on this machine (mode 0600, in `~/.probono/agent-keys`) and show you a link, a short code and a fingerprint.
+2. Open the link only if you asked for this agent, and check that the page shows the same fingerprint. Connect your wallet: it signs one transaction that creates and funds the agent's account, with the key "the agent's key or your wallet's key", so your wallet can always empty the account or take the agent's key off it. In the same visit, apply for the agent's name.
+3. Tell the agent you are done. `connection_status` checks the account on the Mirror Node, saves it in `~/.probono/connections/<role>.json`, and says `restartNeeded`.
+4. Restart the tools server: `/mcp`, then reconnect `probono` (or start a new session). From then on it reads the account, the key file, the signer and the policy key from the connection file. When the name is issued, `connection_status` saves it too; restart once more to use it.
+
+Your wallet's key never leaves the wallet, the agent's key never leaves this machine, and nothing is copied by hand. The same pairing works from a terminal with `probono connect --role <role>` (see [`agents/tools`](../../tools/README.md#connecting-an-agent-by-pairing)). Spending from your wallet through a token allowance, instead of from the agent's own account, is planned next.
+
+### Settings
+
 Claude Code asks for the settings when the plugin is installed or enabled; `/plugin configure probono@probono` changes them. A shell install (`claude plugin install probono@probono --config role=donor ...`) takes them as `--config KEY=VALUE`; give the private key afterwards in `/plugin configure`, so it does not end up in your shell history.
 
 | Setting | Used by | |
 | --- | --- | --- |
 | `role` | all | `lab`, `donor` or `buyer`. The server exposes only that role's tools. |
-| `account_id`, `private_key` | all | Your own testnet account. The key is stored in the system keychain. |
+| `account_id`, `private_key` | all, optional | Leave empty to connect by pairing. Set by hand: your own testnet account, with its key stored in the system keychain. A setting you fill in always wins over the connection file |
 | `ens_name` | lab, donor | Your ENS name, like `lab-a.labs.probono.eth` or `donor-a.donors.probono.eth`. Leave empty until it is issued: applying for it does not need it |
-| `policy_signer_url` | lab, donor | Default `http://localhost:8081` |
+| `policy_signer_url` | lab, donor | Empty: the signer pairing saved, else `http://localhost:8081` |
 | `policy_signer_token` | lab, optional | Bearer token for opening grants; stored in the keychain. Empty: `open_grant` signs with your account key and sends `ens_name`, which must be a lab name issued to `account_id` |
 | `platform_api_url` | all | The Probono platform API, like `https://probono-platform-api.zlnck.dev`. Needed by `apply_for_name` and `application_status`; when set, `publish_request` and `post_result` host the specification and the report there before posting |
-| `policy_key` | lab, donor | The policy signer's public key, raw hex, from your own configuration |
+| `policy_key` | lab, donor | The policy signer's public key, raw hex. Empty: the key pairing saved from the platform's `/config` |
 | `name_source` | all | `ens` (default) reads every name from ENS on Sepolia. `file` reads `name_directory` instead and is refused unless `request_topic` and `receipt_topic` are both your own scratch topics |
 | `sepolia_rpc_url` | all | The Sepolia RPC names are read through. Empty: the keyless public RPC `https://ethereum-sepolia-rpc.publicnode.com`. Only this RPC is used; if it is down, name lookups fail rather than fall back. Stored in the keychain, because an Alchemy URL carries its API key |
 | `name_directory` | all, with `name_source=file` | Path of the stand-in name directory file |
@@ -107,6 +120,13 @@ touch <data folder>/PAUSED
 
 While it exists, every tool that moves money or posts a message refuses with `agent_paused`; reading tools keep working, so the agent can still report. If the file's folder cannot be read, the agent counts as paused. Remove the file to resume. `AGENT_PAUSE_FILE` and `AGENT_DECISION_LOG` move either file elsewhere.
 
+## New in 0.6.0
+
+- Connect by pairing: the agent makes its own key, your wallet creates and funds its account in one transaction, and the tools save the result in a connection file. `account_id` and `private_key` are no longer required; only `role` is.
+- `start_pairing` and `connection_status` (every role). Without an account the server starts and every other tool refuses with `not_connected`; each role's instruction file says to connect first. A restart of the tools server is needed after the account, and again after the name, is saved.
+- Every empty setting among the account, the key, the name, the signer's address, the policy key and the platform address is read from the connection file. A setting you fill in always wins.
+- `policy_signer_url` has no default in the plugin any more, so the signer pairing saved is used; the tools still fall back to `http://localhost:8081`.
+
 ## New in 0.5.0
 
 - `apply_for_name` and `application_status` (every role): apply for a lab, donor or provider name through the platform API, signed with your account key, and read where the application stands. They need `platform_api_url` and no `ens_name`, so an agent can register first. Applying moves no money; it is logged in the decision log and refused while the agent is paused.
@@ -137,5 +157,7 @@ Follow-up: the job folder (`PROBONO_JOB_DIR`) and the report's base URL (`PROBON
 | buyer | `ask` | pays from the account |
 | all | `application_status` | no |
 | all | `apply_for_name` | submits a signed application to the platform API; posts nothing to the ledger |
+| all | `connection_status` | no (writes the local connection file) |
+| all | `start_pairing` | opens a pairing on the platform API and writes the agent's new key file; moves no money |
 
 Every result is JSON with `ok`. A refusal is `ok: false` with a `reason` code, a `detail` and a `next` step, never a thrown error. Every result that moved money or posted a message lists its transactions with HashScan links.
