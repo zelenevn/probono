@@ -1,7 +1,8 @@
-/* /connect/:code: connect an agent to a wallet. Steps as on the apply screens. */
+/* /connect/:code: connect an agent to a wallet. One column; the steps are a timeline where only
+   the current step opens as a card, done steps shrink to a line and later steps wait quietly. */
 .page {
   gap: var(--space-8);
-  max-width: 760px;
+  max-width: 720px;
 }
 
 .intro {
@@ -12,36 +13,159 @@
 
 .lede {
   margin: 0;
-  max-width: 62ch;
+  max-width: 58ch;
   font-size: 1.125rem;
   color: var(--color-text-muted);
 }
 
+.meta {
+  margin: var(--space-1) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.metaRole {
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--tone-accent-bg);
+  border: 1px solid var(--tone-accent-border);
+  color: var(--color-link);
+  font-weight: var(--weight-medium);
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  color: var(--color-text);
+}
+
+/* Timeline */
 .steps {
+  position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-5);
+}
+
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* The rail between markers. */
+.step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(1rem - 1px);
+  top: 2.25rem;
+  bottom: calc(-1 * var(--space-5) + 0.25rem);
+  width: 2px;
+  background: var(--color-border);
+}
+
+.step[data-state="done"]:not(:last-child)::after {
+  background: var(--color-link);
+}
+
+.marker {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-border-strong);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.step[data-state="current"] .marker {
+  border-color: var(--color-link);
+  background: var(--color-link);
+  color: var(--color-bg);
+}
+
+.step[data-state="done"] .marker {
+  border-color: var(--color-link);
+  color: var(--color-link);
+}
+
+.stepMain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: 0.25rem;
+}
+
+.stepTitle {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: 1.5;
+}
+
+.step[data-state="later"] .stepTitle {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-medium);
 }
 
 .stepBody {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
 }
 
 .stepBody > p {
   margin: 0;
 }
 
-.step[data-state="done"] {
-  opacity: 0.85;
+.step[data-state="later"] .stepBody,
+.step[data-state="later"] .stepBody p {
+  color: var(--color-text-subtle);
 }
 
-.step[data-state="later"] {
-  opacity: 0.6;
+.stepCard {
+  margin-top: var(--space-2);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  font-size: var(--text-base);
+  color: var(--color-text);
+}
+
+/* Step 1: the fingerprint is the thing to compare, so it is the largest thing on the page. */
+.print {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  border: 1px dashed var(--color-border-strong);
+}
+
+.printLabel {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
 }
 
 .fingerprint {
@@ -49,15 +173,47 @@
   font-family: var(--font-mono);
   font-variant-ligatures: none;
   /* 19 characters on one line: a broken group is easy to misread. */
-  font-size: clamp(1.25rem, 0.9rem + 2vw, 2.25rem);
-  letter-spacing: 0.04em;
+  font-size: clamp(1.25rem, 0.8rem + 2.4vw, 2.5rem);
+  letter-spacing: 0.05em;
   white-space: nowrap;
   color: var(--color-text);
 }
 
-.code {
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
+.printHint {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.warn {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--tone-warning-border);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.check {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+}
+
+.check:has(input:checked) {
+  border-color: var(--color-link);
+  background: var(--tone-accent-bg);
+}
+
+.check input {
+  margin-top: 4px;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--color-link);
 }
 
 .points {
@@ -72,15 +228,43 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  max-width: 48ch;
+}
+
+.amount :global(.pb-input-group) {
   max-width: 260px;
 }
 
-.check {
+.checkSmall {
   display: flex;
   gap: var(--space-2);
-  align-items: flex-start;
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
 }
 
-.check input {
-  margin-top: 4px;
+.checkSmall input {
+  accent-color: var(--color-link);
+}
+
+/* The signing summary already sits in the step card: drop its own box so cards do not nest. */
+.stepCard :global([data-testid="confirm-transaction"]) {
+  margin-top: var(--space-5);
+  padding: var(--space-5) 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.stepCard :global([data-testid="confirm-transaction"] .pb-title) {
+  font-size: var(--text-2xl);
+}
+
+@media (max-width: 560px) {
+  .stepCard {
+    padding: var(--space-4);
+  }
 }

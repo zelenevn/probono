@@ -10,7 +10,6 @@ import { Page } from '../../shared/ui/Page'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { ExecutedTransaction } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import a from '../applications/Apply.module.css'
 import { useApplication } from '../applications/queries'
 import { StatusCard } from '../applications/StatusCard'
 import { readAgentAccount } from '../owner/account'
@@ -176,8 +175,15 @@ function Steps({ pairing }: { pairing: Pairing }) {
         <p className="pb-eyebrow">Connect an agent</p>
         <h1 className="pb-title">Give your {role} agent its own account</h1>
         <p className={s.lede}>
-          Your wallet signs one transaction that creates the agent’s account. The wallet’s key stays
-          in the wallet and the agent’s key on its machine; nothing is copied by hand.
+          Your wallet signs one transaction that creates the agent’s account. Your key stays in your
+          wallet, the agent’s key on its machine.
+        </p>
+        <p className={s.meta}>
+          <span className={s.metaRole}>{role.charAt(0).toUpperCase() + role.slice(1)} agent</span>
+          <span>
+            Code <span className={s.code}>{pairing.code}</span>
+          </span>
+          {pairing.status === 'waiting' && <span>Expires {formatDayTime(pairing.expiresAt)}</span>}
         </p>
       </header>
 
@@ -193,7 +199,12 @@ function Steps({ pairing }: { pairing: Pairing }) {
 
       <ol className={s.steps}>
         <Step n={1} title="Check the code" state={state('check')}>
-          <CodeCheck pairing={pairing} confirmed={confirmed} onConfirm={setConfirmed} />
+          <CodeCheck
+            pairing={pairing}
+            confirmed={confirmed}
+            onConfirm={setConfirmed}
+            compact={state('check') === 'done'}
+          />
         </Step>
 
         <Step n={2} title="Your wallet" state={state('wallet')}>
@@ -278,20 +289,22 @@ function Step({
   const headingId = useId()
   return (
     <li
-      className={`pb-card pb-card--boxed ${s.step}`}
+      className={s.step}
       data-state={state}
       aria-labelledby={headingId}
       aria-current={state === 'current' ? 'step' : undefined}
     >
-      <div className={a.stepHead}>
-        <span className={a.step} aria-hidden="true">
-          {state === 'done' ? '✓' : n}
-        </span>
-        <h2 id={headingId} className="pb-card__title">
+      <span className={s.marker} aria-hidden="true">
+        {state === 'done' ? '✓' : n}
+      </span>
+      <div className={s.stepMain}>
+        <h2 id={headingId} className={s.stepTitle}>
           {title}
         </h2>
+        <div className={state === 'current' ? `${s.stepBody} ${s.stepCard}` : s.stepBody}>
+          {children}
+        </div>
       </div>
-      <div className={s.stepBody}>{children}</div>
     </li>
   )
 }
@@ -311,54 +324,53 @@ function CodeCheck({
   pairing,
   confirmed,
   onConfirm,
+  compact = false,
 }: {
   pairing: Pairing
   confirmed: boolean
   onConfirm: (yes: boolean) => void
+  /** Checked and passed: one line with the fingerprint, the box still there to undo. */
+  compact?: boolean
 }) {
   const checkId = useId()
+  const box = pairing.status === 'waiting' && (
+    <label className={compact ? s.checkSmall : s.check} htmlFor={checkId}>
+      <input
+        id={checkId}
+        type="checkbox"
+        checked={confirmed}
+        onChange={(e) => onConfirm(e.target.checked)}
+      />
+      <span>I started this connection and my terminal shows the same fingerprint.</span>
+    </label>
+  )
+  if (compact)
+    return (
+      <>
+        <p>
+          Fingerprint{' '}
+          <span className={s.code} data-testid="fingerprint">
+            {pairing.fingerprint}
+          </span>{' '}
+          matches your terminal.
+        </p>
+        {box}
+      </>
+    )
   return (
     <>
-      <dl className="pb-facts">
-        <div>
-          <dt>Role</dt>
-          <dd>{ROLE_NAMES[pairing.role]}</dd>
-        </div>
-        <div>
-          <dt>Code</dt>
-          <dd className={s.code}>{pairing.code}</dd>
-        </div>
-        {pairing.status === 'waiting' && (
-          <div>
-            <dt>Expires</dt>
-            <dd>{formatDayTime(pairing.expiresAt)}</dd>
-          </div>
-        )}
-      </dl>
-      <div>
-        <p className="pb-eyebrow">Agent key fingerprint</p>
+      <div className={s.print}>
+        <p className={s.printLabel}>Agent key fingerprint</p>
         <p className={s.fingerprint} data-testid="fingerprint">
           {pairing.fingerprint}
         </p>
+        <p className={s.printHint}>Your agent’s terminal shows the same four groups.</p>
       </div>
-      <p className="pb-notice" role="note">
-        <span>
-          Continue only if you ran <span className="mono">probono connect</span> yourself and your
-          terminal shows this same fingerprint. Whoever holds the agent’s key can spend from the
-          account created here, so never use a link someone sent you.
-        </span>
+      <p className={s.warn}>
+        Continue only if your own agent printed this link. Whoever holds the agent’s key can spend
+        from the account created here, so never use a link someone sent you.
       </p>
-      {pairing.status === 'waiting' && (
-        <label className={s.check} htmlFor={checkId}>
-          <input
-            id={checkId}
-            type="checkbox"
-            checked={confirmed}
-            onChange={(e) => onConfirm(e.target.checked)}
-          />
-          <span>I started this connection and my terminal shows the same fingerprint.</span>
-        </label>
-      )}
+      {box}
     </>
   )
 }
