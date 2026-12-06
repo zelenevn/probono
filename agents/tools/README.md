@@ -470,6 +470,7 @@ From the Mirror Node, not from the agent's own records. The profit is counted ov
 - The gateway writes a zero model hash in its receipts today, so the auditor cannot check an open model the agent starts.
 - One model at a time, one machine, no detection of a GPU beyond what the model server reports.
 - The agent does not stop a node that has become unprofitable; it reports `idle` and leaves the choice to its owner.
+- The earnings report counts what the provider's account received since the decision was applied. It cannot tell two gateways on one account apart: on the local stack the node shares its account with the stack's own gateway, so a credit in the window can come from either.
 
 ## Applying for a name
 

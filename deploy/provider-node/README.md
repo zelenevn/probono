@@ -40,3 +40,4 @@ After the model changed, the market finds it under the provider's name only when
 - One model at a time, on one machine. The node knows the machine through what Ollama reports; it detects no GPU beyond that.
 - The gateway writes a zero model hash in its receipts today, so the auditor cannot check which open model answered.
 - `costPerHourUsdc` is your own figure. Only revenue and fees are ledger facts.
+- The earnings report counts what the provider's account received since the decision was applied. It cannot tell two gateways on one account apart: on the local stack the node shares its account with the stack's own gateway, so a credit in the window can come from either.
