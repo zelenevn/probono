@@ -64,9 +64,9 @@ export function pairingErrorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
   switch (error.code) {
     case 'pairing_unknown':
-      return 'There is no connection with this code. Check the link, or run the command again for a new one.'
+      return 'There is no connection with this code. Check the link, or ask your agent for a new one.'
     case 'pairing_expired':
-      return 'This code has expired: codes last 15 minutes. Run the command again for a new link.'
+      return 'This code has expired: codes last 15 minutes. Ask your agent for a new link.'
     case 'pairing_state':
       return `This connection has already moved on: ${error.message}`
     case 'account_mismatch':
@@ -77,7 +77,7 @@ export function pairingErrorText(error: unknown): string {
       return `The request was refused: ${error.message}`
     default:
       if (error.status === 502)
-        return 'The service could not read the Mirror Node just now. This is not your fault; try again in a moment.'
+        return 'The service could not read the Hedera ledger just now. Try again in a moment.'
       return error.message || 'The service did not answer as expected.'
   }
 }

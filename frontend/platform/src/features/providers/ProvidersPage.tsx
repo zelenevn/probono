@@ -25,12 +25,8 @@ const PROVIDERS_NAME = `providers.${ENS_PARENT}`
 const ENS_APP_PROVIDERS = `https://sepolia.app.ens.domains/${PROVIDERS_NAME}`
 
 function readAtLabel(data: ProviderDirectory, updatedAt: number) {
-  if (data.blockNumber === null) return 'Sample data, not read from Sepolia.'
-  const block = data.blockNumber.toLocaleString('en-US')
-  const at = formatTime(updatedAt)
-  return data.readAt === 'block'
-    ? `Read at Sepolia block ${block}, ${at}.`
-    : `Read from the Sepolia chain head at block ${block}, ${at}.`
+  if (data.blockNumber === null) return 'Sample data, not read from ENS.'
+  return `Read from ENS at ${formatTime(updatedAt)}.`
 }
 
 export function ProvidersPage() {
@@ -62,8 +58,8 @@ export function ProvidersPage() {
         <div className={s.intro}>
           <h1 className="pb-title">Providers</h1>
           <p className={s.lede}>
-            Labs pay providers approved under <span className="mono">{PROVIDERS_NAME}</span>. Each
-            row is read live from the provider's ENS records on Sepolia.
+            Model providers under <span className="mono">{PROVIDERS_NAME}</span>, read live from
+            their ENS records. A grant pays a provider only while its status is Active.
           </p>
         </div>
         <aside className={s.join} aria-labelledby="join-title">
@@ -71,8 +67,8 @@ export function ProvidersPage() {
             Run a model gateway?
           </h2>
           <p className={s.joinText}>
-            Get listed here and paid in USDC per call. Apply with your Hedera wallet; a person
-            reviews every provider.
+            Get listed here and paid in USDC for each call. Apply with your Hedera wallet; a person
+            reviews every application.
           </p>
           <Link className="pb-btn pb-btn--primary" to="/providers/apply">
             Apply as a provider <ArrowRight />
@@ -154,8 +150,8 @@ export function ProvidersPage() {
       </QueryState>
 
       <p className={s.note}>
-        Past payments keep the name and account the provider had when it was paid. This page always
-        shows current records.
+        This page shows current records. A past payment always shows the account that was paid, even
+        if the provider has changed it since.
       </p>
     </Page>
   )
@@ -165,12 +161,8 @@ export function ProvidersPage() {
 function EmptyDirectory() {
   return (
     <div className={s.empty}>
-      <h2 className="pb-card__title">No providers admitted yet</h2>
-      <p className={s.muted}>
-        The operator admits a provider by writing its records under{' '}
-        <span className="mono">{PROVIDERS_NAME}</span> and adding its label to the{' '}
-        <span className="mono">agent-index</span> record there. That record is empty right now.
-      </p>
+      <h2 className="pb-card__title">No providers listed yet</h2>
+      <p className={s.muted}>A provider is listed here once a person approves its application.</p>
       <ExtLink href={ENS_APP_PROVIDERS}>View {PROVIDERS_NAME} in the ENS app</ExtLink>
     </div>
   )
@@ -180,9 +172,7 @@ function ProviderTable({ providers }: { providers: ProviderEntry[] }) {
   return (
     <div className={s.tableBox}>
       <table className={s.table}>
-        <caption className="pb-visually-hidden">
-          Approved providers and their current records
-        </caption>
+        <caption className="pb-visually-hidden">Listed providers and their current records</caption>
         <thead>
           <tr>
             <th scope="col">ENS name</th>

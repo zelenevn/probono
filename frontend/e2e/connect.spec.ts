@@ -76,11 +76,11 @@ test('a donor agent gets its account; the name comes after a first gift', async 
   await page.getByRole('button', { name: 'Create the account' }).click()
   const done = step(page, 'Done')
   await expect(done).toContainText('You can go back to the terminal now')
-  await expect(done).toContainText('Donor names come after a first gift')
+  await expect(done).toContainText('needs a donor name before it can give')
   await expect(page.getByRole('heading', { name: 'Apply for the agent’s name' })).toHaveCount(0)
 })
 
-test('expired, unknown and malformed codes say to run the command again', async ({ page }) => {
+test('expired, unknown and malformed codes say to ask the agent again', async ({ page }) => {
   await page.goto(`${platform}/connect/XPRD-7F3K`)
   await expect(page.getByRole('heading', { level: 1, name: 'This code has expired' })).toBeVisible()
   await page.goto(`${platform}/connect/ZZZZ-7F3K`)
@@ -91,7 +91,7 @@ test('expired, unknown and malformed codes say to run the command again', async 
   await expect(
     page.getByRole('heading', { level: 1, name: 'This is not a connection code' }),
   ).toBeVisible()
-  await expect(page.getByText('probono connect').first()).toBeVisible()
+  await expect(page.getByText('Ask your agent to connect again').first()).toBeVisible()
 })
 
 test('a code about to expire, one used by another wallet, and a refused account', async ({

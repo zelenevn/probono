@@ -51,18 +51,13 @@ export function ConnectPage() {
   if (!platformApiConfigured())
     return (
       <Problem title="Connecting is not available here">
-        The platform API is not configured on this deployment, so the connection cannot be read.
+        This deployment cannot read connections.
       </Problem>
     )
   return <Connect code={code} />
 }
 
-const RERUN = (
-  <>
-    Run <span className="mono">probono connect</span> again on the machine where your agent runs,
-    and open the new link it prints.
-  </>
-)
+const RERUN = <>Ask your agent to connect again, and open the new link it shows.</>
 
 function Problem({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -191,8 +186,8 @@ function Steps({ pairing }: { pairing: Pairing }) {
         <p className="pb-notice" role="note" data-testid="used-elsewhere">
           <span>
             This code already has an agent account, {pairing.accountId}, owned by{' '}
-            {pairing.ownerAccount}. If you did not create it, do not continue here: run{' '}
-            <span className="mono">probono connect</span> again for a new code.
+            {pairing.ownerAccount}. If you did not create it, stop: do not let your agent use this
+            connection, and start a new one.
           </span>
         </p>
       )}
@@ -213,7 +208,7 @@ function Steps({ pairing }: { pairing: Pairing }) {
               Connected as <span className="mono">{wallet.accountId}</span>.
             </p>
           ) : (
-            <ConnectWallet why="The wallet pays for the agent’s account and becomes its owner: its key can always withdraw the funds or take the agent’s key off." />
+            <ConnectWallet why="The wallet pays for the agent’s account and becomes its owner: its key can withdraw the funds or remove the agent’s key." />
           )}
         </Step>
 
@@ -239,7 +234,7 @@ function Steps({ pairing }: { pairing: Pairing }) {
           ) : step.kind === 'create' ? (
             <p className="pb-hint">The agent learns its account as soon as it is created.</p>
           ) : (
-            <p>The agent has its account; it picks it up by itself.</p>
+            <p>The agent has its account.</p>
           )}
         </Step>
 
@@ -413,8 +408,8 @@ function CreateAccount({
   if (tooLate)
     return (
       <p className="pb-error" role="alert">
-        This code expires in less than three minutes, too soon to create the account safely. Run{' '}
-        <span className="mono">probono connect</span> again and open the new link.
+        This code expires in less than three minutes, too soon to create the account safely. Once it
+        has expired, ask your agent for a new link.
       </p>
     )
 
@@ -426,8 +421,8 @@ function CreateAccount({
       <ul className={s.points}>
         <li>A new Hedera account is created for your agent.</li>
         <li>
-          Either the agent’s key or your wallet can control it. You can withdraw its funds or take
-          the agent’s key off at any time, on the <Link to="/owner">owner page</Link>.
+          Either the agent’s key or your wallet’s key can sign for it alone. You can withdraw its
+          funds or remove the agent’s key on the <Link to="/owner">owner page</Link>.
         </li>
         <li>The HBAR below moves from your wallet to the new account.</li>
       </ul>
@@ -454,7 +449,7 @@ function CreateAccount({
         {!amount.ok && <p className="pb-error">{amount.error}</p>}
       </div>
       {walletKey.isPending ? (
-        <p className="pb-hint">Reading your wallet’s key on the Mirror Node…</p>
+        <p className="pb-hint">Reading your wallet’s key…</p>
       ) : walletKey.isError ? (
         <p className="pb-error" role="alert">
           Could not read your wallet account: {walletKey.error.message}{' '}
@@ -533,7 +528,7 @@ function Attach({
       </p>
     ) : (
       <p className="pb-hint" role="status">
-        Waiting for the Mirror Node to show the new account…
+        Waiting for Hedera to show the new account…
       </p>
     )
 
@@ -604,19 +599,21 @@ function Done({
     <>
       <p className="pb-notice" data-tone="success" role="status">
         <span>
-          You can go back to the terminal now: the agent picks up its account by itself
-          {applicationId ? ', and its name once a person approves it' : ''}.
+          You can go back to the terminal now: tell your agent you are done, and it picks up its
+          account{applicationId ? ', and its name once a person approves it' : ''}.
         </span>
       </p>
       {pairing.role === 'donor' && (
         <p>
-          Donor names come after a first gift: once the agent has given, apply for its name on{' '}
-          <Link to="/donor/apply">the donor page</Link>. A person reviews every donor name.
+          Your agent needs a donor name before it can give: it asks you for one and applies, or you
+          can apply on <Link to="/donor/apply">the donor page</Link> with its account, {accountId}.
+          A person reviews every donor name. Once it is issued, set it as{' '}
+          <span className="mono">ens_name</span> in the plugin settings.
         </p>
       )}
       {applicationId && <ApplicationStatus id={applicationId} />}
       <p>
-        Manage the agent, withdraw its funds or take its key off on the{' '}
+        Withdraw its funds or remove its key on the{' '}
         <Link to={`/owner?account=${encodeURIComponent(accountId)}`}>owner page</Link>.
       </p>
     </>

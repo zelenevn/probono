@@ -32,9 +32,9 @@ export function formatFile(mediaType: string, sizeBytes: number): string {
   return `${kind}, ${size}`
 }
 
-/** "PDF, 2.4 MB" when the file is known, else "Result file" for a live result link. */
+/** "PDF, 2.4 MB" when the file is known, else "report file" for a live report link. */
 export const formatFileOr = (mediaType: string | null, sizeBytes: number | null) =>
-  mediaType !== null && sizeBytes !== null ? formatFile(mediaType, sizeBytes) : 'result file'
+  mediaType !== null && sizeBytes !== null ? formatFile(mediaType, sizeBytes) : 'report file'
 
 /**
  * A link target from a public message, or null. Anyone can post on HCS, so only http(s) URLs and

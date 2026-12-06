@@ -41,6 +41,10 @@ export class IndexerError extends Error {
 
 export async function get<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${env.indexerUrl}${path}`, { signal })
-  if (!res.ok) throw new IndexerError(`Indexer responded ${res.status} for ${path}`, res.status)
-  return schema.parse(await res.json())
+  if (!res.ok) throw new IndexerError(`The service answered ${res.status}.`, res.status)
+  const parsed = schema.safeParse(await res.json())
+  if (parsed.success) return parsed.data
+  // The schema's own message is a JSON dump: keep it for the console, not the page.
+  console.warn(`Unexpected answer from ${path}`, parsed.error)
+  throw new IndexerError('The service sent an answer this page cannot read.')
 }

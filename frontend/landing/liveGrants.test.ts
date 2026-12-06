@@ -39,6 +39,10 @@ describe('cardState', () => {
       cardState(grant({ result: { consensusTimestamp: '1796500000.1' } }), 5_000_000n, now),
     ).toBe('closed')
     expect(cardState(grant({ fundBy: nowS - 1 }), 1n, now)).toBe('expired')
+    // Closed by the signer short of its budget: the gifts went back.
+    const closed = { closed: { consensusTimestamp: '1796500000.1' } }
+    expect(cardState(grant(closed), 1n, now)).toBe('expired')
+    expect(cardState(grant(closed), 5_000_000n, now)).toBe('closed')
   })
 })
 

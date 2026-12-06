@@ -22,7 +22,7 @@ export async function checkFileHash(
     return {
       state: 'unreachable',
       reason:
-        'The address did not answer, or its server does not let a browser read the file (CORS). The hash could not be checked.',
+        'The address did not answer, or its server does not let a browser read the file. The hash could not be checked.',
     }
   }
   if (!response.ok) {

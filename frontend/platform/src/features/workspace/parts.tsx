@@ -104,7 +104,7 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
 
 const STATE_LABEL: Record<SignerState, string> = {
   awaiting_request: 'Waiting for the request',
-  open: 'Collecting funds',
+  open: 'Raising funds',
   active: 'Active',
   closed: 'Closed',
   expired: 'Expired',
@@ -176,14 +176,14 @@ export function RunnerFacts() {
   return (
     <section className={s.facts} aria-labelledby={headingId}>
       <h2 id={headingId} className={s.factsTitle}>
-        How the web runner works
+        How the workspace works
       </h2>
       <dl className={s.factList}>
         <div>
           <dt>Calls need no signature</dt>
           <dd>
-            Probono’s web runner keeps one key per grant. It moves only that grant’s money, with the
-            policy signer’s approval and only within the plan.
+            Probono keeps a key for each grant opened here. It moves only that grant’s money, and
+            only within the plan.
           </dd>
         </div>
         <div>

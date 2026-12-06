@@ -76,7 +76,7 @@ export function DonorNameStatus({ name }: { name: DonorName }) {
         {name.state === 'unknown' && 'Your donor name could not be read right now. '}
         Gifts count without one. A donor name shows who gave on every grant you fund.
         {name.state === 'none' && name.rejected
-          ? ` Your request for ${name.rejected.ensName} was not approved; you can ask for another name.`
+          ? ` Your application for ${name.rejected.ensName} was not approved; you can apply for another name.`
           : ''}
       </p>
       <p>{REVIEW_NOTE}</p>

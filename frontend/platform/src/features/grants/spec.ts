@@ -13,9 +13,9 @@ export async function readSpec(
   fetchFn: typeof fetch = fetch,
 ): Promise<SpecRead> {
   const response = await fetchFn(url, { signal })
-  if (!response.ok) throw new Error(`The specification answered HTTP ${response.status}.`)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const body = await response.arrayBuffer()
-  if (body.byteLength > MAX_BYTES) throw new Error('The specification is too large to show here.')
+  if (body.byteLength > MAX_BYTES) throw new Error('it is larger than 200 kB')
   const actual = await sha256Hex(body)
   return {
     text: new TextDecoder().decode(body),

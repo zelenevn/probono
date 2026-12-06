@@ -40,7 +40,7 @@ const MANDATE_INPUTS: Input[] = [
 
 const POLICY_INPUTS: Input[] = [
   { field: 'maxSwapHbar', label: 'Largest single swap', affix: 'HBAR', mode: 'decimal' },
-  { field: 'maxDailyHbar', label: 'Swaps per day', affix: 'HBAR', mode: 'decimal' },
+  { field: 'maxDailyHbar', label: 'Most swapped in 24 hours', affix: 'HBAR', mode: 'decimal' },
   { field: 'minReserveHbar', label: 'Keep in reserve', affix: 'HBAR', mode: 'decimal' },
   { field: 'maxSlippageBps', label: 'Slippage limit', affix: 'bps', mode: 'numeric' },
   {
@@ -140,8 +140,8 @@ export function MandateFiles({ install }: { install?: PluginInstall } = {}) {
         Your agent’s limits
       </h3>
       <p className={s.small}>
-        The agent’s tools refuse any gift or swap outside these limits. The most it can ever spend
-        is what you put in its account, and your wallet can take that back at any time.
+        The agent’s tools refuse any gift or swap outside these limits. The setup command also lets
+        one session give up to the total budget and swap up to the 24-hour HBAR limit.
       </p>
 
       <div className={l.budget}>
@@ -236,7 +236,7 @@ export function MandateFiles({ install }: { install?: PluginInstall } = {}) {
             <legend className="pb-label">How much the agent may give</legend>
             <div className={s.fieldGrid}>{MANDATE_INPUTS.map(input)}</div>
             <p className="pb-hint">
-              A gift to one grant stays under both the amount and the share of that grant’s budget.
+              A gift to one grant stays within both the amount and the share of that grant’s budget.
             </p>
           </fieldset>
           <fieldset className={s.fieldset}>
@@ -309,7 +309,7 @@ export function MandateFiles({ install }: { install?: PluginInstall } = {}) {
         <span className="mono">{TREASURY_POLICY_FILE}</span> in{' '}
         <span className="mono">~/.probono</span>
         {install
-          ? ', then installs the Probono plugin from GitHub with these files as its settings. It may say other options are not set: a donor agent needs none of them. Run it again after changing the limits.'
+          ? ', then installs the Probono plugin for Claude Code from GitHub with these files as its settings. It may say other options are not set: leave them empty for now. Run it again after changing the limits.'
           : ' and prints the three settings for the plugin. Run it again after a change.'}
       </p>
 

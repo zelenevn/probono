@@ -37,13 +37,14 @@ export function OwnerPage() {
       <header className={s.header}>
         <h1 className="pb-title">Agent owner</h1>
         <p className={s.lede}>
-          Your agent's account has the key "1 of 2: the agent's key or yours". With your wallet
-          alone you can empty it or take the agent's key off it, whatever the agent does.
+          Your agent's account has a 1-of-2 key: the agent's key or yours, and either can sign
+          alone. With your wallet you can empty the account or remove the agent's key. The agent's
+          tools never change the key.
         </p>
       </header>
       <div className={l.cols}>
         <div className={l.main}>
-          <WalletStep body="Connect the wallet whose key you gave the agent account." />
+          <WalletStep body="Connect the wallet that created your agent's account." />
           <AgentLookup key={agent} initial={agent} onSubmit={(a) => setParams({ account: a })} />
           {agent !== '' && !valid && (
             <p className="pb-error" role="alert">
@@ -159,7 +160,7 @@ function OwnerActions({
           return (
             <p className="pb-notice" role="status">
               Your account {owner} does not have a single ED25519 or ECDSA key, so it cannot be
-              checked against the agent's key.
+              matched to the agent account's key.
             </p>
           )
         const check = checkOwnerKey(agent.key, ownerKey.hex)
@@ -206,7 +207,7 @@ function OwnerActions({
                     })
                   }
                 >
-                  Revoke agent key
+                  Remove agent key
                 </button>
                 {!plan.ok && <span className={s.muted}>{plan.reason}</span>}
               </p>
@@ -222,7 +223,7 @@ function OwnerActions({
                   intent={action.intent}
                   why={
                     action.kind === 'withdraw'
-                      ? 'Moves everything on the agent account to your account. Your wallet pays the fee.'
+                      ? 'Moves all HBAR and USDC on the agent account to your account. Your wallet pays the fee.'
                       : "Sets the agent account's key to your key alone. After it the agent can no longer sign for the account."
                   }
                   phase={tx.phase}

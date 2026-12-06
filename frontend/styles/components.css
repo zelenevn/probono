@@ -191,7 +191,8 @@ textarea.pb-input { min-height: 7.5rem; resize: vertical; line-height: var(--lea
 .pb-nav__brand { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap-target); color: var(--color-text); text-decoration: none; }
 .pb-nav__brand:hover { color: var(--color-text); }
 .pb-nav__brand img { width: 26px; height: 26px; }
-.pb-nav__brand span { font-family: var(--font-brand); font-weight: var(--weight-heavy); font-size: 1.25rem; letter-spacing: -0.03em; }
+/* The brand face sits low in its line box (tall ascent): lift the word so its x-height centres on the planet and the nav links. */
+.pb-nav__brand span { font-family: var(--font-brand); font-weight: var(--weight-heavy); font-size: 1.25rem; letter-spacing: -0.03em; transform: translateY(-0.16em); }
 .pb-nav__links { display: flex; gap: var(--space-5); margin: 0; padding: 0; list-style: none; order: 3; width: 100%; overflow-x: auto; }
 .pb-nav__links a {
   display: inline-flex; align-items: center; min-height: 2.5rem;

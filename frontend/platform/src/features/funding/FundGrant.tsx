@@ -34,7 +34,8 @@ export function FundGrant({ grant }: { grant: GrantDetail }) {
             </h2>
             <p className="pb-hint">
               Funding closes {formatDayTime(grant.fundingDeadline)}. USDC goes from your wallet
-              straight to the grant account; if it falls short of its budget, your gift comes back.
+              straight to the grant account; if the grant falls short of its budget, your gift comes
+              back.
             </p>
           </div>
           <div className={s.actions}>
@@ -67,7 +68,7 @@ function FundingClosed({ grant }: { grant: GrantDetail }) {
     grant.status === 'active'
       ? `It raised ${raised} and the lab is now spending it on the plan.`
       : grant.status === 'closed'
-        ? 'The work is done; money left unspent goes back to its donors.'
+        ? 'The grant has ended; money left unspent goes back to its donors.'
         : 'Its funding window has passed; a transfer now would only be refunded.'
   return (
     <section className={`pb-card ${s.card} ${s.strip}`} aria-labelledby="fund">
@@ -106,9 +107,9 @@ function FundingDialog({ grant, onClose }: { grant: GrantDetail; onClose: () => 
   }
   return (
     <section className={s.dialog} aria-label="Funding">
-      <h3 className={s.step}>1. Check the request</h3>
+      <h3 className={s.step}>1. Check the grant</h3>
       {verification.isPending ? (
-        <p className="pb-hint">Reading the request checks…</p>
+        <p className="pb-hint">Checking the grant…</p>
       ) : verification.isError ? (
         <div className={s.stack}>
           <p className="pb-error" role="alert">
@@ -128,16 +129,14 @@ function FundingDialog({ grant, onClose }: { grant: GrantDetail; onClose: () => 
       ) : (
         <>
           <CheckList
-            label="Request checks"
+            label="Grant checks"
             checks={verification.data.checks.map((c) => ({ ...c, reason: null }))}
             keyOf={(c) => c.id}
             title={(c) => checkTitle(c.id)}
           />
           <p className="pb-hint">
-            Checked {formatDayTime(verification.data.checkedAt)}. These checks confirm who posted
-            the request, that the grant account can only pay out under the signer's rules, that the
-            providers are listed, and that the budget matches the plan. They do not assess
-            scientific merit: whether this request deserves your money is your decision.
+            Checked {formatDayTime(verification.data.checkedAt)}. These checks do not assess
+            scientific merit: whether this grant deserves your money is your decision.
           </p>
           {verification.data.passed ? (
             <Contribute grant={grant} onSent={setGift} />
@@ -159,7 +158,7 @@ function FundingDialog({ grant, onClose }: { grant: GrantDetail; onClose: () => 
 
 const failedChecks = (checks: Array<{ id: string; result: string }>) => {
   const failed = checks.filter((c) => c.result !== 'pass').map((c) => checkTitle(c.id))
-  return failed.length > 0 ? failed.join(', ') : 'the request as a whole'
+  return failed.length > 0 ? failed.join(', ') : 'the grant as a whole'
 }
 
 function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift) => void }) {
@@ -193,7 +192,7 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
       <div className={s.stack}>
         <h3 className={s.step}>2. Connect your wallet</h3>
         {wallet.availability === 'unconfigured' ? (
-          <p className="pb-hint">Wallet sign-in is not configured on this deployment.</p>
+          <p className="pb-hint">Wallet sign-in is not available on this site.</p>
         ) : (
           <p>
             <button
@@ -276,8 +275,8 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
       )}
       {opensGrant && (
         <p className="pb-notice" role="note">
-          This is the first contribution to this grant: your transfer opens the grant account to
-          USDC, which costs you about 1.2 HBAR in fees on top of the amount.
+          This is the first gift to this grant: your transfer opens the grant account to USDC, which
+          costs you about 1.2 HBAR in fees on top of the amount.
         </p>
       )}
 
@@ -332,9 +331,9 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
         </p>
       )}
       <p className="pb-hint">
-        Unused money comes back. If the grant does not reach its budget by the funding deadline, or
-        ends with money unspent, or your transfer arrives above the budget, the policy signer
-        returns the unused part to the account it came from.
+        Unused money comes back to the account it came from: all of it if the grant misses its
+        budget by the funding deadline, your share of what is left when it ends, and any part that
+        arrives above the budget.
       </p>
     </div>
   )
@@ -349,8 +348,7 @@ function WalletFacts({
   balances: ReturnType<typeof useWalletBalances>
   usdc: (v: bigint) => Amount
 }) {
-  if (balances.isPending)
-    return <p className="pb-hint">Reading your balances on the Mirror Node…</p>
+  if (balances.isPending) return <p className="pb-hint">Reading your balances…</p>
   if (balances.isError)
     return (
       <p className="pb-error" role="alert">
@@ -398,7 +396,7 @@ function ReadinessProblem({
 }) {
   const text =
     reason === 'not-associated'
-      ? 'Your account is not associated with USDC, so it holds none to send. Associate USDC in your wallet, then get USDC (or swap HBAR for it once associated).'
+      ? 'Your account is not associated with USDC, so it holds none to send. Associate USDC in your wallet first; then you can swap HBAR for USDC here.'
       : reason === 'short-usdc'
         ? `Your account has ${short !== null ? formatAmount(usdc(short)) : 'too little USDC'} less than this amount. Lower the amount, or swap HBAR for USDC below.`
         : `Keep at least ${formatHbar(feeTinybar.toString())} on the account for the fees.`

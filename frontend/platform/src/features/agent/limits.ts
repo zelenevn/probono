@@ -93,16 +93,22 @@ export function setupCommand(draft: FilesDraft, shell: Shell, install?: PluginIn
   const dir = shell === 'posix' ? `$HOME/${LIMITS_DIR}` : '$d'
   const mandatePath = `${dir}${sep}${MANDATE_FILE}`
   const policyPath = `${dir}${sep}${TREASURY_POLICY_FILE}`
+  // The plugin also caps each session (0.1 USDC and 10 HBAR by default), which would stop the
+  // first gift above a dime: raise both to the limits set here.
+  const usdc = draft.totalBudgetUsdc.trim()
+  const hbar = draft.maxDailyHbar.trim()
   const tail = install
     ? [
         `claude plugin marketplace add ${install.marketplace}`,
-        `claude plugin install ${install.name}@${install.name} --config role=donor --config "donor_mandate=${mandatePath}" --config "treasury_policy=${policyPath}"`,
+        `claude plugin install ${install.name}@${install.name} --config role=donor --config "donor_mandate=${mandatePath}" --config "treasury_policy=${policyPath}" --config session_max_usdc=${usdc} --config session_max_hbar=${hbar}`,
       ]
     : shell === 'posix'
       ? [
-          `printf 'role=donor\\ndonor_mandate=%s\\ntreasury_policy=%s\\n' "${mandatePath}" "${policyPath}"`,
+          `printf 'role=donor\\ndonor_mandate=%s\\ntreasury_policy=%s\\nsession_max_usdc=${usdc}\\nsession_max_hbar=${hbar}\\n' "${mandatePath}" "${policyPath}"`,
         ]
-      : [`"role=donor"; "donor_mandate=${mandatePath}"; "treasury_policy=${policyPath}"`]
+      : [
+          `"role=donor"; "donor_mandate=${mandatePath}"; "treasury_policy=${policyPath}"; "session_max_usdc=${usdc}"; "session_max_hbar=${hbar}"`,
+        ]
   if (shell === 'posix') {
     return [
       `mkdir -p ~/${LIMITS_DIR}`,

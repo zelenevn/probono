@@ -3,7 +3,7 @@ import { HashId } from '../../shared/ui/HashId'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import s from './Apply.module.css'
 
-export const NO_PROJECT_ID = 'Wallet connection needs a Reown project ID'
+export const NO_PROJECT_ID = 'Wallet connection is not set up on this site'
 
 const WalletIcon = () => (
   <svg viewBox="0 0 18 18" aria-hidden="true">

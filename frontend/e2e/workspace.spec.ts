@@ -8,7 +8,7 @@ test.skip(Boolean(process.env.PLATFORM_URL), 'needs the local sample-data platfo
 test.beforeEach(async ({ page }) => {
   await page.goto(`${platform}/lab/workspace`)
   await expect(page.getByRole('heading', { name: 'Run a grant in the browser' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'How the web runner works' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'How the workspace works' })).toBeVisible()
   await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   await expect(page.getByTestId('lab-check')).toContainText('genomics-lab.labs.probono.eth')
   await page.getByRole('button', { name: 'Sign in with wallet' }).click()
@@ -35,7 +35,7 @@ test('a lab signs in, opens a grant, uploads the spec and publishes the request'
   await page.getByRole('button', { name: 'Sign and upload the specification' }).click()
 
   const confirm = page.getByTestId('confirm-transaction')
-  await expect(confirm).toContainText('grant.request for grant-')
+  await expect(confirm).toContainText('Grant request for grant-')
   await expect(confirm).toContainText('0.0.11726411')
   await page.getByRole('button', { name: 'Publish the request' }).click()
   // Once sent, the signing card gives way to the grant's funding.
@@ -61,5 +61,5 @@ test('an active grant pays a call, then publishes its result and closes', async 
   await page.getByRole('button', { name: 'Prepare the report' }).click()
   await page.getByRole('button', { name: 'Sign and upload the report' }).click()
   await page.getByRole('button', { name: 'Publish the result' }).click()
-  await expect(page.getByText(/Closed by the signer/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/Closed\. Spent/)).toBeVisible({ timeout: 30_000 })
 })

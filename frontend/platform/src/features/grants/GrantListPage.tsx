@@ -77,7 +77,7 @@ export function GrantListPage() {
         <div className={s.intro}>
           <h1 className="pb-title">Grants</h1>
           <p className={s.lede}>
-            Every grant on Probono, from first donation to final report. Budgets and spending are in
+            Every grant on Probono, from first gift to final report. Budgets and spending are in
             USDC, and every payment links to HashScan.
           </p>
         </div>
@@ -154,11 +154,8 @@ export function GrantListPage() {
 
               <div className={s.results}>
                 <p className={s.status} aria-live="polite">
-                  Showing {visible.length} of {grants.length} grants. Read live from Hedera and ENS
-                  at {formatTime(query.dataUpdatedAt, true)}
-                  {data.ignored > 0 &&
-                    `, ignoring ${data.ignored} invalid ${data.ignored === 1 ? 'message' : 'messages'} on the request feed`}
-                  .{' '}
+                  Showing {visible.length} of {grants.length} grants. Updated{' '}
+                  {formatTime(query.dataUpdatedAt, true)}.{' '}
                   <button
                     type="button"
                     className={s.linkButton}
@@ -175,8 +172,8 @@ export function GrantListPage() {
                 )}
                 {grants.length === 0 ? (
                   <p className={s.empty}>
-                    No verified grants yet. A grant appears here once a lab posts a request on the
-                    request feed from the account in its labs.probono.eth name.
+                    No grants yet. A grant appears here once a lab posts a request from the account
+                    in its labs.probono.eth name.
                   </p>
                 ) : shown.length === 0 ? (
                   <p className={s.empty}>No grants match these filters.</p>
@@ -218,8 +215,8 @@ function Unverified({ data }: { data: GrantList }) {
         {n} unverified {n === 1 ? 'request' : 'requests'}
       </summary>
       <p className={s.unverifiedNote}>
-        Anyone can post on the request feed. A request counts as a grant only when it comes from the
-        Hedera account recorded in the lab's name under labs.probono.eth.
+        Anyone can post a request. It counts as a grant only when it comes from the Hedera account
+        in the lab's labs.probono.eth name.
       </p>
       <ul className={s.unverifiedList}>
         {data.unverified.map((u) => (
@@ -233,9 +230,7 @@ function Unverified({ data }: { data: GrantList }) {
               </span>
             </span>
             <span className={s.unverifiedReason}>{unverifiedReason(u.reason)}</span>
-            <ExtLink href={hashscanTopic(u.topicId)}>
-              Request #{u.sequence} on topic {u.topicId}
-            </ExtLink>
+            <ExtLink href={hashscanTopic(u.topicId)}>Message #{u.sequence} on HashScan</ExtLink>
           </li>
         ))}
       </ul>

@@ -70,16 +70,13 @@ export function ResultSteps({
           kind: 'topicMessage',
           topicId: config.topics.requestFeed,
           message: built.bytes,
-          label: `grant.result for ${grantId}`,
+          label: `Result for ${grantId}`,
         }
       : null
 
   return (
     <Step n={5} title="Result" done={closed}>
-      <p className="pb-hint">
-        Publish the result when the work is done. After that no more calls are paid, and the signer
-        returns the unspent {formatUsdc(grant.balance)} USDC to donors.
-      </p>
+      <p className="pb-hint">Publish the result when the work is done.</p>
       {!uploaded && (
         <>
           {!report.data ? (
@@ -96,7 +93,7 @@ export function ResultSteps({
           ) : (
             <SignCard
               what="A Probono upload: the report's SHA-256 for this grant."
-              why="The platform hosts the report only if your lab account signs its exact hash; the result message then points donors to these bytes."
+              why="The platform hosts the report only if your lab account signs its exact hash. The result then points donors to this file."
               rows={[
                 ['Kind', 'report'],
                 ['Grant', grantId],
@@ -126,7 +123,7 @@ export function ResultSteps({
       {intent && (
         <ConfirmTransaction
           intent={intent}
-          why="This posts grant.result from your lab account. The signer then stops paying calls, returns the rest to donors and closes the grant."
+          why="This publishes the result from your lab account. Then no more calls are paid, what is left goes back to donors, and the grant closes."
           phase={progress?.resultTx ? 'sent' : tx.phase}
           error={tx.error}
           tx={tx.tx ?? (progress?.resultTx ? { transactionId: progress.resultTx } : null)}
@@ -137,8 +134,8 @@ export function ResultSteps({
       {progress?.resultTx && (
         <p className={s.state} data-state={grant.state} role="status">
           {closed
-            ? `Closed by the signer. Spent ${formatUsdc(grant.spent)} USDC; returned ${formatUsdc(grant.refunded)} USDC to donors.`
-            : 'Waiting for the signer to return the rest and close the grant…'}
+            ? `Closed. Spent ${formatUsdc(grant.spent)} USDC; returned ${formatUsdc(grant.refunded)} USDC to donors.`
+            : 'Returning what is left to donors and closing the grant…'}
         </p>
       )}
     </Step>

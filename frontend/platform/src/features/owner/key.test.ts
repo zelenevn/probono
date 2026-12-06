@@ -56,7 +56,7 @@ describe('checkOwnerKey', () => {
   it("says when the key is already the owner's alone", () => {
     expect(checkOwnerKey({ _type: 'ED25519', key: OWNER }, OWNER)).toMatchObject({
       ok: false,
-      detail: expect.stringMatching(/already been taken off/),
+      detail: expect.stringMatching(/already been removed/),
     })
   })
 

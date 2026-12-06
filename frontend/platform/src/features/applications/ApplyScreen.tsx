@@ -7,6 +7,7 @@ import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import a from './Apply.module.css'
 import { type ApplicationRecord, applicationErrorText } from './api'
+import { suggestLabel, tidyGateway, tidyWebsite } from './autofill'
 import { Field } from './Field'
 import type { ApplicationRole } from './message'
 import { KeyFacts, NextSteps, ProviderChecklist } from './NextSteps'
@@ -19,8 +20,9 @@ import { SubmitStatus } from './SubmitStatus'
 import { rememberedApplications } from './storage'
 import { useApplicationFlow } from './useApplicationFlow'
 import { useApplicationForm } from './useApplicationForm'
+import { useGatewayModels, useNameTaken, useSuggestion } from './useAutofill'
 import { usePrefillAccount } from './usePrefillAccount'
-import { isValidLabel, validateForm } from './validation'
+import { isValidLabel, MODELS_MAX, validateForm } from './validation'
 import { WalletStep } from './WalletStep'
 
 // One application screen for the three roles: connect a Hedera wallet, fill the role's form,
@@ -53,6 +55,37 @@ export function ApplyScreen({
     [setForm],
   )
   usePrefillAccount(wallet.accountId, form.agentAccount ?? '', setAgent)
+
+  // Suggestions that stop once the applicant types their own value: the name label from the
+  // organisation's name or website, and a provider's models from its gateway.
+  const setLabel = useCallback((label: string) => setForm((f) => ({ ...f, label })), [setForm])
+  const setModels = useCallback((models: string) => setForm((f) => ({ ...f, models })), [setForm])
+  useSuggestion(
+    suggestLabel(form[NAME_FIELD[role]] ?? '', form.website ?? ''),
+    form.label ?? '',
+    setLabel,
+  )
+  const gateway = useGatewayModels(role === 'provider' ? (form.endpoint ?? '') : '')
+  useSuggestion(gateway.data?.slice(0, MODELS_MAX).join(', ') ?? '', form.models ?? '', setModels)
+  const label = form.label ?? ''
+  const taken = useNameTaken(isValidLabel(label) ? ensName(label) : null)
+  const tidy = (name: string, value: string) => {
+    const next = name === 'endpoint' ? tidyGateway(value) : tidyWebsite(value)
+    if (next !== value) setForm((f) => ({ ...f, [name]: next }))
+  }
+  const notes: FormBits['notes'] = {
+    label: taken.data ? 'This name already points to an account. Choose another.' : undefined,
+    endpoint:
+      role !== 'provider' || !form.endpoint
+        ? undefined
+        : gateway.isFetching
+          ? 'Reading the models your gateway lists…'
+          : gateway.data
+            ? `Your gateway lists ${gateway.data.length} ${gateway.data.length === 1 ? 'model' : 'models'}.`
+            : gateway.isError
+              ? 'No model list at this address yet. Check it, or type the models below.'
+              : undefined,
+  }
 
   const { preload } = wallet
   useEffect(preload, [preload])
@@ -104,7 +137,8 @@ export function ApplyScreen({
   const deciding = !formInUse && picked === null && (mine.isLoading || active.isLoading)
 
   const submitNote = connected ? null : 'Connect your wallet to submit.'
-  const field = (f: FieldSpec) => renderField(f, { form, shown, control, id, ensName, parent })
+  const field = (f: FieldSpec) =>
+    renderField(f, { form, shown, control, id, ensName, parent, notes, tidy })
 
   const formSteps = (
     <div className={a.main}>
@@ -260,10 +294,7 @@ function StageIntro({ stage, application }: { stage: Stage; application: Applica
         <p className="pb-eyebrow">Under review</p>
         <h1 className="pb-title">Your application is in</h1>
         <p className={a.name}>{ensName}</p>
-        <p className={a.lede}>
-          Next, a person reviews it. You can leave this page: it shows the decision whenever you
-          come back.
-        </p>
+        <p className={a.lede}>Next, it is reviewed. Once it is approved, your name is issued.</p>
       </header>
     )
   }
@@ -301,8 +332,7 @@ function WhatHappensNext({ role }: { role: ApplicationRole }) {
       </h2>
       <ul className={s.points}>
         <li>
-          A person reviews each application. There is no set time, and nothing more is needed from
-          you until then.
+          There is no set time for the review, and nothing more is needed from you until then.
         </li>
         <li>
           This page updates by itself when the application is decided. You can close it and come
@@ -331,7 +361,7 @@ function AfterYouApply({ parent }: { parent: string }) {
       <ol className={s.timeline}>
         {[
           ['Submitted', 'Signed by your wallet and public from the start.'],
-          ['Approved', 'A reviewer checks the application.'],
+          ['Approved', 'Your application is checked first.'],
           ['Name issued', `Your name under ${parent} points to your account.`],
           ['Start working', 'In the browser or with an agent. This page shows both.'],
         ].map(([title, detail]) => (
@@ -359,6 +389,13 @@ export function pairUp(fields: FieldSpec[]): FieldSpec[][] {
   return groups
 }
 
+/** The field holding the organisation's name, which the name label is suggested from. */
+const NAME_FIELD: Record<ApplicationRole, string> = {
+  lab: 'labName',
+  donor: 'donorName',
+  provider: 'providerName',
+}
+
 export type FormBits = {
   form: Record<string, string>
   shown: (name: string) => string | undefined
@@ -366,9 +403,17 @@ export type FormBits = {
   id: (name: string) => string
   ensName: (label: string) => string
   parent: string
+  /** A live line under a field's hint, such as what the gateway answered. */
+  notes?: Partial<Record<string, string | undefined>>
+  /** Tidies a web address when its field loses focus (adds https://, and /v1 for a gateway). */
+  tidy?: (name: string, value: string) => void
 }
 
-export function renderField(f: FieldSpec, { form, shown, control, id, ensName, parent }: FormBits) {
+export function renderField(
+  f: FieldSpec,
+  { form, shown, control, id, ensName, parent, notes, tidy }: FormBits,
+) {
+  const note = notes?.[f.name]
   const value = form[f.name] ?? ''
   if (f.kind === 'label') {
     return (
@@ -380,6 +425,7 @@ export function renderField(f: FieldSpec, { form, shown, control, id, ensName, p
           <>
             Lowercase letters, digits and hyphens, 3 to 32 characters. Your name:{' '}
             <span className="mono">{ensName(isValidLabel(value) ? value : 'your-label')}</span>
+            {note && <strong className={a.fieldNote}>{note}</strong>}
           </>
         }
         error={shown(f.name)}
@@ -398,13 +444,20 @@ export function renderField(f: FieldSpec, { form, shown, control, id, ensName, p
       </Field>
     )
   }
-  const hint =
+  const text =
     f.kind === 'account'
       ? 'Format 0.0.123456. Filled in with your wallet account, which is what working in the browser needs.'
       : f.max
         ? `${f.hint ?? ''} ${f.max} characters at most (${value.trim().length} used).`.trim()
         : f.hint
-  const hinted = Boolean(hint)
+  const hint = note ? (
+    <>
+      {text} <span aria-live="polite">{note}</span>
+    </>
+  ) : (
+    text
+  )
+  const hinted = Boolean(text || note)
   return (
     <Field key={f.name} id={id(f.name)} label={f.label} hint={hint} error={shown(f.name)}>
       {f.kind === 'textarea' ? (
@@ -422,6 +475,7 @@ export function renderField(f: FieldSpec, { form, shown, control, id, ensName, p
           spellCheck={f.kind === 'account' || f.kind === 'url' ? false : undefined}
           placeholder={f.placeholder}
           {...control(f.name, hinted)}
+          onBlur={f.kind === 'url' && tidy ? (e) => tidy(f.name, e.target.value) : undefined}
         />
       )}
     </Field>
@@ -434,16 +488,13 @@ function AgentAccountHelp({ role }: { role: ApplicationRole }) {
     <details className={a.disclosure}>
       <summary>Running an agent instead?</summary>
       <p className={a.small}>
-        An agent works best from its own account. Run{' '}
-        <span className="mono">probono connect --role {role}</span> on the agent’s machine and open
-        the link it prints: your wallet creates the agent’s account in one transaction, and that
-        page applies for the name with it filled in. The account’s key is 1 of 2, either the agent’s
-        key or your wallet’s, so you can always withdraw the funds or revoke the agent.
+        An agent works best from its own account. Start the Probono {role} agent without one and it
+        gives you a link: your wallet creates the agent’s account in one transaction, and that page
+        applies for the name with the account filled in. The account’s key is 1 of 2, the agent’s or
+        your wallet’s, so you can always withdraw the funds or remove the agent’s key.
       </p>
       <p className={a.small}>
-        Or by hand: create the account with <span className="mono">probono owner-create-agent</span>{' '}
-        from <span className="mono">agents/tools</span> and enter its ID above instead of your
-        wallet account.
+        Already made an account for the agent? Enter its ID above instead of your wallet account.
       </p>
     </details>
   )

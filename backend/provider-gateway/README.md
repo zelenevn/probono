@@ -67,7 +67,7 @@ The answer is the upstream's status, `Content-Type` and body, with `PAYMENT-RESP
 | Method and path | Paid | Answer |
 | --- | --- | --- |
 | `POST /v1/chat/completions` | yes | The upstream's answer, after payment |
-| `GET /v1/models` | no | `{"object": "list", "data": [...]}`: the upstream's models that have a price |
+| `GET /v1/models` | no | `{"object": "list", "data": [...]}`: the upstream's models that have a price. Any origin may read it (`Access-Control-Allow-Origin: *`), so the platform's provider form can fill in the models |
 | `GET /healthz` | no | `ok` |
 | `GET /openapi.json` | no | The OpenAPI 3.1 description, from [`internal/server/openapi.json`](./internal/server/openapi.json) |
 | `GET /docs` | no | Swagger UI for it |

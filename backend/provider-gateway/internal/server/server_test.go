@@ -1039,6 +1039,9 @@ func TestModels(t *testing.T) {
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("body = %s, want %s", got, want)
 	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
+	}
 	r.wantCalls(0, 0, 0, 0)
 }
 

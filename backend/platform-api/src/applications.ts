@@ -344,9 +344,11 @@ async function submit(body: unknown, deps: ApplicationDeps): Promise<Application
   return saved
 }
 
+/** What anyone may read: the contact email is for reviewers, so only the admin routes return it. */
 export function publicView(record: ApplicationRecord) {
-  const { signedWith: _signedWith, ...view } = record
-  return view
+  const { signedWith: _signedWith, form, ...view } = record
+  const { email: _email, ...publicForm } = form
+  return { ...view, form: publicForm }
 }
 
 function digest(text: string): Buffer {

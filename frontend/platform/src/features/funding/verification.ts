@@ -25,7 +25,7 @@ export type Verification = z.infer<typeof verification>
 
 export const CHECK_TITLES: Record<CheckId, string> = {
   lab: "The lab's ENS name and account",
-  grantKey: 'The grant account key',
+  grantKey: "The grant account pays out only with Probono's approval",
   providers: 'Providers in the plan',
   budget: 'Budget against the plan and live prices',
 }
@@ -56,12 +56,11 @@ export function useVerification(grantId: string, enabled: boolean) {
 
 /** A person-readable reason the checks could not be read. */
 export function verificationError(error: unknown): string {
-  if (!platformApiConfigured())
-    return 'The platform API is not configured, so the request checks cannot be read.'
-  if (isUnknownGrant(error)) return 'The platform has no checks for this request yet.'
+  if (!platformApiConfigured()) return 'Grant checks are not available on this site.'
+  if (isUnknownGrant(error)) return 'There are no checks for this grant yet.'
   if (error instanceof ServiceError && error.status === 502)
-    return 'The platform could not read ENS or the Mirror Node to check this request. This is not your fault; try again.'
+    return 'The grant could not be checked just now. This is not your fault; try again.'
   if (error instanceof ServiceError && error.status === null)
-    return 'The platform API could not be reached.'
+    return 'The grant checks could not be reached.'
   return error instanceof Error ? error.message : 'The checks could not be read.'
 }

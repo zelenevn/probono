@@ -48,7 +48,7 @@ function steps(app: ApplicationRecord): Step[] {
     submitted,
     app.approvedAt
       ? { key: 'approved', title: 'Approved', state: 'done', detail: formatDayTime(app.approvedAt) }
-      : { key: 'approved', title: 'Approval', state: 'pending', detail: 'Waiting for a reviewer.' },
+      : { key: 'approved', title: 'Approval', state: 'pending', detail: 'Waiting for review.' },
     app.status === 'name_issued' || app.nameIssuedAt
       ? {
           key: 'issued',

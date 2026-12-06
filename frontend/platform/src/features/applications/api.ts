@@ -87,7 +87,7 @@ export function applicationErrorText(error: unknown): string {
   if (known) return known
   if (error.status === null) return 'The application service could not be reached. Try again.'
   if (error.status === 502)
-    return 'The application service could not read ENS or the Mirror Node. This is not your fault; try again.'
+    return 'The application service could not check the name or the account right now. This is not your fault; try again.'
   if (error.status >= 500) return 'The application service had a problem on its side. Try again.'
   return error.message
 }

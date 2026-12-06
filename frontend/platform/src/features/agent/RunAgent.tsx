@@ -63,7 +63,7 @@ export function RunAgent({
       {!platformApiConfigured() ? (
         <>
           <p className="pb-notice" role="status">
-            The platform API is not configured here, so the plugin settings cannot be shown.
+            The plugin settings cannot be shown on this deployment.
           </p>
           <ol className={s.steps}>{lastSteps}</ol>
         </>
@@ -123,7 +123,9 @@ export function RunAgent({
                       <p className={s.small}>
                         For <span className="mono">donor_mandate</span> and{' '}
                         <span className="mono">treasury_policy</span>, use the full paths the setup
-                        command printed.
+                        command printed. If your wallet created the agent’s account on the connect
+                        page, the agent already has its account and key: set only{' '}
+                        <span className="mono">ens_name</span>.
                       </p>
                     )}
                     {block.notes.map((n) => (

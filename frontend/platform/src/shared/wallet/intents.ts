@@ -120,7 +120,6 @@ export function describeIntent(intent: TransactionIntent): {
         rows: [
           ['Message', intent.label],
           ['Topic', intent.topicId],
-          ['Size', `${intent.message.length} bytes`],
         ],
       }
     case 'contractCall':

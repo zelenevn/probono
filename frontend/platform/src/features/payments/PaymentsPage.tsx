@@ -33,13 +33,13 @@ import type {
 
 const PROBLEMS: Record<ReceiptCheck, string> = {
   // The indexer's reasons
-  no_transfer: 'No payment out of the escrow has this transaction ID',
-  not_from_payee: 'Posted by an account other than the payee',
+  no_transfer: 'No payment from a grant has this transaction ID',
+  not_from_payee: 'Posted by an account other than the provider that was paid',
   amount_mismatch: 'Amount differs from the payment',
-  late: 'Posted after the receipt window',
+  late: 'Posted after the time allowed for a receipt',
   // The browser's own, when it reads the Mirror Node directly
-  'no-payment': 'Names no settled payment to a provider',
-  'wrong-provider': "The provider's ENS account was not the one paid",
+  'no-payment': 'Names no payment to a provider',
+  'wrong-provider': 'Names a provider whose account was not the one paid',
   'wrong-amount': 'Amount differs from the payment',
   duplicate: 'An earlier receipt already matched this payment',
 }
@@ -112,8 +112,8 @@ export function PaymentsPage() {
         <div className={s.intro}>
           <h1 className="pb-title">Payments</h1>
           <p className={s.lede}>
-            Every USDC payment to a provider, read from the Hedera ledger, with the usage receipt
-            that accounts for it.
+            Every USDC payment to a provider, read from the Hedera ledger, with the receipt the
+            provider posted for it.
           </p>
         </div>
         {query.data && <SourceNote source={query.data.source} readAt={query.dataUpdatedAt} />}
@@ -138,8 +138,8 @@ function SourceNote({ source, readAt }: { source: PaymentsSource; readAt: number
       <p className={s.readAt} title={source.indexerError}>
         <span className={s.dot} data-tone="warning" aria-hidden="true" />
         <span>
-          Read from the Mirror Node directly; the indexer is unavailable. Read at{' '}
-          {formatTime(readAt, true)}, refreshes every 5 seconds.
+          Read directly from Hedera at {formatTime(readAt, true)}; the usual source is down.
+          Refreshes every 5 seconds.
         </span>
       </p>
     )
@@ -149,13 +149,11 @@ function SourceNote({ source, readAt }: { source: PaymentsSource; readAt: number
       <span className={s.dot} data-tone="success" aria-hidden="true" />
       <span>
         {source.indexedAt ? (
-          <>Read from the Probono indexer at {formatTime(source.indexedAt, true)}.</>
+          <>Up to date as of {formatTime(source.indexedAt, true)}.</>
         ) : (
-          <>
-            Read from the Probono indexer, which has not finished its first read since it started.
-          </>
+          <>Catching up with the ledger; recent payments may be missing.</>
         )}{' '}
-        It reads the ledger once a minute; this page asks it every 5 seconds.
+        New payments show within a minute or two.
       </span>
     </p>
   )
@@ -364,16 +362,15 @@ function PaymentsPanel({ data, grants, view, setParam }: PanelProps) {
   if (source.kind === 'indexer' && payments.length === 0) {
     return (
       <Empty title="No payments yet">
-        The indexer has recorded no USDC payment out of the escrow to a provider. A payment shows
-        here within a minute or so after a lab pays for a call.
+        No grant has paid a provider yet. A payment shows here a minute or two after a paid call.
       </Empty>
     )
   }
   if (accounts.length === 0) {
     return (
       <Empty title="No provider accounts to watch">
-        Payments are read for the <span className="mono">hedera.account</span> of each approved
-        provider in ENS. No provider has one set right now.
+        No listed provider has a Hedera account in its ENS records yet, so there are no payments to
+        show.
       </Empty>
     )
   }
@@ -389,7 +386,7 @@ function PaymentsPanel({ data, grants, view, setParam }: PanelProps) {
             </ExtLink>
           </span>
         ))}{' '}
-        has settled. A payment shows here a few seconds after a lab pays for a call.
+        has settled yet. A payment shows here a few seconds after a paid call.
       </Empty>
     )
   }
@@ -580,7 +577,7 @@ function TxCell({ txId }: { txId: string }) {
 
 /** The paying grant: its title linking to the grant page, and the grant account under it. */
 function Grant({ grant: g }: { grant: PaymentGrant | null }) {
-  if (!g) return <span className={s.muted}>Not shown</span>
+  if (!g) return <span className={s.muted}>Unknown</span>
   const accountLink = g.account && (
     <ExtLink className="pb-hash" href={hashscanAccount(g.account)}>
       {g.account}
@@ -659,17 +656,17 @@ function Money({ value, unit }: { value: bigint; unit: { decimals: number; symbo
 /** The same reasons in a few words, for the receipts table; the full sentence is its title. */
 const SHORT_PROBLEMS: Record<ReceiptCheck, string> = {
   no_transfer: 'No such payment',
-  not_from_payee: 'Not posted by the payee',
+  not_from_payee: 'Not from the paid provider',
   amount_mismatch: 'Wrong amount',
   late: 'Posted too late',
   'no-payment': 'No such payment',
-  'wrong-provider': 'Wrong provider account',
+  'wrong-provider': 'Wrong provider',
   'wrong-amount': 'Wrong amount',
   duplicate: 'Payment already matched',
 }
 
 function ReceiptsPanel({ data, view, setParam }: { data: Data; view: View; setParam: SetParam }) {
-  const { receipts, ignored, receiptTopic } = data
+  const { receipts, receiptTopic } = data
   const counted = receipts.filter((r) => !r.problem)
   const notCounted = receipts.filter((r) => r.problem)
   const shown =
@@ -687,15 +684,14 @@ function ReceiptsPanel({ data, view, setParam }: { data: Data; view: View; setPa
         <ExtLink className="pb-hash" href={hashscanTopic(receiptTopic)}>
           {receiptTopic}
         </ExtLink>
-        {ignored > 0 && <> · {plural(ignored, 'ignored message')}</>}. Anyone can post here; a
-        receipt counts only if it names a real payment for the same amount.
+        . Anyone can post here; a receipt counts only if it matches a real payment to that provider
+        for the same amount.
       </p>
 
       {receipts.length === 0 ? (
         <Empty title="No receipts yet">
-          After each paid call, the provider posts a <span className="mono">usage.receipt</span> to
-          this topic naming the payment, the model and the tokens used. None has been posted
-          {ignored > 0 ? ' in a valid form' : ''} so far.
+          After each paid call, the provider posts a receipt here naming the payment, the model and
+          the tokens used. None so far.
         </Empty>
       ) : (
         <>
@@ -832,7 +828,7 @@ function ReceiptRow({ receipt: r, data }: { receipt: PageReceipt; data: Data }) 
 // How it works
 
 function HowItWorks({ data }: { data: Data }) {
-  const { windowMs, source, ignored } = data
+  const { windowMs, source } = data
   return (
     <section className={s.how} aria-labelledby="payments-how">
       <h2 id="payments-how" className="pb-visually-hidden">
@@ -840,10 +836,7 @@ function HowItWorks({ data }: { data: Data }) {
       </h2>
       <div>
         <h3>Matched</h3>
-        <p>
-          The provider posted a <span className="mono">usage.receipt</span> naming the payment's
-          transaction, for the same amount, under the ENS name whose account was paid.
-        </p>
+        <p>A receipt from the provider that was paid names the payment, for the same amount.</p>
       </div>
       <div>
         <h3>Awaiting, then unmatched</h3>
@@ -851,18 +844,14 @@ function HowItWorks({ data }: { data: Data }) {
           A receipt is awaited for {minutes(windowMs)} after the payment settles. With no valid
           receipt by then, the payment is unmatched.
           {source.kind === 'indexer' &&
-            ' The indexer calls it unmatched only once it has read the receipt log past the window.'}
+            ' It can show as awaiting a little longer while the latest receipts are read.'}
         </p>
       </div>
       <div>
         <h3>Not counted</h3>
         <p>
-          Anyone can post to the receipt topic. A receipt counts only if it names a real payment;
-          the first reason it fails is shown.
-          {source.kind === 'indexer' &&
-            ' The indexer keeps every usage.receipt on the topic, valid or not.'}
-          {ignored > 0 &&
-            ' Messages that are not a valid usage.receipt, including other message types, are counted and ignored.'}
+          Anyone can post a receipt. One that does not match a real payment is listed as not
+          counted, with the first reason it fails.
         </p>
       </div>
     </section>

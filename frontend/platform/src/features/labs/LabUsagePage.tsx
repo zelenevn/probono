@@ -47,15 +47,14 @@ function UsageView({ usage }: { usage: Usage }) {
         </span>
         <h1 className="pb-title">Lab usage</h1>
         <p className={s.lede}>
-          This lab's grants from the request feed, with budget, funding, spending and returns as the
-          policy signer reads them from the ledger.
+          This lab's grants, with what each one raised, spent and returned, read from the ledger.
         </p>
         <div className={s.meta}>
           {account && (
             <span className={s.metaItem}>
-              Agent account <HashId value={account} label="agent account ID" />
+              Lab account <HashId value={account} label="lab account ID" />
               <ExtLink href={hashscanAccount(account)}>
-                <span className="pb-visually-hidden">Agent account on </span>HashScan
+                <span className="pb-visually-hidden">Lab account on </span>HashScan
               </ExtLink>
             </span>
           )}
@@ -70,8 +69,8 @@ function UsageView({ usage }: { usage: Usage }) {
       )}
       {usage.signerProblem && (
         <p className="pb-notice" role="status">
-          {usage.signerProblem} Figures below come from the request feed and the grant accounts;
-          calls per provider and model, and each grant's balance, need the signer.
+          {usage.signerProblem} The figures below are read from the grant accounts; calls by
+          provider and model and each grant's balance are not available.
         </p>
       )}
 
@@ -111,15 +110,15 @@ function Stat({ label, value }: { label: string; value: bigint }) {
 function grantNote(g: UsageRow) {
   switch (g.state) {
     case 'awaiting_request':
-      return 'The grant account exists; the request is not on the feed yet.'
+      return 'Grant account created; waiting for the request'
     case 'open':
       return `${money(g.raised)} of ${money(g.budget)} USDC raised, funding closes ${formatDay(g.fundingDeadline)}`
     case 'active':
       return `Spending closes ${formatDay(g.spendingDeadline)}`
     case 'closed':
-      return 'Closed'
+      return 'Spending ended'
     case 'expired':
-      return 'Expired: funding fell short by the deadline. Contributions are returned.'
+      return 'Funding fell short by the deadline; gifts are returned'
   }
 }
 
@@ -131,8 +130,7 @@ function GrantsTable({ rows }: { rows: UsageRow[] }) {
       </h2>
       {rows.length === 0 ? (
         <p className={s.muted}>
-          No grant from this lab yet. A grant appears here once the lab's agent posts its request
-          from the account in this name.
+          No grant from this lab yet. A grant shows here once the lab posts its request.
         </p>
       ) : (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the table scrolls sideways on phones; keyboard users need to reach it
@@ -171,7 +169,7 @@ function GrantsTable({ rows }: { rows: UsageRow[] }) {
                     <br />
                     <span className={s.muted}>
                       {grantNote(g)}
-                      {g.source === 'feed' && ' · from the feed; the signer has no figures'}
+                      {g.source === 'feed' && ' · balance and calls not available'}
                     </span>
                     {!g.sample && (
                       <>
@@ -210,13 +208,11 @@ function CallsCard({ usage, calls }: { usage: Usage; calls: CallsRow[] }) {
         <h2 id="lab-calls" className="pb-card__title">
           Calls by provider and model
         </h2>
-        {calls.length > 0 && <span className={s.muted}>All grants · bar length is spend</span>}
+        {calls.length > 0 && <span className={s.muted}>All grants · bars show spend</span>}
       </div>
       {calls.length === 0 ? (
         <p className={s.muted}>
-          {usage.signerProblem
-            ? 'Calls cannot be counted without the policy signer.'
-            : 'No paid calls yet.'}
+          {usage.signerProblem ? 'Calls cannot be counted right now.' : 'No paid calls yet.'}
         </p>
       ) : (
         <ul className={s.bars}>
@@ -241,12 +237,11 @@ function CallsCard({ usage, calls }: { usage: Usage; calls: CallsRow[] }) {
         </ul>
       )}
       <p className={s.muted}>
-        Counted from the provider payments the policy signer reads from each grant account, at the
-        plan's unit prices.
+        Counted from each grant's payments to providers, at the plan's unit prices.
         {unattributed.payments > 0 &&
           ` ${unattributed.payments} ${unattributed.payments === 1 ? 'payment' : 'payments'} (${money(unattributed.spent)} USDC) could not be matched to one provider and model.`}
         {callsMissing.length > 0 &&
-          ` Not counted: spending on grant ${callsMissing.join(', ')}, which the signer has no figures for.`}
+          ` Not counted: spending on grant ${callsMissing.join(', ')}, whose payments could not be read.`}
       </p>
     </section>
   )

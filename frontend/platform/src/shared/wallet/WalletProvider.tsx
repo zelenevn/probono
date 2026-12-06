@@ -52,7 +52,7 @@ let driverPromise: Promise<WalletDriver> | null = null
 /** Loads the driver once. A failed load can be retried. */
 function loadDriver(availability: WalletAvailability): Promise<WalletDriver> {
   if (availability === 'unconfigured')
-    return Promise.reject(new Error('Wallet connection needs a Reown project ID.'))
+    return Promise.reject(new Error('This site is not set up to connect a wallet.'))
   driverPromise ??= (
     availability === 'mock'
       ? import('./mockDriver').then((m) => m.createMockDriver())

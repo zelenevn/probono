@@ -68,8 +68,7 @@ function GrantNotFound({ grantId }: { grantId: string }) {
       </nav>
       <h1 className="pb-title">Grant not found</h1>
       <p className={s.body}>
-        No request on the Probono request feed has the grant ID {grantId}. Check the link, or{' '}
-        <Link to="/">browse all grants</Link>.
+        No grant has the ID {grantId}. Check the link, or <Link to="/">browse all grants</Link>.
       </p>
     </div>
   )
@@ -271,7 +270,7 @@ function Payments({ grant: g }: { grant: GrantDetail }) {
         <p className={s.note}>
           {g.status === 'open'
             ? 'Spending starts once the grant is fully funded. Every payment will appear here with its HashScan link.'
-            : 'No provider payments from the grant account yet.'}
+            : 'No provider payments from the grant account.'}
         </p>
       ) : (
         visible.length > 0 && (
@@ -305,16 +304,14 @@ function Payments({ grant: g }: { grant: GrantDetail }) {
 }
 
 /**
- * An HCS message: the exact topic and sequence number, and a link to the topic on HashScan.
- * HashScan has no verified per-message permalink yet, so the link says what it opens.
+ * An HCS message: its number, and a link to its topic on HashScan. HashScan has no verified
+ * per-message permalink yet, so the number is what finds the message on the topic page.
  */
 function HcsRecord({ message }: { message: { topicId: string; sequence: number } }) {
   return (
     <>
-      <span className="pb-hash">
-        topic {message.topicId} · #{message.sequence}
-      </span>
-      <ExtLink href={hashscanTopic(message.topicId)}>View topic</ExtLink>
+      <span className="pb-hash">message #{message.sequence}</span>
+      <ExtLink href={hashscanTopic(message.topicId)}>View on HashScan</ExtLink>
     </>
   )
 }
@@ -380,12 +377,6 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
                 : 'Not in the plan'}
             </dd>
           </div>
-          <div>
-            <dt>ENS block</dt>
-            <dd className="pb-numeric">
-              {p.provider.ensBlock !== null ? formatCount(p.provider.ensBlock) : 'Not recorded'}
-            </dd>
-          </div>
           <div className="pb-facts__wide">
             <dt>Receipt</dt>
             <dd>
@@ -402,8 +393,7 @@ function PaymentRow({ payment: p, open }: { payment: Payment; open?: boolean }) 
                 "Waiting for the provider's receipt"
               ) : (
                 <strong className={s.unmatched}>
-                  No valid receipt on the receipt log. The provider was paid but has not proved the
-                  call.
+                  No receipt. The provider was paid but has not proved the call.
                 </strong>
               )}
             </dd>
@@ -432,36 +422,34 @@ function Report({ grant: g }: { grant: GrantDetail }) {
           {r.abstract !== null && <p className={s.abstract}>{r.abstract}</p>}
           {r.title === null && (
             <p className={s.body}>
-              The lab's agent published its result on the request feed.{' '}
-              <span className={s.file}>{r.url}</span>
+              The lab published its report: <span className={s.file}>{r.url}</span>
             </p>
           )}
           <div className={s.hashBlock}>
-            <p className="pb-eyebrow">SHA-256 of the {r.mediaType ? 'report' : 'result'} file</p>
+            <p className="pb-eyebrow">SHA-256 of the report file</p>
             <HashId value={r.sha256} label="report hash" wrap />
           </div>
           <div className={s.actions}>
             {href ? (
               <a className="pb-btn pb-btn--primary" href={href} target="_blank" rel="noreferrer">
-                {r.mediaType ? `Open report (${file})` : 'Open result'}
+                {r.mediaType ? `Open report (${file})` : 'Open report'}
               </a>
             ) : (
               <span className={s.note}>
-                The result link is not an http(s) URL, so it is not linked.
+                The report link is not a web address, so it is not linked.
               </span>
             )}
             {href && <ReportHashCheck url={href} sha256={r.sha256} />}
             {r.hcs && (
               <span className={s.hcs}>
-                Published on HCS <HcsRecord message={r.hcs} />
+                Recorded on Hedera <HcsRecord message={r.hcs} />
               </span>
             )}
           </div>
         </>
       ) : (
         <p className={s.note}>
-          The lab hasn't published a result yet. It appears here with its SHA-256 hash once the
-          lab's agent posts grant.result on the request feed.
+          The lab hasn't published its report yet. It appears here with its SHA-256 hash.
         </p>
       )}
     </section>
@@ -582,8 +570,8 @@ function Refund({
         <LiveRefunds grant={g} refund={refund} refunds={g.refunds} />
       ) : (
         <p className={s.body}>
-          {formatAmount(refund.amount)} {sent ? 'went back' : 'is going back'} to all {g.donors}{' '}
-          donors in proportion to what they gave
+          {formatAmount(refund.amount)} {sent ? 'went back' : 'is going back'} to the donors, in
+          proportion to what each gave
           {refund.sentAt ? `, ${formatDay(refund.sentAt)} at ${formatTime(refund.sentAt)}` : ''}.
         </p>
       )}
@@ -615,7 +603,7 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
     <section className="pb-card" aria-labelledby="contrib">
       <div className="pb-card__header">
         <h2 id="contrib" className="pb-card__title">
-          Contributions
+          Gifts
         </h2>
         <span className={s.note}>
           {g.donors} {g.donors === 1 ? 'donor' : 'donors'}
@@ -623,7 +611,7 @@ function Contributions({ grant: g }: { grant: GrantDetail }) {
       </div>
       {first === undefined ? (
         <p className={s.note}>
-          No contributions yet.
+          No gifts yet.
           {g.status === 'open' &&
             ` Donors fund the grant by sending USDC to ${g.grantAccount} before the funding deadline.`}
         </p>
@@ -719,17 +707,15 @@ function Notices({ grant: g }: { grant: GrantDetail }) {
       {expired && (
         <div className={s.notice} role="note">
           <strong>Expired.</strong> Funding fell short of the {formatAmount(g.budget)} budget by the
-          funding deadline, {formatDayTime(g.fundingDeadline)}. The grant never started and nothing
-          can be spent from it; the policy signer sends every contribution back to the account it
-          came from.
+          funding deadline, {formatDayTime(g.fundingDeadline)}. The grant never started, nothing can
+          be spent from it, and every gift goes back to the account it came from.
         </div>
       )}
       {unverified && (
         <div className={s.notice} role="note">
-          <strong>Unverified request.</strong> {g.verification?.reason}. Anyone can post on the
-          request feed; a request counts as a grant only when it comes from the Hedera account in
-          the lab's name under labs.probono.eth. The figures below are read from the ledger all the
-          same.
+          <strong>Unverified request.</strong> {g.verification?.reason}. Anyone can post a request;
+          it counts as a grant only when it comes from the Hedera account in the lab's
+          labs.probono.eth name. The figures below still come from the ledger.
         </div>
       )}
       {g.warnings && g.warnings.length > 0 && (

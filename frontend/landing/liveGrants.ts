@@ -49,9 +49,10 @@ export type CardState = 'open' | 'active' | 'closed' | 'expired'
 /** The platform's rule (features/grants/derive.ts), from what the landing can read cheaply. */
 export function cardState(g: IndexedGrant, raised: bigint, nowMs: number): CardState {
   const funded = raised >= BigInt(g.budget.value)
-  if (g.result != null || g.closed != null) return 'closed'
-  if (funded) return nowMs > g.spendBy * 1000 ? 'closed' : 'active'
-  return nowMs > g.fundBy * 1000 ? 'expired' : 'open'
+  if (g.result != null) return 'closed'
+  // A closing notice on a grant that never reached its budget means its gifts went back.
+  if (funded) return g.closed != null || nowMs > g.spendBy * 1000 ? 'closed' : 'active'
+  return g.closed != null || nowMs > g.fundBy * 1000 ? 'expired' : 'open'
 }
 
 /**
@@ -137,7 +138,9 @@ export function trailSteps(g: IndexedGrant, l: Ledger): TrailStep[] {
       }
     : g.closed
       ? {
-          title: `Closed without a report${refund}`,
+          title: funded
+            ? `Closed without a report${refund}`
+            : `Funding fell short${l.refunded > 0n ? `, ${formatUsdc(l.refunded)} USDC returned` : ''}`,
           detail: `On ${day(Number(g.closed.consensusTimestamp.split('.')[0]))}`,
           pending: false,
         }
@@ -206,14 +209,22 @@ async function json<T>(url: string, signal: AbortSignal): Promise<T> {
   return (await res.json()) as T
 }
 
-// Newest first: an ascending read without a start time returns an empty first page. A grant
-// account holds a handful of transfers, so one page of 100 covers it.
+// Newest first: an ascending read without a start time returns an empty first page. A busy
+// grant has more than one page (a payment per call), and its gifts are the oldest entries, so
+// follow the pages to the start, up to a bound.
+const MAX_PAGES = 20
 async function readLedger(account: string, signal: AbortSignal): Promise<Ledger> {
-  const page = await json<{ transactions: MirrorTx[] }>(
-    `${MIRROR}/api/v1/transactions?account.id=${account}&limit=100`,
-    signal,
-  )
-  return ledgerFrom(page.transactions, account)
+  const transactions: MirrorTx[] = []
+  let next: string | null = `/api/v1/transactions?account.id=${account}&limit=100`
+  for (let i = 0; next && i < MAX_PAGES; i++) {
+    const page: { transactions: MirrorTx[]; links?: { next?: string | null } } = await json(
+      `${MIRROR}${next}`,
+      signal,
+    )
+    transactions.push(...page.transactions)
+    next = page.links?.next ?? null
+  }
+  return ledgerFrom(transactions, account)
 }
 
 // ---------- DOM: the same pb-grant markup as the example cards, built with text nodes only ----------
@@ -303,7 +314,7 @@ function card(g: IndexedGrant, state: CardState, ledger: Ledger): HTMLElement {
         ? `Spending · ends ${day(g.spendBy)}`
         : state === 'expired'
           ? `Funding ended ${day(g.fundBy)}`
-          : 'Closed'
+          : `Closed ${day(Number((g.result ?? g.closed)?.consensusTimestamp.split('.')[0] ?? g.spendBy))}`
   const cta =
     state === 'open'
       ? 'Fund this grant'

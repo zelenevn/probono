@@ -19,30 +19,27 @@ export const FUNDING_CHECK_TITLES: Record<FundingCheckId, string> = {
   accountKey: 'Grant account key',
   providers: 'Provider eligibility',
   budget: 'Budget',
-  mandate: 'Mandate',
+  mandate: 'Donor’s limits',
 }
 
 const FUNDING_CHECK_DETAILS: Record<FundingCheckId, [pass: string, fail: string]> = {
   labName: [
-    "The lab's ENS name resolves to the account that posted the request.",
-    "The lab's ENS name does not resolve to the account that posted the request.",
+    "The lab's name points to the account that published the grant.",
+    "The lab's name does not point to the account that published the grant.",
   ],
   accountKey: [
-    'The grant account has the expected key, including the published policy key.',
+    "The grant account can spend only with Probono's approval of each payment.",
     'The grant account key is not the expected one.',
   ],
   providers: [
-    'Every provider in the plan is listed under providers.probono.eth.',
-    'A provider in the plan is not listed.',
+    'Every provider in the plan is a listed, active Probono provider.',
+    'A provider in the plan is not listed or not active.',
   ],
   budget: [
-    'The budget equals the plan lines at live quotes.',
-    'The budget does not match the plan at live quotes.',
+    "The budget equals the plan at the providers' current prices.",
+    "The budget does not match the plan at the providers' current prices.",
   ],
-  mandate: [
-    "The request fits the donor's mandate.",
-    "The request does not fit the donor's mandate.",
-  ],
+  mandate: ["The gift fits the donor's limits.", "The gift does not fit the donor's limits."],
 }
 
 export type FundingCheck = {

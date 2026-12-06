@@ -30,7 +30,7 @@ const verification = (grantId: string) => {
       {
         id: 'grantKey',
         result: 'pass',
-        detail: "The grant key is policy AND (lab OR refund) with the signer's policy key.",
+        detail: "Every payout from the grant account needs Probono's approval.",
       },
       {
         id: 'providers',

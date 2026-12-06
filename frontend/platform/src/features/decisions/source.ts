@@ -143,12 +143,12 @@ export type DecisionList = {
 
 const DONOR_REASONS: Record<DonorReason, string> = {
   'not-under-donors': 'Donor name is not under donors.probono.eth',
-  unresolved: 'Donor name does not resolve to a Hedera account',
+  unresolved: 'Donor name has no Hedera account',
   'account-mismatch': "Posted from an account other than the one in the donor's name",
 }
 
 const SWAP_REASONS: Record<SwapIgnoredReason, string> = {
-  'unknown-decision': 'it names no decision on the feed',
+  'unknown-decision': 'it names no known decision',
   'unverified-decision': 'the decision is unverified',
   'rejected-decision': 'the decision was rejected',
   'no-swap-proposed': 'the decision did not propose a swap',
@@ -246,9 +246,11 @@ function ledgerNotes(swap: DecisionSwap, donorAccount: string | null): string[] 
   const notes: string[] = []
   const l = swap.ledger
   if (l.state === 'missing')
-    notes.push(`The Mirror Node has no transaction ${swap.txId}. The swap cannot be confirmed.`)
+    notes.push(`The ledger has no transaction ${swap.txId}, so the swap cannot be confirmed.`)
   if (l.state === 'unreadable')
-    notes.push(`The swap transaction could not be read from the Mirror Node: ${l.error}`)
+    notes.push(
+      'The swap transaction could not be read from the ledger. It is checked again shortly.',
+    )
   if (l.state !== 'found') return notes
   if (l.result !== 'SUCCESS') notes.push(`The swap transaction failed on the ledger: ${l.result}.`)
   else {
@@ -287,9 +289,7 @@ async function liveView(d: DerivedDecision, signal?: AbortSignal): Promise<Decis
     notes.push(...swapChecks(b, s).map(checkText), ...ledgerNotes(swap, donorAccount))
   }
   for (const x of d.ignoredSwaps)
-    notes.push(
-      `A treasury.swap for this decision (HCS #${x.swap.sequence}) was ignored: ${SWAP_REASONS[x.reason]}.`,
-    )
+    notes.push(`A swap posted for this decision was ignored: ${SWAP_REASONS[x.reason]}.`)
   const quoteAt = b.quote.at * 1000
   return {
     decisionId: b.decisionId,

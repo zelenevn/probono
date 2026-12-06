@@ -33,7 +33,7 @@ export const MAX_HBAR = 20
 
 /** What the starting HBAR pays for, in the person's words. */
 export const HBAR_PURPOSE: Record<PairingRole, string> = {
-  lab: 'It pays the agent’s network fees: publishing requests and results, uploads and calls.',
+  lab: 'It pays the agent’s network fees, such as publishing its grant requests and results.',
   donor:
     'It pays the agent’s network fees, and the HBAR it swaps for USDC to give to grants. Add more later if the agent should give more.',
   provider: 'It pays the agent’s network fees, such as answering requests and posting receipts.',

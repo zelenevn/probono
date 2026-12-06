@@ -25,9 +25,9 @@ export function Layout() {
     <div className={s.shell}>
       {env.mocks && (
         <p className={s.sampleBanner} role="status">
-          <span className="pb-sample">Sample data</span> Sample grants, labs and donors replay
-          recorded responses and are badged. Live grants, payments and providers are read from
-          Hedera and ENS.
+          <span className="pb-sample">Sample data</span> Sample grants, labs and donors are badged,
+          and the wallet is a sample that sends nothing. Live grants, payments and providers are
+          read from Hedera and ENS.
         </p>
       )}
       <header className="pb-nav">

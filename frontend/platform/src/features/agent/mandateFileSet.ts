@@ -92,7 +92,7 @@ export function validateFiles(draft: FilesDraft): DraftErrors {
   }
   if (!errors.maxSwapHbar && !errors.maxDailyHbar) {
     if (units(d.maxSwapHbar, 8) > units(d.maxDailyHbar, 8))
-      errors.maxSwapHbar = 'One swap cannot be more than the daily limit.'
+      errors.maxSwapHbar = 'One swap cannot be more than the 24-hour limit.'
   }
   return errors
 }

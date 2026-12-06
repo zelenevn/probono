@@ -51,9 +51,7 @@ export function SubmitStatus({ flow, onRetry }: { flow: FlowState; onRetry: () =
         </p>
       )}
       {phase === 'submitted' && (
-        <p className={s.small}>
-          A reviewer checks every application. Its status below updates by itself every 15 seconds.
-        </p>
+        <p className={s.small}>Its status on this page updates by itself.</p>
       )}
       {phase === 'failed' && flow.error && (
         <p className="pb-error" role="alert">

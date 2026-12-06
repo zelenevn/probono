@@ -22,9 +22,7 @@ export function StartDonorAgent() {
       <li>
         <h3 className={s.stepName}>Set your limits and install the plugin</h3>
         <p className={s.small}>
-          Pick a budget, then copy one command into a terminal: it saves your limits and installs
-          the Probono plugin for Claude Code from our GitHub repository. By default the agent gives
-          at most 1 USDC in all and 0.10 USDC to one grant.
+          Pick a budget and how widely to spread it, then paste one command into a terminal.
         </p>
         <div className="pb-notice">
           <p>
@@ -41,16 +39,19 @@ export function StartDonorAgent() {
         <p className={s.small}>
           The agent makes its own key and shows a link with a fingerprint. Open it, check the
           fingerprint matches, and sign one transaction: your wallet creates the agent’s account and
-          funds it with HBAR. Its key is “the agent’s or your wallet’s”, so you can always take the
-          money back or switch the agent off. Then tell the agent you are done.
+          funds it with HBAR. Either key can sign for it alone, so your wallet can take the money
+          back or remove the agent’s key. Then tell the agent you are done.
         </p>
       </li>
       <li>
         <h3 className={s.stepName}>Give it a task</h3>
         <blockquote className={s.quote}>{TASK}</blockquote>
         <p className={s.small}>
-          To have its gifts show under a name, <Link to="/donor/apply">claim a donor name</Link> for
-          the agent’s account. A person reviews every donor name.
+          Before its first gift the agent needs a donor name: it asks you for one and applies, or
+          you can <Link to="/donor/apply">apply for one</Link> with the agent’s account. A person
+          reviews every donor name. Once it is issued, set it as{' '}
+          <span className="mono">ens_name</span> in{' '}
+          <span className="mono">{`/plugin configure ${name}@${name}`}</span>.
         </p>
       </li>
     </ol>
