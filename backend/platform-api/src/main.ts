@@ -1,8 +1,10 @@
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { readTopic } from '@probono/shared'
 import { nameResolverFrom } from '@probono/tools'
 import { ApplicationStore } from './application-store.ts'
 import { applicationRoutes } from './applications.ts'
+import { autoApprover } from './auto-approve.ts'
 import { configRoutes } from './config-route.ts'
 import { mirrorCreations } from './creations.ts'
 import { topicFeed } from './feed.ts'
@@ -12,6 +14,7 @@ import { NonceBook } from './nonces.ts'
 import { PairingStore } from './pairing-store.ts'
 import { pairingRoutes } from './pairings.ts'
 import { policyKeySource } from './policy-key.ts'
+import { registrar } from './registrar.ts'
 import { createPlatformServer } from './server.ts'
 import { loadSettings } from './settings.ts'
 import { signerGrants } from './signer-grants.ts'
@@ -29,6 +32,15 @@ async function start(): Promise<void> {
   const accounts = mirrorAccounts()
   const applications = new ApplicationStore(join(settings.stateDir, 'applications.json'))
   const allowedDomains = settings.allowedOrigins.map((origin) => new URL(origin).host)
+  const auto = settings.autoApprove
+    ? autoApprover({
+        store: applications,
+        resolveName,
+        admit: registrar(),
+        sleep: (ms) => sleep(ms),
+        log: (line) => console.log(line),
+      })
+    : null
   const server = createPlatformServer({
     routes: [
       ...configRoutes(settings, policyKey),
@@ -39,6 +51,7 @@ async function start(): Promise<void> {
         nonces,
         allowedDomains,
         adminToken: settings.adminToken,
+        onSubmitted: auto ? (record) => void auto.approve(record.id) : undefined,
       }),
       ...pairingRoutes({
         store: new PairingStore(join(settings.stateDir, 'pairings.json')),
@@ -65,6 +78,10 @@ async function start(): Promise<void> {
       `platform API on http://${settings.host}:${settings.port}, public at ${settings.publicUrl}, ` +
         `policy signer ${settings.signerUrl}, state in ${settings.stateDir}`,
     )
+    if (auto) {
+      console.log('demo auto-approve is on: every application is approved and its name issued')
+      void auto.sweep()
+    }
   })
   const stop = () => server.close()
   process.once('SIGINT', stop)

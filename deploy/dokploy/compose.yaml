@@ -266,6 +266,10 @@ services:
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
       PLATFORM_FRONTEND_URL: ${PLATFORM_FRONTEND_URL:-https://platform.probono-lab.app}
+      # Demo only: PLATFORM_AUTO_APPROVE=1 approves every application and issues its
+      # ENS name in process, which needs the ENS admin key here.
+      PLATFORM_AUTO_APPROVE: ${PLATFORM_AUTO_APPROVE:-}
+      ENS_ADMIN_PRIVATE_KEY: ${PLATFORM_AUTO_APPROVE:+${ENS_ADMIN_PRIVATE_KEY:-}}
     volumes:
       - platform-api-state:/var/lib/platform-api
 

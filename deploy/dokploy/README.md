@@ -50,6 +50,7 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `MAX_OPEN_GRANTS_PER_LAB` | no | Most open grants one lab account may hold at the policy signer, default 3 in `compose.yaml` |
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 | `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` | for the platform API | The admin token (32+ characters) and the frontend's origins, comma-separated; without either only the platform API fails to start. `PLATFORM_API_PUBLIC_URL`, `POLICY_SIGNER_PUBLIC_URL` and `WEB_RUNNER_URL` have defaults in `compose.yaml` |
+| `PLATFORM_AUTO_APPROVE`, `ENS_ADMIN_PRIVATE_KEY` | demo only | `PLATFORM_AUTO_APPROVE=1` makes the platform API approve every lab, donor and provider application and issue its ENS name itself. The ENS key is passed to the platform API only while it is on; then the platform API holds that key |
 | `WEB_RUNNER_ALLOWED_ORIGINS`, `PROBONO_POLICY_KEY` | for the web runner | The platform's origins, comma-separated, and the policy public key as raw hex (the signer's `GET /policy-key`); it also uses `POLICY_SIGNER_TOKEN`. Without them only the web runner fails to start |
 | `COMPOSE_PARALLEL_LIMIT` | recommended | `1`, so a deploy builds one image at a time; see "Memory while building" |
 | `PLATFORM_FRONTEND_URL` | no | The platform's address, default `https://platform.probono-lab.app` in `compose.yaml`; a pairing's link is `<address>/connect/<code>` |

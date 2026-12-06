@@ -45,6 +45,7 @@ let dir: string
 let close: (() => Promise<void>) | undefined
 let base: string
 let nonceCounter = 0
+let submitted: Array<{ id: string; role: string; status: string }> = []
 
 function sortKeys(value: Record<string, string>): string {
   return JSON.stringify(
@@ -162,6 +163,7 @@ beforeEach(async () => {
     [LIST_APPLICANT, { key: mirrorListKey([strangerKey.publicKey, applicantKey.publicKey], 1) }],
     [SHARED_AGENT, { key: mirrorListKey([agentKey.publicKey, applicantKey.publicKey], 1) }],
   ])
+  submitted = []
   resolveName = async (name) =>
     name === 'taken-lab.labs.probono.eth' ? { account: '0.0.4242', status: 'active' } : null
   await startServer()
@@ -200,6 +202,9 @@ async function startServer() {
       allowedDomains: [DOMAIN],
       adminToken: ADMIN,
       now: () => NOW,
+      onSubmitted: ({ id, role, status }) => {
+        submitted.push({ id, role, status })
+      },
     }),
     allowedOrigins: [`https://${DOMAIN}`],
     log: () => undefined,
@@ -335,6 +340,58 @@ describe('POST /applications from a wallet', () => {
     expect((await get(`/applications/${provider.body.id}`)).body.ensName).toBe(
       'fast-models.providers.probono.eth',
     )
+  })
+
+  it('hands every saved lab, donor and provider application to onSubmitted', async () => {
+    const lab = await post(walletBody())
+    const donor = await post(
+      walletBody({ role: 'donor', form: { label: 'kind-donor', agentAccount: AGENT } }),
+    )
+    const provider = await post(
+      walletBody({
+        role: 'provider',
+        form: {
+          label: 'fast-models',
+          agentAccount: AGENT,
+          endpoint: 'https://models.example/v1',
+          models: 'model-a',
+        },
+      }),
+    )
+    expect(submitted).toEqual([
+      { id: lab.body.id, role: 'lab', status: 'submitted' },
+      { id: donor.body.id, role: 'donor', status: 'submitted' },
+      { id: provider.body.id, role: 'provider', status: 'submitted' },
+    ])
+  })
+
+  it('does not call onSubmitted for a refused application', async () => {
+    await post(walletBody({ form: labForm('taken-lab') }))
+    expect(submitted).toEqual([])
+  })
+
+  it('answers 201 even when onSubmitted throws', async () => {
+    await close?.()
+    const server = createPlatformServer({
+      routes: applicationRoutes({
+        accounts: async (id) => accounts.get(id) ?? null,
+        resolveName: (name, namespace) => resolveName(name, namespace),
+        store: new ApplicationStore(join(dir, 'throwing.json')),
+        nonces: new NonceBook(join(dir, 'throwing-nonces.json')),
+        allowedDomains: [DOMAIN],
+        adminToken: ADMIN,
+        now: () => NOW,
+        onSubmitted: () => {
+          throw new Error('boom')
+        },
+      }),
+      allowedOrigins: [`https://${DOMAIN}`],
+      log: () => undefined,
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    close = () => new Promise((done) => server.close(() => done()))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    expect((await post(walletBody())).status).toBe(201)
   })
 
   it('refuses a wrong shape or a missing or malformed form field', async () => {

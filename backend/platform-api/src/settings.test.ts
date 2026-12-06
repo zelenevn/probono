@@ -57,6 +57,15 @@ describe('loadSettings', () => {
     })
   })
 
+  it('leaves auto-approve off unless PLATFORM_AUTO_APPROVE is 1 or true', () => {
+    const base = { PLATFORM_ADMIN_TOKEN: TOKEN, PLATFORM_ALLOWED_ORIGINS: ORIGIN }
+    expect(loadSettings(base).autoApprove).toBe(false)
+    expect(loadSettings({ ...base, PLATFORM_AUTO_APPROVE: '0' }).autoApprove).toBe(false)
+    expect(loadSettings({ ...base, PLATFORM_AUTO_APPROVE: 'no' }).autoApprove).toBe(false)
+    expect(loadSettings({ ...base, PLATFORM_AUTO_APPROVE: '1' }).autoApprove).toBe(true)
+    expect(loadSettings({ ...base, PLATFORM_AUTO_APPROVE: ' TRUE ' }).autoApprove).toBe(true)
+  })
+
   it('refuses a missing or short admin token', () => {
     expect(() => loadSettings({ PLATFORM_ALLOWED_ORIGINS: ORIGIN })).toThrow(SettingsError)
     expect(() =>
