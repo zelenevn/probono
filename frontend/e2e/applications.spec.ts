@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { hold, release } from './sample'
 
 // Lab, donor and provider applications with the sample wallet. Local runs only: they need
 // VITE_MOCKS=1 (a fake wallet and sample platform API answers); previews run on live data.
@@ -83,7 +84,14 @@ test('a donor sees field errors, applies, and gets the two agent files', async (
   await page.getByLabel('Website').fill('https://southwind.example.org')
   await page.getByLabel('Contact email').fill('grants@southwind.example.org')
   await page.getByLabel('Requested name').fill('southwind')
+  // While the wallet signs, the button says so and the form is locked.
+  await hold(page, 'wallet')
   await page.getByRole('button', { name: 'Sign and submit' }).click()
+  const waiting = page.getByRole('button', { name: 'Confirm in your wallet…' })
+  await expect(waiting).toHaveAttribute('aria-busy', 'true')
+  await expect(waiting).toBeDisabled()
+  await expect(page.getByLabel('Requested name')).toBeDisabled()
+  await release(page)
   await expect(page.getByText('Application received')).toBeVisible()
   await page.getByText('What you signed').click()
   await expect(page.getByText('Role: donor')).toBeVisible()

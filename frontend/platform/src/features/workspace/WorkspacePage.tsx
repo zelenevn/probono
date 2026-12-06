@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, type ReactNode, Suspense, useId, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { Link } from 'react-router'
 import {
   type PlatformConfig,
@@ -18,6 +18,7 @@ import {
   type RunnerGrant,
 } from './api'
 import { GrantPanel } from './GrantPanel'
+import { type GrantOption, GrantSwitcher } from './GrantSwitcher'
 import { Problem, RunnerFacts, SignCard, Step } from './parts'
 import { useProgress } from './progress'
 import { RunnerSessionProvider, useRunnerSession } from './session'
@@ -199,7 +200,6 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
   const { session, withToken, signOut } = useRunnerSession()
   const client = useQueryClient()
   const { progress, save } = useProgress()
-  const pickerId = useId()
   const [picked, setPicked] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const grants = useQuery({
@@ -225,27 +225,28 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
     progress[g.grantId]?.draft?.title ||
     g.title ||
     `Untitled grant (${g.grantId.replace(/^grant-/, '').slice(0, 8)})`
+  const options: GrantOption[] = list.map((g, i) => ({
+    grantId: g.grantId,
+    title: name(g, i),
+    state: signed[i]?.data?.state,
+  }))
+  // A grant opened a moment ago is picked before the runner lists it.
+  if (selected && !options.some((o) => o.grantId === selected))
+    options.unshift({
+      grantId: selected,
+      title: progress[selected]?.draft?.title || 'New grant',
+      state: undefined,
+    })
 
-  const picker =
-    list.length > 0 && !creating ? (
-      <>
-        <label className="pb-visually-hidden" htmlFor={pickerId}>
-          Grant
-        </label>
-        <select
-          id={pickerId}
-          className={`pb-input ${s.picker}`}
-          value={selected ?? ''}
-          onChange={(e) => setPicked(e.target.value)}
-        >
-          {list.map((g, i) => (
-            <option key={g.grantId} value={g.grantId}>
-              {name(g, i)}
-            </option>
-          ))}
-        </select>
-      </>
-    ) : null
+  // The open grant's title. With more than one grant it switches between them; with one, there
+  // is nothing to switch to, so it is plain text.
+  const title = creating ? (
+    <p className={s.newTitle}>New grant</p>
+  ) : options.length > 1 && selected ? (
+    <GrantSwitcher grants={options} value={selected} onChange={setPicked} />
+  ) : options[0] ? (
+    <p className={s.newTitle}>{options[0].title}</p>
+  ) : null
 
   return (
     <Page className={s.page}>
@@ -271,7 +272,7 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
       <header className={s.dashHead}>
         <div className={s.dashTitle}>
           <h1 className="pb-eyebrow">Lab workspace</h1>
-          {creating ? <p className={s.newTitle}>New grant</p> : picker}
+          {title}
         </div>
         {creating ? (
           <button

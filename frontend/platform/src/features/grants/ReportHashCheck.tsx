@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { checkFileHash, type HashCheck } from './hashCheck'
 
 type State = { phase: 'idle' } | { phase: 'checking' } | { phase: 'done'; result: HashCheck }
@@ -13,18 +14,14 @@ export function ReportHashCheck({ url, sha256 }: { url: string; sha256: string }
   const result = state.phase === 'done' ? state.result : null
   return (
     <div data-testid="hash-check">
-      <button
-        type="button"
+      <BusyButton
         className="pb-btn pb-btn--secondary"
+        busy={state.phase === 'checking'}
+        busyLabel="Downloading and hashing…"
         onClick={run}
-        disabled={state.phase === 'checking'}
       >
-        {state.phase === 'checking'
-          ? 'Downloading and hashing…'
-          : result
-            ? 'Check again'
-            : 'Check the hash'}
-      </button>
+        {result ? 'Check again' : 'Check the hash'}
+      </BusyButton>
       <p className="pb-hint" role="status" aria-live="polite">
         {result?.state === 'match' &&
           `Match: the ${result.bytes.toLocaleString('en-GB')} bytes at this address hash to the published SHA-256.`}

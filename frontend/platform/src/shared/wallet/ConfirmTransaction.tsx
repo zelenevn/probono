@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { hashscanTransaction } from '../explorer'
 import { toDisplayTxId } from '../txid'
+import { BusyButton } from '../ui/BusyButton'
 import { ExtLink } from '../ui/ExtLink'
 import { describeIntent, type ExecutedTransaction, type TransactionIntent } from './intents'
 import { useWallet } from './WalletProvider'
@@ -42,6 +43,9 @@ export function useTransaction(onSent?: (tx: ExecutedTransaction) => void) {
   }, [])
   return { phase, error, tx, send, reset }
 }
+
+/** The busy label of a button waiting for the wallet to sign or send. */
+export const WALLET_BUSY = 'Confirm in your wallet…'
 
 /** A short reason for a wallet failure the person can act on. */
 export function walletError(cause: unknown): string {
@@ -111,18 +115,14 @@ export function ConfirmTransaction({
       )}
       {phase !== 'sent' && (
         <p>
-          <button
-            type="button"
+          <BusyButton
             className="pb-btn pb-btn--primary"
-            disabled={phase === 'signing'}
+            busy={phase === 'signing'}
+            busyLabel={WALLET_BUSY}
             onClick={onConfirm}
           >
-            {phase === 'signing'
-              ? 'Confirm in your wallet…'
-              : phase === 'failed'
-                ? 'Try again'
-                : confirmLabel}
-          </button>{' '}
+            {phase === 'failed' ? 'Try again' : confirmLabel}
+          </BusyButton>{' '}
           {onCancel && phase !== 'signing' && (
             <button type="button" className="pb-btn pb-btn--ghost" onClick={onCancel}>
               Cancel

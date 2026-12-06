@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { WALLET_BUSY } from '../../shared/wallet/ConfirmTransaction'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import type { ApplicationRole } from './message'
 import { type ApplicationPayload, applicationMessage, cleanForm, toPayload } from './payload'
@@ -73,5 +74,7 @@ export function useApplicationFlow(role: ApplicationRole) {
     submit,
     reset,
     busy: state.phase === 'signing' || state.phase === 'submitting',
+    /** The submit button's label while busy: the wallet first, then the platform. */
+    busyLabel: state.phase === 'submitting' ? 'Sending…' : WALLET_BUSY,
   }
 }

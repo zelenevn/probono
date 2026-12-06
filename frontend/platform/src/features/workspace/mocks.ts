@@ -1,6 +1,7 @@
 import { type HttpHandler, HttpResponse, http } from 'msw'
 import { sampleConfig } from '../../integrations/mocks'
 import { platformUrl } from '../../integrations/platform'
+import { sampleHold } from '../../mocks/hold'
 import { MOCK_ACCOUNT } from '../../shared/wallet/mockDriver'
 import type { SignerState } from './api'
 import { MAX_PROMPT } from './plan'
@@ -81,6 +82,37 @@ grants.set('grant-sample-active', {
       createdAt: new Date(Date.now() - 3_600_000).toISOString(),
     },
   ],
+})
+// A second, finished grant, so the grant switcher has somewhere to go.
+grants.set('grant-sample-closed', {
+  grantId: 'grant-sample-closed',
+  accountId: '0.0.5123402',
+  state: 'closed',
+  title: 'CFTR folding variants: literature screen',
+  plan: [
+    {
+      provider: 'open-models.providers.probono.eth',
+      model: 'llama-3.3-70b',
+      calls: 20,
+      unitPrice: '2500',
+    },
+  ],
+  budget: '50000',
+  fundBy: now() - 20 * 86400,
+  spendBy: now() - 6 * 86400,
+  specUploaded: true,
+  reportUploadedAt: Date.now() - 6 * 86_400_000,
+  calls: [1, 2].map((n) => ({
+    callId: `call-000${n}`,
+    providerName: 'open-models.providers.probono.eth',
+    model: 'llama-3.3-70b',
+    prompt: `Which CFTR folding variants does paper ${n} of the screen report?`,
+    answer: `Paper ${n} reports F508del and N1303K with reduced folding efficiency…`,
+    amount: '2500',
+    transactionId: `0.0.5123402-17641${n}0000-000000001`,
+    receipt: 'recorded',
+    createdAt: new Date(Date.now() - (8 - n) * 86_400_000).toISOString(),
+  })),
 })
 
 const spentOf = (g: MockGrant) => g.calls.reduce((sum, c) => sum + BigInt(c.amount), 0n)
@@ -186,6 +218,7 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(`${RUNNER}/grants`, async ({ request }) => {
     if (!authorized(request)) return fail(401, 'unauthorized', 'Sign in again.')
+    await sampleHold('runner')
     const body = (await request.json()) as { labName?: string }
     if (body.labName !== LAB_NAME)
       return fail(403, 'name_not_yours', `${body.labName} does not point to this account.`)
@@ -220,6 +253,7 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(`${RUNNER}/grants/:grantId/calls`, async ({ request, params }) => {
     if (!authorized(request)) return fail(401, 'unauthorized', 'Sign in again.')
+    await sampleHold('runner')
     const grant = grants.get(String(params.grantId))
     if (!grant) return fail(404, 'unknown_grant', 'No such grant.')
     const body = (await request.json()) as { providerName: string; model: string; prompt: string }
@@ -247,8 +281,9 @@ export const handlers: HttpHandler[] = [
     grant.calls.push(result)
     return HttpResponse.json(result, { status: 201 })
   }),
-  http.get(`${RUNNER}/grants/:grantId/report`, ({ request, params }) => {
+  http.get(`${RUNNER}/grants/:grantId/report`, async ({ request, params }) => {
     if (!authorized(request)) return fail(401, 'unauthorized', 'Sign in again.')
+    await sampleHold('runner')
     const grant = grants.get(String(params.grantId))
     if (!grant) return fail(404, 'unknown_grant', 'No such grant.')
     const rows = grant.calls

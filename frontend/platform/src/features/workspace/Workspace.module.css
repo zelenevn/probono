@@ -451,35 +451,192 @@
   margin: 0;
 }
 
-/* The grant picker reads as the page title: the text stays put on hover and when open; only a
-   soft background shows it can be changed. The negative margin keeps the text on the column edge. */
-.picker.picker {
+/* The grant switcher: the open grant's title in a field-like box, with the number of grants
+   above it and a chevron beside it, so it reads as something to open. The list floats under it. */
+.switcher {
+  position: relative;
   align-self: flex-start;
-  field-sizing: content;
-  width: auto;
-  max-width: calc(100% + 2 * var(--space-3));
-  margin-inline: calc(-1 * var(--space-3));
-  padding-block: var(--space-1);
-  padding-inline-start: var(--space-3);
+  max-width: 100%;
+}
+
+.switcherButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.switcherButton:hover,
+.switcherButton[aria-expanded="true"] {
+  border-color: var(--color-text-muted);
+  background: var(--color-bg-subtle);
+}
+
+.switcherButton:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.switcherText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.switcherCaption {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  color: var(--color-text-muted);
+}
+
+.switcherValue {
   font-family: var(--font-display);
   font-size: var(--text-2xl);
   line-height: 1.2;
-  border-color: transparent;
-  background-color: transparent;
-  box-shadow: none;
-  transition: background-color var(--duration-fast) var(--ease-out);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
-.picker.picker:hover,
-.picker.picker:open {
-  border-color: transparent;
-  background-color: var(--color-surface-sunken);
+.switcherIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
 
-.picker.picker:focus-visible {
-  border-color: transparent;
-  outline: var(--focus-ring);
-  outline-offset: 0;
+.switcherIcon svg {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--duration-base) var(--ease-out);
+}
+
+.switcherButton:hover .switcherIcon,
+.switcherButton[aria-expanded="true"] .switcherIcon {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.switcherButton[aria-expanded="true"] .switcherIcon svg {
+  transform: rotate(180deg);
+}
+
+.switcherList {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: var(--z-dropdown);
+  display: grid;
+  gap: var(--space-0-5);
+  box-sizing: border-box;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(36rem, calc(100vw - 2 * var(--gutter)));
+  max-height: min(24rem, 60vh);
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-lg);
+  animation: switcherIn var(--duration-base) var(--ease-out);
+}
+
+@keyframes switcherIn {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+/* The list keeps focus while the arrows move a highlight: the ring goes on the highlighted row. */
+.switcherList:focus-visible {
+  outline: none;
+}
+
+.switcherOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap-target);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.switcherOption[data-active] {
+  background: var(--color-bg-subtle);
+}
+
+.switcherList:focus-visible .switcherOption[data-active] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.switcherCheck {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+}
+
+.switcherOptionText {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.switcherOption[aria-selected="true"] .switcherOptionTitle {
+  font-weight: var(--weight-semibold);
+}
+
+@media (max-width: 39.99rem) {
+  .switcher {
+    align-self: stretch;
+  }
+
+  .switcherButton {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .switcherList {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switcherList {
+    animation: none;
+  }
 }
 
 .newTitle {
@@ -842,8 +999,4 @@
 .fresh {
   color: var(--color-accent);
   font-weight: var(--weight-medium);
-}
-
-.picker option {
-  font-family: var(--font-sans);
 }

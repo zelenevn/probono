@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
 import { formatDayTime } from '../../shared/time'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import { formatHbar, type TransferIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
@@ -195,14 +196,14 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
           <p className="pb-hint">Wallet sign-in is not available on this site.</p>
         ) : (
           <p>
-            <button
-              type="button"
+            <BusyButton
               className="pb-btn pb-btn--primary"
-              disabled={wallet.status === 'connecting'}
+              busy={wallet.status === 'connecting'}
+              busyLabel="Connecting…"
               onClick={() => void wallet.connect()}
             >
-              {wallet.status === 'connecting' ? 'Connecting…' : 'Connect a Hedera wallet'}
-            </button>
+              Connect a Hedera wallet
+            </BusyButton>
           </p>
         )}
         {wallet.error && <p className="pb-error">{wallet.error}</p>}

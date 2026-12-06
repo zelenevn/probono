@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState
 import { networkFrom, platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
 import { QueryState } from '../../shared/QueryState'
 import { formatDay } from '../../shared/time'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { Chip } from '../../shared/ui/Chip'
 import { Page } from '../../shared/ui/Page'
 import { DRAFT_KEY_PREFIX } from '../../shared/wallet/accountData'
@@ -181,15 +182,16 @@ function ApplicantScreen({ applicant: role, context }: ApplyScreenProps) {
             <AgentAccountHelp role={role} />
           </fieldset>
           <div className={a.actions}>
-            <button
+            <BusyButton
               type="submit"
               className="pb-btn pb-btn--primary"
-              disabled={!connected || locked}
-              aria-busy={flow.busy || undefined}
+              busy={flow.busy}
+              busyLabel={flow.busyLabel}
+              disabled={!connected || flow.phase === 'submitted'}
               aria-describedby={submitNote ? id('submit-note') : undefined}
             >
               Sign and submit
-            </button>
+            </BusyButton>
             {submitNote && (
               <span className={a.note} id={id('submit-note')} role="status">
                 {submitNote}

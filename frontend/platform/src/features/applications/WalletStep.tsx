@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { HashId } from '../../shared/ui/HashId'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import s from './Apply.module.css'
@@ -61,17 +62,17 @@ export function WalletStep({ body }: { body: string }) {
         </div>
       ) : (
         <div className={s.actions}>
-          <button
-            type="button"
+          <BusyButton
             className="pb-btn pb-btn--primary"
-            disabled={unconfigured || connecting}
-            aria-busy={connecting || undefined}
+            busy={connecting}
+            busyLabel="Connecting…"
+            disabled={unconfigured}
             aria-describedby={unconfigured || wallet.error ? noteId : undefined}
             onClick={() => void wallet.connect()}
           >
             <WalletIcon />
-            {connecting ? 'Connecting…' : 'Connect wallet'}
-          </button>
+            Connect wallet
+          </BusyButton>
           <a
             className={`pb-ext ${s.small}`}
             href="https://www.hashpack.app/"

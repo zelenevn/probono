@@ -237,7 +237,8 @@ export function checkStored<T extends { sha256: string; bytes: number }>(
 
 /**
  * Steps 4 and 8: the wallet signs a Probono upload for the file's SHA-256, the platform stores the
- * bytes, and the stored copy is checked against what this browser hashed and signed.
+ * bytes, and the stored copy is checked against what this browser hashed and signed. `onSigned`
+ * runs between the two, when the wait moves from the wallet to the upload.
  */
 export async function signAndUpload(
   wallet: Pick<Wallet, 'accountId' | 'signMessage'>,
@@ -245,6 +246,7 @@ export async function signAndUpload(
   grantId: string,
   bytes: Uint8Array,
   sha256: string,
+  onSigned?: () => void,
 ): Promise<Uploaded> {
   const accountId = wallet.accountId
   if (!accountId) throw new Error('Connect your wallet first.')
@@ -252,6 +254,7 @@ export async function signAndUpload(
     throw new Error(`The ${kind === 'spec' ? 'specification' : 'report'} is larger than 1 MB.`)
   const message = uploadMessage({ domain: pageDomain(), accountId, kind, grantId, sha256 })
   const { signatureMap } = await wallet.signMessage(message)
+  onSigned?.()
   const uploaded = await uploadFile(kind, grantId, {
     accountId,
     message,

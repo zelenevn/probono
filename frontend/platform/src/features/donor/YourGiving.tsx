@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { type Amount, formatAmount } from '../../shared/amount'
 import { hashscanAccount } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import l from '../decisions/layout.module.css'
@@ -151,14 +152,14 @@ export function ConnectToGive() {
             <p className="pb-hint">Wallet sign-in is not configured on this deployment.</p>
           ) : (
             <p>
-              <button
-                type="button"
+              <BusyButton
                 className="pb-btn pb-btn--primary"
-                disabled={wallet.status === 'connecting'}
+                busy={wallet.status === 'connecting'}
+                busyLabel="Connecting…"
                 onClick={() => void wallet.connect()}
               >
-                {wallet.status === 'connecting' ? 'Connecting…' : 'Connect a Hedera wallet'}
-              </button>
+                Connect a Hedera wallet
+              </BusyButton>
             </p>
           )}
           {wallet.error && <p className="pb-error">{wallet.error}</p>}
