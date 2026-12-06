@@ -84,7 +84,7 @@ describe('a tools server with no account and no connection file', () => {
     expect(result).toMatchObject({
       ok: true,
       data: {
-        link: `https://probono-lab.app/connect/${PAIRING_CODE}`,
+        link: `https://platform.probono-lab.app/connect/${PAIRING_CODE}`,
         code: PAIRING_CODE,
         fingerprint: 'a1b2-c3d4-e5f6-0718',
         warning: expect.stringMatching(/same fingerprint/),

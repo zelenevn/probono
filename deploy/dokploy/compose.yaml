@@ -191,9 +191,9 @@ services:
 
   auditor-worker:
     <<: *hardened
-    # Same build and image as the auditor (cached), so compose never tries to pull it.
-    build: *auditor-build
+    # The auditor's image, built once by the auditor service; never pulled, never built here.
     image: probono/auditor:latest
+    pull_policy: never
     entrypoint: ["/auditor-worker"]
     read_only: true
     cap_drop: [ALL]
@@ -265,7 +265,7 @@ services:
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
-      PLATFORM_FRONTEND_URL: ${PLATFORM_FRONTEND_URL:-https://probono-lab.app}
+      PLATFORM_FRONTEND_URL: ${PLATFORM_FRONTEND_URL:-https://platform.probono-lab.app}
     volumes:
       - platform-api-state:/var/lib/platform-api
 
