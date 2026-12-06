@@ -851,6 +851,19 @@ describe('the read routes', () => {
     expect((await get('/applications?account=me')).body.error).toBe('payload_invalid')
   })
 
+  it('keeps the contact email off the public routes, for the admin only', async () => {
+    const form = { ...labForm('mail-lab'), email: 'lab@example.org' }
+    const id = (await post(walletBody({ form }))).body.id
+    const shown = (await get(`/applications/${id}`)).body
+    expect(shown.form.label).toBe('mail-lab')
+    expect(shown.form).not.toHaveProperty('email')
+    const response = await fetch(`${base}/admin/applications`, {
+      headers: { authorization: `Bearer ${ADMIN}` },
+    })
+    const listed = (await response.json()).applications.find((a: { id: string }) => a.id === id)
+    expect(listed.form.email).toBe('lab@example.org')
+  })
+
   it('lists newest first', async () => {
     const first = (await post(walletBody({ form: labForm('old-lab') }))).body.id
     const second = (await post(walletBody({ form: labForm('new-lab') }))).body.id
