@@ -112,6 +112,17 @@ describe('indexer schemas', () => {
 })
 
 describe('fromIndexer', () => {
+  it("keeps the payment's grantId, null when the indexer leaves it out", () => {
+    const page = fromIndexer(
+      payments([
+        payment({ grantId: 'grant-0d00bb7099fc8528' }),
+        payment({ txId: '0.0.7162784-1796419947-845026300' }),
+      ]),
+      receipts([]),
+    )
+    expect(page.payments.map((p) => p.grantId)).toEqual(['grant-0d00bb7099fc8528', null])
+  })
+
   it('maps the indexer states onto the page', () => {
     const page = fromIndexer(
       payments([

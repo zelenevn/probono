@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { probono } from '../../integrations/probono'
 import { formatAmount, formatMoney } from '../../shared/amount'
@@ -12,6 +12,15 @@ import { EnsName } from '../../shared/ui/EnsName'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
+import { useGrants } from '../grants/queries'
+import {
+  emptyGrantIndex,
+  type GrantIndex,
+  grantIndex,
+  grantOf,
+  matchesGrant,
+  type PaymentGrant,
+} from './grants'
 import type { PaymentState } from './model'
 import s from './PaymentsPage.module.css'
 import { paymentsQuery } from './queries'
@@ -65,17 +74,22 @@ const CHECKS: { value: CheckFilter; label: string }[] = [
 const pick = <T extends string>(options: { value: T }[], raw: string | null, fallback: T): T =>
   options.find((o) => o.value === raw)?.value ?? fallback
 
-type View = { tab: Tab; status: StatusFilter; provider: string; check: CheckFilter }
+type View = { tab: Tab; status: StatusFilter; provider: string; grant: string; check: CheckFilter }
 /** Sets several view keys at once; '' or a default value removes the key. */
 type SetParam = (patch: Partial<Record<keyof View, string>>) => void
 
 export function PaymentsPage() {
   const query = useQuery(paymentsQuery)
+  // The grant list names each payment's grant (title, and the id when the Mirror Node answered).
+  // Shared with the grant list page; without it the page still shows the grant accounts.
+  const grantList = useGrants().data?.grants
+  const grants = useMemo(() => (grantList ? grantIndex(grantList) : emptyGrantIndex), [grantList])
   const [params, setParams] = useSearchParams()
   const view: View = {
     tab: pick(TABS, params.get('tab'), 'payments'),
     status: pick(STATUSES, params.get('status'), 'all'),
     provider: params.get('provider') ?? '',
+    grant: params.get('grant') ?? '',
     check: pick(CHECKS, params.get('check'), 'all'),
   }
   // The defaults stay out of the URL.
@@ -110,7 +124,7 @@ export function PaymentsPage() {
         {(data) => (
           <>
             <Numbers data={data} />
-            <Tabs data={data} view={view} setParam={setParam} />
+            <Tabs data={data} grants={grants} view={view} setParam={setParam} />
             <HowItWorks data={data} />
           </>
         )}
@@ -210,7 +224,9 @@ function Numbers({ data }: { data: Data }) {
 // ---------------------------------------------------------------------------------------------
 // Tabs (WAI-ARIA tabs pattern: arrow keys, Home and End move between them and select them)
 
-function Tabs({ data, view, setParam }: { data: Data; view: View; setParam: SetParam }) {
+type PanelProps = { data: Data; grants: GrantIndex; view: View; setParam: SetParam }
+
+function Tabs({ data, grants, view, setParam }: PanelProps) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const counts: Record<Tab, number> = {
     payments: data.payments.length,
@@ -271,7 +287,7 @@ function Tabs({ data, view, setParam }: { data: Data; view: View; setParam: SetP
         aria-labelledby={`payments-tab-${view.tab}`}
       >
         {view.tab === 'payments' ? (
-          <PaymentsPanel data={data} view={view} setParam={setParam} />
+          <PaymentsPanel data={data} grants={grants} view={view} setParam={setParam} />
         ) : (
           <ReceiptsPanel data={data} view={view} setParam={setParam} />
         )}
@@ -333,7 +349,17 @@ function payeeNames(data: Data, account: string) {
 
 const labelOf = (name: string) => name.split('.')[0] ?? name
 
-function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setParam: SetParam }) {
+/** The `provider` filter takes a payee account, or a provider ENS name that holds one. */
+function providerAccount(data: Data, value: string) {
+  if (!value || data.namesByAccount[value]) return value
+  const name = value.toLowerCase()
+  const found = Object.entries(data.namesByAccount).find(([, names]) =>
+    names.some((n) => n.name.toLowerCase() === name),
+  )
+  return found?.[0] ?? value
+}
+
+function PaymentsPanel({ data, grants, view, setParam }: PanelProps) {
   const { payments, accounts, source } = data
 
   if (source.kind === 'indexer' && payments.length === 0) {
@@ -369,11 +395,31 @@ function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setPa
     )
   }
 
+  const rows = payments.map((p) => ({ payment: p, grant: grantOf(p, grants) }))
   const payees = [...new Set(payments.map((p) => p.payee))].sort()
-  const provider = payees.includes(view.provider) ? view.provider : ''
-  const ofProvider = provider ? payments.filter((p) => p.payee === provider) : payments
+  // A filter from a link stays on also when nothing matches it, so a grant or provider without
+  // payments shows "no payments" rather than everyone's.
+  const provider = providerAccount(data, view.provider)
+  const grantOptions = new Map<string, string>()
+  for (const { grant: g } of rows) {
+    if (g && !grantOptions.has(g.key)) grantOptions.set(g.key, g.title ?? g.id ?? g.key)
+  }
+  // `grant` may be an id or an account; the select shows it under the matching grant's key.
+  const grant = view.grant
+  const grantKey = grant
+    ? (rows.find((r) => matchesGrant(r.grant, grant))?.grant?.key ?? grant)
+    : ''
+  if (grantKey && !grantOptions.has(grantKey)) {
+    const known = grants.byId.get(grantKey) ?? grants.byAccount.get(grantKey)
+    grantOptions.set(grantKey, known?.title ?? grantKey)
+  }
+  const filtered = rows.filter(
+    (r) => (!provider || r.payment.payee === provider) && (!grant || matchesGrant(r.grant, grant)),
+  )
+  const ofFilters = filtered.map((r) => r.payment)
   const shown =
-    view.status === 'all' ? ofProvider : ofProvider.filter((p) => p.state === view.status)
+    view.status === 'all' ? filtered : filtered.filter((r) => r.payment.state === view.status)
+  const providerOptions = provider && !payees.includes(provider) ? [...payees, provider] : payees
 
   return (
     <>
@@ -383,11 +429,31 @@ function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setPa
           options={STATUSES}
           value={view.status}
           count={(v) =>
-            v === 'all' ? ofProvider.length : ofProvider.filter((p) => p.state === v).length
+            v === 'all' ? ofFilters.length : ofFilters.filter((p) => p.state === v).length
           }
           onChange={(v) => setParam({ status: v })}
         />
-        {payees.length > 1 && (
+        {grantOptions.size > 1 && (
+          <div className={s.select}>
+            <label className={s.selectLabel} htmlFor="payments-grant">
+              Grant
+            </label>
+            <select
+              className="pb-input"
+              id="payments-grant"
+              value={grantKey}
+              onChange={(e) => setParam({ grant: e.target.value })}
+            >
+              <option value="">All grants</option>
+              {[...grantOptions].map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {providerOptions.length > 1 && (
           <div className={s.select}>
             <label className={s.selectLabel} htmlFor="payments-provider">
               Provider
@@ -399,7 +465,7 @@ function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setPa
               onChange={(e) => setParam({ provider: e.target.value })}
             >
               <option value="">All providers</option>
-              {payees.map((a) => {
+              {providerOptions.map((a) => {
                 const names = payeeNames(data, a)
                 const first = names[0]
                 return (
@@ -421,7 +487,7 @@ function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setPa
           <button
             type="button"
             className="pb-btn pb-btn--ghost pb-btn--sm"
-            onClick={() => setParam({ status: '', provider: '' })}
+            onClick={() => setParam({ status: '', provider: '', grant: '' })}
           >
             Show all payments
           </button>
@@ -438,7 +504,9 @@ function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setPa
                 <th scope="col" className={s.wide}>
                   Provider
                 </th>
-                <th scope="col">Payer</th>
+                <th scope="col" className={s.wide}>
+                  Grant
+                </th>
                 <th scope="col" className={s.right}>
                   Amount
                 </th>
@@ -447,8 +515,8 @@ function PaymentsPanel({ data, view, setParam }: { data: Data; view: View; setPa
               </tr>
             </thead>
             <tbody>
-              {shown.map((p) => (
-                <PaymentRow key={p.txId} payment={p} data={data} />
+              {shown.map((r) => (
+                <PaymentRow key={r.payment.txId} payment={r.payment} grant={r.grant} data={data} />
               ))}
             </tbody>
           </table>
@@ -511,7 +579,38 @@ function TxCell({ txId }: { txId: string }) {
   )
 }
 
-function PaymentRow({ payment: p, data }: { payment: PagePayment; data: Data }) {
+/** The paying grant: its title linking to the grant page, and the grant account under it. */
+function Grant({ grant: g }: { grant: PaymentGrant | null }) {
+  if (!g) return <span className={s.muted}>Not shown</span>
+  const accountLink = g.account && (
+    <ExtLink className="pb-hash" href={hashscanAccount(g.account)}>
+      {g.account}
+    </ExtLink>
+  )
+  if (!g.id) return accountLink
+  return (
+    <span className={s.grant}>
+      <Link
+        className={s.grantTitle}
+        to={`/grants/${encodeURIComponent(g.id)}`}
+        title={g.title ?? g.id}
+      >
+        {g.title ?? g.id}
+      </Link>
+      {accountLink && <span className={s.small}>{accountLink}</span>}
+    </span>
+  )
+}
+
+function PaymentRow({
+  payment: p,
+  grant,
+  data,
+}: {
+  payment: PagePayment
+  grant: PaymentGrant | null
+  data: Data
+}) {
   return (
     <tr data-state={p.state}>
       <th scope="row" className={s.nowrap}>
@@ -525,14 +624,8 @@ function PaymentRow({ payment: p, data }: { payment: PagePayment; data: Data }) 
       <td data-label="Provider">
         <Provider data={data} account={p.payee} />
       </td>
-      <td data-label="Payer" className={s.nowrap}>
-        {p.payer ? (
-          <ExtLink className="pb-hash" href={hashscanAccount(p.payer)}>
-            {p.payer}
-          </ExtLink>
-        ) : (
-          <span className={s.muted}>Not shown</span>
-        )}
+      <td data-label="Grant">
+        <Grant grant={grant} />
       </td>
       <td data-label="Amount" className={`${s.nowrap} ${s.right} pb-numeric`}>
         <Money value={p.amount} unit={p.unit} />

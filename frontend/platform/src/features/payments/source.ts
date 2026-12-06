@@ -25,7 +25,8 @@ import { isAccountId, type MatchedPayment, type Receipt, type ReceiptProblem } f
 /** Why a receipt does not count: the indexer's reason, or the browser's own when it fell back. */
 export type ReceiptCheck = IndexerReceiptReason | ReceiptProblem
 
-export type PagePayment = MatchedPayment & { unit: Unit }
+/** `grantId` comes from the indexer only; the page maps a payer to its grant otherwise. */
+export type PagePayment = MatchedPayment & { unit: Unit; grantId?: string | null }
 /** `unit` is null when the paid amount's unit is not known (the receipt names no listed payment). */
 export type PageReceipt = Receipt & { problem: ReceiptCheck | null; unit: Unit | null }
 
