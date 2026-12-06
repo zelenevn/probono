@@ -9,7 +9,8 @@ import a from './Apply.module.css'
 import { type ApplicationRecord, applicationErrorText } from './api'
 import { Field } from './Field'
 import type { ApplicationRole } from './message'
-import { KeyFacts, NextSteps, ProviderGatewayNote } from './NextSteps'
+import { KeyFacts, NextSteps, ProviderChecklist } from './NextSteps'
+import { Progress } from './Progress'
 import { useApplication, useMyApplications } from './queries'
 import { emptyForm, type FieldSpec, ROLES } from './roles'
 import s from './Status.module.css'
@@ -100,6 +101,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
 
   const formSteps = (
     <div className={a.main}>
+      {role === 'provider' && stage === 'apply' && <ProviderChecklist />}
       <WalletStep body="You sign the application with your own Hedera account, for example in HashPack, Kabila or Dropp. Probono never holds your keys." />
 
       <section className="pb-card pb-card--boxed" aria-labelledby={id('apply')}>
@@ -156,6 +158,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
 
   return (
     <Page className={a.page}>
+      {!deciding && <Progress role={role} connected={connected} status={app?.status ?? null} />}
       {app && stage !== 'apply' ? (
         <StageIntro stage={stage} application={app} />
       ) : (
@@ -183,15 +186,12 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
       ) : stage === 'review' ? (
         <div className={a.cols}>
           <div className={a.main}>
+            <WhatHappensNext role={role} />
             {status}
-            <p className={a.body}>
-              A reviewer checks the application. This page follows it live: once the name is issued,
-              it shows how to work with it, in the browser or with an agent.
-            </p>
           </div>
           <aside className={a.side} aria-label="Your applications">
             {applications}
-            {role === 'provider' && <ProviderGatewayNote />}
+            {role === 'provider' && <ProviderChecklist collapsed />}
           </aside>
         </div>
       ) : (
@@ -200,7 +200,6 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
           <aside className={a.side} aria-label="Your applications">
             {applications}
             {status || <AfterYouApply parent={parent} />}
-            {role === 'provider' && <ProviderGatewayNote />}
           </aside>
         </div>
       )}
@@ -252,8 +251,8 @@ function StageIntro({ stage, application }: { stage: Stage; application: Applica
         <h1 className="pb-title">Your application is in</h1>
         <p className={a.name}>{ensName}</p>
         <p className={a.lede}>
-          A reviewer checks it next. You can leave this page: it shows the status whenever you come
-          back.
+          Next, a person reviews it. You can leave this page: it shows the decision whenever you
+          come back.
         </p>
       </header>
     )
@@ -279,6 +278,35 @@ function StageIntro({ stage, application }: { stage: Stage; application: Applica
           : `Your ${ROLE_NOUN[role]} name is ready. Pick how to work with it; both ways use the same name.`}
       </p>
     </header>
+  )
+}
+
+/** While under review: who decides, what changes when they do, and that nothing is needed now. */
+function WhatHappensNext({ role }: { role: ApplicationRole }) {
+  const headingId = useId()
+  return (
+    <section className="pb-card pb-card--boxed" aria-labelledby={headingId}>
+      <h2 id={headingId} className="pb-card__title">
+        What happens next
+      </h2>
+      <ul className={s.points}>
+        <li>
+          A person reviews each application. There is no set time, and nothing more is needed from
+          you until then.
+        </li>
+        <li>
+          This page updates by itself when the application is decided. You can close it and come
+          back later with the same wallet.
+        </li>
+        <li>
+          {role === 'provider'
+            ? 'Once the name is issued, your gateway is listed in the provider directory and labs can pay it per call. Keep it running.'
+            : role === 'lab'
+              ? 'Once the name is issued, this page shows how to start: the lab workspace in the browser, or an agent.'
+              : 'Once the name is issued, this page shows how to start: funding grants in the browser, or an agent.'}
+        </li>
+      </ul>
+    </section>
   )
 }
 
