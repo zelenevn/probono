@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { platformApiConfigured } from '../../integrations/platform'
-import { Page } from '../../shared/ui/Page'
+import { platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
+import { LoadingScreen } from '../../shared/ui/LoadingScreen'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { ApplyScreen } from '../applications/ApplyScreen'
 import { fetchIssuedLabs } from '../workspace/api'
-import { WorkspacePage } from '../workspace/WorkspacePage'
+import { OPENING_LAB, WorkspacePage } from '../workspace/WorkspacePage'
 
 /**
  * /lab: one place for a lab. A wallet whose issued lab name points to its own account goes
@@ -21,15 +21,11 @@ export function LabPage() {
     enabled,
   })
 
-  if (wallet.status === 'connecting' || (enabled && labs.isPending)) {
-    return (
-      <Page>
-        <p className="pb-hint" role="status">
-          {wallet.status === 'connecting' ? 'Connecting your wallet…' : 'Looking up your lab…'}
-        </p>
-      </Page>
-    )
-  }
+  // The workspace needs /config too: read it alongside the lab lookup, not after it.
+  usePlatformConfig()
+
+  if (wallet.status === 'connecting') return <LoadingScreen>Connecting your wallet…</LoadingScreen>
+  if (enabled && labs.isPending) return <LoadingScreen>{OPENING_LAB}</LoadingScreen>
   const own = labs.data?.some((l) => l.agentAccount === accountId && l.ensName)
   if (own) return <WorkspacePage />
   return (

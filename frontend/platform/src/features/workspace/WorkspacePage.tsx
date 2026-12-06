@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, type ReactNode, Suspense, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
   type PlatformConfig,
@@ -7,6 +7,7 @@ import {
   usePlatformConfig,
 } from '../../integrations/platform'
 import { formatDayTime } from '../../shared/time'
+import { LoadingScreen } from '../../shared/ui/LoadingScreen'
 import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { WalletStep } from '../applications/WalletStep'
@@ -28,6 +29,9 @@ import s from './Workspace.module.css'
 // signs five things per grant (sign-in, spec, request, report, result); the web runner holds the
 // grant key and runs the paid calls.
 
+/** One line for every step of opening /lab, so the wait reads as one wait. */
+export const OPENING_LAB = 'Opening your lab…'
+
 // The form resolves provider names in ENS (viem): loaded only when a lab starts a new grant.
 const NewGrantForm = lazy(() => import('./NewGrantForm').then((m) => ({ default: m.NewGrantForm })))
 
@@ -44,13 +48,7 @@ export function WorkspacePage() {
       </Setup>
     )
   }
-  if (config.isPending) {
-    return (
-      <Setup>
-        <p className="pb-hint">Loading the workspace…</p>
-      </Setup>
-    )
-  }
+  if (config.isPending) return <LoadingScreen>{OPENING_LAB}</LoadingScreen>
   if (config.isError) {
     return (
       <Setup>
@@ -100,14 +98,7 @@ function LabGate({ config, accountId }: { config: PlatformConfig; accountId: str
     queryKey: ['workspace', 'labs', accountId],
     queryFn: ({ signal }) => fetchIssuedLabs(accountId, signal),
   })
-  if (labs.isPending) {
-    return (
-      <Setup>
-        <ConnectStep />
-        <p className="pb-hint">Looking up your lab name…</p>
-      </Setup>
-    )
-  }
+  if (labs.isPending) return <LoadingScreen>{OPENING_LAB}</LoadingScreen>
   if (labs.isError) {
     return (
       <Setup>
@@ -220,6 +211,14 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
       retry: false,
     })),
   })
+  // Open on the whole dashboard at once: wait for the grant list and the first grant's state,
+  // rather than drawing the frame, then the list, then the grant. Later picks load in the panel.
+  const opened = useRef(false)
+  const opening = list.findIndex((g) => g.grantId === selected)
+  if (!opened.current && (grants.isPending || (opening >= 0 && signed[opening]?.isPending))) {
+    return <LoadingScreen>{OPENING_LAB}</LoadingScreen>
+  }
+  opened.current = true
   const name = (g: RunnerGrant, i: number) =>
     signed[i]?.data?.terms?.title ||
     progress[g.grantId]?.draft?.title ||
@@ -293,7 +292,6 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
         )}
       </header>
 
-      {grants.isPending && <p className="pb-hint">Loading your grants…</p>}
       {grants.isError && !grants.data && (
         <Problem error={grants.error} onRetry={() => void grants.refetch()} />
       )}

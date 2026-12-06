@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { env } from './env'
 import { probono } from './probono'
@@ -125,15 +125,16 @@ export function loadConfig(): Promise<PlatformConfig> {
 
 export const configQueryKey = ['platform', 'config'] as const
 
+export const platformConfigQuery = queryOptions({
+  queryKey: configQueryKey,
+  queryFn: loadConfig,
+  staleTime: Number.POSITIVE_INFINITY,
+  gcTime: Number.POSITIVE_INFINITY,
+  retry: 1,
+})
+
 export function usePlatformConfig() {
-  return useQuery({
-    queryKey: configQueryKey,
-    queryFn: loadConfig,
-    enabled: platformApiConfigured(),
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: Number.POSITIVE_INFINITY,
-    retry: 1,
-  })
+  return useQuery({ ...platformConfigQuery, enabled: platformApiConfigured() })
 }
 
 /** Network values from /config when it has loaded, otherwise the built-in testnet constants. */

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchGrantDetail, fetchGrantList, isNotFound } from './source'
 
 export { isNotFound }
@@ -7,14 +7,13 @@ export { isNotFound }
 export const LIST_POLL_MS = 15_000
 export const GRANT_POLL_MS = 5_000
 
-export const useGrants = () => {
-  const client = useQueryClient()
-  return useQuery({
-    queryKey: ['grants'],
-    queryFn: ({ signal }) => fetchGrantList(client, signal),
-    refetchInterval: LIST_POLL_MS,
-  })
-}
+export const grantsQuery = queryOptions({
+  queryKey: ['grants'],
+  queryFn: ({ client, signal }) => fetchGrantList(client, signal),
+  refetchInterval: LIST_POLL_MS,
+})
+
+export const useGrants = () => useQuery(grantsQuery)
 
 export const useGrant = (grantId: string) => {
   const client = useQueryClient()
