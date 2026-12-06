@@ -54,7 +54,7 @@ export function useApplicationFlow(role: ApplicationRole) {
 
       setState({ phase: 'submitting', payload, result: null, error: null })
       const result = await submitApplication(payload)
-      if (result.ok) rememberApplication({ id: result.id, role })
+      if (result.ok) rememberApplication({ id: result.id, role, account: accountId })
       setState({
         phase: result.ok ? 'submitted' : 'failed',
         payload,

@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 import { env } from '../../integrations/env'
+import { forgetAccountData } from './accountData'
 import { assertIntent, type ExecutedTransaction, type TransactionIntent } from './intents'
 import {
   HEDERA_NETWORK,
@@ -82,7 +83,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const driverRef = useRef<WalletDriver | null>(null)
   const unsubscribeRef = useRef<(() => void) | null>(null)
 
+  const accountRef = useRef<string | null>(null)
+
   const applyAccount = useCallback((next: string | null) => {
+    // A session that ends (Disconnect, or the wallet closing it) takes this browser's records
+    // of the account with it. A reload whose session could not be restored keeps them.
+    if (next === null && accountRef.current !== null) forgetAccountData()
+    accountRef.current = next
     setAccountId(next)
     setStatus(next ? 'connected' : 'idle')
     setError(null)

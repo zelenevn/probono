@@ -170,6 +170,39 @@ test('the wallet menu disconnects', async ({ page }) => {
   ).toBeEnabled()
 })
 
+test("disconnecting takes the lab's name and applications off the page", async ({ page }) => {
+  await page.goto(`${platform}/lab/name`)
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'genomics-lab.labs.probono.eth' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Open the form' }).click()
+  await page.getByLabel('Lab name').fill('Halvorsen Kidney Lab')
+  await page.getByLabel('Website').fill('https://halvorsen-lab.example.org')
+  await page.getByLabel('Contact email').fill('compute@halvorsen-lab.example.org')
+  await page.getByLabel('Requested name').fill('kidney-lab')
+  await page.getByLabel('Research description').fill('Inherited kidney disease.')
+  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await expect(page.getByRole('heading', { name: 'kidney-lab.labs.probono.eth' })).toBeVisible()
+
+  const banner = page.getByRole('banner')
+  await banner.getByRole('button', { name: /0\.0\.4823001/ }).click()
+  await banner.getByRole('button', { name: 'Disconnect' }).click()
+
+  // The form for a new applicant, with nothing of the last one.
+  await expect(page.getByRole('heading', { level: 1, name: 'Apply as a lab' })).toBeVisible()
+  await expect(
+    page.getByText(/labs\.probono\.eth/).filter({ hasText: /kidney|genomics/ }),
+  ).toHaveCount(0)
+  await expect(page.getByLabel('Lab name')).toHaveValue('')
+  await expect(page.getByLabel('Agent account ID')).toHaveValue('')
+  // Nor after a reload: this browser kept nothing of that account.
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: 'Apply as a lab' })).toBeVisible()
+  await expect(page.getByLabel('Lab name')).toHaveValue('')
+  expect(await page.evaluate(() => localStorage.getItem('probono.applications'))).toBeNull()
+})
+
 test('a donor agent gets one terminal command that saves its limits and installs the plugin', async ({
   page,
 }) => {

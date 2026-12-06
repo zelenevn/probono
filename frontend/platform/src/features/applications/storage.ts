@@ -1,17 +1,21 @@
-// Ids of applications sent from this browser, so the status card survives a reload even before
-// the wallet reconnects. Storage can be blocked (private windows, policies): every access is
-// guarded and a failure only means the list starts empty.
+import { APPLICATIONS_KEY as KEY } from '../../shared/wallet/accountData'
 
-const KEY = 'probono.applications'
+// Ids of applications sent from this browser, each with the account that signed it, so the
+// status card has the application while the server list catches up. Only that account sees
+// it, and a disconnect forgets the list (accountData.ts). Storage can be blocked (private
+// windows, policies): every access is guarded and a failure only means the list starts empty.
+
 const MAX = 20
 
-export type RememberedApplication = { id: string; role: string; at: string }
+export type RememberedApplication = { id: string; role: string; account: string; at: string }
 
 const isRemembered = (value: unknown): value is RememberedApplication =>
   typeof value === 'object' &&
   value !== null &&
   typeof (value as RememberedApplication).id === 'string' &&
   typeof (value as RememberedApplication).role === 'string' &&
+  // Entries saved before accounts were recorded belong to nobody we can tell: dropped.
+  typeof (value as RememberedApplication).account === 'string' &&
   typeof (value as RememberedApplication).at === 'string'
 
 /** Newest first. */

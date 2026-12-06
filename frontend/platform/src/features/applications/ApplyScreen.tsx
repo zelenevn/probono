@@ -4,6 +4,7 @@ import { QueryState } from '../../shared/QueryState'
 import { formatDay } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { Page } from '../../shared/ui/Page'
+import { DRAFT_KEY_PREFIX } from '../../shared/wallet/accountData'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import a from './Apply.module.css'
 import { type ApplicationRecord, applicationErrorText } from './api'
@@ -29,14 +30,22 @@ import { WalletStep } from './WalletStep'
 // sign it (HIP-820 hedera_signMessage), send it, then follow its status live until the name is
 // issued, and choose how to work next. ROLES (roles.ts) holds what differs between roles.
 
-export function ApplyScreen({
-  applicant: role,
-  context,
-}: {
+type ApplyScreenProps = {
   applicant: ApplicationRole
   /** A line under the form's intro, such as the grant a donor just funded. */
   context?: ReactNode
-}) {
+}
+
+/**
+ * Another wallet, or none, is another applicant: the screen starts afresh, so nothing of the
+ * last account (its application, its name, a sent form) stays on screen after a disconnect.
+ */
+export function ApplyScreen(props: ApplyScreenProps) {
+  const { accountId } = useWallet()
+  return <ApplicantScreen key={accountId ?? 'none'} {...props} />
+}
+
+function ApplicantScreen({ applicant: role, context }: ApplyScreenProps) {
   const spec = ROLES[role]
   const wallet = useWallet()
   const flow = useApplicationFlow(role)
@@ -48,7 +57,7 @@ export function ApplyScreen({
     emptyForm(spec),
     (values) => validateForm(role, values),
     fieldOrder,
-    `probono.apply.${role}`,
+    `${DRAFT_KEY_PREFIX}${role}`,
   )
   const setAgent = useCallback(
     (agentAccount: string) => setForm((f) => ({ ...f, agentAccount })),
@@ -107,7 +116,10 @@ export function ApplyScreen({
   // just sent, else the newest of this role from the server or from this browser.
   const [picked, setPicked] = useState<string | null>(null)
   const mine = useMyApplications(connected ? wallet.accountId : null)
-  const [remembered] = useState(rememberedApplications)
+  // Applications sent from this browser by the connected account only.
+  const [remembered] = useState(() =>
+    connected ? rememberedApplications().filter((app) => app.account === wallet.accountId) : [],
+  )
   const justSent = flow.result?.ok ? flow.result.id : null
   useEffect(() => {
     if (justSent) discardDraft()
