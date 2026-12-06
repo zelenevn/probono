@@ -17,7 +17,7 @@ import { useProgress } from './progress'
 import { RunnerSessionProvider, useRunnerSession } from './session'
 import s from './Workspace.module.css'
 
-// /lab/workspace: a lab with an issued name, working in the browser with its wallet. The wallet
+// /lab and /lab/workspace: a lab with an issued name, working in the browser with its wallet. The wallet
 // signs five things per grant (sign-in, spec, request, report, result); the web runner holds the
 // grant key and runs the paid calls.
 
@@ -156,7 +156,8 @@ function SignedIn({ config, lab }: { config: PlatformConfig; lab: LabApplication
         <ConnectStep />
         <p className={s.labLine} role="status" data-testid="lab-check">
           Lab <strong>{labName}</strong> points to {wallet.accountId}, the account in your wallet.
-          Requests and results you publish here will be accepted as the lab's.
+          Requests and results you publish here will be accepted as the lab's.{' '}
+          <Link to="/lab/name">Name and agent setup</Link>
         </p>
         <Step n={2} title="Sign in to the web runner">
           {session.ended === 'expired' && (
@@ -237,6 +238,7 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
           Wallet <span className="mono">{session?.accountId}</span>
         </span>
         {session && <span>Signed in until {formatDayTime(session.expiresAt)}</span>}
+        <Link to="/lab/name">Name and agent setup</Link>
         <button
           type="button"
           className={`pb-btn pb-btn--ghost pb-btn--sm ${s.statusEnd}`}
