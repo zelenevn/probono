@@ -1,8 +1,6 @@
 import { useId, useState } from 'react'
-import { Link } from 'react-router'
 import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
 import { formatDayTime } from '../../shared/time'
-import { toMirrorTxId } from '../../shared/txid'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import { formatHbar, type TransferIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
@@ -12,6 +10,7 @@ import s from './Funding.module.css'
 import { contributionAmount, missingOf, readiness } from './math'
 import { useGrantHoldsUsdc, useNetwork, useWalletBalances } from './queries'
 import { SwapStep } from './SwapStep'
+import { type Gift, ThankYou } from './ThankYou'
 import { checkTitle, useVerification, verificationError } from './verification'
 
 /** The grant page's "Fund this grant": shown while the grant is open and fundBy has not passed. */
@@ -47,6 +46,19 @@ export function FundGrant({ grant }: { grant: GrantDetail }) {
 
 function FundingDialog({ grant, onClose }: { grant: GrantDetail; onClose: () => void }) {
   const verification = useVerification(grant.id, true)
+  const [gift, setGift] = useState<Gift | null>(null)
+  if (gift) {
+    return (
+      <section className={s.dialog} aria-label="Funding">
+        <ThankYou grant={grant} gift={gift} />
+        <p>
+          <button type="button" className="pb-btn pb-btn--ghost pb-btn--sm" onClick={onClose}>
+            Close
+          </button>
+        </p>
+      </section>
+    )
+  }
   return (
     <section className={s.dialog} aria-label="Funding">
       <h3 className={s.step}>1. Check the request</h3>
@@ -83,7 +95,7 @@ function FundingDialog({ grant, onClose }: { grant: GrantDetail; onClose: () => 
             scientific merit: whether this request deserves your money is your decision.
           </p>
           {verification.data.passed ? (
-            <Contribute grant={grant} />
+            <Contribute grant={grant} onSent={setGift} />
           ) : (
             <p className="pb-error" role="alert">
               Funding is disabled: {failedChecks(verification.data.checks)} did not pass.
@@ -105,7 +117,7 @@ const failedChecks = (checks: Array<{ id: string; result: string }>) => {
   return failed.length > 0 ? failed.join(', ') : 'the request as a whole'
 }
 
-function Contribute({ grant }: { grant: GrantDetail }) {
+function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift) => void }) {
   const wallet = useWallet()
   const net = useNetwork()
   const inputId = useId()
@@ -164,10 +176,6 @@ function Contribute({ grant }: { grant: GrantDetail }) {
   const opensGrant = holds.data === false
   const ready =
     balances.data && amount.ok ? readiness(balances.data, amount.value, opensGrant) : null
-  const sentId = tx.tx ? toMirrorTxId(tx.tx.transactionId) : null
-  const accepted =
-    sentId !== null &&
-    grant.contributions.some((c) => c.txIds?.some((id) => toMirrorTxId(id) === sentId))
 
   return (
     <div className={s.stack}>
@@ -244,7 +252,13 @@ function Contribute({ grant }: { grant: GrantDetail }) {
           phase={tx.phase}
           error={tx.error}
           tx={tx.tx}
-          onConfirm={() => void tx.send(intent)}
+          onConfirm={() => {
+            const from = wallet.accountId
+            const sent = amount.ok ? usdc(amount.value) : null
+            void tx.send(intent).then((result) => {
+              if (result && from && sent) onSent({ txId: result.transactionId, amount: sent, from })
+            })
+          }}
           onCancel={() => {
             tx.reset()
             setReviewing(false)
@@ -260,14 +274,6 @@ function Contribute({ grant }: { grant: GrantDetail }) {
           >
             Review the transfer
           </button>
-        </p>
-      )}
-      {tx.phase === 'sent' && (
-        <p className="pb-notice" role="status" aria-live="polite" data-testid="contribution-status">
-          {accepted
-            ? "Accepted: the grant's ledger shows your contribution. It counts toward the budget."
-            : "Sent. Waiting for the grant's ledger to show it; this usually takes a few seconds. The contribution counts only once it appears here."}{' '}
-          <Link to="/donor/contributions">My contributions</Link>
         </p>
       )}
       <p className="pb-hint">

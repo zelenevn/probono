@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { networkFrom, platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
 import { QueryState } from '../../shared/QueryState'
 import { formatDay } from '../../shared/time'
@@ -26,7 +26,14 @@ import { WalletStep } from './WalletStep'
 // sign it (HIP-820 hedera_signMessage), send it, then follow its status live until the name is
 // issued, and choose how to work next. ROLES (roles.ts) holds what differs between roles.
 
-export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole }) {
+export function ApplyScreen({
+  applicant: role,
+  context,
+}: {
+  applicant: ApplicationRole
+  /** A line under the form's intro, such as the grant a donor just funded. */
+  context?: ReactNode
+}) {
   const spec = ROLES[role]
   const wallet = useWallet()
   const flow = useApplicationFlow(role)
@@ -162,6 +169,7 @@ export function ApplyScreen({ applicant: role }: { applicant: ApplicationRole })
         <header className={a.intro}>
           <h1 className="pb-title">{spec.title}</h1>
           <p className={a.lede}>{spec.lede(parent)}</p>
+          {context}
         </header>
       )}
 
