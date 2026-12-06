@@ -60,6 +60,10 @@ Some of these limits are enforced by the ledger or by the signer, and others are
 
 Our demo grant pays for a literature summary: twenty paper abstracts on machine learning for antibiotic discovery. One paid call per paper extracts its question, method, finding and evidence. A final call writes a synthesis that cites the papers.
 
+![The top of the demo grant's report: what the grant was for, its account 0.0.11748019, a plan of 21 calls at 0.001 USDC, and a cost table showing 0.021 USDC funded, 0.021 USDC spent and nothing left to return.](./docs/images/demo-report.png)
+
+*The report the lab's agent published for the demo grant, rendered from the file whose hash is on the ledger.*
+
 Two agents ran it with no person involved. The donor's agent held no USDC, swapped 0.48 HBAR for exactly the 0.021 USDC the grant needed, and funded it. The lab's agent made 21 paid calls and published a report. The grant then closed with nothing left over.
 
 - [The grant's account on HashScan](https://hashscan.io/testnet/account/0.0.11748019): one gift in, 21 payments out, balance zero.
