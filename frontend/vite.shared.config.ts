@@ -95,3 +95,65 @@ export function isolateWalletDeps(): Plugin {
     },
   }
 }
+
+/** Hosts that only serve previews or local builds: never in search results. */
+const PREVIEW_HOST = /(\.workers\.dev|^localhost|^127\.0\.0\.1)$/
+
+/**
+ * The site's public address in index.html: %SITE_URL% (no trailing slash), and %SITE_ROBOTS%,
+ * which asks search engines not to index preview and local builds. The address comes from
+ * `envKey`, else the production domain. With `pages`, the build also writes robots.txt and a
+ * sitemap.xml of those paths (the platform's come from its Worker instead).
+ */
+export function siteUrl(options: {
+  envKey: 'VITE_LANDING_URL' | 'VITE_PLATFORM_URL'
+  fallback: string
+  pages?: string[]
+  /** Another site whose sitemap robots.txt names too (the landing names the platform's). */
+  alsoSitemapOf?: { envKey: 'VITE_PLATFORM_URL'; fallback: string }
+}): Plugin {
+  let origin = options.fallback
+  let indexable = true
+  let otherSitemaps: string[] = []
+  return {
+    name: 'probono-site-url',
+    configResolved(config) {
+      origin = (config.env[options.envKey] || options.fallback).replace(/\/+$/, '')
+      indexable = !PREVIEW_HOST.test(new URL(origin).hostname)
+      const other = options.alsoSitemapOf
+      otherSitemaps = other
+        ? [`${(config.env[other.envKey] || other.fallback).replace(/\/+$/, '')}/sitemap.xml`]
+        : []
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html) =>
+        html
+          .replaceAll('%SITE_URL%', origin)
+          .replaceAll('%SITE_ROBOTS%', indexable ? 'index, follow' : 'noindex'),
+    },
+    generateBundle() {
+      const { pages } = options
+      if (!pages) return
+      const robots = indexable
+        ? [
+            'User-agent: *',
+            'Allow: /',
+            '',
+            `Sitemap: ${origin}/sitemap.xml`,
+            ...otherSitemaps.map((url) => `Sitemap: ${url}`),
+            '',
+          ].join('\n')
+        : 'User-agent: *\nDisallow: /\n'
+      const sitemap = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        ...pages.map((path) => `  <url><loc>${origin}${path}</loc></url>`),
+        '</urlset>',
+        '',
+      ].join('\n')
+      this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots })
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap })
+    },
+  }
+}

@@ -1,8 +1,9 @@
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 import { probono } from '../../integrations/probono'
 import { type Amount, formatMoney } from '../../shared/amount'
 import { hashscanAccount } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { usePageMeta } from '../../shared/seo/pageMeta'
 import { formatDay } from '../../shared/time'
 import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
@@ -26,6 +27,16 @@ const money = (v: bigint) => formatMoney(usdc(v))
 export function LabUsagePage() {
   const { ensName = '' } = useParams()
   const query = useLabUsage(ensName)
+  const { pathname } = useLocation()
+  usePageMeta(
+    ensName
+      ? {
+          title: `${ensName}: grants and spending`,
+          description: `Grants by ${ensName} on Probono, with what each one raised, spent and returned, read from the Hedera ledger.`,
+        }
+      : null,
+    pathname,
+  )
   return (
     <Page>
       <QueryState query={query}>{(usage) => <UsageView usage={usage} />}</QueryState>

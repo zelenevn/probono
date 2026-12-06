@@ -1,7 +1,8 @@
-import { Suspense } from 'react'
+import { Suspense, useLayoutEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import planet from '../../../docs/design/assets/planet-160.webp'
 import { env } from '../integrations/env'
+import { applyMeta, routeMeta } from '../shared/seo/pageMeta'
 import { WalletMenu } from '../shared/wallet/WalletMenu'
 import s from './Layout.module.css'
 import { ScreenBoundary } from './ScreenBoundary'
@@ -21,6 +22,8 @@ const isCurrent = (pathname: string, item: (typeof nav)[number]) =>
 
 export function Layout() {
   const { pathname } = useLocation()
+  // The route's title, description and canonical address, before any screen adds its own.
+  useLayoutEffect(() => applyMeta(routeMeta(pathname), pathname), [pathname])
   return (
     <div className={s.shell}>
       {env.mocks && (
