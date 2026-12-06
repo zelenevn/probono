@@ -1,6 +1,7 @@
 import { type ReactNode, useId } from 'react'
 import { ServiceError } from '../../integrations/platform'
-import { walletError } from '../../shared/wallet/ConfirmTransaction'
+import { BusyButton } from '../../shared/ui/BusyButton'
+import { WALLET_BUSY, walletError } from '../../shared/wallet/ConfirmTransaction'
 import type { SignerState } from './api'
 import { reasonText } from './plan'
 import s from './Workspace.module.css'
@@ -32,12 +33,19 @@ export function Step({
   )
 }
 
-/** Before a wallet message signature: what will be signed and why, then the button. */
+/** The busy label of a sign-and-upload button once the wallet has signed. */
+export const UPLOADING = 'Uploading…'
+
+/**
+ * Before a wallet message signature: what will be signed and why, then the button. While `busy`
+ * the button waits for the wallet, or says `busyLabel` once the wallet has signed.
+ */
 export function SignCard({
   what,
   why,
   rows,
   busy,
+  busyLabel = WALLET_BUSY,
   label,
   onSign,
 }: {
@@ -45,6 +53,7 @@ export function SignCard({
   why: string
   rows: Array<[string, string]>
   busy: boolean
+  busyLabel?: string
   label: string
   onSign: () => void
 }) {
@@ -64,9 +73,14 @@ export function SignCard({
         </dl>
       )}
       <p>
-        <button type="button" className="pb-btn pb-btn--primary" disabled={busy} onClick={onSign}>
-          {busy ? 'Confirm in your wallet…' : label}
-        </button>
+        <BusyButton
+          className="pb-btn pb-btn--primary"
+          busy={busy}
+          busyLabel={busyLabel}
+          onClick={onSign}
+        >
+          {label}
+        </BusyButton>
       </p>
     </div>
   )

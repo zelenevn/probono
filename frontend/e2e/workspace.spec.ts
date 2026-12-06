@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
+import { hold, release } from './sample'
 
 // The lab workspace with the sample wallet, web runner, signer and platform API (VITE_MOCKS=1).
 // Local runs only: previews run on live services with real wallets.
@@ -11,7 +12,14 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'How the workspace works' })).toBeVisible()
   await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   await expect(page.getByTestId('lab-check')).toContainText('genomics-lab.labs.probono.eth')
+  // While the wallet is open, the button says so, is disabled and keeps its focus.
+  await hold(page, 'wallet')
   await page.getByRole('button', { name: 'Sign in with wallet' }).click()
+  const waiting = page.getByRole('button', { name: 'Confirm in your wallet…' })
+  await expect(waiting).toHaveAttribute('aria-busy', 'true')
+  await expect(waiting).toBeDisabled()
+  await expect(waiting).toBeFocused()
+  await release(page)
   await expect(page.getByText(/Signed in until/)).toBeVisible()
 })
 
@@ -84,7 +92,16 @@ test('an active grant pays a call, then publishes its result and closes', async 
   await expect(page.getByTestId('remaining')).toContainText('0.1055 USDC')
 
   await page.getByLabel('Prompt').fill('List the PKD1 exon 15 variants with functional evidence.')
-  await page.getByRole('button', { name: 'Run the call' }).click()
+  // While the model answers, the button says so, keeps its width and is disabled.
+  const run = page.getByRole('button', { name: 'Run the call' })
+  const idle = await run.boundingBox()
+  await hold(page, 'runner')
+  await run.click()
+  const waiting = page.getByRole('button', { name: 'Waiting for the model…' })
+  await expect(waiting).toHaveAttribute('aria-busy', 'true')
+  await expect(waiting).toBeDisabled()
+  expect((await waiting.boundingBox())?.width).toBeCloseTo(idle?.width ?? 0, 0)
+  await release(page)
   await expect(page.getByTestId('call-answer')).toContainText('Sample answer from llama-3.3-70b')
   await expect(page.getByTestId('remaining')).toContainText('0.103 USDC')
 

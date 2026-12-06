@@ -1,6 +1,7 @@
 import { type HttpHandler, HttpResponse, http } from 'msw'
 import { sampleConfig } from '../../integrations/mocks'
 import { platformUrl } from '../../integrations/platform'
+import { sampleHold } from '../../mocks/hold'
 import { MOCK_ACCOUNT } from '../../shared/wallet/mockDriver'
 import type { SignerState } from './api'
 import { MAX_PROMPT } from './plan'
@@ -217,6 +218,7 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(`${RUNNER}/grants`, async ({ request }) => {
     if (!authorized(request)) return fail(401, 'unauthorized', 'Sign in again.')
+    await sampleHold('runner')
     const body = (await request.json()) as { labName?: string }
     if (body.labName !== LAB_NAME)
       return fail(403, 'name_not_yours', `${body.labName} does not point to this account.`)
@@ -251,6 +253,7 @@ export const handlers: HttpHandler[] = [
   }),
   http.post(`${RUNNER}/grants/:grantId/calls`, async ({ request, params }) => {
     if (!authorized(request)) return fail(401, 'unauthorized', 'Sign in again.')
+    await sampleHold('runner')
     const grant = grants.get(String(params.grantId))
     if (!grant) return fail(404, 'unknown_grant', 'No such grant.')
     const body = (await request.json()) as { providerName: string; model: string; prompt: string }
@@ -278,8 +281,9 @@ export const handlers: HttpHandler[] = [
     grant.calls.push(result)
     return HttpResponse.json(result, { status: 201 })
   }),
-  http.get(`${RUNNER}/grants/:grantId/report`, ({ request, params }) => {
+  http.get(`${RUNNER}/grants/:grantId/report`, async ({ request, params }) => {
     if (!authorized(request)) return fail(401, 'unauthorized', 'Sign in again.')
+    await sampleHold('runner')
     const grant = grants.get(String(params.grantId))
     if (!grant) return fail(404, 'unknown_grant', 'No such grant.')
     const rows = grant.calls

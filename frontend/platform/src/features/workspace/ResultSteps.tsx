@@ -1,13 +1,15 @@
 import { useMutation } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { PlatformConfig } from '../../integrations/platform'
 import { sha256Hex } from '../../shared/canonical'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { TopicMessageIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { fetchReport, type SignerGrant, signAndUpload } from './api'
-import { Problem, SignCard, Step } from './parts'
+import { Problem, SignCard, Step, UPLOADING } from './parts'
 import { buildGrantResult, formatUsdc, MAX_UPLOAD_BYTES } from './plan'
 import type { GrantProgress } from './progress'
 import { useRunnerSession } from './session'
@@ -40,11 +42,15 @@ export function ResultSteps({
       return { bytes, sha256: await sha256Hex(bytes) }
     },
   })
+  const [signed, setSigned] = useState(false)
   const upload = useMutation({
     mutationFn: async () => {
       const ready = report.data
       if (!ready) throw new Error('Prepare the report first.')
-      return signAndUpload(wallet, 'report', grantId, ready.bytes, ready.sha256)
+      setSigned(false)
+      return signAndUpload(wallet, 'report', grantId, ready.bytes, ready.sha256, () =>
+        setSigned(true),
+      )
     },
     onSuccess: (uploaded) => save(grantId, { report: uploaded }),
   })
@@ -81,14 +87,14 @@ export function ResultSteps({
         <>
           {!report.data ? (
             <p>
-              <button
-                type="button"
+              <BusyButton
                 className="pb-btn pb-btn--secondary"
-                disabled={report.isPending}
+                busy={report.isPending}
+                busyLabel="Preparing the report…"
                 onClick={() => report.mutate()}
               >
-                {report.isPending ? 'Preparing…' : 'Prepare the report'}
-              </button>
+                Prepare the report
+              </BusyButton>
             </p>
           ) : (
             <SignCard
@@ -101,6 +107,7 @@ export function ResultSteps({
                 ['SHA-256', report.data.sha256],
               ]}
               busy={upload.isPending}
+              busyLabel={signed ? UPLOADING : undefined}
               label="Sign and upload the report"
               onSign={() => upload.mutate()}
             />

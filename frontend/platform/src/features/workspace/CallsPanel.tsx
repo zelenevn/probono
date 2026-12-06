@@ -4,6 +4,7 @@ import type { PlatformConfig } from '../../integrations/platform'
 import { hashscanTransaction } from '../../shared/explorer'
 import { formatDayTime } from '../../shared/time'
 import { toDisplayTxId } from '../../shared/txid'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { type CallRecord, type CallResult, fetchCalls, makeCall, type SignerGrant } from './api'
 import { Problem } from './parts'
@@ -84,7 +85,7 @@ export function CallsPanel({
           className={s.callForm}
           onSubmit={(e) => {
             e.preventDefault()
-            if (!prompt.trim() || tooLong) return
+            if (call.isPending || !prompt.trim() || tooLong) return
             call.mutate()
           }}
         >
@@ -124,13 +125,15 @@ export function CallsPanel({
               {prompt.length.toLocaleString('en-US')} of {MAX_PROMPT.toLocaleString('en-US')}{' '}
               characters · no wallet signature
             </p>
-            <button
+            <BusyButton
               type="submit"
               className="pb-btn pb-btn--primary"
-              disabled={call.isPending || !prompt.trim() || tooLong || plan.length === 0}
+              busy={call.isPending}
+              busyLabel="Waiting for the model…"
+              disabled={!call.isPending && (!prompt.trim() || tooLong || plan.length === 0)}
             >
-              {call.isPending ? 'Calling and paying…' : 'Run the call'}
-            </button>
+              Run the call
+            </BusyButton>
           </div>
           <Problem error={call.error} />
         </form>

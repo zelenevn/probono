@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import { BusyButton } from '../ui/BusyButton'
 import s from './WalletMenu.module.css'
 import { useWallet } from './WalletProvider'
 
@@ -37,15 +38,15 @@ export function WalletMenu() {
     const busy = wallet.status === 'connecting'
     return (
       <div className={s.root}>
-        <button
-          type="button"
+        <BusyButton
           className="pb-btn pb-btn--primary pb-btn--sm"
-          disabled={busy}
+          busy={busy}
+          busyLabel="Connecting…"
           aria-describedby={wallet.error ? `${menuId}-error` : undefined}
           onClick={() => void wallet.connect()}
         >
-          {busy ? 'Connecting…' : 'Connect wallet'}
-        </button>
+          Connect wallet
+        </BusyButton>
         {wallet.error && (
           <p id={`${menuId}-error`} className={`pb-error ${s.error}`} role="alert">
             {wallet.error}

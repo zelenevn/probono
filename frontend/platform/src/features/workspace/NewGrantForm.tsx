@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import type { ProviderDirectory, ProviderRecords } from '../../integrations/ens'
 import { env } from '../../integrations/env'
 import type { PlatformConfig } from '../../integrations/platform'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { Field } from '../applications/Field'
 import { providerFixtures } from '../providers/fixtures'
 import { providersQuery } from '../providers/queries'
@@ -103,6 +104,7 @@ export function NewGrantForm({
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault()
+    if (open.isPending) return
     const draft = {
       title: title.trim(),
       spec,
@@ -291,9 +293,14 @@ export function NewGrantForm({
 
       <Problem error={open.error} />
       <p className={s.actions}>
-        <button type="submit" className="pb-btn pb-btn--primary" disabled={open.isPending}>
-          {open.isPending ? 'Opening…' : 'Open the grant'}
-        </button>
+        <BusyButton
+          type="submit"
+          className="pb-btn pb-btn--primary"
+          busy={open.isPending}
+          busyLabel="Opening the grant…"
+        >
+          Open the grant
+        </BusyButton>
         {onCancel && (
           <button type="button" className="pb-btn pb-btn--ghost" onClick={onCancel}>
             Cancel

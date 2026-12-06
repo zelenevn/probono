@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { formatUnits } from 'viem'
 import { formatAmount } from '../../shared/amount'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
 import type { ContractCallIntent } from '../../shared/wallet/intents'
 import s from './Funding.module.css'
@@ -155,14 +156,15 @@ export function SwapStep({
             Suggest an amount
           </button>
         )}
-        <button
-          type="button"
+        <BusyButton
           className="pb-btn pb-btn--secondary pb-btn--sm"
-          disabled={!parsed.ok || quoting}
+          busy={quoting}
+          busyLabel="Getting a quote…"
+          disabled={!quoting && !parsed.ok}
           onClick={getQuote}
         >
-          {quoting ? 'Quoting…' : quote ? 'Quote again' : 'Get a quote'}
-        </button>
+          {quote ? 'Quote again' : 'Get a quote'}
+        </BusyButton>
       </p>
       {error && (
         <p className="pb-error" role="alert">

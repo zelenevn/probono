@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef } from 'react'
 import { networkFrom, usePlatformConfig } from '../../integrations/platform'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import a from '../applications/Apply.module.css'
 import { pairUp, renderField } from '../applications/ApplyScreen'
 import { ROLES } from '../applications/roles'
@@ -90,14 +91,15 @@ export function ConnectApply({
         </dl>
       </fieldset>
       <div className={a.actions}>
-        <button
+        <BusyButton
           type="submit"
           className="pb-btn pb-btn--primary"
-          disabled={locked}
-          aria-busy={flow.busy || undefined}
+          busy={flow.busy}
+          busyLabel={flow.busyLabel}
+          disabled={flow.phase === 'submitted'}
         >
           Sign and submit
-        </button>
+        </BusyButton>
       </div>
       <SubmitStatus flow={flow} onRetry={flow.reset} />
       {link.isPending && (

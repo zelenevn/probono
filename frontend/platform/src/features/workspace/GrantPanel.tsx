@@ -21,7 +21,16 @@ import type { TopicMessageIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { fetchSignerGrant, type SignerGrant, type SignerState, signAndUpload } from './api'
 import { CallsPanel, useCalls } from './CallsPanel'
-import { type LineState, Problem, RunnerFacts, SignCard, StateChip, Step, StepLine } from './parts'
+import {
+  type LineState,
+  Problem,
+  RunnerFacts,
+  SignCard,
+  StateChip,
+  Step,
+  StepLine,
+  UPLOADING,
+} from './parts'
 import { buildGrantRequest, formatUsdc, type GrantDraft, utf8Bytes } from './plan'
 import type { GrantProgress } from './progress'
 import { ResultSteps } from './ResultSteps'
@@ -443,9 +452,13 @@ function SpecStep({
       live = false
     }
   }, [bytes])
+  const [signed, setSigned] = useState(false)
   const upload = useMutation({
-    mutationFn: async () =>
-      signAndUpload(wallet, 'spec', grantId, bytes, digest ?? (await sha256Hex(bytes))),
+    mutationFn: async () => {
+      setSigned(false)
+      const sha256 = digest ?? (await sha256Hex(bytes))
+      return signAndUpload(wallet, 'spec', grantId, bytes, sha256, () => setSigned(true))
+    },
     onSuccess: (spec) => save(grantId, { spec }),
   })
 
@@ -469,6 +482,7 @@ function SpecStep({
               ['SHA-256', digest ?? '…'],
             ]}
             busy={upload.isPending}
+            busyLabel={signed ? UPLOADING : undefined}
             label="Sign and upload the specification"
             onSign={() => upload.mutate()}
           />

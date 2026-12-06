@@ -5,6 +5,7 @@ import { platformApiConfigured, ServiceError } from '../../integrations/platform
 import { hashscanAccount } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
 import { formatDayTime } from '../../shared/time'
+import { BusyButton } from '../../shared/ui/BusyButton'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { Page } from '../../shared/ui/Page'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
@@ -635,14 +636,14 @@ function ConnectWallet({ why }: { why: string }) {
     <>
       <p>{why}</p>
       <p>
-        <button
-          type="button"
+        <BusyButton
           className="pb-btn pb-btn--primary"
-          disabled={connecting}
+          busy={connecting}
+          busyLabel="Connecting…"
           onClick={() => void wallet.connect()}
         >
-          {connecting ? 'Connecting…' : 'Connect wallet'}
-        </button>
+          Connect wallet
+        </BusyButton>
       </p>
       {wallet.error && (
         <p className="pb-error" role="alert">
