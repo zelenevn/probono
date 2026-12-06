@@ -67,6 +67,10 @@ export const toolsReasonCodes = [
   'too_many_open_grants',
   'too_many_open_grants_for_lab',
   'too_many_grants_for_lab_today',
+  'already_connected',
+  'pairing_expired',
+  'pairing_key_mismatch',
+  'name_rejected',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

@@ -104,6 +104,14 @@ const nextSteps: Record<ReasonCode, string> = {
     'This lab already has as many open grants as the signer allows. Nothing was created; wait until one of its grants closes, then try again.',
   too_many_grants_for_lab_today:
     'This lab has opened as many grants in the last 24 hours as the signer allows. Nothing was created; wait until an earlier grant is a day old, then try again.',
+  already_connected:
+    'This agent is already connected to an account. Do not start another pairing; read the connection with connection_status.',
+  pairing_expired:
+    'The pairing code expired before a wallet created the account. Start a new pairing and show the user the new link, code and fingerprint.',
+  pairing_key_mismatch:
+    'The account the wallet created does not let this agent’s key sign, so nothing was saved. Tell the user, and start a new pairing only if they ask.',
+  name_rejected:
+    'The application for the agent’s name was rejected. Report the reason to the user; they may apply again for another name on the platform.',
   signer_unreachable: 'The policy signer did not answer. Try once more later; nothing was spent.',
   signer_error:
     'The policy signer answered with an error. Check the grant ID; report it if it persists.',

@@ -1,5 +1,18 @@
 export { loadPayerAccount, PAYER_ID_ENV, PAYER_KEY_ENV, type PayerAccount } from './account.ts'
 export {
+  activeConnectionPath,
+  CONNECTION_FILE_ENV,
+  type Connection,
+  type ConnectionPlace,
+  type ConnectionRole,
+  connectedEnv,
+  connectionPath,
+  connectionRoles,
+  isConnectionRole,
+  type PendingPairing,
+  readConnection,
+} from './connection.ts'
+export {
   checkPolicySignedPayment,
   countersignPayment,
   type ExpectedPayment,
@@ -128,6 +141,19 @@ export {
   type PaidCallResult,
   paidCall,
 } from './paid-call.ts'
+export {
+  type ApplicationState,
+  advancePairing,
+  DEFAULT_PLATFORM_API_URL,
+  fingerprintOf,
+  keyHoldsAlone,
+  type PairingClient,
+  type PairingDeps,
+  type PairingState,
+  type PairingView,
+  pairingClient,
+  startPairing,
+} from './pairing.ts'
 export {
   describePayment,
   PAYMENT_VALID_SECONDS,
