@@ -1,7 +1,7 @@
 import s from '../applications/Status.module.css'
 import { CodeBlock } from './CodeBlock'
 
-const TITLES = ['First: add the marketplace', 'Then: install the plugin']
+const TITLES = ['First: add the Probono repository on GitHub', 'Then: install the plugin from it']
 
 /**
  * The plugin's install commands, one block each: Claude Code runs a single /plugin command per
@@ -17,8 +17,9 @@ export function PluginCommands({
   return (
     <>
       <p className={s.small}>
-        Send them in Claude Code one at a time: it takes one <span className="mono">/plugin</span>{' '}
-        command per message.
+        The plugin installs straight from our public GitHub repository, not from a store. Send the
+        two commands in Claude Code one at a time: it takes one{' '}
+        <span className="mono">/plugin</span> command per message.
       </p>
       {commands.map((command, i) => (
         <CodeBlock
