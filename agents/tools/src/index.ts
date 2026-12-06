@@ -185,6 +185,23 @@ export {
 } from './post-request.ts'
 export { type LivePrice, livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
 export { resolveProvider } from './provider.ts'
+export {
+  assertAllowedInCatalog,
+  type CatalogModel,
+  catalogModels,
+  defaultCatalogPath,
+  GATEWAY_UPSTREAM_TIMEOUT_SECONDS,
+  loadCatalog,
+  loadProviderPolicy,
+  OUTPUT_TIERS,
+  PROVIDER_POLICY_ENV,
+  type ProviderPolicy,
+  parseCatalog,
+  parseProviderPolicy,
+  providerPolicyHash,
+  type TaskClass,
+  taskClasses,
+} from './provider-policy.ts'
 export { type PostMessage, type Published, publish } from './publish.ts'
 export { type Quote, quoteProvider } from './quote.ts'
 export {
@@ -231,6 +248,24 @@ export {
   type SwapOutcome,
   saucerswapTestnet,
 } from './saucerswap.ts'
+export {
+  type CurrentServing,
+  decideServing,
+  type InfeasibleReason,
+  type ModelMarket,
+  type ModelSpeed,
+  type NodeCapacity,
+  type RankedModel,
+  type ServingDecision,
+  type ServingMarket,
+  type ServingVerdict,
+  type SpeedSource,
+  servingInputsHash,
+  type TierPrice,
+  tierPrices,
+  unitPriceFor,
+  type VerdictReason,
+} from './serving-decision.ts'
 export {
   type GrantState,
   type GrantView,
