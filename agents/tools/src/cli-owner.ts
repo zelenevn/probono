@@ -8,7 +8,7 @@ import {
   required,
   UsageError,
 } from './cli-support.ts'
-import { activeConnectionPath, type ConnectionPlace, readConnection } from './connection.ts'
+import { applicableConnection, type ConnectionPlace } from './connection.ts'
 import {
   checkAgentAccount,
   createAgentAccount,
@@ -172,7 +172,6 @@ export function withConnectionOwner(
   place: ConnectionPlace = {},
 ): CliContext['env'] {
   if (configured(env, OWNER_ID_ENV) !== undefined) return env
-  const path = activeConnectionPath(env, place)
-  const connection = path ? readConnection(path) : null
+  const connection = applicableConnection(env, place)
   return connection ? { ...env, [OWNER_ID_ENV]: connection.ownerAccount } : env
 }

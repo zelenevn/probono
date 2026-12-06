@@ -209,13 +209,20 @@ function readKeyFile(path: string): string {
   return text
 }
 
-export function connectedEnv(env: Env, place: ConnectionPlace = {}): Env {
+export function applicableConnection(env: Env, place: ConnectionPlace = {}): Connection | null {
   const path = activeConnectionPath(env, place)
   const connection = path ? readConnection(path) : null
+  if (!connection) return null
+  const role = configured(env, ROLE_ENV)
+  if (role !== undefined && role !== connection.role) return null
+  const account = configured(env, PAYER_ID_ENV)
+  if (account !== undefined && account !== connection.accountId) return null
+  return connection
+}
+
+export function connectedEnv(env: Env, place: ConnectionPlace = {}): Env {
+  const connection = applicableConnection(env, place)
   if (!connection) return env
-  if (configured(env, ROLE_ENV) !== undefined && configured(env, ROLE_ENV) !== connection.role) {
-    return env
-  }
   const filled: Env = { ...env }
   const fill = (name: string, value: string | null | (() => string)) => {
     if (configured(env, name) !== undefined || value === null) return

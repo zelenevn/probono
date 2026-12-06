@@ -74,6 +74,39 @@ describe('connectedEnv', () => {
     expect(env.OWNER_ACCOUNT_KEY).toBeUndefined()
   })
 
+  it('is ignored completely when another account is configured', async () => {
+    await writeConnection(join(dir, 'donor.json'), connection())
+    const configured = {
+      AGENT_ROLE: 'donor',
+      AGENT_ACCOUNT_ID: '0.0.42',
+      AGENT_ACCOUNT_KEY: 'mine',
+    }
+    const env = connectedEnv(configured, { dir })
+    expect(env).toEqual(configured)
+    expect(env.PROBONO_PLATFORM_API_URL).toBeUndefined()
+    expect(env.POLICY_SIGNER_URL).toBeUndefined()
+    expect(env.PROBONO_POLICY_KEY).toBeUndefined()
+    expect(env.AGENT_ENS_NAME).toBeUndefined()
+  })
+
+  it('is used when the configured account is its own', async () => {
+    await writeConnection(join(dir, 'donor.json'), connection())
+    const env = connectedEnv({ AGENT_ROLE: 'donor', AGENT_ACCOUNT_ID: '0.0.7001' }, { dir })
+    expect(env.AGENT_ACCOUNT_KEY).toBe(agentKey.toStringDer())
+    expect(env.PROBONO_PLATFORM_API_URL).toBe('http://127.0.0.1:8087')
+  })
+
+  it('gives an owner command no owner account when another account is configured', async () => {
+    const path = join(dir, 'donor.json')
+    await writeConnection(path, connection())
+    const { withConnectionOwner } = await import('./cli-owner.ts')
+    const env = { PROBONO_CONNECTION_FILE: path, AGENT_ACCOUNT_ID: '0.0.42' }
+    expect(withConnectionOwner(env, { dir })).toEqual(env)
+    expect(withConnectionOwner({ PROBONO_CONNECTION_FILE: path }, { dir }).OWNER_ACCOUNT_ID).toBe(
+      '0.0.7000',
+    )
+  })
+
   it('never overrides a setting that is present', async () => {
     await writeConnection(join(dir, 'donor.json'), connection())
     const present = {
