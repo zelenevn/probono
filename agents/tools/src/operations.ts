@@ -1,3 +1,4 @@
+import { totalmem } from 'node:os'
 import type { InferenceRequest } from '@probono/shared'
 import { loadPayerAccount, PAYER_ID_ENV } from './account.ts'
 import {
@@ -28,7 +29,8 @@ import { hederaPoster, hederaSubmitter } from './hedera-post.ts'
 import { describeRequest, findRequest, listRequests } from './list-requests.ts'
 import { loadMandate, MANDATE_ENV } from './mandate.ts'
 import { MIRROR_TRIES, type MirrorOptions, sharingReads, type TopicReader } from './mirror.ts'
-import { nameResolverFrom } from './names.ts'
+import { describeNames, nameListerFrom, nameResolverFrom, nameSourceFrom } from './names.ts'
+import { DEFAULT_OLLAMA_URL, OLLAMA_URL_ENV, ollamaClient } from './ollama.ts'
 import { openGrant } from './open-grant.ts'
 import { paidCall } from './paid-call.ts'
 import { type PaymentSigner, singleKeyPaymentSigner } from './payer.ts'
@@ -43,6 +45,17 @@ import {
 } from './platform.ts'
 import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
+import {
+  DEFAULT_INDEXER_URL,
+  gatewayModels,
+  gatewayQuote,
+  INDEXER_URL_ENV,
+  indexerClient,
+  type ServingHint,
+} from './provider-market.ts'
+import { loadCatalog, loadProviderPolicy, PROVIDER_POLICY_ENV } from './provider-policy.ts'
+import { type ProviderDeps, planServing } from './provider-serving.ts'
+import { benchmarksPathOf, providerDirOf } from './provider-store.ts'
 import { quoteProvider } from './quote.ts'
 import { checkReceipt, postResult, type ResultInput } from './results.ts'
 import { type LabSigner, SIGNER_TOKEN_ENV } from './signer-client.ts'
@@ -338,4 +351,43 @@ export const proposeSwapFor = testnetOnly(async (context, proposal: Proposal) =>
 export const executeSwapFor = testnetOnly(
   async (context, decisionId: string, reserve?: (tinybar: bigint) => void | Promise<void>) =>
     executeSwap({ decisionId, ...(reserve ? { reserve } : {}) }, await treasuryDepsFrom(context)),
+)
+
+export async function providerDepsFrom(context: ToolsContext): Promise<ProviderDeps> {
+  const { env, fetch } = context
+  const dir = providerDirOf(env)
+  const indexer = indexerClient(configured(env, INDEXER_URL_ENV) ?? DEFAULT_INDEXER_URL, { fetch })
+  const listNames = nameListerFrom(env)
+  const ownName = configured(env, AGENT_NAME_ENV)
+  const ownAccount = configured(env, PAYER_ID_ENV)
+  return {
+    policy: await loadProviderPolicy(configured(env, PROVIDER_POLICY_ENV)),
+    catalog: await loadCatalog(),
+    dir,
+    now: Date.now,
+    market: {
+      grants: () => indexer.grants(),
+      receipts: () => indexer.receipts(),
+      providers: () => listNames('providers'),
+      namesSource: describeNames(nameSourceFrom(env)),
+      indexerUrl: indexer.url,
+      models: (endpoint) => gatewayModels(endpoint, { fetch }),
+      quote: (endpoint, model, maxTokens) => gatewayQuote(endpoint, model, maxTokens, { fetch }),
+      own: {
+        ...(ownName ? { name: ownName } : {}),
+        ...(ownAccount ? { account: ownAccount } : {}),
+      },
+      now: Date.now,
+    },
+    capacity: {
+      ollama: ollamaClient(configured(env, OLLAMA_URL_ENV) ?? DEFAULT_OLLAMA_URL, { fetch }),
+      cachePath: benchmarksPathOf(dir),
+      now: Date.now,
+      totalMemoryBytes: totalmem,
+    },
+  }
+}
+
+export const providerPlanFor = testnetOnly(async (context, hints: ServingHint[] = []) =>
+  planServing(await providerDepsFrom(context), hints),
 )

@@ -19,6 +19,12 @@ import {
   withConnectionOwner,
 } from './cli-owner.ts'
 import {
+  parseProviderArgs,
+  providerCommands,
+  providerUsage,
+  runProviderCommand,
+} from './cli-provider.ts'
+import {
   assertTestnet,
   buildRequest,
   type CliContext,
@@ -48,6 +54,7 @@ const usage = `usage:
 ${grantUsage}
 ${donorUsage}
 ${treasuryUsage}
+${providerUsage}
 ${ownerUsage}
 ${applyUsage}
 ${connectUsage}
@@ -148,6 +155,10 @@ function parse(args: string[]): Run {
   if (treasuryCommands.has(command)) {
     const values = parseTreasuryArgs(args)
     return (context) => runTreasuryCommand(command, values, context)
+  }
+  if (providerCommands.has(command)) {
+    const values = parseProviderArgs(args)
+    return (context) => runProviderCommand(command, values, context)
   }
   const parsed = parseCommand(args)
   return (context) => execute(parsed, context)

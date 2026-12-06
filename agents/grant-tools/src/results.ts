@@ -115,6 +115,10 @@ const nextSteps: Record<ReasonCode, string> = {
     'The account the wallet created does not let this agent’s key sign, so nothing was saved. Tell the user, and start a new pairing only if they ask.',
   name_rejected:
     'The application for the agent’s name was rejected. Report the reason to the user; they may apply again for another name on the platform.',
+  indexer_error:
+    'The indexer could not be read, so the market figures are unknown. Try once more later; nothing on the node changed.',
+  model_server_error:
+    'The model server on this node did not answer as expected. Check that Ollama is running at the configured address; nothing on the node changed.',
   signer_unreachable: 'The policy signer did not answer. Try once more later; nothing was spent.',
   signer_error:
     'The policy signer answered with an error. Check the grant ID; report it if it persists.',

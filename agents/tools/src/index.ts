@@ -109,6 +109,20 @@ export {
   nameSourceFrom,
   type ResolvedName,
 } from './names.ts'
+export {
+  type Benchmark,
+  benchmarkModel,
+  type CapacityDeps,
+  type NodeCapacityReport,
+  nodeCapacity,
+} from './node-capacity.ts'
+export {
+  DEFAULT_OLLAMA_URL,
+  type LoadedModel,
+  OLLAMA_URL_ENV,
+  type OllamaClient,
+  ollamaClient,
+} from './ollama.ts'
 export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts'
 export {
   applicationsFor,
@@ -186,6 +200,17 @@ export {
 export { type LivePrice, livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
 export { resolveProvider } from './provider.ts'
 export {
+  type Competitor,
+  DEFAULT_INDEXER_URL,
+  INDEXER_URL_ENV,
+  type MarketDeps,
+  type MarketSnapshot,
+  type ModelSnapshot,
+  marketSnapshot,
+  type ServingHint,
+  servingMarketOf,
+} from './provider-market.ts'
+export {
   assertAllowedInCatalog,
   type CatalogModel,
   catalogModels,
@@ -202,6 +227,19 @@ export {
   type TaskClass,
   taskClasses,
 } from './provider-policy.ts'
+export {
+  type ProviderDeps,
+  planServing,
+  readCapacity,
+  readMarket,
+  type ServingPlan,
+} from './provider-serving.ts'
+export {
+  PROVIDER_DIR_ENV,
+  providerDirOf,
+  readServing,
+  type ServingRecord,
+} from './provider-store.ts'
 export { type PostMessage, type Published, publish } from './publish.ts'
 export { type Quote, quoteProvider } from './quote.ts'
 export {

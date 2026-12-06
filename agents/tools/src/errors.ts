@@ -71,6 +71,8 @@ export const toolsReasonCodes = [
   'pairing_expired',
   'pairing_key_mismatch',
   'name_rejected',
+  'indexer_error',
+  'model_server_error',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]
