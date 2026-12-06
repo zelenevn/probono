@@ -73,7 +73,9 @@ test('old My contributions links open Your giving with the wallet’s gifts and 
   await page.getByRole('link', { name: 'See its public activity' }).click()
   await expect(page).toHaveURL(/\/agents\?donor=northwind\.donors\.probono\.eth$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Donor agents' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Give through an agent' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Start a donor agent' })).toBeVisible()
+  await expect(page.getByText('claude --agent probono:donor')).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Agents' })).toHaveCount(0)
 })
 
 test.describe('after a gift, a wallet without a donor name', () => {
