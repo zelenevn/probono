@@ -62,6 +62,9 @@ test.describe('funding an open grant', () => {
 
   test('offers a quoted HBAR → USDC swap when USDC is short', async ({ page }) => {
     const dialog = page.getByRole('region', { name: 'Funding' })
+    // The amount starts at what the wallet holds once its balance is read: wait for it, or the
+    // default can land in the middle of typing.
+    await expect(dialog.getByLabel('Amount')).toHaveValue('0.50')
     await dialog.getByLabel('Amount').fill('0.6')
     const swap = dialog.getByTestId('swap-step')
     await expect(swap.getByText(/created by the Probono team on testnet/)).toBeVisible()
@@ -109,6 +112,7 @@ test.describe('after a gift, a wallet without a donor name', () => {
     await page.getByRole('button', { name: 'Fund this grant' }).click()
     await page.getByRole('button', { name: 'Connect a Hedera wallet' }).click()
     const dialog = page.getByRole('region', { name: 'Funding' })
+    await expect(dialog.getByLabel('Amount')).toHaveValue('0.50')
     await dialog.getByLabel('Amount').fill('0.1')
     await dialog.getByRole('button', { name: 'Review the transfer' }).click()
     await dialog
