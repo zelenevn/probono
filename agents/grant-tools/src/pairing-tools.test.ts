@@ -92,7 +92,7 @@ describe('a tools server with no account and no connection file', () => {
     })
   })
 
-  it('reads the connection, and asks for a restart once it is saved', async () => {
+  it('reads the connection, and asks for no restart once it is saved', async () => {
     let state: PairingState = { state: 'not_connected', path: '/connections/lab.json' }
     const runtime = runtimeWith('lab', { pairingStatus: async () => state })
     expect(await callTool('connection_status', {}, runtime)).toMatchObject({
@@ -106,14 +106,17 @@ describe('a tools server with no account and no connection file', () => {
         state: 'connected',
         accountId: '0.0.8001',
         ownerAccount: '0.0.8000',
-        restartNeeded: true,
-        next: expect.stringMatching(/restart/i),
+        next: expect.stringMatching(/its name is not issued yet/),
       },
     })
+    const after = await callTool('connection_status', {}, runtime)
+    expect(after.ok && after.data).not.toHaveProperty('restartNeeded')
   })
 
   it('tells the agent what to do in its instructions', () => {
-    expect(instructionsFor('donor', false)).toMatch(/not connected yet.*start_pairing/s)
+    expect(instructionsFor('donor', false)).toMatch(
+      /not connected when the tools started.*start_pairing/s,
+    )
     expect(instructionsFor('donor')).not.toMatch(/not connected/)
   })
 
@@ -137,7 +140,7 @@ describe('a tools server with a connection file', () => {
     expect((await callTool('application_status', {}, runtime)).ok).toBe(true)
   })
 
-  it('reports a connected agent with no restart when it started connected', async () => {
+  it('reports a connected agent that started connected', async () => {
     const runtime = runtimeWith(
       'lab',
       { pairingStatus: async () => connected({ saved: false }) },
@@ -146,7 +149,7 @@ describe('a tools server with a connection file', () => {
     expect(runtime.connected).toBe(true)
     expect(await callTool('connection_status', {}, runtime)).toMatchObject({
       ok: true,
-      data: { restartNeeded: false },
+      data: { state: 'connected', accountId: '0.0.8001' },
     })
   })
 

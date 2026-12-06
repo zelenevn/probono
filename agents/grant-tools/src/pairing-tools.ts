@@ -2,9 +2,6 @@ import { z } from 'zod'
 import { REFUSALS_ARE_RESULTS } from './fields.ts'
 import { defineTool, type ToolSpec } from './tools.ts'
 
-export const RESTART_STEP =
-  'Restart the tools server so it uses the connection: in Claude Code run /mcp and reconnect probono, or start a new session.'
-
 export const FINGERPRINT_WARNING =
   'Tell the user to continue in the browser only if they asked you to connect this agent, and only if the page shows the same fingerprint.'
 
@@ -31,20 +28,19 @@ const startPairing = defineTool({
   },
 })
 
-function nextAfterConnected(restartNeeded: boolean, named: boolean, buyer: boolean): string {
-  if (restartNeeded) return RESTART_STEP
-  if (named || buyer) return 'The agent is connected.'
+function nextAfterConnected(named: boolean, buyer: boolean): string {
+  if (named || buyer) return 'The agent is connected; the other tools use the account from now on.'
   return 'The agent is connected; its name is not issued yet. Check again later with connection_status.'
 }
 
 const connectionStatus = defineTool({
   name: 'connection_status',
   title: 'Read and finish the connection',
-  description: `Read where this agent's connection stands and finish it: once the wallet has created the account, the tools check on the Mirror Node that the account's key lets this agent's key sign, then save the account in the agent's connection file; once the name is issued, they save the name too. States: not_connected (no pairing; call start_pairing), waiting (the user has not finished in the browser), expired (the code ran out; start again), connected (with the account, the owner's account and, when issued, the name). restartNeeded says the tools server must be restarted before the other tools can use what was saved. Safe to call any number of times; moves no money. ${REFUSALS_ARE_RESULTS}`,
+  description: `Read where this agent's connection stands and finish it: once the wallet has created the account, the tools check on the Mirror Node that the account's key lets this agent's key sign, then save the account in the agent's connection file; once the name is issued, they save the name too. States: not_connected (no pairing; call start_pairing), waiting (the user has not finished in the browser), expired (the code ran out; start again), connected (with the account, the owner's account and, when issued, the name). The other tools pick up the saved account and name at their next call, with no restart. Safe to call any number of times; moves no money. ${REFUSALS_ARE_RESULTS}`,
   kind: 'read',
   beforeConnection: true,
   input: z.object({}),
-  run: async (_input, { backend, config, connected }) => {
+  run: async (_input, { backend, config }) => {
     const state = await backend.pairingStatus(config.role)
     if (state.state === 'not_connected') {
       return { data: { state: 'not_connected', next: 'Call start_pairing.' } }
@@ -71,7 +67,6 @@ const connectionStatus = defineTool({
       }
     }
     const { connection, application, pairing } = state
-    const restartNeeded = !connected || state.named
     return {
       data: {
         state: 'connected',
@@ -81,12 +76,7 @@ const connectionStatus = defineTool({
         applicationId: pairing?.applicationId ?? null,
         applicationStatus: application?.status ?? (connection.ensName ? 'name_issued' : null),
         rejectionReason: application?.rejectionReason ?? null,
-        restartNeeded,
-        next: nextAfterConnected(
-          restartNeeded,
-          connection.ensName !== null,
-          config.role === 'buyer',
-        ),
+        next: nextAfterConnected(connection.ensName !== null, config.role === 'buyer'),
       },
     }
   },

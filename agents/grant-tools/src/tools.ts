@@ -22,7 +22,6 @@ export type Outcome = { data: Data; transactions?: Transaction[] }
 export type ToolContext = {
   backend: Backend
   config: ServerConfig
-  connected: boolean
   session: SessionLimits
   now: () => Date
   limit: bigint
@@ -66,6 +65,7 @@ export type Runtime = {
   record: (decision: Decision) => Promise<void>
   now?: () => Date
   connected?: boolean
+  refresh?: () => void
 }
 
 export class InputError extends Error {
@@ -198,7 +198,6 @@ async function guarded(
     config: runtime.config,
     session: runtime.session,
     now: runtime.now ?? (() => new Date()),
-    connected: runtime.connected !== false,
   }
   if (spec.kind === 'spend') return spend(spec, input, runtime, context, writeBefore)
   const outcome = await spec.run(input, {
@@ -239,6 +238,11 @@ function argsOf(raw: unknown): Record<string, unknown> {
 }
 
 export async function callTool(name: string, raw: unknown, runtime: Runtime): Promise<ToolResult> {
+  try {
+    runtime.refresh?.()
+  } catch (error) {
+    return refused(name, 'config_invalid', messageOf(error))
+  }
   const { secrets } = runtime.config
   const spec = runtime.tools.find((candidate) => candidate.name === name)
   const inputs = loggedInputs(argsOf(raw), spec?.textFields ?? [])

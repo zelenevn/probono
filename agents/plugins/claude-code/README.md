@@ -32,8 +32,8 @@ Install, set only `role`, and start a session as that agent (see "Start as a lab
 
 1. The agent calls `start_pairing`: the tools make the agent's own key on this machine (mode 0600, in `~/.probono/agent-keys`) and show you a link, a short code and a fingerprint.
 2. Open the link only if you asked for this agent, and check that the page shows the same fingerprint. Connect your wallet: it signs one transaction that creates and funds the agent's account, with the key "the agent's key or your wallet's key", so your wallet can always empty the account or take the agent's key off it. In the same visit, apply for the agent's name.
-3. Tell the agent you are done. `connection_status` checks the account on the Mirror Node, saves it in `~/.probono/connections/<role>.json`, and says `restartNeeded`.
-4. Restart the tools server: `/mcp`, then reconnect `probono` (or start a new session). From then on it reads the account, the key file, the signer and the policy key from the connection file. When the name is issued, `connection_status` saves it too; restart once more to use it.
+3. Tell the agent you are done. `connection_status` checks the account on the Mirror Node and saves it in `~/.probono/connections/<role>.json`.
+4. No restart: from the next tool call the server reads the account, the key file, the signer and the policy key from the connection file. When the name is issued, `connection_status` saves it too, and the next call uses it.
 
 Your wallet's key never leaves the wallet, the agent's key never leaves this machine, and nothing is copied by hand. The same pairing works from a terminal with `probono connect --role <role>` (see [`agents/tools`](../../tools/README.md#connecting-an-agent-by-pairing)). Spending from your wallet through a token allowance, instead of from the agent's own account, is planned next.
 
@@ -123,7 +123,7 @@ While it exists, every tool that moves money or posts a message refuses with `ag
 ## New in 0.6.0
 
 - Connect by pairing: the agent makes its own key, your wallet creates and funds its account in one transaction, and the tools save the result in a connection file. `account_id` and `private_key` are no longer required; only `role` is.
-- `start_pairing` and `connection_status` (every role). Without an account the server starts and every other tool refuses with `not_connected`; each role's instruction file says to connect first. A restart of the tools server is needed after the account, and again after the name, is saved.
+- `start_pairing` and `connection_status` (every role). Without an account the server starts and every other tool refuses with `not_connected`; each role's instruction file says to connect first. No restart is needed: the server picks up the account, and later the name, at the next tool call.
 - Every empty setting among the account, the key, the name, the signer's address, the policy key and the platform address is read from the connection file. A setting you fill in always wins.
 - `policy_signer_url` has no default in the plugin any more, so the signer pairing saved is used; the tools still fall back to `http://localhost:8081`.
 

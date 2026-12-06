@@ -52,7 +52,7 @@ const nextSteps: Record<ReasonCode, string> = {
   decision_log_failed:
     'The owner’s decision log cannot be written, so no money may move in this session. Stop and tell the owner.',
   not_connected:
-    'This agent has no account yet. Call start_pairing, show the user the link, the code and the fingerprint, and wait while they connect their wallet in the browser; then call connection_status, and restart the tools server when it says so.',
+    'This agent has no account yet. Call start_pairing, show the user the link, the code and the fingerprint, and wait while they connect their wallet in the browser; then call connection_status. Once it reads connected, call the tool again; no restart is needed.',
   request_invalid:
     'The input or the request it names is not valid; check the IDs and values in the detail.',
   endpoint_invalid: 'The provider names an endpoint that cannot be used; pick another provider.',

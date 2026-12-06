@@ -25,7 +25,7 @@ const jobs: Record<Role, string> = {
 }
 
 const NOT_CONNECTED =
-  'This agent is not connected yet: it has no account, so every tool except start_pairing and connection_status refuses with not_connected. Call start_pairing, show the user the link, the code and the fingerprint exactly as returned, and ask them to open the link and connect their wallet only if they asked for this agent and the page shows the same fingerprint. Wait for them, then call connection_status; when it reads connected, tell the user to restart the tools server.'
+  'This agent was not connected when the tools started: until it has an account, every tool except start_pairing and connection_status refuses with not_connected. Call start_pairing, show the user the link, the code and the fingerprint exactly as returned, and ask them to open the link and connect their wallet only if they asked for this agent and the page shows the same fingerprint. Wait for them, then call connection_status; once it reads connected, the other tools work with the new account at once, with no restart.'
 
 export function instructionsFor(role: Role, connected = true): string {
   return [

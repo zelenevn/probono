@@ -10,7 +10,7 @@ export type RuntimeOptions = { connected?: boolean }
 
 export function createRuntime(env: Env, backend?: Backend, options: RuntimeOptions = {}): Runtime {
   const config = loadConfig(env)
-  return {
+  const runtime: Runtime = {
     role: config.role,
     connected: options.connected ?? true,
     tools: toolsByRole[config.role],
@@ -21,20 +21,57 @@ export function createRuntime(env: Env, backend?: Backend, options: RuntimeOptio
       config.sessionMaxCalls,
       config.sessionMaxTinybar,
     ),
-    isPaused: () => presentOrUnreadable(config.pauseFile),
-    record: (decision) => appendDecision(config.decisionLog, decision, config.secrets),
+    isPaused: () => presentOrUnreadable(runtime.config.pauseFile),
+    record: (decision) =>
+      appendDecision(runtime.config.decisionLog, decision, runtime.config.secrets),
   }
+  return runtime
 }
 
-export function startRuntime(env: Env, place: ConnectionPlace = {}, backend?: Backend): Runtime {
-  let filled: Env
+const watched = [
+  'AGENT_ACCOUNT_ID',
+  'AGENT_ACCOUNT_KEY',
+  'AGENT_ENS_NAME',
+  'POLICY_SIGNER_URL',
+  'PROBONO_POLICY_KEY',
+  'PROBONO_PLATFORM_API_URL',
+]
+
+function present(env: Env, name: string): boolean {
+  const value = env[name]?.trim()
+  return value !== undefined && value.length > 0 && !value.includes('xxxxx')
+}
+
+function filledFrom(env: Env, place: ConnectionPlace): Env {
   try {
-    filled = connectedEnv(env, place)
+    return connectedEnv(env, place)
   } catch (error) {
     if (error instanceof ToolsError) throw new ConfigError(error.detail)
     throw error
   }
-  const account = filled.AGENT_ACCOUNT_ID?.trim()
-  const connected = account !== undefined && account.length > 0 && !account.includes('xxxxx')
-  return createRuntime(filled, backend, { connected })
+}
+
+function settled(env: Env): boolean {
+  if (!present(env, 'AGENT_ACCOUNT_ID')) return false
+  return env.AGENT_ROLE?.trim() === 'buyer' || present(env, 'AGENT_ENS_NAME')
+}
+
+function fingerprint(env: Env): string {
+  return JSON.stringify(watched.map((name) => env[name] ?? null))
+}
+
+export function startRuntime(env: Env, place: ConnectionPlace = {}, backend?: Backend): Runtime {
+  let filled = filledFrom(env, place)
+  const runtime = createRuntime(filled, backend, { connected: present(filled, 'AGENT_ACCOUNT_ID') })
+  runtime.refresh = () => {
+    if (settled(filled)) return
+    const next = filledFrom(env, place)
+    if (fingerprint(next) === fingerprint(filled)) return
+    const config = loadConfig(next)
+    filled = next
+    runtime.config = config
+    runtime.connected = present(next, 'AGENT_ACCOUNT_ID')
+    if (!backend) runtime.backend = liveBackend({ env: toolsEnv(next, config) })
+  }
+  return runtime
 }
