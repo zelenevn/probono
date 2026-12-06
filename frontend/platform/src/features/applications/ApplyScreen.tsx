@@ -349,7 +349,7 @@ function AfterYouApply({ parent }: { parent: string }) {
 }
 
 /** Consecutive `pair` fields share a row. */
-function pairUp(fields: FieldSpec[]): FieldSpec[][] {
+export function pairUp(fields: FieldSpec[]): FieldSpec[][] {
   const groups: FieldSpec[][] = []
   for (const f of fields) {
     const last = groups.at(-1)
@@ -359,7 +359,7 @@ function pairUp(fields: FieldSpec[]): FieldSpec[][] {
   return groups
 }
 
-type FormBits = {
+export type FormBits = {
   form: Record<string, string>
   shown: (name: string) => string | undefined
   control: ReturnType<typeof useApplicationForm<Record<string, string>>>['control']
@@ -368,7 +368,7 @@ type FormBits = {
   parent: string
 }
 
-function renderField(f: FieldSpec, { form, shown, control, id, ensName, parent }: FormBits) {
+export function renderField(f: FieldSpec, { form, shown, control, id, ensName, parent }: FormBits) {
   const value = form[f.name] ?? ''
   if (f.kind === 'label') {
     return (
@@ -430,16 +430,20 @@ function renderField(f: FieldSpec, { form, shown, control, id, ensName, parent }
 
 /** Why the agent account defaults to the wallet, and how to give an agent its own account. */
 function AgentAccountHelp({ role }: { role: ApplicationRole }) {
-  if (role === 'provider') return null
   return (
     <details className={a.disclosure}>
       <summary>Running an agent instead?</summary>
       <p className={a.small}>
-        An agent works best from its own account. Create one with{' '}
-        <span className="mono">probono owner-create-agent</span> from{' '}
-        <span className="mono">agents/tools</span>: its key is 1 of 2, either the agent’s key or
-        your own, so you can always withdraw the funds or revoke the agent with your wallet. Enter
-        that account ID above instead of your wallet account.
+        An agent works best from its own account. Run{' '}
+        <span className="mono">probono connect --role {role}</span> on the agent’s machine and open
+        the link it prints: your wallet creates the agent’s account in one transaction, and that
+        page applies for the name with it filled in. The account’s key is 1 of 2, either the agent’s
+        key or your wallet’s, so you can always withdraw the funds or revoke the agent.
+      </p>
+      <p className={a.small}>
+        Or by hand: create the account with <span className="mono">probono owner-create-agent</span>{' '}
+        from <span className="mono">agents/tools</span> and enter its ID above instead of your
+        wallet account.
       </p>
     </details>
   )

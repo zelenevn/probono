@@ -37,6 +37,19 @@ const lab = {
 }
 
 describe('plugin settings', () => {
+  it('comes down to role (and the donor files) for an agent connected by pairing', () => {
+    expect(pluginSettings({ ...lab, paired: true }).settings).toEqual([['role', 'lab']])
+    const donor = pluginSettings({
+      ...lab,
+      role: 'donor',
+      paired: true,
+      files: { mandate: '/a/mandate.json', treasuryPolicy: '/a/treasury-policy.json' },
+    })
+    expect(donor.settings.map(([key]) => key)).toEqual(['role', 'donor_mandate', 'treasury_policy'])
+    const old = { ...sampleConfig, plugin: { ...sampleConfig.plugin, version: '0.4.1' } }
+    expect(pluginSettings({ ...lab, config: old, paired: true }).notes).toEqual([])
+  })
+
   it('installs from the marketplace in /config', () => {
     expect(pluginSettings(lab).commands).toEqual([
       '/plugin marketplace add zelenevn/probono',

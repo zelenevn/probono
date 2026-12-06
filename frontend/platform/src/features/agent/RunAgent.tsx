@@ -25,10 +25,13 @@ export function RunAgent({
   role,
   accountId,
   ensName,
+  paired = false,
 }: {
   role: AgentRole
   accountId: string
   ensName: string
+  /** Connected by pairing (/connect): the plugin reads everything but `role` from its connection file. */
+  paired?: boolean
 }) {
   const folderId = useId()
   const [folder, setFolder] = useState('')
@@ -87,7 +90,11 @@ export function RunAgent({
       <p className={s.small}>
         The agent works for <span className="mono">{ensName}</span> and signs with the agent
         account’s key, which stays on your machine.{' '}
-        <strong>The platform never sees the key: you type it yourself.</strong>
+        <strong>
+          {paired
+            ? 'The platform never sees the key: the agent made it itself.'
+            : 'The platform never sees the key: you type it yourself.'}
+        </strong>
       </p>
 
       {!platformApiConfigured() ? (
@@ -100,7 +107,7 @@ export function RunAgent({
       ) : (
         <QueryState query={config}>
           {(cfg) => {
-            const block = pluginSettings({ role, accountId, ensName, config: cfg, files })
+            const block = pluginSettings({ role, accountId, ensName, config: cfg, files, paired })
             const ready = block.blockers.length === 0
             return (
               <>
@@ -132,13 +139,23 @@ export function RunAgent({
                   {donorFiles}
                   <li>
                     <h3 className={s.stepName}>Enter the settings</h3>
-                    <p className={s.small}>
-                      Claude Code asks for each one while installing. Leave{' '}
-                      <span className="mono">request_topic</span> and{' '}
-                      <span className="mono">receipt_topic</span> empty for the shared topics, and
-                      type <span className="mono">private_key</span> yourself. To change them later:{' '}
-                      <span className="mono">/plugin configure probono@probono</span>.
-                    </p>
+                    {paired ? (
+                      <p className={s.small}>
+                        Your agent was connected by pairing: it reads its account, key, name and the
+                        signer from its connection file, so only <span className="mono">role</span>
+                        {role === 'donor' ? ' and the two file paths are' : ' is'} needed. Leave
+                        everything else empty. To change them later:{' '}
+                        <span className="mono">/plugin configure probono@probono</span>.
+                      </p>
+                    ) : (
+                      <p className={s.small}>
+                        Claude Code asks for each one while installing. Leave{' '}
+                        <span className="mono">request_topic</span> and{' '}
+                        <span className="mono">receipt_topic</span> empty for the shared topics, and
+                        type <span className="mono">private_key</span> yourself. To change them
+                        later: <span className="mono">/plugin configure probono@probono</span>.
+                      </p>
+                    )}
                     <CodeBlock
                       title="Settings"
                       text={`${block.settings.map(([k, v]) => `${k}=${v}`).join('\n')}\n`}

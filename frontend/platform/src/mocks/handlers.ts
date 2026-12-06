@@ -1,4 +1,5 @@
 import { handlers as applications } from '../features/applications/mocks'
+import { handlers as connect } from '../features/connect/mocks'
 import { handlers as decisions } from '../features/decisions/mocks'
 import { handlers as donor } from '../features/donor/mocks'
 import { handlers as funding } from '../features/funding/mocks'
@@ -12,6 +13,7 @@ import { handlers as platform } from '../integrations/mocks'
 export const handlers = [
   ...platform,
   ...applications,
+  ...connect,
   ...grants,
   ...providers,
   ...labs,

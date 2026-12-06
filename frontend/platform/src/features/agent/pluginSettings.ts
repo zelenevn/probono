@@ -14,6 +14,11 @@ export type PluginSettingsInput = {
   config: Pick<PlatformConfig, 'policySigner' | 'plugin'>
   /** Donor only: absolute paths of the two files on the agent's machine. */
   files?: { mandate: string; treasuryPolicy: string }
+  /**
+   * The agent was connected by pairing (/connect): its connection file holds the account, the
+   * key, the name, the signer and the policy key, so the plugin needs only `role`.
+   */
+  paired?: boolean
 }
 
 export type PluginSettings = {
@@ -52,16 +57,18 @@ export function pluginSettings(input: PluginSettingsInput): PluginSettings {
   const { config } = input
   const { marketplace, name, version } = config.plugin
   const commands = [`/plugin marketplace add ${marketplace}`, `/plugin install ${name}@${name}`]
-  const settings: [string, string][] = [
-    ['role', input.role],
-    ['account_id', input.accountId],
-    ['ens_name', input.ensName],
-    ['policy_signer_url', config.policySigner.url],
-    ['policy_key', config.policySigner.policyKey ?? ''],
-    ['name_source', 'ens'],
-    ['request_topic', ''],
-    ['receipt_topic', ''],
-  ]
+  const settings: [string, string][] = input.paired
+    ? [['role', input.role]]
+    : [
+        ['role', input.role],
+        ['account_id', input.accountId],
+        ['ens_name', input.ensName],
+        ['policy_signer_url', config.policySigner.url],
+        ['policy_key', config.policySigner.policyKey ?? ''],
+        ['name_source', 'ens'],
+        ['request_topic', ''],
+        ['receipt_topic', ''],
+      ]
   if (input.role === 'donor') {
     settings.push(
       ['donor_mandate', input.files?.mandate ?? `/path/to/${MANDATE_FILE}`],
@@ -70,7 +77,7 @@ export function pluginSettings(input: PluginSettingsInput): PluginSettings {
   }
 
   const notes: string[] = []
-  if (input.role === 'lab' && versionBelow(version, TOKENLESS_VERSION)) {
+  if (input.role === 'lab' && !input.paired && versionBelow(version, TOKENLESS_VERSION)) {
     notes.push(
       `Plugin ${version} still needs a signer token to open a grant with an agent. Ask the Probono team for one and enter it as policy_signer_token in /plugin configure.`,
     )

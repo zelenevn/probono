@@ -2,6 +2,7 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'rea
 import { Link } from 'react-router'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { RunAgent } from '../agent/RunAgent'
+import { isPairedApplication } from '../connect/storage'
 import type { ApplicationRecord } from './api'
 import { ROLES } from './roles'
 import s from './Status.module.css'
@@ -123,6 +124,7 @@ export function NextSteps({
           </>
         ) : (
           <RunAgent
+            paired={isPairedApplication(application.id)}
             role={role}
             accountId={application.agentAccount}
             ensName={application.ensName}

@@ -44,6 +44,7 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
       | InstanceType<typeof sdk.TopicMessageSubmitTransaction>
       | InstanceType<typeof sdk.ContractExecuteTransaction>
       | InstanceType<typeof sdk.AccountUpdateTransaction>
+      | InstanceType<typeof sdk.AccountCreateTransaction>
     switch (intent.kind) {
       case 'transfer': {
         const transfer = new sdk.TransferTransaction()
@@ -89,6 +90,19 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
           .setAccountId(intent.accountId)
           .setKey(sdk.PublicKey.fromString(intent.publicKey))
         break
+      case 'accountCreate': {
+        const keys = intent.keys.map((k) =>
+          k.type === 'ED25519'
+            ? sdk.PublicKey.fromStringED25519(k.hex)
+            : sdk.PublicKey.fromStringECDSA(k.hex),
+        )
+        tx = new sdk.AccountCreateTransaction()
+          .setKeyWithoutAlias(new sdk.KeyList(keys, intent.threshold))
+          .setInitialBalance(Hbar.fromTinybars(intent.initialTinybars))
+          .setMaxAutomaticTokenAssociations(intent.maxAutoAssociations)
+          .setAccountMemo(intent.accountMemo)
+        break
+      }
     }
     tx.setTransactionId(TransactionId.generate(AccountId.fromString(payer)))
     client ??= sdk.Client.forTestnet()
@@ -210,8 +224,8 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
         transactionList: transactionToBase64String(transaction),
       })
       const transactionId = toMirrorTxId(String(result.transactionId))
-      await waitForResult(transactionId)
-      return { transactionId }
+      const entityId = await waitForResult(transactionId)
+      return { transactionId, entityId }
     },
 
     onAccountChange(listener) {
@@ -242,9 +256,10 @@ const RESULT_WAIT_MS = 60_000
 /**
  * The wallet answers once the network accepts the transaction, before it runs. Waits until the
  * Mirror Node reports the result and throws with the result code unless it is SUCCESS, so a
- * failed transfer, swap or message never shows as done.
+ * failed transfer, swap or message never shows as done. Resolves with the record's `entity_id`
+ * (the account an AccountCreate made), or null.
  */
-async function waitForResult(transactionId: string): Promise<void> {
+async function waitForResult(transactionId: string): Promise<string | null> {
   const url = `${probono.mirrorNodeUrl}/api/v1/transactions/${transactionId}`
   const until = Date.now() + RESULT_WAIT_MS
   while (Date.now() < until) {
@@ -252,10 +267,13 @@ async function waitForResult(transactionId: string): Promise<void> {
     try {
       const response = await fetch(url, { headers: { accept: 'application/json' } })
       if (!response.ok) continue
-      const body = (await response.json()) as { transactions?: Array<{ result?: string }> }
-      const result = body.transactions?.[0]?.result
+      const body = (await response.json()) as {
+        transactions?: Array<{ result?: string; entity_id?: string | null }>
+      }
+      const record = body.transactions?.[0]
+      const result = record?.result
       if (!result) continue
-      if (result === 'SUCCESS') return
+      if (result === 'SUCCESS') return record?.entity_id ?? null
       throw new Error(`The transaction failed on Hedera: ${result}.`)
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('The transaction failed')) throw error
