@@ -174,7 +174,8 @@ jobs:
           VITE_INDEXER_URL="$INDEXER_URL" npm run build:platform
           npx wrangler versions upload -c platform/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
 
-          VITE_PLATFORM_URL="$platform_preview" VITE_INDEXER_URL="$INDEXER_URL" npm run build:landing
+          VITE_LANDING_URL="$landing_preview" VITE_PLATFORM_URL="$platform_preview" \
+          VITE_INDEXER_URL="$INDEXER_URL" npm run build:landing
           npx wrangler versions upload -c landing/wrangler.jsonc --preview-alias "$ALIAS" --message "$message"
 
           echo "PLATFORM_PREVIEW=$platform_preview" >> "$GITHUB_ENV"

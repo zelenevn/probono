@@ -10,6 +10,7 @@ import {
   hashscanTransaction,
 } from '../../shared/explorer'
 import { QueryState } from '../../shared/QueryState'
+import { usePageMeta } from '../../shared/seo/pageMeta'
 import { formatDay, formatDayTime, formatTime } from '../../shared/time'
 import { toDisplayTxId } from '../../shared/txid'
 import { Chip } from '../../shared/ui/Chip'
@@ -42,10 +43,20 @@ const providerPath = (name: string) => `/providers?q=${encodeURIComponent(name)}
 export function GrantPage() {
   const { grantId = '' } = useParams()
   const query = useGrant(grantId)
+  const { pathname } = useLocation()
   useScrollToHash(query.data !== undefined)
-
   // Not found only on an initial miss; a failed refresh keeps the last grant on screen.
-  if (query.data === undefined && isNotFound(query.error)) {
+  const missing = query.data === undefined && isNotFound(query.error)
+  usePageMeta(
+    missing
+      ? { title: 'Grant not found', index: false }
+      : query.data
+        ? { title: query.data.title, description: grantDescription(query.data) }
+        : null,
+    pathname,
+  )
+
+  if (missing) {
     return (
       <Page>
         <GrantNotFound grantId={grantId} />
@@ -58,6 +69,12 @@ export function GrantPage() {
       <QueryState query={query}>{(grant) => <Grant grant={grant} />}</QueryState>
     </Page>
   )
+}
+
+/** The task when the grant states one, else what it is and who runs it. */
+function grantDescription(g: GrantDetail): string {
+  if (g.task) return g.task
+  return `${g.title}: a research grant by ${g.lab.ensName} on Probono. Every gift, payment and report is public on Hedera.`
 }
 
 function GrantNotFound({ grantId }: { grantId: string }) {

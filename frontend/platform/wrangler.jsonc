@@ -11,9 +11,12 @@
     "binding": "ASSETS",
     // Direct links such as /grants/:grantId serve index.html after a reload.
     "not_found_handling": "single-page-application",
-    // Only /api/* reaches the Worker; everything else is served as static assets.
-    "run_worker_first": ["/api/*"]
-  }
+    // Only /api/*, robots.txt and sitemap.xml reach the Worker; everything else is served as
+    // static assets.
+    "run_worker_first": ["/api/*", "/robots.txt", "/sitemap.xml"]
+  },
+  // The sitemap lists the grants this indexer knows (the same one the builds use).
+  "vars": { "INDEXER_URL": "https://probono-indexer.zlnck.dev" }
   // Milestone 4: sign-in sessions and lab applications.
   // "d1_databases": [{ "binding": "DB", "database_name": "probono-platform", "database_id": "<id>" }]
 }

@@ -6,6 +6,7 @@ import {
   minifyHtml,
   productionBuild,
   sharedAssets,
+  siteUrl,
 } from '../vite.shared.config.ts'
 
 const frontendDir = fileURLToPath(new URL('..', import.meta.url))
@@ -13,7 +14,14 @@ const frontendDir = fileURLToPath(new URL('..', import.meta.url))
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   envDir: frontendDir,
-  plugins: [react(), sharedAssets(frontendDir), minifyHtml(), isolateWalletDeps()],
+  plugins: [
+    react(),
+    sharedAssets(frontendDir),
+    // %SITE_URL% in index.html; robots.txt and sitemap.xml come from the Worker.
+    siteUrl({ envKey: 'VITE_PLATFORM_URL', fallback: 'https://platform.probono-lab.app' }),
+    minifyHtml(),
+    isolateWalletDeps(),
+  ],
   // Pre-bundle every dependency the lazy screens use, so the dev server never re-optimizes and
   // reloads mid-visit (which broke lazy imports in CI when tests ran in parallel).
   optimizeDeps: {
