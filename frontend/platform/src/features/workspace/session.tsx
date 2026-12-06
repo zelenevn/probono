@@ -11,6 +11,7 @@ import {
 import type { PlatformConfig } from '../../integrations/platform'
 import { ServiceError } from '../../integrations/platform'
 import { pageDomain, signInMessage } from '../../shared/signing/message'
+import { RUNNER_SESSION_KEY as STORAGE_KEY } from '../../shared/wallet/accountData'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { createSession, type RunnerSession, runnerSession } from './api'
 
@@ -18,8 +19,6 @@ import { createSession, type RunnerSession, runnerSession } from './api'
 // does not ask for another signature; it is never in localStorage or a cookie, so it does not
 // outlive the tab or reach other tabs. It ends by the clock, a 401 from the runner, Sign out,
 // a wallet disconnect or a different account, and then the page asks to sign in again.
-
-const STORAGE_KEY = 'probono.runner-session'
 
 /** The stored session if it is well formed and not yet expired; otherwise none. */
 export function readStoredSession(now = Date.now()): RunnerSession | null {
