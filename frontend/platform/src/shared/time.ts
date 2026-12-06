@@ -4,6 +4,12 @@
 type Instant = string | number
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const dayYear = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
 const time = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
@@ -18,8 +24,11 @@ const timeSec = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 })
 
-/** "5 Dec". */
-export const formatDay = (at: Instant) => day.format(new Date(at))
+/** "5 Dec" this year, "5 Dec 2025" in any other year. */
+export const formatDay = (at: Instant) => {
+  const d = new Date(at)
+  return (d.getUTCFullYear() === new Date().getUTCFullYear() ? day : dayYear).format(d)
+}
 
 /** "18:02 UTC", or "16:19:24 UTC" with seconds. */
 export const formatTime = (at: Instant, seconds = false) =>

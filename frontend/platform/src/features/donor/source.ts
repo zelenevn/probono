@@ -14,12 +14,15 @@ import { sampleDonorActivity } from './sample'
  * donor's account from ENS; activity.ts decides which messages count. With VITE_MOCKS=1 the
  * sample donor name returns sample messages run through the same rules.
  */
+/** The sample wallet's own donor name (applications/mocks.ts) shows the sample agent's activity too. */
+const SAMPLE_NAMES = new Set([SAMPLE_DONOR, 'northwind.donors.probono.eth'])
+
 export async function fetchDonorActivity(
   client: QueryClient,
   donor: string,
   signal?: AbortSignal,
 ): Promise<DonorActivity> {
-  if (env.mocks && donor === SAMPLE_DONOR) return sampleDonorActivity()
+  if (env.mocks && SAMPLE_NAMES.has(donor)) return sampleDonorActivity()
   const topic = probono.topics.requests.id
   const raw = await readTopic(topic, signal)
   const { messages } = decodeTopic(topic, raw, ['grant.request', 'grant.funding'])

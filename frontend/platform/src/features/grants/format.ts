@@ -42,3 +42,11 @@ export const formatFileOr = (mediaType: string | null, sizeBytes: number | null)
  */
 export const safeHref = (uri: string): string | null =>
   /^https?:\/\/[^\s]+$/i.test(uri) || /^\/(?!\/)\S*$/.test(uri) ? uri : null
+
+/**
+ * An open grant whose funding window has passed: it takes no more money and waits to become
+ * active (budget reached) or to expire. The grant page, its card and the funding strip all
+ * read this one rule.
+ */
+export const fundingPassed = (g: { status: string; fundingDeadline: string }, now = Date.now()) =>
+  g.status === 'open' && Date.parse(g.fundingDeadline) <= now

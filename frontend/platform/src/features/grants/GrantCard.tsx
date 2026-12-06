@@ -7,7 +7,7 @@ import { Chip } from '../../shared/ui/Chip'
 import { EnsName } from '../../shared/ui/EnsName'
 import { ArrowRight, ArrowUpRight, Download } from '../../shared/ui/icons'
 import type { GrantSummary } from './api'
-import { formatCount, formatFileOr, percent, safeHref } from './format'
+import { formatCount, formatFileOr, fundingPassed, percent, safeHref } from './format'
 
 export const grantPath = (id: string) => `/grants/${encodeURIComponent(id)}`
 export const labPath = (ensName: string) => `/labs/${encodeURIComponent(ensName)}`
@@ -15,7 +15,9 @@ export const labPath = (ensName: string) => `/labs/${encodeURIComponent(ensName)
 function when(g: GrantSummary): string {
   switch (g.status) {
     case 'open':
-      return `Raising funds · closes ${formatDay(g.fundingDeadline)}`
+      return fundingPassed(g)
+        ? `Funding closed ${formatDay(g.fundingDeadline)} · settling`
+        : `Raising funds · closes ${formatDay(g.fundingDeadline)}`
     case 'active':
       return `Spending · ends ${formatDay(g.spendingDeadline)}`
     case 'closed':
@@ -110,7 +112,7 @@ export function GrantCard({ grant: g }: { grant: GrantSummary }) {
   return (
     <article className="pb-grant" data-state={g.status} aria-labelledby={titleId}>
       <p className="pb-grant__meta">
-        <Chip status={g.status} />
+        {fundingPassed(g) ? <Chip tone="neutral">Funding closed</Chip> : <Chip status={g.status} />}
         {g.sample && <span className="pb-sample">Sample</span>}
         {g.field && <span>{g.field}</span>}
         {g.warnings && g.warnings.length > 0 && <Chip tone="warning">Check the ledger</Chip>}

@@ -53,7 +53,8 @@ const WALLET_TINYBAR = 2_500_000_000
 const WALLET_USDC = 500_000
 const grantAccounts = new Set<string>(sampleGrants.map((g) => g.grantAccount))
 /** Sample grant accounts that hold no USDC yet: the first contribution opens them. */
-const NEW_GRANTS = new Set(['0.0.4852210'])
+// Every sample open grant already has donors, so its account already holds USDC.
+const NEW_GRANTS = new Set<string>()
 
 /** The pool at creation (ADR 0004): 214.26 HBAR against 10.013584 USDC, 0.3% fee. */
 const RESERVE_HBAR = 21_426_158_969n

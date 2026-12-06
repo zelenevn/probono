@@ -49,6 +49,9 @@ export function cardState(g: IndexedGrant, raised: bigint, nowMs: number): CardS
  */
 export const isLabGrant = (g: IndexedGrant) => g.lab.endsWith(`.${probono.ens.labs}`)
 
+/** Test runs (a title with the word "test") stay on the platform, off the front page. */
+export const isShowcase = (g: IndexedGrant) => isLabGrant(g) && !/\btest\b/i.test(g.title)
+
 /** Open grants first (they can still take a gift), then active, then the rest; newest first. */
 export function pickGrants(
   grants: { grant: IndexedGrant; state: CardState }[],
@@ -286,7 +289,7 @@ export async function showLiveGrants(list: HTMLElement): Promise<void> {
       `${INDEXER}/grants`,
       controller.signal,
     )
-    const grants = all.filter(isLabGrant)
+    const grants = all.filter(isShowcase)
     if (grants.length === 0) return
     const now = Date.now()
     const read = await Promise.all(
@@ -306,6 +309,11 @@ export async function showLiveGrants(list: HTMLElement): Promise<void> {
     })
     list.replaceChildren(...cards)
     list.setAttribute('data-live', '')
+    // "Follow a live grant" now has a live grant to follow: the first card shown.
+    const first = picked[0]
+    const follow = document.querySelector<HTMLAnchorElement>('[data-follow-live]')
+    if (first && follow)
+      follow.href = `${PLATFORM}/grants/${encodeURIComponent(first.grant.grantId)}`
   } catch {
     // The examples stay.
   } finally {

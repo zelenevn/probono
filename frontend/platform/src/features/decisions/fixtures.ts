@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { sampleAt } from '../../shared/sampleTime'
 import type { decision } from './api'
 
 // Sample `treasury.decision` records as the indexer would send them (wire format:
@@ -15,7 +16,7 @@ const usdc = (value: string) => ({ value, decimals: 6, symbol: 'USDC' })
 export const approvedDecision: DecisionWire = {
   decisionId: 'dec-0031',
   donor: SAMPLE_DONOR,
-  proposedAt: '2025-12-03T14:01:40Z',
+  proposedAt: sampleAt('2025-12-03T14:01:40Z'),
   policyHash: '0x9c41e7a0d25b8f3361c4a7e09b15d2f0a8e6c3b47d1f925e0c8a6b3d4e7f1a29',
   inputsHash: '0x3f7b2a91c8e04d6f5a1b9c2e7d8f0a3b6c4e5d1f2a9b8c7e0d3f6a5b4c2e1d07',
   grantId: '0151',
@@ -23,13 +24,13 @@ export const approvedDecision: DecisionWire = {
     usdcPerHbar: '0.18420',
     expectedOut: usdc('92100000'),
     venue: 'SaucerSwap testnet',
-    quotedAt: '2025-12-03T14:01:18Z',
+    quotedAt: sampleAt('2025-12-03T14:01:18Z'),
   },
   slippageLimitBps: 100,
   action: 'swap_part',
   amount: hbar('50000000000'),
   reason:
-    'Grant 0151 passed all five checks and asks for 120.00 USDC. The agent holds 30.12 USDC, so it swaps 500 HBAR to cover the rest.',
+    'Grant 0151 passed all five checks and asks for 100.00 USDC. The agent holds 30.12 USDC, so it swaps 500 HBAR to cover the rest.',
   verdict: 'approved',
   failedRule: null,
   rules: [
@@ -37,7 +38,7 @@ export const approvedDecision: DecisionWire = {
       rule: 'mandate',
       result: 'pass',
       detail:
-        'Grant 0151 passed all five checks. 120.00 USDC fits the 150.00 USDC cap and the remaining budget of 730.00 USDC.',
+        'Grant 0151 passed all five checks. 100.00 USDC fits the 150.00 USDC cap and the 380.00 USDC the grant still needed.',
       reason: null,
     },
     {
@@ -65,14 +66,14 @@ export const approvedDecision: DecisionWire = {
     usdcOut: usdc('91962400'),
     minOut: usdc('91179000'),
     txId: '0.0.4790321-1764770512-204118734',
-    executedAt: '2025-12-03T14:01:52Z',
+    executedAt: sampleAt('2025-12-03T14:01:52Z'),
   },
 }
 
 export const rejectedDecision: DecisionWire = {
   decisionId: 'dec-0032',
   donor: SAMPLE_DONOR,
-  proposedAt: '2025-12-03T16:20:05Z',
+  proposedAt: sampleAt('2025-12-03T16:20:05Z'),
   policyHash: '0x9c41e7a0d25b8f3361c4a7e09b15d2f0a8e6c3b47d1f925e0c8a6b3d4e7f1a29',
   inputsHash: '0x81d0c6e2b7a94f3d5e2a1c0b9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f09',
   grantId: '0156',
@@ -80,7 +81,7 @@ export const rejectedDecision: DecisionWire = {
     usdcPerHbar: '0.18310',
     expectedOut: usdc('146480000'),
     venue: 'SaucerSwap testnet',
-    quotedAt: '2025-12-03T16:19:24Z',
+    quotedAt: sampleAt('2025-12-03T16:19:24Z'),
   },
   slippageLimitBps: 250,
   action: 'swap_full',

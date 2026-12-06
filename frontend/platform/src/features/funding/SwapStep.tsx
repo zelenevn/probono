@@ -12,6 +12,7 @@ import {
   perHbar,
   referenceOut,
   SWAP_DEADLINE_SECONDS,
+  SWAP_FEE_TINYBAR,
   SWAP_GAS,
   swapVerdict,
   TINYBAR_PER_HBAR,
@@ -50,6 +51,7 @@ export function SwapStep({
   const [quoting, setQuoting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [suggested, setSuggested] = useState(false)
+  const [capped, setCapped] = useState(false)
   const tx = useTransaction(() => onSwapped())
   const usdc = (value: bigint) => ({ value, decimals: net.usdc.decimals, symbol: 'USDC' })
 
@@ -80,7 +82,16 @@ export function SwapStep({
   const suggest = async () => {
     setSuggested(true)
     try {
-      setText(suggestHbar(shortUsdc, await readExchangeRate()))
+      const wanted = suggestHbar(shortUsdc, await readExchangeRate())
+      // Never suggest more than the wallet can swap, keeping its network fee and 1 HBAR spare.
+      const spare = wallet.tinybar - SWAP_FEE_TINYBAR - TINYBAR_PER_HBAR
+      const most = spare > 0n ? spare / TINYBAR_PER_HBAR : 0n
+      if (wanted && most > 0n && BigInt(wanted) > most) {
+        setText(most.toString())
+        setCapped(true)
+      } else {
+        setText(wanted)
+      }
     } catch {
       // Leave the field for the person to fill.
     }
@@ -125,12 +136,19 @@ export function SwapStep({
             onChange={(e) => {
               setText(e.target.value)
               setQuote(null)
+              setCapped(false)
             }}
           />
           <span className="pb-input-affix">HBAR</span>
         </div>
         {text && !parsed.ok && <p className="pb-error">{parsed.error}</p>}
       </div>
+      {capped && (
+        <p className="pb-hint">
+          That is all the HBAR your wallet can swap; it covers part of the shortfall. Lower the
+          amount you give, or add HBAR to your wallet.
+        </p>
+      )}
       <p className={s.row}>
         {!suggested && (
           <button type="button" className="pb-btn pb-btn--ghost pb-btn--sm" onClick={suggest}>
