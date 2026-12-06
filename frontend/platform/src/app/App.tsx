@@ -45,6 +45,9 @@ const WorkspacePage = lazy(() =>
 const OwnerPage = lazy(() =>
   import('../features/owner/OwnerPage').then((m) => ({ default: m.OwnerPage })),
 )
+const ConnectPage = lazy(() =>
+  import('../features/connect/ConnectPage').then((m) => ({ default: m.ConnectPage })),
+)
 const DecisionPage = lazy(() =>
   import('../features/decisions/DecisionPage').then((m) => ({ default: m.DecisionPage })),
 )
@@ -73,6 +76,7 @@ export function App() {
               <Route path="donor/contributions" element={<Navigate to="/donor" replace />} />
               <Route path="decisions/:decisionId" element={<DecisionPage />} />
               <Route path="owner" element={<OwnerPage />} />
+              <Route path="connect/:code" element={<ConnectPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>

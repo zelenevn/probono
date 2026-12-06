@@ -34,6 +34,7 @@ Write all project documentation, task descriptions, demo materials and user-faci
 | Platform | `/grants/:grantId` (fund) | While a grant is open: read the four request checks, then fund it in USDC from the wallet, swapping HBAR for USDC on the team's SaucerSwap pool if needed. Check the report's hash in the browser. |
 | Platform | `/donor/contributions` | The connected wallet's contributions and refunds across all grants, from the ledger. |
 | Platform | `/owner` | The owner of an agent account withdraws everything or revokes the agent's key from the wallet. |
+| Platform | `/connect/:code` | Connect an agent: after `probono connect`, the wallet creates the agent's account (key "agent or wallet", 1 to 20 HBAR) in one transaction, the page hands it to the pairing and, for labs and providers, applies for the agent's name. |
 
 The donor view displays the agent's recorded result for each check:
 - the lab's ENS name and account;

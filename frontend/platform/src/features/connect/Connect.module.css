@@ -1,0 +1,86 @@
+/* /connect/:code: connect an agent to a wallet. Steps as on the apply screens. */
+.page {
+  gap: var(--space-8);
+  max-width: 760px;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.lede {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 1.125rem;
+  color: var(--color-text-muted);
+}
+
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.stepBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.stepBody > p {
+  margin: 0;
+}
+
+.step[data-state="done"] {
+  opacity: 0.85;
+}
+
+.step[data-state="later"] {
+  opacity: 0.6;
+}
+
+.fingerprint {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  /* 19 characters on one line: a broken group is easy to misread. */
+  font-size: clamp(1.25rem, 0.9rem + 2vw, 2.25rem);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+.points {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.amount {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 260px;
+}
+
+.check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.check input {
+  margin-top: 4px;
+}
