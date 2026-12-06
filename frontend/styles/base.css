@@ -76,6 +76,9 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scroll-padding-top: var(--space-16);
+  /* Keep the scrollbar's room on short pages too, so centred content (the nav bar) does not
+     jump sideways when a page is shorter than the window. */
+  scrollbar-gutter: stable;
 }
 
 @media (prefers-reduced-motion: no-preference) {
