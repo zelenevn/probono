@@ -1,10 +1,10 @@
 import { Link } from 'react-router'
 import { platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
-import a from '../applications/Apply.module.css'
 import s from '../applications/Status.module.css'
 import { CodeBlock } from './CodeBlock'
 import { MandateFiles } from './MandateFiles'
-import { MANDATE_FILE, TREASURY_POLICY_FILE } from './pluginSettings'
+import { PluginCommands } from './PluginCommands'
+import { EXAMPLE_DIR, MANDATE_FILE, TREASURY_POLICY_FILE } from './pluginSettings'
 
 const TASK =
   'Fund this round: list the open requests, verify each one, and fund those that pass every check and fit my mandate, swapping HBAR for USDC within my treasury policy if needed. I care most about genomics and rare disease. Report what you gave, swapped and declined, and why.'
@@ -23,38 +23,31 @@ export function StartDonorAgent() {
     <ol className={s.steps}>
       <li>
         <h3 className={s.stepName}>Install the Probono plugin in Claude Code</h3>
-        <CodeBlock
-          title="Claude Code"
-          text={`/plugin marketplace add ${marketplace}\n/plugin install ${name}@${name}\n`}
+        <PluginCommands
+          commands={[`/plugin marketplace add ${marketplace}`, `/plugin install ${name}@${name}`]}
         />
       </li>
       <li>
-        <h3 className={s.stepName}>Save your limits</h3>
+        <h3 className={s.stepName}>Set your limits</h3>
         <p className={s.small}>
-          Two small files on the agent’s machine. The defaults let it give at most 0.05 USDC to one
-          grant and 1 USDC in total, and swap at most 25 HBAR at a time. Its tools refuse anything
-          outside them, whatever the agent is told.
+          Pick a budget, then copy one command that saves them on the agent’s machine. By default
+          the agent gives at most 1 USDC in all and 0.10 USDC to one grant.
         </p>
-        <details className={a.disclosure}>
-          <summary>
-            Set the limits and download <span className="mono">{MANDATE_FILE}</span> and{' '}
-            <span className="mono">{TREASURY_POLICY_FILE}</span>
-          </summary>
-          <MandateFiles />
-        </details>
+        <MandateFiles />
       </li>
       <li>
         <h3 className={s.stepName}>Enter three settings</h3>
         <p className={s.small}>
-          Claude Code asks for them while installing; leave the rest empty. To change them later:{' '}
+          The setup command printed them with your full paths: paste those when Claude Code asks,
+          and leave the rest empty. To change them later:{' '}
           <span className="mono">
             /plugin configure {name}@{name}
           </span>
           .
         </p>
         <CodeBlock
-          title="Settings"
-          text={`role=donor\ndonor_mandate=/path/to/${MANDATE_FILE}\ntreasury_policy=/path/to/${TREASURY_POLICY_FILE}\n`}
+          title="Settings, for example"
+          text={`role=donor\ndonor_mandate=${EXAMPLE_DIR}/${MANDATE_FILE}\ntreasury_policy=${EXAMPLE_DIR}/${TREASURY_POLICY_FILE}\n`}
         />
       </li>
       <li>

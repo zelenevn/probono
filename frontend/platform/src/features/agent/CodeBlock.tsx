@@ -3,32 +3,17 @@ import { CopyIcon, DoneIcon } from '../../shared/ui/icons'
 import { useCopy } from '../../shared/ui/useCopy'
 import s from '../applications/Status.module.css'
 
-/** Saves text as a file through a temporary object URL. */
-export function downloadText(filename: string, text: string, type = 'application/json') {
-  const url = URL.createObjectURL(new Blob([text], { type }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.append(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
-}
-
 /**
- * A titled, copyable code block. With `filename`, a Download button saves it under that name.
- * `disabled` greys the buttons out (the content is not ready to use).
+ * A titled, copyable code block. `disabled` greys the buttons out (the content is not ready to use).
  */
 export function CodeBlock({
   title,
   text,
-  filename,
   copyLabel = 'Copy',
   disabled = false,
 }: {
   title: string
   text: string
-  filename?: string
   copyLabel?: string
   disabled?: boolean
 }) {
@@ -51,17 +36,6 @@ export function CodeBlock({
             {state === 'copied' ? <DoneIcon /> : <CopyIcon />}
             {state === 'copied' ? 'Copied' : copyLabel}
           </button>
-          {filename && (
-            <button
-              type="button"
-              className="pb-btn pb-btn--ghost pb-btn--sm"
-              disabled={disabled}
-              onClick={() => downloadText(filename, text)}
-              aria-label={`Download ${filename}`}
-            >
-              Download
-            </button>
-          )}
         </div>
       </div>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code must be reachable by keyboard */}

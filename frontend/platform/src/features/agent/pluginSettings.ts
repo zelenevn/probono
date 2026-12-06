@@ -52,6 +52,8 @@ export function versionBelow(version: string, than: string): boolean {
 
 export const MANDATE_FILE = 'mandate.json'
 export const TREASURY_POLICY_FILE = 'treasury-policy.json'
+/** Where the setup command saves them, as an example: it prints the real full paths. */
+export const EXAMPLE_DIR = '/home/you/.probono'
 
 export function pluginSettings(input: PluginSettingsInput): PluginSettings {
   const { config } = input
@@ -71,8 +73,8 @@ export function pluginSettings(input: PluginSettingsInput): PluginSettings {
       ]
   if (input.role === 'donor') {
     settings.push(
-      ['donor_mandate', input.files?.mandate ?? `/path/to/${MANDATE_FILE}`],
-      ['treasury_policy', input.files?.treasuryPolicy ?? `/path/to/${TREASURY_POLICY_FILE}`],
+      ['donor_mandate', input.files?.mandate ?? `${EXAMPLE_DIR}/${MANDATE_FILE}`],
+      ['treasury_policy', input.files?.treasuryPolicy ?? `${EXAMPLE_DIR}/${TREASURY_POLICY_FILE}`],
     )
   }
 
