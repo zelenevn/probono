@@ -102,7 +102,7 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
   )
 }
 
-const STATE_LABEL: Record<SignerState, string> = {
+export const STATE_LABEL: Record<SignerState, string> = {
   awaiting_request: 'Waiting for the request',
   open: 'Raising funds',
   active: 'Active',

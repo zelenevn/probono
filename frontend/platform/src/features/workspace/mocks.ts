@@ -82,6 +82,37 @@ grants.set('grant-sample-active', {
     },
   ],
 })
+// A second, finished grant, so the grant switcher has somewhere to go.
+grants.set('grant-sample-closed', {
+  grantId: 'grant-sample-closed',
+  accountId: '0.0.5123402',
+  state: 'closed',
+  title: 'CFTR folding variants: literature screen',
+  plan: [
+    {
+      provider: 'open-models.providers.probono.eth',
+      model: 'llama-3.3-70b',
+      calls: 20,
+      unitPrice: '2500',
+    },
+  ],
+  budget: '50000',
+  fundBy: now() - 20 * 86400,
+  spendBy: now() - 6 * 86400,
+  specUploaded: true,
+  reportUploadedAt: Date.now() - 6 * 86_400_000,
+  calls: [1, 2].map((n) => ({
+    callId: `call-000${n}`,
+    providerName: 'open-models.providers.probono.eth',
+    model: 'llama-3.3-70b',
+    prompt: `Which CFTR folding variants does paper ${n} of the screen report?`,
+    answer: `Paper ${n} reports F508del and N1303K with reduced folding efficiency…`,
+    amount: '2500',
+    transactionId: `0.0.5123402-17641${n}0000-000000001`,
+    receipt: 'recorded',
+    createdAt: new Date(Date.now() - (8 - n) * 86_400_000).toISOString(),
+  })),
+})
 
 const spentOf = (g: MockGrant) => g.calls.reduce((sum, c) => sum + BigInt(c.amount), 0n)
 

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 // The lab workspace with the sample wallet, web runner, signer and platform API (VITE_MOCKS=1).
 // Local runs only: previews run on live services with real wallets.
@@ -15,6 +15,8 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByText(/Signed in until/)).toBeVisible()
 })
 
+const switcher = (page: Page) => page.getByRole('button', { name: /^Your grants \(\d+\)/ })
+
 test('a lab signs in, opens a grant, uploads the spec and publishes the request', async ({
   page,
 }) => {
@@ -28,10 +30,9 @@ test('a lab signs in, opens a grant, uploads the spec and publishes the request'
   await expect(page.getByTestId('budget')).toContainText('0.025 USDC')
   await page.getByRole('button', { name: 'Open the grant' }).click()
 
-  await expect(page.getByRole('combobox', { name: 'Grant', exact: true })).toHaveValue(/^grant-/)
-  await expect(
-    page.getByRole('combobox', { name: 'Grant', exact: true }).locator('option:checked'),
-  ).toHaveText('PKD1 variant literature sweep')
+  // The new grant is open, and the switcher counts it with the two sample grants.
+  await expect(switcher(page)).toContainText('Your grants (3)')
+  await expect(switcher(page)).toContainText('PKD1 variant literature sweep')
   await page.getByRole('button', { name: 'Sign and upload the specification' }).click()
 
   const confirm = page.getByTestId('confirm-transaction')
@@ -44,10 +45,40 @@ test('a lab signs in, opens a grant, uploads the spec and publishes the request'
   await expect(page.getByRole('link', { name: /\/grants\/grant-/ })).toBeVisible()
 })
 
+test('the grant title switches grants, by pointer and by keyboard', async ({ page }) => {
+  const button = switcher(page)
+  await expect(button).toContainText('Your grants (2)')
+  await expect(button).toContainText('Variant effect summaries for PKD1')
+  await expect(button).toHaveAttribute('aria-haspopup', 'listbox')
+  await expect(button).toHaveAttribute('aria-expanded', 'false')
+
+  await button.click()
+  await expect(button).toHaveAttribute('aria-expanded', 'true')
+  const list = page.getByRole('listbox', { name: 'Your grants (2)' })
+  await expect(list.getByRole('option', { selected: true })).toContainText('Variant effect')
+  await list.getByRole('option', { name: /CFTR folding variants/ }).click()
+  await expect(list).toBeHidden()
+  await expect(button).toContainText('CFTR folding variants: literature screen')
+  await expect(page.getByTestId('signer-state')).toHaveAttribute('data-state', 'closed')
+
+  // Keyboard: the arrows open the list and move, Enter picks, Escape closes; focus comes back.
+  await button.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(list).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(list).toBeHidden()
+  await expect(button).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Enter')
+  await expect(button).toBeFocused()
+  await expect(button).toContainText('Variant effect summaries for PKD1')
+  await expect(page.getByTestId('signer-state')).toHaveAttribute('data-state', 'active')
+})
+
 test('an active grant pays a call, then publishes its result and closes', async ({ page }) => {
-  await page
-    .getByRole('combobox', { name: 'Grant', exact: true })
-    .selectOption({ label: 'Variant effect summaries for PKD1' })
+  await switcher(page).click()
+  await page.getByRole('option', { name: /Variant effect summaries for PKD1/ }).click()
   await expect(page.getByTestId('signer-state')).toHaveAttribute('data-state', 'active')
   await expect(page.getByRole('tab', { name: /Calls/ })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('remaining')).toContainText('0.1055 USDC')
