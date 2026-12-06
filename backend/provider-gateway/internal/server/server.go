@@ -226,6 +226,9 @@ type modelList struct {
 }
 
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
+	// The list is public: the platform's provider form reads it from the browser
+	// to fill in the models a provider sells.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	listed, _, ok := s.listedModels(r.Context())
 	if !ok {
 		writeError(w, http.StatusBadGateway, typeAPI, codeUpstreamUnavailable, "the model list is not available, retry later")
