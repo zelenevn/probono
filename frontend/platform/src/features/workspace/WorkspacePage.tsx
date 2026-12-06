@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, type ReactNode, Suspense, useId, useState } from 'react'
 import { Link } from 'react-router'
 import {
@@ -10,7 +10,13 @@ import { formatDayTime } from '../../shared/time'
 import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { WalletStep } from '../applications/WalletStep'
-import { fetchIssuedLabs, fetchRunnerGrants, type LabApplication, type RunnerGrant } from './api'
+import {
+  fetchIssuedLabs,
+  fetchRunnerGrants,
+  fetchSignerGrant,
+  type LabApplication,
+  type RunnerGrant,
+} from './api'
 import { GrantPanel } from './GrantPanel'
 import { Problem, RunnerFacts, SignCard, Step } from './parts'
 import { useProgress } from './progress'
@@ -204,7 +210,21 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
   const list = grants.data ?? []
   // The picked grant, else the newest one, so the page always opens on a grant.
   const selected = picked ?? list[0]?.grantId ?? null
-  const name = (g: RunnerGrant) => progress[g.grantId]?.draft?.title || g.title || g.grantId
+  // The runner lists grants without titles; the signer has each published request's title, and
+  // shares this cache with the open grant's panel.
+  const signed = useQueries({
+    queries: list.map((g) => ({
+      queryKey: ['workspace', 'signer', g.grantId],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchSignerGrant(config, g.grantId, signal),
+      staleTime: 60_000,
+      retry: false,
+    })),
+  })
+  const name = (g: RunnerGrant, i: number) =>
+    signed[i]?.data?.terms?.title ||
+    progress[g.grantId]?.draft?.title ||
+    g.title ||
+    `Untitled grant (${g.grantId.replace(/^grant-/, '').slice(0, 8)})`
 
   const picker =
     list.length > 0 && !creating ? (
@@ -218,9 +238,9 @@ function Workspace({ config, labName }: { config: PlatformConfig; labName: strin
           value={selected ?? ''}
           onChange={(e) => setPicked(e.target.value)}
         >
-          {list.map((g) => (
+          {list.map((g, i) => (
             <option key={g.grantId} value={g.grantId}>
-              {name(g)}
+              {name(g, i)}
             </option>
           ))}
         </select>

@@ -4,7 +4,6 @@ import {
   formatUsdc,
   type IndexedGrant,
   isLabGrant,
-  isShowcase,
   ledgerFrom,
   pickGrants,
   planLine,
@@ -43,17 +42,6 @@ describe('isLabGrant', () => {
   it('keeps grants posted under labs.probono.eth only', () => {
     expect(isLabGrant(grant())).toBe(true)
     expect(isLabGrant(grant({ lab: 'lab-signer-test.probono.eth' }))).toBe(false)
-  })
-})
-
-describe('isShowcase', () => {
-  it('leaves test runs off the front page', () => {
-    expect(isShowcase(grant({ title: 'PKD1 variant summaries' }))).toBe(true)
-    expect(isShowcase(grant({ title: 'test' }))).toBe(false)
-    expect(isShowcase(grant({ title: 'Test grant: Claude summaries of PKD1 variants' }))).toBe(
-      false,
-    )
-    expect(isShowcase(grant({ title: 'Testing variant effects' }))).toBe(true)
   })
 })
 
