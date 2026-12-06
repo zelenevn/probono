@@ -191,9 +191,9 @@ services:
 
   auditor-worker:
     <<: *hardened
-    # Same build and image as the auditor (cached), so compose never tries to pull it.
-    build: *auditor-build
+    # The auditor's image, built once by the auditor service; never pulled, never built here.
     image: probono/auditor:latest
+    pull_policy: never
     entrypoint: ["/auditor-worker"]
     read_only: true
     cap_drop: [ALL]

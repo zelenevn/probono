@@ -25,6 +25,12 @@ Topology: the shared request feed `0.0.11726411`, provider names from ENS, recei
 
 Dokploy's own auto-deploy on push is off, so an untested commit never deploys. One deploy runs at a time.
 
+**Memory while building.** The server has 16 GB of RAM and runs other stacks. On 2026-12-06 a deploy that rebuilt every image at once (three Go services, four TypeScript services) ran it out of memory with no swap, and the machine stalled until it was restarted. Since then:
+
+- the server has an 8 GB swapfile (`/swapfile`, in `/etc/fstab`), so a memory peak slows the build down instead of freezing the machine;
+- the auditor's image is built once: `auditor-worker` runs the same `probono/auditor:latest` with `pull_policy: never` and has no build of its own;
+- set `COMPOSE_PARALLEL_LIMIT=1` in the compose service's environment in Dokploy. Dokploy writes it to the `.env` next to `compose.yaml`, and Compose then builds one image at a time (checked with Compose 5.8.1, default bake builder: three builds took 19 s instead of 6 s). A full rebuild takes a few minutes longer, and its memory peak is that of the largest single build, `simple-adapter`, about 2.5 GB.
+
 ## Settings
 
 Environment variables of the compose service in Dokploy (Environment tab). Dokploy writes them to `.env` next to `compose.yaml`.
@@ -45,6 +51,7 @@ Environment variables of the compose service in Dokploy (Environment tab). Dokpl
 | `MAX_GRANTS_PER_LAB_PER_DAY` | no | Most grants one lab account may open at the policy signer in any 24 hours, default 10 in `compose.yaml` |
 | `PLATFORM_ADMIN_TOKEN`, `PLATFORM_ALLOWED_ORIGINS` | for the platform API | The admin token (32+ characters) and the frontend's origins, comma-separated; without either only the platform API fails to start. `PLATFORM_API_PUBLIC_URL`, `POLICY_SIGNER_PUBLIC_URL` and `WEB_RUNNER_URL` have defaults in `compose.yaml` |
 | `WEB_RUNNER_ALLOWED_ORIGINS`, `PROBONO_POLICY_KEY` | for the web runner | The platform's origins, comma-separated, and the policy public key as raw hex (the signer's `GET /policy-key`); it also uses `POLICY_SIGNER_TOKEN`. Without them only the web runner fails to start |
+| `COMPOSE_PARALLEL_LIMIT` | recommended | `1`, so a deploy builds one image at a time; see "Memory while building" |
 | `PLATFORM_FRONTEND_URL` | no | The platform's address, default `https://platform.probono-lab.app` in `compose.yaml`; a pairing's link is `<address>/connect/<code>` |
 
 A change to a variable takes effect at the next deploy (Dokploy → Deploy, or run the workflow).
