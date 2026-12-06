@@ -206,3 +206,14 @@
   height: 1px;
   pointer-events: none;
 }
+
+/* Get started: one column per role, each ending in its way in. */
+.lp-roles li > p:last-of-type {
+  margin: 0 0 var(--space-2);
+  font-size: 16px;
+  color: var(--color-text-muted);
+}
+.lp-roles .pb-btn {
+  align-self: flex-start;
+  margin-top: auto;
+}

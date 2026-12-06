@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ExtLink } from '../../shared/ui/ExtLink'
 import { RunAgent } from '../agent/RunAgent'
@@ -175,45 +175,130 @@ export function KeyFacts({ application }: { application: ApplicationRecord }) {
   )
 }
 
+const GATEWAY_README =
+  'https://github.com/zelenevn/probono/tree/main/backend/provider-gateway#readme'
+
+/** The directory row and the payments of one provider, by name and by payment account. */
+export const providerRowPath = (ensName: string) => `/providers?q=${encodeURIComponent(ensName)}`
+export const providerPaymentsPath = (account: string) =>
+  `/payments?provider=${encodeURIComponent(account)}`
+
 function ProviderNext({ application }: { application: ApplicationRecord }) {
   const headingId = useId()
   return (
-    <section className={`pb-card ${s.path}`} aria-labelledby={headingId}>
+    <section className={`pb-card pb-card--boxed ${s.path}`} aria-labelledby={headingId}>
       <h2 id={headingId} className="pb-card__title">
-        Your name is ready
+        You are listed
       </h2>
       <p className={s.small}>
-        {application.ensName} now appears in the provider directory with the endpoint and models
-        from your application. Keep your provider gateway running so labs can buy calls.
+        Labs that pick you pay <span className="mono">{application.agentAccount}</span> per call.
+        Keep your gateway running so their calls go through.
       </p>
-      <p>
-        <Link className="pb-btn pb-btn--primary" to={ROLES.provider.browserPath}>
-          See the directory
+      <div className={s.linkRow}>
+        <Link className="pb-btn pb-btn--primary" to={providerRowPath(application.ensName)}>
+          See your directory entry
         </Link>
-      </p>
+        <Link
+          className="pb-btn pb-btn--secondary"
+          to={providerPaymentsPath(application.agentAccount)}
+        >
+          See your payments
+        </Link>
+      </div>
     </section>
   )
 }
 
-/** Before approval: what a provider runs. */
-export function ProviderGatewayNote() {
+const CHECKLIST: { title: string; detail: ReactNode }[] = [
+  {
+    title: 'A model server',
+    detail: 'Any OpenAI-compatible server on your side, such as Ollama, vLLM or a hosted API.',
+  },
+  {
+    title: 'The provider gateway in front of it',
+    detail: (
+      <>
+        Run <span className="mono">backend/provider-gateway</span> with a price file: a fixed price
+        per call for each model. It takes payment over x402 through a facilitator (Blocky402 by
+        default) and holds no Hedera key.
+      </>
+    ),
+  },
+  {
+    title: 'A public HTTPS address',
+    detail: (
+      <>
+        The gateway’s base URL that labs call, ending in <span className="mono">/v1</span>.
+      </>
+    ),
+  },
+  {
+    title: 'Your models list',
+    detail: (
+      <>
+        The names exactly as the gateway’s <span className="mono">GET /v1/models</span> lists them.
+        Only priced models are sold.
+      </>
+    ),
+  },
+  {
+    title: 'A Hedera account to be paid',
+    detail: (
+      <>
+        The gateway’s <span className="mono">PROVIDER_GATEWAY_PAY_TO</span>. Labs pay in USDC, so
+        set the gateway’s asset to testnet USDC (<span className="mono">0.0.429274</span>) and
+        associate it with this account.
+      </>
+    ),
+  },
+]
+
+/**
+ * What a provider needs before applying. Above the form while applying; folded into a
+ * disclosure once the application is in.
+ */
+export function ProviderChecklist({ collapsed = false }: { collapsed?: boolean }) {
   const headingId = useId()
+  const list = (
+    <>
+      <ul className={s.checklist}>
+        {CHECKLIST.map((item) => (
+          <li key={item.title} className={s.checkItem}>
+            <span className={s.checkMark} aria-hidden="true" />
+            <span className={s.checkText}>
+              <strong>{item.title}</strong>
+              <span className={s.small}>{item.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className={s.small}>
+        <ExtLink href={GATEWAY_README}>Provider gateway README on GitHub</ExtLink>: setup, settings
+        and prices.
+      </p>
+    </>
+  )
+  if (collapsed) {
+    return (
+      <section className="pb-card" aria-labelledby={headingId}>
+        <details className={s.checkDisclosure}>
+          <summary>
+            <h2 id={headingId} className="pb-card__title">
+              What a provider runs
+            </h2>
+          </summary>
+          {list}
+        </details>
+      </section>
+    )
+  }
   return (
-    <section className="pb-card" aria-labelledby={headingId}>
+    <section className="pb-card pb-card--boxed" aria-labelledby={headingId}>
       <h2 id={headingId} className="pb-card__title">
-        What a provider runs
+        Before you apply
       </h2>
-      <p className={s.small}>
-        You run the provider gateway from <span className="mono">backend/provider-gateway</span> in
-        front of your own OpenAI-compatible model server. It prices each call, takes payment in USDC
-        on Hedera through a facilitator and pays the payment account you name here. It holds no
-        Hedera key.
-      </p>
-      <p className={s.small}>
-        A reviewer checks your gateway. After approval your name is issued under
-        providers.probono.eth and appears in the provider directory, where labs pick providers for
-        their grants.
-      </p>
+      <p className={s.small}>The application asks for these, so have them ready.</p>
+      {list}
     </section>
   )
 }
