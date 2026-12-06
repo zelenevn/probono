@@ -13,6 +13,7 @@ const grant = (over: Record<string, unknown>) =>
     title: 'Grant A',
     status: 'closed',
     budget: usdc(10n),
+    report: null,
     contributions: [],
     refunds: [],
     ...over,
@@ -86,6 +87,37 @@ describe('myContributions', () => {
       refunds: [{ amount: usdc(2n), kind: 'unspent', paidBy: OPERATOR }],
     })
     expect(totals(rows, usdc(0n))).toEqual({ gave: usdc(6n), returned: usdc(2n) })
+  })
+
+  it('takes a sample grant’s refund share from its contribution row', () => {
+    const sample = grant({
+      id: '0142',
+      report: { url: '/r.pdf' },
+      contributions: [{ donor: ME, amount: usdc(20n), refund: usdc(3n) }],
+      refunds: undefined,
+      refund: {
+        state: 'sent',
+        amount: usdc(9n),
+        txId: '0.0.4851290-1764957840-004417902',
+        sentAt: '2025-12-05T18:04:00Z',
+      },
+    })
+    expect(myContributions([sample], ME)).toEqual([
+      expect.objectContaining({
+        grantId: '0142',
+        hasResult: true,
+        refunds: [
+          {
+            txId: '0.0.4851290-1764957840-004417902',
+            amount: usdc(3n),
+            at: '2025-12-05T18:04:00Z',
+            kind: 'unspent',
+            memo: null,
+            paidBy: '0.0.4851290',
+          },
+        ],
+      }),
+    ])
   })
 
   it('is empty for an account that never gave', () => {

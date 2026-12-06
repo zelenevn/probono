@@ -53,16 +53,70 @@ test.describe('funding an open grant', () => {
   })
 })
 
-test('My contributions lists the wallet account’s transfers or its empty state', async ({
+test('old My contributions links open Your giving with the wallet’s gifts and refunds', async ({
   page,
 }) => {
   await page.goto(`${platform}/donor/contributions`)
-  await expect(page.getByRole('heading', { level: 1, name: 'My contributions' })).toBeVisible()
+  await expect(page).toHaveURL(/\/donor$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Your giving' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'How giving works' })).toBeVisible()
   await page.getByRole('button', { name: 'Connect a Hedera wallet' }).click()
-  // Live grants are read from the Mirror Node; the sample wallet has given to none of them.
+  // The sample wallet gave to sample grants 0142 (closed, part refunded) and 0147.
+  const gifts = page.getByRole('list', { name: 'Your gifts' })
   await expect(
-    page.getByRole('heading', { name: 'No contributions from this account yet' }),
+    gifts.getByRole('link', { name: 'Variant effect prediction for rare kidney disease' }),
   ).toBeVisible({ timeout: 45_000 })
+  await expect(gifts.getByText(/Unspent share returned/)).toBeVisible()
+  await expect(gifts.getByRole('link', { name: 'Read the result' })).toBeVisible()
+  // Its sample donor name is issued; the lookup and agent sections stay below.
+  await expect(page.getByRole('heading', { name: 'Your donor name' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Look up a donor' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Give through an agent' })).toBeVisible()
+})
+
+test.describe('after a gift, a wallet without a donor name', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('probono.sample.donorName', 'none'))
+  })
+
+  test('is thanked and offered a donor name, reviewed by a person', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2025-12-05T12:00:00Z'))
+    await page.goto(`${platform}/grants/0151`)
+    await page.getByRole('button', { name: 'Fund this grant' }).click()
+    await page.getByRole('button', { name: 'Connect a Hedera wallet' }).click()
+    const dialog = page.getByRole('region', { name: 'Funding' })
+    await dialog.getByLabel('Amount').fill('0.1')
+    await dialog.getByRole('button', { name: 'Review the transfer' }).click()
+    await dialog
+      .getByTestId('confirm-transaction')
+      .getByRole('button', { name: 'Sign in wallet' })
+      .click()
+
+    await expect(dialog.getByRole('heading', { name: 'Thank you' })).toBeVisible()
+    await expect(dialog.getByText(/You sent 0\.10 USDC to Downscaled rainfall/)).toBeVisible()
+    await expect(dialog.getByRole('link', { name: /Your transfer on HashScan/ })).toBeVisible()
+    await expect(dialog.getByText(/returns your whole gift to 0\.0\.4823001/)).toBeVisible()
+    await expect(dialog.getByText(/A person reviews every donor name/)).toBeVisible()
+    await dialog.getByRole('link', { name: 'Get a donor name' }).click()
+
+    await expect(page).toHaveURL(/\/donor\/apply\?from=grant&grant=0151$/)
+    await expect(page.getByTestId('funded-grant')).toContainText(
+      'You funded Downscaled rainfall projections for the Sahel',
+    )
+    await expect(page.getByLabel('Agent account ID')).toHaveValue('0.0.4823001')
+    await page.getByLabel('Donor or organisation name').fill('Eastwind Fund')
+    await page.getByLabel('Website').fill('https://eastwind.example.org')
+    await page.getByLabel('Contact email').fill('give@eastwind.example.org')
+    await page.getByLabel('Requested name').fill('eastwind')
+    await page.getByRole('button', { name: 'Sign and submit' }).click()
+    await expect(page.getByText('Application received')).toBeVisible()
+
+    // In-app navigation: the sample API keeps the new application in memory until a reload.
+    await page.getByRole('banner').getByRole('link', { name: 'Donor' }).click()
+    const name = page.getByRole('region', { name: 'Your donor name' })
+    await expect(name).toContainText('eastwind.donors.probono.eth')
+    await expect(name).toContainText('Under review')
+  })
 })
 
 test('failed checks keep funding closed', async ({ page }) => {

@@ -9,6 +9,8 @@ import type { ApplicationPayload } from './payload'
 // The sample wallet already has an issued lab name, an issued donor name and a provider name
 // under review; new applications are kept in memory as `submitted`. A requested label of
 // `taken` answers 409 name_taken, so the error text can be seen.
+// To preview the other donor name states on /donor and after a gift, set localStorage
+// `probono.sample.donorName` to `none` (no donor application) or `review` (under review) and reload.
 
 const issued = (
   id: string,
@@ -61,7 +63,27 @@ const SAMPLES: ApplicationRecord[] = [
   },
 ]
 
-const store = new Map<string, ApplicationRecord>(SAMPLES.map((a) => [a.id, a]))
+function sampleDonorState(): string | null {
+  try {
+    return globalThis.localStorage?.getItem('probono.sample.donorName') ?? null
+  } catch {
+    return null
+  }
+}
+
+/** The sample donor name as the preview asks for: issued (default), under review or absent. */
+function withDonorState(apps: ApplicationRecord[]): ApplicationRecord[] {
+  const state = sampleDonorState()
+  if (state === 'none') return apps.filter((a) => a.role !== 'donor')
+  if (state !== 'review') return apps
+  return apps.map((a) =>
+    a.role === 'donor'
+      ? { ...a, status: 'submitted', approvedAt: null, nameIssuedAt: null, ensTransaction: null }
+      : a,
+  )
+}
+
+const store = new Map<string, ApplicationRecord>(withDonorState(SAMPLES).map((a) => [a.id, a]))
 let counter = 0
 
 const error = (code: string, detail: string, status: number) =>
