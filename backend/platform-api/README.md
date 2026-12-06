@@ -36,6 +36,7 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PLATFORM_ADMIN_TOKEN` | required | Bearer token of the admin routes and the admin's command, at least 32 characters |
+| `PLATFORM_AUTO_APPROVE` | off | Demo only. `1` or `true`: every saved application is approved and its name issued, in process (see [Demo auto-approve](#demo-auto-approve)). Needs `ENS_ADMIN_PRIVATE_KEY` |
 | `PLATFORM_ALLOWED_ORIGINS` | required | Comma-separated origins, such as `https://probono-platform.example`, whose pages may call the signed routes. Their hosts are also the domains a signed text may name |
 | `PLATFORM_API_URL` | `http://localhost:8087` | The address to listen on; the image sets `http://0.0.0.0:8087` |
 | `PLATFORM_API_PUBLIC_URL` | the listen address | The public address, used in the `url` of an upload |
@@ -249,3 +250,7 @@ npm run admin -- approve <id> [--dry-run] [--ens-transaction 0x…]
 ```
 
 `approve` checks the name is still free in ENS, marks the application approved, admits the name with the shared registrar (`npm run ens -- admit …` in `packages/shared`, with `ENS_ADMIN_PRIVATE_KEY`; for a provider with `--endpoint openai=<endpoint> --models <models> --status active`), waits until the ENS reader resolves the name to the agent account, then marks it `name_issued` with the transaction. The hash is saved on the application (`ens_transaction`) as soon as the ENS write returns it, while the application is still approved and before the wait, so a rerun after a timeout has it. An application that is already approved is carried on from the ENS step. When its name already resolves to its agent account, `approve` marks it `name_issued` with the saved hash, or `--ens-transaction 0x…` when given, and says so; `null` is left only for a name issued outside the command. When the name resolves to any other account, or the application is still submitted and the name already resolves, it stops and prints what it found. `--dry-run` simulates the ENS write and changes nothing. A step that fails prints what was done and what was not.
+
+## Demo auto-approve
+
+For demos only. With `PLATFORM_AUTO_APPROVE=1` the service runs the admin's `approve` flow itself, right after it saves each lab, donor or provider application: approved, the name admitted in ENS with `ENS_ADMIN_PRIVATE_KEY`, then `name_issued` once the name resolves to the agent account. Applications are approved one at a time so ENS writes do not overlap. On start it also picks up every application still `submitted` or `approved`. `POST /applications` still answers `201` with `status: submitted`; poll `GET /applications/{id}` to watch it move. A step that fails is logged with what was and was not done, and the application stays where it stopped; the admin's command can finish it. With this on, the service holds the ENS key, so leave it off outside demos.
