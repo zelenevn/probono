@@ -44,7 +44,10 @@ test.describe('funding an open grant', () => {
     const checks = dialog.getByRole('list', { name: 'Request checks' })
     await expect(checks.getByRole('listitem')).toHaveCount(4)
     await expect(dialog.getByText(/do not assess scientific merit/)).toBeVisible()
-    await expect(dialog.getByText(/opens the grant account to USDC/)).toBeVisible()
+    // 0151 already has donors: no "first contribution" fee notice, and the amount starts at
+    // what the wallet holds (0.50 USDC) rather than the 280 USDC the grant still needs.
+    await expect(dialog.getByText(/opens the grant account to USDC/)).toHaveCount(0)
+    await expect(dialog.getByLabel('Amount')).toHaveValue('0.50')
 
     await dialog.getByLabel('Amount').fill('0.1')
     await dialog.getByRole('button', { name: 'Review the transfer' }).click()

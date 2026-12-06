@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { formatMoney } from '../../shared/amount'
+import { sampleAt } from '../../shared/sampleTime'
 import { SAMPLE_DONOR } from '../decisions/fixtures'
 import { sampleGrants } from '../grants/fixtures'
 import type { donor } from './api'
@@ -95,13 +96,13 @@ export const sampleDonor: DonorWire = {
   balances: {
     hbar: hbar('124050000000'),
     usdc: usdc('30120000'),
-    checkedAt: '2025-12-03T18:20:00Z',
+    checkedAt: sampleAt('2025-12-03T18:20:00Z'),
   },
   given: usdc('270000000'),
   refunded: usdc('11220000'),
   requests: [
     request('0156', {
-      checkedAt: '2025-12-03T16:19:50Z',
+      checkedAt: sampleAt('2025-12-03T16:19:50Z'),
       amount: usdc('140000000'),
       outcome: 'waiting',
       providers: 2,
@@ -114,20 +115,20 @@ export const sampleDonor: DonorWire = {
       fundingTxId: null,
     }),
     request('0151', {
-      checkedAt: '2025-12-03T14:01:10Z',
-      amount: usdc('120000000'),
+      checkedAt: sampleAt('2025-12-03T14:01:10Z'),
+      amount: usdc('100000000'),
       outcome: 'funded',
       providers: 3,
       mandate: {
         result: 'pass',
-        detail: 'Climate is in your fields. 120.00 USDC is within your 150.00 USDC cap per grant.',
+        detail: 'Climate is in your fields. 100.00 USDC is within your 150.00 USDC cap per grant.',
         reason: null,
       },
       decisionId: 'dec-0031',
       fundingTxId: '0.0.4790321-1764770710-118204551',
     }),
     request('0153', {
-      checkedAt: '2025-12-02T19:40:00Z',
+      checkedAt: sampleAt('2025-12-02T19:40:00Z'),
       amount: usdc('140000000'),
       outcome: 'declined',
       providers: 2,
@@ -141,7 +142,7 @@ export const sampleDonor: DonorWire = {
       fundingTxId: null,
     }),
     request('0142', {
-      checkedAt: '2025-12-01T10:15:00Z',
+      checkedAt: sampleAt('2025-12-01T10:15:00Z'),
       amount: usdc('150000000'),
       outcome: 'funded',
       providers: 2,
@@ -158,5 +159,5 @@ export const sampleDonor: DonorWire = {
     { decisionId: 'dec-0032', amount: hbar('80000000000'), verdict: 'rejected', executed: false },
     { decisionId: 'dec-0031', amount: hbar('50000000000'), verdict: 'approved', executed: true },
   ],
-  updatedAt: '2025-12-03T18:20:00Z',
+  updatedAt: sampleAt('2025-12-03T18:20:00Z'),
 }

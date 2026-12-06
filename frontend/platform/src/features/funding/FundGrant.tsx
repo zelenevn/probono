@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
 import { formatDayTime } from '../../shared/time'
@@ -7,6 +7,7 @@ import { formatHbar, type TransferIntent } from '../../shared/wallet/intents'
 import { useWallet } from '../../shared/wallet/WalletProvider'
 import { CheckList } from '../decisions/CheckList'
 import type { GrantDetail } from '../grants/api'
+import { fundingPassed } from '../grants/format'
 import s from './Funding.module.css'
 import { contributionAmount, missingOf, readiness } from './math'
 import { useGrantHoldsUsdc, useNetwork, useWalletBalances } from './queries'
@@ -21,7 +22,7 @@ import { checkTitle, useVerification, verificationError } from './verification'
  */
 export function FundGrant({ grant }: { grant: GrantDetail }) {
   const [open, setOpen] = useState(false)
-  const fundable = grant.status === 'open' && Date.parse(grant.fundingDeadline) > Date.now()
+  const fundable = grant.status === 'open' && !fundingPassed(grant)
   if (!fundable) return <FundingClosed grant={grant} />
   return (
     <section className={`pb-card ${s.card} ${open ? '' : s.strip}`} aria-labelledby="fund">
@@ -168,8 +169,16 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
   const missing = missingOf(grant.budget.value, grant.raised.value)
   const usdc = (value: bigint): Amount => ({ value, decimals: net.usdc.decimals, symbol: 'USDC' })
   const [text, setText] = useState(() => formatMoney(usdc(missing)).replace(/,/g, ''))
+  const [touched, setTouched] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const balances = useWalletBalances(wallet.accountId, net.usdc.tokenId)
+  // Start from what the wallet can give: the grant's shortfall, or the wallet's USDC if less.
+  const held = balances.data?.usdc
+  useEffect(() => {
+    if (touched || held == null || held <= 0n || held >= missing) return
+    const amount = { value: held, decimals: net.usdc.decimals, symbol: 'USDC' }
+    setText(formatMoney(amount).replace(/,/g, ''))
+  }, [touched, held, missing, net.usdc.decimals])
   const holds = useGrantHoldsUsdc(grant.grantAccount, net.usdc.tokenId)
   const tx = useTransaction()
 
@@ -238,6 +247,7 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
             disabled={tx.phase === 'signing' || tx.phase === 'sent'}
             onChange={(e) => {
               setText(e.target.value)
+              setTouched(true)
               setReviewing(false)
             }}
           />
@@ -264,11 +274,12 @@ function Contribute({ grant, onSent }: { grant: GrantDetail; onSent: (gift: Gift
           </button>
         </p>
       )}
-      <p className="pb-notice" role="note">
-        {opensGrant
-          ? 'This is the first contribution to this grant: your transfer opens the grant account to USDC, which costs you about 1.2 HBAR in fees on top of the amount.'
-          : 'The first contribution to a new grant costs its sender about 1.2 HBAR in fees, because it opens the grant account to USDC. Later contributions cost a normal transfer fee.'}
-      </p>
+      {opensGrant && (
+        <p className="pb-notice" role="note">
+          This is the first contribution to this grant: your transfer opens the grant account to
+          USDC, which costs you about 1.2 HBAR in fees on top of the amount.
+        </p>
+      )}
 
       {ready && !ready.ok && (
         <ReadinessProblem

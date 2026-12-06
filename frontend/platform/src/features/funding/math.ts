@@ -170,20 +170,21 @@ export function swapVerdict(input: {
   wallet: WalletState
 }): SwapVerdict {
   const { tinybarIn, quote, rate, wallet } = input
+  // The difference from Hedera's rate is shown with every verdict, refused or not.
+  const deviation = deviationBps(tinybarIn, quote, rate)
   if (wallet.usdc === null)
     return {
       ok: false,
-      deviation: null,
+      deviation,
       error:
         'Associate your account with USDC in your wallet first, or the swapped USDC cannot reach you.',
     }
   if (wallet.tinybar < tinybarIn + SWAP_FEE_TINYBAR)
     return {
       ok: false,
-      deviation: null,
+      deviation,
       error: 'Not enough HBAR for this swap and its network fee (about 0.3 HBAR).',
     }
-  const deviation = deviationBps(tinybarIn, quote, rate)
   if (deviation > MAX_DEVIATION_BPS)
     return {
       ok: false,

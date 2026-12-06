@@ -19,7 +19,15 @@ import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import { FundGrant } from '../funding/FundGrant'
 import type { GrantDetail, Payment } from './api'
-import { formatCount, formatFileOr, formatUnitPrice, percent, safeHref, sum } from './format'
+import {
+  formatCount,
+  formatFileOr,
+  formatUnitPrice,
+  fundingPassed,
+  percent,
+  safeHref,
+  sum,
+} from './format'
 import { labPath } from './GrantCard'
 import s from './GrantPage.module.css'
 import { isNotFound, useGrant } from './queries'
@@ -114,7 +122,7 @@ function Header({ grant: g }: { grant: GrantDetail }) {
       </nav>
       <h1 className="pb-title">{g.title}</h1>
       <div className={s.metaRow}>
-        <Chip status={g.status} />
+        {fundingPassed(g) ? <Chip tone="neutral">Funding closed</Chip> : <Chip status={g.status} />}
         {g.sample && <span className="pb-sample">Sample</span>}
         {g.verification?.verified === false && <Chip tone="warning">Unverified</Chip>}
         <span>

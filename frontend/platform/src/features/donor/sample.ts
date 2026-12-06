@@ -1,3 +1,4 @@
+import { sampleAt } from '../../shared/sampleTime'
 import { sampleDecisions } from '../decisions/fixtures'
 import type { TreasuryDecision, TreasuryMessage } from '../decisions/messages'
 import { sampleGrants } from '../grants/fixtures'
@@ -43,7 +44,7 @@ export function sampleDonorActivity(): DonorActivity {
     }))
   // Posted from an account that is not the donor's: ignored by the payer check.
   fundings.push({
-    ...meta(140, '2025-12-03T17:00:00Z', '0.0.9999999'),
+    ...meta(140, sampleAt('2025-12-03T17:00:00Z'), '0.0.9999999'),
     body: {
       v: 1,
       type: 'grant.funding',
@@ -57,7 +58,7 @@ export function sampleDonorActivity(): DonorActivity {
   const requests = sampleGrants.map(
     (g, i) =>
       ({
-        ...meta(10 + i, '2025-11-30T10:00:00Z', g.lab.account),
+        ...meta(10 + i, sampleAt('2025-11-30T10:00:00Z'), g.lab.account),
         body: { grantId: g.id, title: g.title, lab: g.lab.ensName },
       }) as unknown as FeedMessage<GrantRequest>,
   )

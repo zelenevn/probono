@@ -52,14 +52,17 @@ export const SPREADS: { value: Spread; label: string; grants: number }[] = [
   { value: 'many', label: 'Many grants', grants: 30 },
 ]
 
-/** The cap for one grant: the total split across the spread, rounded down, at least 0.000001. */
+/** The cap for one grant: the total split across the spread, rounded down to whole cents (to
+ * micro-USDC below a cent), at least 0.000001. */
 export function perGrantFor(total: string, spread: Spread): string | null {
   if (!USDC_TEXT.test(total.trim())) return null
   const [whole = '0', fraction = ''] = total.trim().split('.')
   const micro = Number(whole) * 1e6 + Number(fraction.padEnd(6, '0'))
   if (!(micro > 0)) return null
   const grants = SPREADS.find((s) => s.value === spread)?.grants ?? 10
-  return formatUsdc(Math.max(1, Math.floor(micro / grants)))
+  const share = Math.floor(micro / grants)
+  // Whole cents when there is at least a cent to give; finer only for tiny budgets.
+  return formatUsdc(share >= 10_000 ? Math.floor(share / 10_000) * 10_000 : Math.max(1, share))
 }
 
 /** The spread a draft matches, if its cap for one grant is exactly what that spread gives. */
@@ -73,14 +76,33 @@ export type Shell = 'posix' | 'powershell'
 
 export const LIMITS_DIR = '.probono'
 
+/** Install the plugin from its GitHub marketplace in the same command, with its settings. */
+export type PluginInstall = { marketplace: string; name: string }
+
 /**
- * One command that writes both files to ~/.probono and prints the three plugin settings with
- * the full paths (the plugin opens the paths as given, so `~` is not expanded for it).
+ * One command that writes both files to ~/.probono. With `install`, it then adds the plugin's
+ * GitHub marketplace and installs the plugin with the three donor settings (`claude plugin`
+ * in a terminal: Claude Desktop opens its plugin screen for `/plugin` instead). Without it, it
+ * prints the settings. Paths are full: the plugin opens them as given and does not expand `~`.
  * Call on a valid draft.
  */
-export function setupCommand(draft: FilesDraft, shell: Shell): string {
+export function setupCommand(draft: FilesDraft, shell: Shell, install?: PluginInstall): string {
   const mandate = fileText(mandateFile(draft)).trimEnd()
   const policy = fileText(treasuryPolicyFile(draft)).trimEnd()
+  const sep = shell === 'posix' ? '/' : '\\'
+  const dir = shell === 'posix' ? `$HOME/${LIMITS_DIR}` : '$d'
+  const mandatePath = `${dir}${sep}${MANDATE_FILE}`
+  const policyPath = `${dir}${sep}${TREASURY_POLICY_FILE}`
+  const tail = install
+    ? [
+        `claude plugin marketplace add ${install.marketplace}`,
+        `claude plugin install ${install.name}@${install.name} --config role=donor --config "donor_mandate=${mandatePath}" --config "treasury_policy=${policyPath}"`,
+      ]
+    : shell === 'posix'
+      ? [
+          `printf 'role=donor\\ndonor_mandate=%s\\ntreasury_policy=%s\\n' "${mandatePath}" "${policyPath}"`,
+        ]
+      : [`"role=donor"; "donor_mandate=${mandatePath}"; "treasury_policy=${policyPath}"`]
   if (shell === 'posix') {
     return [
       `mkdir -p ~/${LIMITS_DIR}`,
@@ -90,21 +112,20 @@ export function setupCommand(draft: FilesDraft, shell: Shell): string {
       `cat > ~/${LIMITS_DIR}/${TREASURY_POLICY_FILE} <<'EOF'`,
       policy,
       'EOF',
-      `printf 'role=donor\\ndonor_mandate=%s\\ntreasury_policy=%s\\n' "$HOME/${LIMITS_DIR}/${MANDATE_FILE}" "$HOME/${LIMITS_DIR}/${TREASURY_POLICY_FILE}"`,
+      ...tail,
       '',
     ].join('\n')
   }
   // WriteAllText writes UTF-8 without a byte order mark, which JSON.parse would refuse.
-  const dir = `$HOME\\${LIMITS_DIR}`
   return [
-    `$d = "${dir}"; New-Item -ItemType Directory -Force $d | Out-Null`,
+    `$d = "$HOME\\${LIMITS_DIR}"; New-Item -ItemType Directory -Force $d | Out-Null`,
     `[IO.File]::WriteAllText("$d\\${MANDATE_FILE}", @'`,
     mandate,
     `'@)`,
     `[IO.File]::WriteAllText("$d\\${TREASURY_POLICY_FILE}", @'`,
     policy,
     `'@)`,
-    `"role=donor"; "donor_mandate=$d\\${MANDATE_FILE}"; "treasury_policy=$d\\${TREASURY_POLICY_FILE}"`,
+    ...tail,
     '',
   ].join('\n')
 }

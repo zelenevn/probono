@@ -29,7 +29,8 @@ describe('the budget slider', () => {
 describe('the spread', () => {
   it('splits the total and rounds down to whole micro-USDC', () => {
     expect(perGrantFor('1.00', 'ten')).toBe('0.10')
-    expect(perGrantFor('1.00', 'few')).toBe('0.333333')
+    expect(perGrantFor('1.00', 'few')).toBe('0.33')
+    expect(perGrantFor('0.10', 'many')).toBe('0.003333')
     expect(perGrantFor('300', 'many')).toBe('10.00')
     expect(perGrantFor('0.000001', 'many')).toBe('0.000001')
     expect(perGrantFor('x', 'ten')).toBeNull()
@@ -64,5 +65,16 @@ describe('the setup command', () => {
     expect(cmd).toContain('[IO.File]::WriteAllText("$d\\mandate.json", @\'')
     expect(cmd).toContain('"donor_mandate=$d\\mandate.json"')
     expect(cmd).not.toContain('Set-Content')
+  })
+  it('can install the plugin from GitHub with the three settings', () => {
+    const install = { marketplace: 'zelenevn/probono', name: 'probono' }
+    const sh = setupCommand(DEFAULT_DRAFT, 'posix', install)
+    expect(sh).toContain('claude plugin marketplace add zelenevn/probono')
+    expect(sh).toContain(
+      'claude plugin install probono@probono --config role=donor --config "donor_mandate=$HOME/.probono/mandate.json" --config "treasury_policy=$HOME/.probono/treasury-policy.json"',
+    )
+    expect(sh).not.toContain('printf')
+    const ps = setupCommand(DEFAULT_DRAFT, 'powershell', install)
+    expect(ps).toContain('--config "donor_mandate=$d\\mandate.json"')
   })
 })
