@@ -37,6 +37,10 @@ test('a lab applies, follows the status and sees both ways to work', async ({ pa
   ).toHaveAttribute('href', /^https:\/\/sepolia\.etherscan\.io\/tx\/0x/)
   const settings = page.locator('pre', { hasText: 'name_source=ens' })
   await expect(page.locator('pre', { hasText: '/plugin install probono@probono' })).toBeVisible()
+  // One /plugin command per block: Claude Code refuses two lines in one message.
+  await expect(page.locator('pre', { hasText: '/plugin marketplace add' })).not.toContainText(
+    '/plugin install',
+  )
   await expect(settings).toContainText('role=lab')
   await expect(settings).toContainText('ens_name=genomics-lab.labs.probono.eth')
   await expect(settings).not.toContainText('private_key')
@@ -91,20 +95,33 @@ test('a donor sees field errors, applies, and gets the two agent files', async (
   await expect(
     page.getByRole('link', { name: /ENS transaction on Sepolia Etherscan/ }),
   ).toHaveCount(0)
-  const mandate = page.locator('pre', { hasText: 'maxSharePercent' })
-  await expect(mandate).toContainText('"maxPerGrantUsdc": "0.05"')
+  // One budget and a spread; the rest folds away, and so does the JSON.
+  await page.getByText('macOS or Linux').click()
+  await expect(page.getByRole('button', { name: 'Copy the setup command' })).toBeEnabled()
+  const command = page.locator('pre', { hasText: 'mkdir -p ~/.probono' })
+  await expect(command).toBeHidden()
+  await page.getByText('Show the command and the files').click()
+  await expect(command).toContainText('"maxPerGrantUsdc": "0.10"')
+  await page.getByLabel('Total budget', { exact: true }).fill('300')
+  await page.getByText('Many grants').click()
+  await expect(command).toContainText('"totalBudgetUsdc": "300"')
+  await expect(command).toContainText('"maxPerGrantUsdc": "10.00"')
+
+  await page.getByText('Edit every value').click()
   await page.getByLabel('Most of one grant’s budget').fill('150')
   await expect(page.getByText('Enter a whole percent from 1 to 100.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy the setup command' })).toBeDisabled()
   await page.getByLabel('Most of one grant’s budget').fill('40')
-  await expect(mandate).toContainText('"maxSharePercent": 40')
-  const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Download treasury-policy.json' }).click()
-  expect((await download).suggestedFilename()).toBe('treasury-policy.json')
+  await expect(command).toContainText('"maxSharePercent": 40')
+  await expect(page.getByRole('button', { name: /Download/ })).toHaveCount(0)
 
-  await page.getByLabel('Folder with the two files on the agent’s machine').fill('/home/me/probono')
+  await page.getByText('Windows PowerShell').click()
+  await expect(page.locator('pre', { hasText: 'WriteAllText' })).toContainText(
+    '"maxSharePercent": 40',
+  )
+
   const settings = page.locator('pre', { hasText: 'name_source=ens' })
-  await expect(settings).toContainText('donor_mandate=/home/me/probono/mandate.json')
-  await expect(settings).toContainText('treasury_policy=/home/me/probono/treasury-policy.json')
+  await expect(settings).toContainText('donor_mandate=/home/you/.probono/mandate.json')
 })
 
 test('a provider sees a taken name in plain words, then applies', async ({ page }) => {

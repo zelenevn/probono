@@ -1,24 +1,16 @@
-import { useId, useState } from 'react'
 import { platformApiConfigured, usePlatformConfig } from '../../integrations/platform'
 import { QueryState } from '../../shared/QueryState'
 import s from '../applications/Status.module.css'
 import { CodeBlock } from './CodeBlock'
 import { MandateFiles } from './MandateFiles'
-import {
-  type AgentRole,
-  MANDATE_FILE,
-  pluginSettings,
-  TREASURY_POLICY_FILE,
-} from './pluginSettings'
+import { PluginCommands } from './PluginCommands'
+import { type AgentRole, pluginSettings } from './pluginSettings'
 
 const EXAMPLE_TASK: Record<AgentRole, string> = {
   lab: 'Summarise these three abstracts on PKD1 variant effects through Probono: price one call per abstract and one synthesis call with the cheapest listed provider, open a grant with that plan, publish the request, wait for funding, make the paid calls, then post the report as the result.',
   donor:
     'Fund this round: list the open requests, verify each one, and fund those that pass every check and fit my mandate, swapping HBAR for USDC within my treasury policy if needed. I care most about genomics and rare disease. Report what you gave, swapped and declined, and why.',
 }
-
-const joinPath = (folder: string, file: string) =>
-  folder ? `${folder.replace(/[/\\]+$/, '')}/${file}` : `/path/to/${file}`
 
 /** "With an agent": numbered steps from installing the plugin to the first task. */
 export function RunAgent({
@@ -33,41 +25,12 @@ export function RunAgent({
   /** Connected by pairing (/connect): the plugin reads everything but `role` from its connection file. */
   paired?: boolean
 }) {
-  const folderId = useId()
-  const [folder, setFolder] = useState('')
   const config = usePlatformConfig()
-
-  const files =
-    role === 'donor'
-      ? {
-          mandate: joinPath(folder, MANDATE_FILE),
-          treasuryPolicy: joinPath(folder, TREASURY_POLICY_FILE),
-        }
-      : undefined
 
   const donorFiles = role === 'donor' && (
     <li>
-      <h3 className={s.stepName}>Save your mandate and treasury policy</h3>
+      <h3 className={s.stepName}>Set your limits</h3>
       <MandateFiles />
-      <div className="pb-field">
-        <label className="pb-label" htmlFor={folderId}>
-          Folder with the two files on the agent’s machine
-        </label>
-        <input
-          id={folderId}
-          className="pb-input pb-input--mono"
-          placeholder="/home/you/probono"
-          spellCheck={false}
-          autoCapitalize="none"
-          value={folder}
-          onChange={(e) => setFolder(e.target.value.trim())}
-          aria-describedby={`${folderId}-hint`}
-        />
-        <p className="pb-hint" id={`${folderId}-hint`}>
-          The settings <span className="mono">donor_mandate</span> and{' '}
-          <span className="mono">treasury_policy</span> below take their absolute paths.
-        </p>
-      </div>
     </li>
   )
 
@@ -107,7 +70,7 @@ export function RunAgent({
       ) : (
         <QueryState query={config}>
           {(cfg) => {
-            const block = pluginSettings({ role, accountId, ensName, config: cfg, files, paired })
+            const block = pluginSettings({ role, accountId, ensName, config: cfg, paired })
             const ready = block.blockers.length === 0
             return (
               <>
@@ -129,12 +92,7 @@ export function RunAgent({
                 <ol className={s.steps}>
                   <li>
                     <h3 className={s.stepName}>Install the Probono plugin</h3>
-                    <p className={s.small}>Run both commands in Claude Code.</p>
-                    <CodeBlock
-                      title="Claude Code"
-                      text={`${block.commands.join('\n')}\n`}
-                      disabled={!ready}
-                    />
+                    <PluginCommands commands={block.commands} disabled={!ready} />
                   </li>
                   {donorFiles}
                   <li>
@@ -161,6 +119,13 @@ export function RunAgent({
                       text={`${block.settings.map(([k, v]) => `${k}=${v}`).join('\n')}\n`}
                       disabled={!ready}
                     />
+                    {role === 'donor' && (
+                      <p className={s.small}>
+                        For <span className="mono">donor_mandate</span> and{' '}
+                        <span className="mono">treasury_policy</span>, use the full paths the setup
+                        command printed.
+                      </p>
+                    )}
                     {block.notes.map((n) => (
                       <p key={n} className="pb-notice">
                         {n}
