@@ -30,6 +30,7 @@ export const CREATE_TX = '0.0.6006-1796375002-000000003'
 export const SWAP_TX = '0.0.8008-1796375003-000000004'
 export const DECISION_ID = 'swap-0123456789abcdef'
 export const APPLICATION_ID = 'app-0123456789abcdef'
+export const PAIRING_CODE = '7F3K-Q2XM'
 export const HBAR = 100_000_000n
 export const SECRET =
   '302e020100300506032b657004220420aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -285,6 +286,23 @@ export function successes(): Backend {
         },
       ].filter((entry) => id === undefined || entry.id === id),
     }),
+    startPairing: async (role) => ({
+      pending: {
+        role,
+        code: PAIRING_CODE,
+        url: `https://probono-lab.app/connect/${PAIRING_CODE}`,
+        fingerprint: 'a1b2-c3d4-e5f6-0718',
+        agentPublicKey: 'cd'.repeat(32),
+        keyFile: '/keys/agent-cdcdcdcdcdcdcdcd.key',
+        platformApiUrl: 'https://platform.example',
+        createdAt: '2026-12-04T12:00:00.000Z',
+        expiresAt: '2026-12-04T12:15:00.000Z',
+      },
+      path: '/connections/lab.json',
+      replaced: null,
+      reused: false,
+    }),
+    pairingStatus: async () => ({ state: 'not_connected', path: '/connections/lab.json' }),
   }
 }
 
@@ -370,6 +388,8 @@ export function untouchable(): Backend {
     apply: touched,
     upload: touched,
     applications: touched,
+    startPairing: touched,
+    pairingStatus: touched,
   }
 }
 

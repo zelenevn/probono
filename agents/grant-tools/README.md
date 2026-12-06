@@ -8,9 +8,26 @@ The MCP server behind the [Claude Code plugin](../plugins/claude-code): it expos
 
 | Role | Tools |
 | --- | --- |
-| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report`, `apply_for_name`, `application_status` |
-| `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing`, `apply_for_name`, `application_status` |
-| `buyer` | `quote_question`, `ask`, `budget`, `apply_for_name`, `application_status` |
+| `lab` | `quote_provider`, `open_grant`, `publish_request`, `grant_status`, `wait_for_funding`, `paid_call`, `post_result`, `check_receipt`, `job_items`, `synthesis_prompt`, `build_report`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
+| `donor` | `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`, `grant_status`, `donor_standing`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
+| `buyer` | `quote_question`, `ask`, `budget`, `apply_for_name`, `application_status`, `start_pairing`, `connection_status` |
+
+The unattended runs allow every tool of their role except the two pairing tools: nobody is there to open a link.
+
+## Starting without an account
+
+The server starts with no account. Before it reads its settings it fills every one left empty (`AGENT_ACCOUNT_ID`, `AGENT_ACCOUNT_KEY` from the key file, `AGENT_ENS_NAME`, `POLICY_SIGNER_URL`, `PROBONO_POLICY_KEY`, `PROBONO_PLATFORM_API_URL`, `OWNER_ACCOUNT_ID`) from the role's connection file, `~/.probono/connections/<role>.json` or `PROBONO_CONNECTION_FILE` (see "Connecting by pairing" in [`agents/tools`](../tools/README.md#connecting-by-pairing)). A setting that is present always wins. A connection file that names a key file it cannot read stops the server at start.
+
+When there is still no `AGENT_ACCOUNT_ID`, the server is **not connected**: its instructions say so, and every tool except these two answers with the refusal `not_connected`, whose next step is to connect:
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `start_pairing` | post | Makes the agent's ED25519 key in the agent key folder (`PROBONO_AGENT_KEYS_DIR`, default `~/.probono/agent-keys`), opens a pairing on the platform API (`PROBONO_PLATFORM_API_URL`, default `https://probono-platform-api.zlnck.dev`) and returns `link`, `code`, `fingerprint`, `expiresAt` and a warning to continue only when the page shows the same fingerprint. While a pairing is still waiting it returns the same one (`reused: true`). Refused with `already_connected` once the role has a connection file. |
+| `connection_status` | read | Reads the pairing and finishes it, as `probono connect --status` does: once the wallet has created the account, checks on the Mirror Node that the account's key lets the agent's key sign alone, renames the key file to the account's ID, reads the signer's address and policy key from the platform API's `/config` and writes the connection file; once the name is issued, writes it in. Answers `state` (`not_connected`, `waiting`, `expired`, `connected`), the account, the owner's account, the name and the application's status, and `restartNeeded`. Safe to call any number of times. |
+
+Both are in every role, connected or not; neither moves money. `start_pairing` is a `post` tool, so it is refused while the agent is paused and is written to the decision log like every call.
+
+**A restart is needed.** The server reads its settings once, at start. After `connection_status` first reads `connected`, and again after it saves a newly issued name, it answers `restartNeeded: true`: restart the server (in Claude Code, `/mcp` and reconnect `probono`, or a new session) and the next start uses the connection file.
 
 ## Applying for a name
 
@@ -87,6 +104,7 @@ A refusal or failure is a normal result (`isError` set, nothing thrown) with its
 | `input_invalid` | An input is missing or malformed, such as an amount that is not a USDC string |
 | `tool_not_in_role` | The tool belongs to another role, or does not exist |
 | `decision_log_failed` | The decision log could not be written before a money-moving call, or failed earlier in this session; nothing was called |
+| `not_connected` | The agent has no account yet: no `AGENT_ACCOUNT_ID` and no connection file. Only `start_pairing` and `connection_status` work |
 
 `platform_unreachable` and `platform_error` come from `agents/tools`: the platform API could not be reached, or refused with the code in the detail. The policy signer's refusals of `open_grant` keep their own codes, each with its own next step: `lab_delisted`, `lab_name_mismatch`, `lab_name_invalid`, `lab_key_not_on_account` and `names_not_from_ens` (do not retry, tell the owner), `ens_unavailable` (try again later), and `too_many_open_grants`, `too_many_open_grants_for_lab` and `too_many_grants_for_lab_today` (wait, then try again).
 
@@ -102,7 +120,7 @@ The server adds its own controls, from configuration, on top of the limits enfor
   - if the tool fails after the backend call returned, the amount that call moved.
 
   A swap is held and counted the same way in HBAR: `execute_swap` holds nothing at first, `executeSwap` reads the approved amount from the decision and, inside the swap lock and before signing, asks the server to hold it, which refuses with `session_hbar_ceiling` if it does not fit. An unknown outcome (`swap_unconfirmed`, `post_failed`, `mirror_error`) counts the swap's amount; `swap_failed` counts zero, because the ledger refused it.
-- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`), and `apply_for_name`, refuses with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
+- **The pause file** (`AGENT_PAUSE_FILE`, default `<data>/PAUSED`). While it exists, every tool that moves money or posts a message (`open_grant`, `publish_request`, `post_result`, `paid_call`, `fund_grant`, `ask`, `propose_swap`, `execute_swap`), and `apply_for_name` and `start_pairing`, refuse with `agent_paused`. Reading tools keep working. It is checked on every call, so it takes effect at once, and it fails closed: if the file's folder cannot be read, the agent counts as paused.
 - **The decision log** (`AGENT_DECISION_LOG`, default `<data>/decisions.jsonl`). Lines are appended, mode 0600: `time`, `role`, `tool`, `stage`, `inputs`, `ok`, `reason`, `transactions`. A money-moving call gets a line with `stage: "before"` (and `ok: null`) before anything is called, and one with `stage: "after"` with its outcome; every other call gets one `after` line, refused and malformed calls included. The text fields `prompt`, `spec` and `result` appear only as `{ chars, sha256 }`. If the line before cannot be written, the call is refused with `decision_log_failed` and nothing is called. If a line after cannot be written, the result says so in `notice`, and every later money-moving call in that session is refused with `decision_log_failed`.
 
 Results and log lines go through one redaction step: the configured `AGENT_ACCOUNT_KEY` and `POLICY_SIGNER_TOKEN`, with or without `0x`, and any DER-encoded ED25519 or secp256k1 private key are replaced by `[redacted]`. The functions already never put keys in errors; this is a second guard.
@@ -123,7 +141,9 @@ Results and log lines go through one redaction step: the configured `AGENT_ACCOU
 | `AGENT_TASK_FILE` | | The unattended lab run's task file, if `--task` is not given |
 | `PROBONO_JOB_DIR` | unset | The job folder `job_items`, `synthesis_prompt` and `build_report` read; unset, they refuse with `config_invalid` |
 | `PROBONO_REPORTS_DIR` | `<data>/reports` | Where `build_report` writes reports and `post_result` reads them |
-| `PROBONO_PLATFORM_API_URL` | unset | The platform API's base URL. `apply_for_name` and `application_status` refuse with `config_invalid` without it |
+| `PROBONO_PLATFORM_API_URL` | unset, or the connection's | The platform API's base URL. `apply_for_name` and `application_status` refuse with `config_invalid` without it; `start_pairing` uses `https://probono-platform-api.zlnck.dev` when it is unset |
+| `PROBONO_CONNECTION_FILE` | `~/.probono/connections/<role>.json` | The connection file pairing writes and the server reads empty settings from |
+| `PROBONO_AGENT_KEYS_DIR` | `~/.probono/agent-keys` | Where `start_pairing` writes the agent's key, mode 0600 |
 | `PROBONO_RESULT_BASE_URL` | unset | `http` or `https`, no query, fragment or credentials; the report's public address is `<base>/<grantId>.html`. Malformed stops the server at start |
 | `PROBONO_GRANT_KEYS_DIR`, `PROBONO_RECORDS_DIR`, `PROBONO_DONATIONS_PATH`, `PROBONO_SWAPS_PATH` | under `<data>` | Unlike the command line, the server never keeps these next to its own code, which the plugin replaces on update |
 | `PROBONO_NAME_SOURCE` | `ens` | Where names are read: `ens`, or `file` for the stand-in directory, which is refused unless `REQUEST_FEED_TOPIC_ID` and `RECEIPT_LOG_TOPIC_ID` are both scratch topics. Checked at start: a wrong combination stops the server (exit `2` for an unattended run), and the startup line names the source in `names` |

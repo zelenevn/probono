@@ -152,6 +152,7 @@ export {
   type PairingState,
   type PairingView,
   pairingClient,
+  type Started,
   startPairing,
 } from './pairing.ts'
 export {

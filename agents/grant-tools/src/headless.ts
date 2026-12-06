@@ -42,6 +42,8 @@ const passedThrough = [
   'PROBONO_REPORTS_DIR',
   'PROBONO_RESULT_BASE_URL',
   'PROBONO_PLATFORM_API_URL',
+  'PROBONO_CONNECTION_FILE',
+  'PROBONO_AGENT_KEYS_DIR',
   'REQUEST_FEED_TOPIC_ID',
   'RECEIPT_LOG_TOPIC_ID',
   'HEDERA_NETWORK',
@@ -81,7 +83,9 @@ export type HeadlessRun = {
 }
 
 export function allowedToolNames(role: Role): string[] {
-  return toolsByRole[role].map((tool) => `mcp__${SERVER_NAME}__${tool.name}`)
+  return toolsByRole[role]
+    .filter((tool) => !tool.beforeConnection)
+    .map((tool) => `mcp__${SERVER_NAME}__${tool.name}`)
 }
 
 export function mcpConfig(env: Env): string {

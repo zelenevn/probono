@@ -411,6 +411,8 @@ describe('roles', () => {
       'build_report',
       'apply_for_name',
       'application_status',
+      'start_pairing',
+      'connection_status',
     ],
     donor: [
       'list_requests',
@@ -423,8 +425,18 @@ describe('roles', () => {
       'donor_standing',
       'apply_for_name',
       'application_status',
+      'start_pairing',
+      'connection_status',
     ],
-    buyer: ['quote_question', 'ask', 'budget', 'apply_for_name', 'application_status'],
+    buyer: [
+      'quote_question',
+      'ask',
+      'budget',
+      'apply_for_name',
+      'application_status',
+      'start_pairing',
+      'connection_status',
+    ],
   }
 
   it.each(Object.keys(expected) as Role[])('the %s role exposes exactly its tools', (role) => {

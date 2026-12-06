@@ -22,6 +22,7 @@ export type Outcome = { data: Data; transactions?: Transaction[] }
 export type ToolContext = {
   backend: Backend
   config: ServerConfig
+  connected: boolean
   session: SessionLimits
   now: () => Date
   limit: bigint
@@ -38,6 +39,7 @@ type ToolSpecOf<S extends z.ZodObject> = Moving & {
   input: S
   textFields?: readonly (keyof z.output<S> & string)[]
   spendCap?: (input: z.output<S>) => bigint | undefined
+  beforeConnection?: true
   run: (input: z.output<S>, context: ToolContext) => Promise<Outcome>
 }
 
@@ -63,6 +65,7 @@ export type Runtime = {
   isPaused: () => boolean
   record: (decision: Decision) => Promise<void>
   now?: () => Date
+  connected?: boolean
 }
 
 export class InputError extends Error {
@@ -195,6 +198,7 @@ async function guarded(
     config: runtime.config,
     session: runtime.session,
     now: runtime.now ?? (() => new Date()),
+    connected: runtime.connected !== false,
   }
   if (spec.kind === 'spend') return spend(spec, input, runtime, context, writeBefore)
   const outcome = await spec.run(input, {
@@ -212,6 +216,13 @@ async function outcomeOf(
   runtime: Runtime,
   writeBefore: () => Promise<void>,
 ): Promise<ToolResult> {
+  if (runtime.connected === false && !spec.beforeConnection) {
+    return refused(
+      spec.name,
+      'not_connected',
+      `the ${runtime.role} agent has no account yet: no account is set and no connection file exists`,
+    )
+  }
   const parsed = spec.input.safeParse(raw ?? {})
   if (!parsed.success) return refused(spec.name, 'input_invalid', z.prettifyError(parsed.error))
   try {
