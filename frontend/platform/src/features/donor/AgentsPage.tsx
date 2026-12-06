@@ -12,7 +12,7 @@ import { ExtLink } from '../../shared/ui/ExtLink'
 import { HashId } from '../../shared/ui/HashId'
 import { Page } from '../../shared/ui/Page'
 import { useWallet } from '../../shared/wallet/WalletProvider'
-import { MandateFiles } from '../agent/MandateFiles'
+import { StartDonorAgent } from '../agent/StartDonorAgent'
 import { CheckList } from '../decisions/CheckList'
 import { DecisionListCard } from '../decisions/DecisionList'
 import l from '../decisions/layout.module.css'
@@ -63,19 +63,66 @@ export function AgentsPage() {
       <header className={s.header}>
         <h1 className="pb-title">Donor agents</h1>
         <p className={s.lede}>
-          An agent can fund grants for you within a mandate you set. Everything it does is public:
-          the grants it funded, the five checks it ran before each gift, and every HBAR-to-USDC swap
-          it decided on.
+          Let an AI agent fund grants for you. It reads every new request, checks it, and funds the
+          ones that pass, within limits you set. Everything it does is public.
         </p>
       </header>
 
       <div className={g.sections}>
+        <section className={g.section} aria-labelledby="how-title">
+          <h2 id="how-title" className={g.sectionTitle}>
+            How it works
+          </h2>
+          <ol className={g.steps}>
+            <li>
+              <div>
+                <strong>You set the limits</strong>
+                <span>
+                  How much per grant, what share of one grant’s budget, the total, and how it may
+                  swap HBAR for USDC. The agent’s tools refuse anything outside them.
+                </span>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>It checks every request</strong>
+                <span>
+                  The lab’s name, the grant account’s key, the providers, the budget at live prices
+                  and your mandate. It funds only when all five pass; whether the research is worth
+                  doing stays your call.
+                </span>
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Everything is on the record</strong>
+                <span>
+                  Each gift and each swap is posted to Hedera with its checks, so anyone can see
+                  what your agent did and why. Your wallet can always empty its account.
+                </span>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <section className={g.section} aria-labelledby="start-title">
+          <div className={g.stack}>
+            <h2 id="start-title" className={g.sectionTitle}>
+              Start a donor agent
+            </h2>
+            <p className={s.lede}>
+              It runs in Claude Code. Your wallet signs once, to create the agent’s account.
+            </p>
+          </div>
+          <StartDonorAgent />
+        </section>
+
         <section id="lookup" className={g.section} aria-labelledby="lookup-title">
           <div className={g.stack}>
             <h2 id="lookup-title" className={g.sectionTitle}>
-              Look up a donor
+              What an agent did
             </h2>
-            <p className={s.lede}>Enter a donor name to see its agent's activity.</p>
+            <p className={s.lede}>Enter a donor name to see its agent’s gifts and checks.</p>
           </div>
           <DonorLookup
             key={ensName}
@@ -97,19 +144,6 @@ export function AgentsPage() {
           {ensName !== '' && (
             <QueryState query={query}>{(activity) => <DonorView activity={activity} />}</QueryState>
           )}
-        </section>
-
-        <section className={g.section} aria-labelledby="agent-title">
-          <div className={g.stack}>
-            <h2 id="agent-title" className={g.sectionTitle}>
-              Give through an agent
-            </h2>
-            <p className={s.lede}>
-              Your agent needs a donor name; <Link to="/donor/apply">apply for one</Link> with your
-              wallet (a person reviews every donor name), then give the agent the two files below.
-            </p>
-          </div>
-          <MandateFiles />
           <div className={s.standalone}>
             <DecisionListCard donor={ensName === '' ? null : (query.data?.donor ?? null)} />
           </div>
