@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Link } from 'react-router'
 import { type Amount, formatAmount, formatMoney } from '../../shared/amount'
 import { formatDayTime } from '../../shared/time'
 import { ConfirmTransaction, useTransaction } from '../../shared/wallet/ConfirmTransaction'
@@ -13,10 +14,15 @@ import { SwapStep } from './SwapStep'
 import { type Gift, ThankYou } from './ThankYou'
 import { checkTitle, useVerification, verificationError } from './verification'
 
-/** The grant page's "Fund this grant": shown while the grant is open and fundBy has not passed. */
+/**
+ * The grant page's way to give. While funding is open: fund it from the wallet, or let a donor
+ * agent fund it. Once closed: when it closed, and the way to grants that still take gifts (a
+ * transfer after the close would only be refunded).
+ */
 export function FundGrant({ grant }: { grant: GrantDetail }) {
   const [open, setOpen] = useState(false)
-  if (grant.status !== 'open' || Date.parse(grant.fundingDeadline) <= Date.now()) return null
+  const fundable = grant.status === 'open' && Date.parse(grant.fundingDeadline) > Date.now()
+  if (!fundable) return <FundingClosed grant={grant} />
   return (
     <section className={`pb-card ${s.card}`} aria-labelledby="fund">
       <div className="pb-card__header">
@@ -29,17 +35,49 @@ export function FundGrant({ grant }: { grant: GrantDetail }) {
         <>
           <p className="pb-hint">
             Send USDC from your Hedera wallet straight to the grant account. You see the request's
-            checks first, and you confirm the transfer in your wallet.
+            checks first, and you confirm the transfer in your wallet. If the grant falls short of
+            its budget, your whole gift comes back.
           </p>
-          <p>
+          <div className={s.actions}>
             <button type="button" className="pb-btn pb-btn--primary" onClick={() => setOpen(true)}>
               Fund this grant
             </button>
-          </p>
+            <Link className="pb-btn pb-btn--secondary" to="/agents#start">
+              Fund through an agent
+            </Link>
+          </div>
         </>
       ) : (
         <FundingDialog grant={grant} onClose={() => setOpen(false)} />
       )}
+    </section>
+  )
+}
+
+function FundingClosed({ grant }: { grant: GrantDetail }) {
+  const raised = formatAmount(grant.raised)
+  const why =
+    grant.status === 'active'
+      ? `It raised ${raised} and the lab is now spending it on the plan.`
+      : grant.status === 'closed'
+        ? 'The work is done; money left unspent goes back to its donors.'
+        : 'Its funding window has passed; a transfer now would only be refunded.'
+  return (
+    <section className={`pb-card ${s.card} ${s.closed}`} aria-labelledby="fund">
+      <div className={s.closedText}>
+        <h2 id="fund" className="pb-card__title">
+          Funding closed {formatDayTime(grant.fundingDeadline)}
+        </h2>
+        <p className="pb-hint">{why}</p>
+      </div>
+      <div className={s.actions}>
+        <Link className="pb-btn pb-btn--primary" to="/?status=open">
+          Find an open grant
+        </Link>
+        <Link className="pb-btn pb-btn--secondary" to="/agents#start">
+          Let an agent fund grants for you
+        </Link>
+      </div>
     </section>
   )
 }
