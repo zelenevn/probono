@@ -126,7 +126,7 @@ Set its role to `lab` or `donor`, start it with `claude --agent probono:lab`, an
 | [`deploy/`](./deploy) | The public deployment and the local stack |
 | [`docs/`](./docs) | Design decisions and [how the repository is organised](./docs/repository.md) |
 
-Each folder has its own README with the technical detail.
+The technical documentation is in [the wiki](https://github.com/zelenevn/probono/wiki). Each folder also has its own README with the detail of that part.
 
 ## Team
 
