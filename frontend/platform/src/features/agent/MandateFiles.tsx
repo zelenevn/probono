@@ -140,7 +140,8 @@ export function MandateFiles({ install }: { install?: PluginInstall } = {}) {
         Your agent’s limits
       </h3>
       <p className={s.small}>
-        The agent’s tools refuse any gift or swap outside these limits, whatever the agent is told.
+        The agent’s tools refuse any gift or swap outside these limits. The most it can ever spend
+        is what you put in its account, and your wallet can take that back at any time.
       </p>
 
       <div className={l.budget}>

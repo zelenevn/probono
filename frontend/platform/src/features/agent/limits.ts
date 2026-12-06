@@ -52,14 +52,17 @@ export const SPREADS: { value: Spread; label: string; grants: number }[] = [
   { value: 'many', label: 'Many grants', grants: 30 },
 ]
 
-/** The cap for one grant: the total split across the spread, rounded down, at least 0.000001. */
+/** The cap for one grant: the total split across the spread, rounded down to whole cents (to
+ * micro-USDC below a cent), at least 0.000001. */
 export function perGrantFor(total: string, spread: Spread): string | null {
   if (!USDC_TEXT.test(total.trim())) return null
   const [whole = '0', fraction = ''] = total.trim().split('.')
   const micro = Number(whole) * 1e6 + Number(fraction.padEnd(6, '0'))
   if (!(micro > 0)) return null
   const grants = SPREADS.find((s) => s.value === spread)?.grants ?? 10
-  return formatUsdc(Math.max(1, Math.floor(micro / grants)))
+  const share = Math.floor(micro / grants)
+  // Whole cents when there is at least a cent to give; finer only for tiny budgets.
+  return formatUsdc(share >= 10_000 ? Math.floor(share / 10_000) * 10_000 : Math.max(1, share))
 }
 
 /** The spread a draft matches, if its cap for one grant is exactly what that spread gives. */

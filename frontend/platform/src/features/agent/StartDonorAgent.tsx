@@ -26,11 +26,13 @@ export function StartDonorAgent() {
           the Probono plugin for Claude Code from our GitHub repository. By default the agent gives
           at most 1 USDC in all and 0.10 USDC to one grant.
         </p>
-        <p className="pb-notice">
-          A donor agent runs in Claude Code in a terminal (the <span className="mono">claude</span>{' '}
-          command). Claude Desktop does not run the commands below: its{' '}
-          <span className="mono">/plugin</span> opens the plugin screen instead.
-        </p>
+        <div className="pb-notice">
+          <p>
+            A donor agent runs in Claude Code in a terminal (the{' '}
+            <span className="mono">claude</span> command). Claude Desktop does not run the commands
+            below: its <span className="mono">/plugin</span> opens the plugin screen instead.
+          </p>
+        </div>
         <MandateFiles install={{ marketplace, name }} />
       </li>
       <li>

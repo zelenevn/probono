@@ -29,7 +29,8 @@ describe('the budget slider', () => {
 describe('the spread', () => {
   it('splits the total and rounds down to whole micro-USDC', () => {
     expect(perGrantFor('1.00', 'ten')).toBe('0.10')
-    expect(perGrantFor('1.00', 'few')).toBe('0.333333')
+    expect(perGrantFor('1.00', 'few')).toBe('0.33')
+    expect(perGrantFor('0.10', 'many')).toBe('0.003333')
     expect(perGrantFor('300', 'many')).toBe('10.00')
     expect(perGrantFor('0.000001', 'many')).toBe('0.000001')
     expect(perGrantFor('x', 'ten')).toBeNull()
