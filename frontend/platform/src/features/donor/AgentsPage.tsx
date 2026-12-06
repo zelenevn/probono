@@ -53,9 +53,10 @@ export function AgentsPage() {
   const query = useDonorActivity(ensName)
   const { hash } = useLocation()
 
-  // Donor-name cards link to #lookup.
+  // Donor-name cards link to #lookup, grant pages to #start.
   useEffect(() => {
-    if (hash === '#lookup') document.getElementById('lookup')?.scrollIntoView()
+    if (hash === '#lookup' || hash === '#start')
+      document.getElementById(hash.slice(1))?.scrollIntoView()
   }, [hash])
 
   return (
@@ -105,7 +106,7 @@ export function AgentsPage() {
           </ol>
         </section>
 
-        <section className={g.section} aria-labelledby="start-title">
+        <section id="start" className={g.section} aria-labelledby="start-title">
           <div className={g.stack}>
             <h2 id="start-title" className={g.sectionTitle}>
               Start a donor agent

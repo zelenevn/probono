@@ -12,6 +12,23 @@ test('the report hash is checked in the browser', async ({ page }) => {
   await expect(report.getByText(/^Match: the .* bytes at this address/)).toBeVisible()
 })
 
+test('an open grant offers the wallet and an agent; a closed one points to open grants', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2025-12-05T12:00:00Z'))
+  await page.goto(`${platform}/grants/0151`)
+  await expect(page.getByRole('button', { name: 'Fund this grant' })).toBeVisible()
+  await page.getByRole('link', { name: 'Fund through an agent' }).click()
+  await expect(page).toHaveURL(/\/agents#start$/)
+  await expect(page.getByRole('heading', { name: 'Start a donor agent' })).toBeVisible()
+
+  await page.goto(`${platform}/grants/0142`)
+  await expect(page.getByRole('heading', { name: /^Funding closed/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Fund this grant' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Find an open grant' }).click()
+  await expect(page).toHaveURL(/\/\?status=open$/)
+})
+
 test.describe('funding an open grant', () => {
   // Sample grant 0151 raises funds until 2025-12-08; pin the clock before that.
   test.beforeEach(async ({ page }) => {

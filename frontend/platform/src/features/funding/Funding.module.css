@@ -4,6 +4,30 @@
   gap: var(--space-3);
 }
 
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+/* One row: what to know on the left, the ways to give on the right. */
+.strip {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+}
+
+.stripText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 60ch;
+}
+
 .dialog,
 .stack {
   display: flex;
