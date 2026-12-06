@@ -4,9 +4,10 @@ Probono is a market where donors pay for the AI compute that research labs need,
 
 - a **lab** agent prices a piece of AI work, opens a grant, publishes the funding request, waits for donors, pays for the model calls out of the grant and posts the result;
 - a **donor** agent reads the published requests, checks each one, swaps HBAR for USDC on SaucerSwap when a verified grant needs USDC it does not hold, funds those that pass and fit its mandate, and reports what it gave, swapped and declined;
+- a **provider** agent reads which open models labs pay for and who serves them, measures its own machine, lets the owner's fixed function choose the most profitable model and prices, applies that choice to its node and reports what it earned;
 - a **buyer** agent buys single answers from stronger models, paid in USDC from its own account.
 
-The agent decides what to do. The tools decide what is allowed: the grant's plan and budget, the donor's mandate and swap policy, the per-call cap at the policy signer, and the owner's session ceilings and pause switch are all enforced in code, never in a prompt. Testnet only.
+The agent decides what to do. The tools decide what is allowed: the grant's plan and budget, the donor's mandate and swap policy, the per-call cap at the policy signer, the provider's policy, and the owner's session ceilings and pause switch are all enforced in code, never in a prompt. Testnet only.
 
 ## What runs where
 
@@ -28,7 +29,7 @@ The plugin starts a local MCP server, `dist/probono-mcp.mjs`, with `node`. It ho
 
 ### Connect by pairing (the first way)
 
-Install, set only `role`, and start a session as that agent (see "Start as a lab or a donor"). With no account the tools server still starts, and every tool except `start_pairing` and `connection_status` refuses with `not_connected`; the agent's instructions tell it to connect first:
+Install, set only `role`, and start a session as that agent (see "Start as a lab, a donor or a provider"). With no account the tools server still starts, and every tool except `start_pairing` and `connection_status` refuses with `not_connected`; the agent's instructions tell it to connect first:
 
 1. The agent calls `start_pairing`: the tools make the agent's own key on this machine (mode 0600, in `~/.probono/agent-keys`) and show you a link, a short code and a fingerprint.
 2. Open the link only if you asked for this agent, and check that the page shows the same fingerprint. Connect your wallet: it signs one transaction that creates and funds the agent's account, with the key "the agent's key or your wallet's key", so your wallet can always empty the account or take the agent's key off it. In the same visit, apply for the agent's name.
@@ -43,7 +44,7 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 
 | Setting | Used by | |
 | --- | --- | --- |
-| `role` | all | `lab`, `donor` or `buyer`. The server exposes only that role's tools. |
+| `role` | all | `lab`, `donor`, `provider` or `buyer`. The server exposes only that role's tools. |
 | `account_id`, `private_key` | all, optional | Leave empty to connect by pairing. Set by hand: your own testnet account, with its key stored in the system keychain. A setting you fill in always wins over the connection file |
 | `ens_name` | lab, donor | Your ENS name, like `lab-a.labs.probono.eth` or `donor-a.donors.probono.eth`. Leave empty until it is issued: applying for it does not need it |
 | `policy_signer_url` | lab, donor | Empty: the signer pairing saved, else `http://localhost:8081` |
@@ -55,10 +56,14 @@ Claude Code asks for the settings when the plugin is installed or enabled; `/plu
 | `name_directory` | all, with `name_source=file` | Path of the stand-in name directory file |
 | `donor_mandate` | donor | Path of the mandate file |
 | `treasury_policy` | donor | Path of the treasury policy file; without it the swap tools refuse with `config_invalid` |
+| `provider_policy` | provider | Path of the provider's policy file (see [`deploy/provider-node`](../../../deploy/provider-node)); without it the provider tools refuse with `config_invalid` |
+| `provider_node_dir` | provider | The node folder made from `deploy/provider-node`; `apply_serving` refuses without it |
+| `ollama_url`, `provider_gateway_url` | provider | The node's Ollama and gateway. Empty: `http://127.0.0.1:11434` and `http://127.0.0.1:8093` |
+| `indexer_url` | provider | The indexer the market is read from. Empty: the public indexer |
 | `request_topic`, `receipt_topic` | lab, donor | Leave empty for the shared Probono topics |
 | `session_max_usdc` | all | The most USDC the agent may spend or give in one session. Default 0.1 |
 | `session_max_hbar` | donor | The most HBAR the donor may swap for USDC in one session. Default 10 |
-| `session_max_calls` | all | The most money-moving calls in one session, swaps included. Default 10 |
+| `session_max_calls` | all | The most money-moving calls in one session, swaps and `apply_serving` included. Default 10 |
 | `wait_max_seconds` | lab | The longest one `wait_for_funding` call may block. Default 600 |
 
 Check with `/mcp`: `plugin:probono:probono` should be connected and list only your role's tools.
@@ -73,16 +78,17 @@ A plugin cannot grant itself permissions. Allow this server's tools, and nothing
 
 The rule covers only this plugin's server, and the server exposes only the configured role's tools. Every other tool keeps asking as before.
 
-## Start as a lab or a donor
+## Start as a lab, a donor or a provider
 
 Each role has an instruction file in [`agents/`](./agents) that explains its job as a cycle to finish. Start a session as that agent:
 
 ```sh
 claude --agent probono:lab
 claude --agent probono:donor
+claude --agent probono:provider
 ```
 
-or, inside a session, ask for `@agent-probono:lab` or `@agent-probono:donor`. Then describe the work, for example "Fund this round" or "Summarise these three texts through Probono: ...". Each agent's tool list names only its role's tools.
+or, inside a session, ask for `@agent-probono:lab`, `@agent-probono:donor` or `@agent-probono:provider`. Then describe the work, for example "Fund this round", "Run a provider round" or "Summarise these three texts through Probono: ...". Each agent's tool list names only its role's tools.
 
 ## The unattended donor
 
@@ -159,6 +165,8 @@ Follow-up: the job folder (`PROBONO_JOB_DIR`) and the report's base URL (`PROBON
 | lab | `paid_call` | pays from the grant |
 | donor | `list_requests`, `verify_request`, `grant_status`, `donor_standing` | no |
 | donor | `fund_grant` | gives USDC |
+| provider | `market_snapshot`, `node_capacity`, `propose_serving`, `serving_status`, `provider_earnings` | no (`propose_serving` saves the decision in the data folder) |
+| provider | `apply_serving` | changes the provider's node: pulls a model, writes the gateway's prices, restarts the gateway; moves no money |
 | buyer | `quote_question`, `budget` | no |
 | buyer | `ask` | pays from the account |
 | all | `application_status` | no |

@@ -9,6 +9,7 @@ export const BENCHMARK_PROMPT =
   'Explain in plain words how rain forms, from the sea to the clouds and back.'
 export const BENCHMARK_TOKENS = 128
 export const BENCHMARK_RUNS = 2
+export const WARM_UP_TOKENS = 8
 export const BENCHMARK_MAX_AGE_MS = 86_400_000
 
 export type CapacityDeps = {
@@ -64,6 +65,7 @@ async function remember(path: string, tag: string, entry: CacheEntry): Promise<v
 }
 
 async function measure(tag: string, ollama: OllamaClient): Promise<number> {
+  await ollama.generate(tag, BENCHMARK_PROMPT, WARM_UP_TOKENS)
   const speeds: number[] = []
   for (let run = 0; run < BENCHMARK_RUNS; run += 1) {
     const { evalCount, evalDurationNs } = await ollama.generate(

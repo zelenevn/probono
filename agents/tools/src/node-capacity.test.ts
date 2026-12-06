@@ -19,19 +19,24 @@ const catalog = parseCatalog({
 
 function fakeOllama(installed: string[], runs: Record<string, number[]>) {
   const generated: string[] = []
+  const warmed: string[] = []
   const left = Object.fromEntries(Object.entries(runs).map(([tag, list]) => [tag, [...list]]))
   const ollama: OllamaClient = {
     url: 'http://ollama.test',
     tags: async () => installed,
     ps: async () => [{ model: 'llama3.2:3b', sizeBytes: 3_000_000_000, vramBytes: 3_000_000_000 }],
-    generate: async (model) => {
+    generate: async (model, _prompt, numPredict) => {
+      if (numPredict < 128) {
+        warmed.push(model)
+        return { evalCount: numPredict, evalDurationNs: 1e9 }
+      }
       generated.push(model)
       const seconds = left[model]?.shift() ?? 1
       return { evalCount: 128, evalDurationNs: Math.round(seconds * 1e9) }
     },
     pull: async () => undefined,
   }
-  return { ollama, generated }
+  return { ollama, generated, warmed }
 }
 
 async function cachePath() {
@@ -108,6 +113,16 @@ describe('nodeCapacity', () => {
 })
 
 describe('benchmarkModel', () => {
+  it('warms the model up with a short answer that is not counted, then measures twice', async () => {
+    const { ollama, generated, warmed } = fakeOllama(['llama3.2:3b'], {
+      'llama3.2:3b': [2, 4],
+    })
+    const speed = await benchmarkModel('llama3.2:3b', deps(ollama, await cachePath()))
+    expect(warmed).toEqual(['llama3.2:3b'])
+    expect(generated).toEqual(['llama3.2:3b', 'llama3.2:3b'])
+    expect(speed).toBe(32)
+  })
+
   it('measures again even with a fresh cache entry, and keeps the result', async () => {
     const path = await cachePath()
     const first = fakeOllama(['llama3.2:3b'], { 'llama3.2:3b': [2, 2, 1, 1] })

@@ -7,7 +7,7 @@ We write tools, not an agent loop. Lab, donor and provider agents are Claude Cod
 
 | Folder | Purpose |
 | --- | --- |
-| [`tools/`](./tools) | `@probono/tools`: the functions behind every tool (quote, pay, open and fund grants, swap) and the `probono` command line |
+| [`tools/`](./tools) | `@probono/tools`: the functions behind every tool (quote, pay, open and fund grants, swap, choose and serve an open model) and the `probono` command line |
 | [`grant-tools/`](./grant-tools) | One MCP server with all market tools, each a thin wrapper over `tools/` |
 | [`plugins/claude-code/`](./plugins/claude-code) | Thin Claude Code plugin wrapper |
 | [`plugins/codex/`](./plugins/codex) | Thin Codex plugin wrapper |
@@ -16,6 +16,7 @@ We write tools, not an agent loop. Lab, donor and provider agents are Claude Cod
 
 - **Lab:** `quote_provider`, `open_grant`, `publish_request`, `paid_call`, `post_result`, and for a fixed job `job_items`, `synthesis_prompt`, `build_report`
 - **Donor:** `list_requests`, `verify_request`, `quote_swap`, `propose_swap`, `execute_swap`, `fund_grant`
+- **Provider:** `market_snapshot`, `node_capacity`, `propose_serving`, `serving_status`, `apply_serving`, `provider_earnings`: which open model the provider's node serves and at which prices, decided by a fixed function from the owner's policy file ([`deploy/provider-node`](../deploy/provider-node))
 
 Checks, the payment sequence and spending limits run inside the tools. The model chooses; it cannot skip a check or pass a limit.
 
@@ -55,6 +56,13 @@ The pause file is not that stop. It stops an honest process at once: the tools s
 | Treasury: quote age | `maxQuoteAgeSeconds`, same file | tool code | `agents/tools/src/treasury-policy.test.ts` "decideSwap > rejects with %s when only that rule fails", row `quote_age`; `agents/tools/src/treasury.test.ts` "executeSwap > refuses with %s", row `decision_stale` |
 | Treasury: verified grants only | `verifiedGrantsOnly`, same file | tool code | `agents/tools/src/treasury-policy.test.ts` "decideSwap > rejects with %s when only that rule fails", row `verified_grants` |
 | Swap's minimum output | `minOut` of the approved `treasury.decision`: the quote less `maxSlippageBps` | the ledger (the router reverts below it) | `agents/tools/src/treasury.test.ts` "executeSwap > writes the decision minimum into the signed router call, so the router refuses any output below it". It checks the signed call and feeds in a revert; no test makes the router revert on testnet. |
+| Provider: the decision | `PROBONO_PROVIDER_POLICY`: costs, price bounds, undercut, margin, lookback, tiers, switch threshold, allowed models | tool code (`decideServing` is pure; the same readings give the same decision ID) | `agents/tools/src/serving-decision.test.ts` "idle > when %s", "switching > keeps the current model when the best is not better by the switch threshold", "the unit price > %s" |
+| Provider: model size and answer time | `maxModelGb`, `maxAnswerSeconds` (below the gateway's 75 s) in the same file | tool code | `agents/tools/src/serving-decision.test.ts` "feasibility > rules out a model too large for the machine", "rules out a model too slow for the reference tier" |
+| Provider: which decision may be applied | the newest saved decision, verdict `serve`, younger than `maxDecisionAgeSeconds`, under the same policy hash | tool code | `agents/tools/src/provider-apply.test.ts` "applyServing > refuses %s and touches nothing", "refuses a keep decision", "refuses a decision made under another policy" |
+| Provider: real speed before changing the node | the model is benchmarked and the decision re-run before any file is written | tool code | `agents/tools/src/provider-apply.test.ts` "applyServing > stops with decision_changed when the real speed overturns the choice" |
+| Provider: the node as it was | the previous price file and `gateway.env`, kept beside the new ones | tool code | `agents/tools/src/provider-apply.test.ts` "applyServing > puts the previous prices back when the check after the restart fails", "on a first application that fails, removes the new prices and stops the gateway" |
+| Provider: price and payee on the node | the decided reference-tier price and `AGENT_ACCOUNT_ID`, checked against the restarted gateway's 402 | tool code before the change is kept; afterwards the gateway, which charges what its price file says, to `PROVIDER_GATEWAY_PAY_TO` in the node's `.env` | same file, "puts the previous prices back when the check after the restart fails" (a 402 to another payee) |
+| Provider: `apply_serving` while paused, and its count | `AGENT_PAUSE_FILE`, `AGENT_SESSION_MAX_CALLS` | the tools server's process | `agents/grant-tools/src/provider-tools.test.ts` "apply_serving > is refused while the agent is paused, and nothing is applied", "is refused when the session has no calls left" |
 | Session ceiling: USDC | `AGENT_SESSION_MAX_USDC` (default 0.10) | the tools server's process | `agents/grant-tools/src/controls.test.ts` "the session ceilings > refuses a call whose maximum is above what the session has left, before paying" |
 | Session ceiling: HBAR | `AGENT_SESSION_MAX_HBAR` (default 10) | the tools server's process | `agents/grant-tools/src/swap-tools.test.ts` "the HBAR session ceiling > refuses a swap larger than what the session has left, before signing" |
 | Session ceiling: calls | `AGENT_SESSION_MAX_CALLS` (default 10) | the tools server's process | `agents/grant-tools/src/controls.test.ts` "the session ceilings > refuses money-moving calls past the call ceiling" |
@@ -62,3 +70,5 @@ The pause file is not that stop. It stops an honest process at once: the tools s
 | Decision log fails closed | `AGENT_DECISION_LOG` (default `<data>/decisions.jsonl`) | the tools server's process | `agents/grant-tools/src/controls.test.ts` "the decision log > refuses a money-moving call with decision_log_failed when the line before cannot be written" |
 
 Two rows are not testnet proofs: their cited tests feed in the ledger's answer instead of getting it from the ledger. **Account balance**: the tests hand the code an `INSUFFICIENT_TOKEN_BALANCE` result; no test spends past a balance on testnet. **Swap's minimum output**: the test checks that the minimum is in the signed router call and hands the code a revert; no test makes the router revert on testnet, because a swap is out of scope for these tests.
+
+The provider's figures are of two kinds. Revenue and HBAR fees are ledger facts: `provider_earnings` reads them from the Mirror Node. `costPerHourUsdc` and `feePerCallUsdc` are the owner's own figures: no tool can check them, and a decision is only as good as they are. The demand the function counts is a rule of thumb (paid calls, planned calls and hints at a fraction, shared equally among providers), not a market model, and a speed is estimated until the model is pulled and measured. The function decides; it does not keep a node from losing money, and it does not stop one: `idle` is reported and stopping is the owner's choice. A new model reaches the market only when the registry's admin updates the provider's ENS `models` record.

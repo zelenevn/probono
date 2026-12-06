@@ -155,7 +155,7 @@ export function printEarnings(earnings: ProviderEarnings, context: CliContext): 
   print(`window      ${earnings.sinceHours} h, from ${earnings.from} to ${earnings.until}`)
   print(`account     ${earnings.account}`)
   print(
-    `revenue     ${formatUsdc(earnings.revenue.units)} USDC in ${plural(earnings.revenue.credits, 'credit')} (ledger fact: ${earnings.revenue.source})`,
+    `revenue     ${formatUsdc(earnings.revenue.units)} USDC in ${plural(earnings.revenue.credits, 'credit')} (${earnings.revenue.source})`,
   )
   print(
     `fees        ${formatHbar(earnings.fees.tinybar)} HBAR in ${plural(earnings.fees.transactions, 'transaction')} paid by the account (ledger fact)`,
