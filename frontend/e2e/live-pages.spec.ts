@@ -1,15 +1,15 @@
 import { expect, test } from '@playwright/test'
 
-// /donor, /labs/:ensName and /owner with sample data. Local runs only: the sample donor's feed
+// /agents, /labs/:ensName and /owner with sample data. Local runs only: the sample donor's feed
 // messages, the sample grants, the policy signer and the sample accounts' Mirror Node reads are
 // answered by MSW (VITE_MOCKS=1); everything else is read live.
 const platform = process.env.PLATFORM_URL ?? 'http://localhost:5174'
 test.skip(Boolean(process.env.PLATFORM_URL), 'needs the local sample-data platform')
 
-test('the donor page shows funded grants with five checks and the agent balances', async ({
+test('the agents page shows funded grants with five checks and the agent balances', async ({
   page,
 }) => {
-  await page.goto(`${platform}/donor`)
+  await page.goto(`${platform}/agents`)
   await expect(page.getByRole('heading', { name: 'Grants your agent funded' })).toBeVisible()
   const checks = page.getByRole('list', { name: /^Checks for grant/ }).first()
   await expect(checks.getByRole('listitem')).toHaveCount(5)
@@ -35,7 +35,7 @@ test('the owner sees the agent balances and confirms a withdrawal before signing
   page,
 }) => {
   await page.goto(`${platform}/owner?account=0.0.4790321`)
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   await page.getByRole('button', { name: 'Withdraw all' }).click()
   const confirm = page.getByTestId('confirm-transaction')
   await expect(confirm.getByText('0.0.4790321')).toBeVisible()

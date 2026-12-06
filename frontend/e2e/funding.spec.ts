@@ -68,9 +68,11 @@ test('old My contributions links open Your giving with the wallet’s gifts and 
   ).toBeVisible({ timeout: 45_000 })
   await expect(gifts.getByText(/Unspent share returned/)).toBeVisible()
   await expect(gifts.getByRole('link', { name: 'Read the result' })).toBeVisible()
-  // Its sample donor name is issued; the lookup and agent sections stay below.
+  // Its sample donor name is issued; its agent's activity is on /agents.
   await expect(page.getByRole('heading', { name: 'Your donor name' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Look up a donor' })).toBeVisible()
+  await page.getByRole('link', { name: 'See its public activity' }).click()
+  await expect(page).toHaveURL(/\/agents\?donor=northwind\.donors\.probono\.eth$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Donor agents' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Give through an agent' })).toBeVisible()
 })
 
@@ -112,7 +114,9 @@ test.describe('after a gift, a wallet without a donor name', () => {
     await expect(page.getByText('Application received')).toBeVisible()
 
     // In-app navigation: the sample API keeps the new application in memory until a reload.
-    await page.getByRole('banner').getByRole('link', { name: 'Donor' }).click()
+    const banner = page.getByRole('banner')
+    await banner.getByRole('button', { name: /0\.0\.4823001/ }).click()
+    await banner.getByRole('link', { name: 'Your giving' }).click()
     const name = page.getByRole('region', { name: 'Your donor name' })
     await expect(name).toContainText('eastwind.donors.probono.eth')
     await expect(name).toContainText('Under review')

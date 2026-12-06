@@ -27,6 +27,9 @@ const LabUsagePage = lazy(() =>
 const DonorPage = lazy(() =>
   import('../features/donor/DonorPage').then((m) => ({ default: m.DonorPage })),
 )
+const AgentsPage = lazy(() =>
+  import('../features/donor/AgentsPage').then((m) => ({ default: m.AgentsPage })),
+)
 const DonorApplyPage = lazy(() =>
   import('../features/donor/DonorApplyPage').then((m) => ({ default: m.DonorApplyPage })),
 )
@@ -59,6 +62,7 @@ export function App() {
               <Route path="lab" element={<LabPage />} />
               <Route path="lab/workspace" element={<WorkspacePage />} />
               <Route path="labs/:ensName" element={<LabUsagePage />} />
+              <Route path="agents" element={<AgentsPage />} />
               <Route path="donor" element={<DonorPage />} />
               <Route path="donor/apply" element={<DonorApplyPage />} />
               {/* "My contributions" is now part of /donor ("Your giving"); old links land there. */}

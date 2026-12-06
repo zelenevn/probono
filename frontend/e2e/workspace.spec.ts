@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto(`${platform}/lab/workspace`)
   await expect(page.getByRole('heading', { name: 'Run a grant in the browser' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'How the web runner works' })).toBeVisible()
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   await expect(page.getByTestId('lab-check')).toContainText('genomics-lab.labs.probono.eth')
   await page.getByRole('button', { name: 'Sign in with wallet' }).click()
   await expect(page.getByText(/Signed in until/)).toBeVisible()

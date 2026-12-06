@@ -9,7 +9,7 @@ test.skip(Boolean(process.env.PLATFORM_URL), 'needs the local sample-data platfo
 
 test('a lab applies, follows the status and sees both ways to work', async ({ page }) => {
   await page.goto(`${platform}/lab`)
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
 
   // The issued sample name leads the page, every step of the progress done, with the two ways
   // to work as tabs.
@@ -63,7 +63,7 @@ test('a lab applies, follows the status and sees both ways to work', async ({ pa
 
 test('a donor sees field errors, applies, and gets the two agent files', async ({ page }) => {
   await page.goto(`${platform}/donor/apply`)
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   await page.getByRole('button', { name: 'Open the form' }).click()
   await page.getByRole('button', { name: 'Sign and submit' }).click()
   await expect(page.getByLabel('Donor or organisation name')).toBeFocused()
@@ -108,7 +108,7 @@ test('a provider sees a taken name in plain words, then applies', async ({ page 
   await expect(
     checklist.getByRole('link', { name: /Provider gateway README on GitHub/ }),
   ).toHaveAttribute('href', /github\.com\/zelenevn\/probono\/.*backend\/provider-gateway/)
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   // The sample provider name is under review: the checklist folds away beside it.
   await expect(page.getByRole('heading', { name: 'What happens next' })).toBeVisible()
   await expect(page.getByText('A public HTTPS address')).toBeHidden()
@@ -135,10 +135,13 @@ test('a provider sees a taken name in plain words, then applies', async ({ page 
 
 test('the wallet menu disconnects', async ({ page }) => {
   await page.goto(`${platform}/donor/apply`)
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Connect wallet' }).click()
   const account = page.getByRole('banner').getByRole('button', { name: /0\.0\.4823001/ })
   await account.click()
   await page.getByRole('banner').getByRole('button', { name: 'Disconnect' }).click()
   await expect(account).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Connect wallet' })).toBeEnabled()
+  await expect(page.getByRole('main').getByRole('button', { name: 'Connect wallet' })).toBeEnabled()
+  await expect(
+    page.getByRole('banner').getByRole('button', { name: 'Connect wallet' }),
+  ).toBeEnabled()
 })

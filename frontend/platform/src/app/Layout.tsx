@@ -7,13 +7,14 @@ import s from './Layout.module.css'
 import { ScreenBoundary } from './ScreenBoundary'
 
 // Each item also owns the detail routes under it, e.g. /grants/0142 highlights Grants.
+// A donor's own giving (/donor) opens from the wallet menu, not from here.
 const nav = [
   { to: '/', label: 'Grants', match: ['/grants/'] },
   { to: '/payments', label: 'Payments', match: [] },
   { to: '/providers', label: 'Providers', match: [] },
   { to: '/lab', label: 'Lab', match: ['/labs/'] },
   { to: '/lab/workspace', label: 'Workspace', match: [] },
-  { to: '/donor', label: 'Donor', match: ['/donor/', '/decisions/'] },
+  { to: '/agents', label: 'Agents', match: ['/decisions/'] },
 ]
 
 const isCurrent = (pathname: string, item: (typeof nav)[number]) =>

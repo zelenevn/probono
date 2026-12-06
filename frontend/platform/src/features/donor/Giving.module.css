@@ -208,10 +208,8 @@
   font-weight: var(--weight-regular);
 }
 
-.advanced {
+.sections {
   display: flex;
   flex-direction: column;
   gap: var(--space-10);
-  padding-top: var(--space-10);
-  border-top: 1px solid var(--color-border);
 }
