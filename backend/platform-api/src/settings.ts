@@ -17,6 +17,7 @@ export type Settings = {
   requestTopicId: string
   receiptTopicId: string
   pluginVersion: string
+  autoApprove: boolean
   env: Env
 }
 
@@ -121,6 +122,9 @@ export function loadSettings(env: Env): Settings {
     requestTopicId: topicId(env, 'REQUEST_FEED_TOPIC_ID', config.topics.requests.id),
     receiptTopicId: topicId(env, 'RECEIPT_LOG_TOPIC_ID', config.topics.receipts.id),
     pluginVersion: optional(env, 'PROBONO_PLUGIN_VERSION') ?? DEFAULT_PLUGIN_VERSION,
+    autoApprove: ['1', 'true'].includes(
+      (optional(env, 'PLATFORM_AUTO_APPROVE') ?? '').toLowerCase(),
+    ),
     env,
   }
 }

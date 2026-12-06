@@ -28,6 +28,7 @@ export type ApplicationDeps = {
   adminToken: string
   now?: () => number
   newId?: () => string
+  onSubmitted?: (record: ApplicationRecord) => void
 }
 
 export const NETWORK = 'hedera:testnet'
@@ -409,6 +410,11 @@ export function applicationRoutes(deps: ApplicationDeps): Route[] {
       maxBodyBytes: MAX_APPLICATION_BYTES,
       handle: async ({ json }) => {
         const record = await submit(await json(), deps)
+        try {
+          deps.onSubmitted?.(record)
+        } catch {
+          // a failing hook must not turn a saved application into an error
+        }
         return { status: 201, body: { id: record.id, status: record.status } }
       },
     },
