@@ -135,5 +135,5 @@ Each folder has its own README with the technical detail.
 ## Team
 
 - **Nikolay Zelenev** ([@zelenevn](https://github.com/zelenevn)): the policy signer, the agents' tools and plugin, the demo.
-- **Dmitry Studnikov** ([@dstudnikov](https://github.com/dstudnikov)): the provider gateway, the indexer, the auditor.
+- **Dmitry Studnikov** ([@studnikoff](https://github.com/studnikoff)): the provider gateway, the indexer, the auditor.
 - **Ivan Eremeev** ([@ivanEremeev00](https://github.com/ivanEremeev00)): the platform, the landing page, ENS.
