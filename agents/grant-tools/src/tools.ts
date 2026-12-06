@@ -38,6 +38,7 @@ type ToolSpecOf<S extends z.ZodObject> = Moving & {
   input: S
   textFields?: readonly (keyof z.output<S> & string)[]
   spendCap?: (input: z.output<S>) => bigint | undefined
+  countsCall?: true
   beforeConnection?: true
   run: (input: z.output<S>, context: ToolContext) => Promise<Outcome>
 }
@@ -184,6 +185,37 @@ async function spend(
   }
 }
 
+async function counted(
+  spec: ToolSpec,
+  input: Record<string, unknown>,
+  runtime: Runtime,
+  context: Omit<ToolContext, 'limit' | 'reserve' | 'moved'>,
+  writeBefore: () => Promise<void>,
+): Promise<ToolResult> {
+  const { session } = runtime
+  const logFailure = session.logFailure()
+  if (logFailure) return refused(spec.name, 'decision_log_failed', logFailure)
+  const taken = session.beginCall()
+  if (!taken.ok) return refused(spec.name, taken.reason, taken.detail)
+  try {
+    await writeBefore()
+  } catch (error) {
+    session.cancelCall()
+    return refused(
+      spec.name,
+      'decision_log_failed',
+      `the line before the call could not be written: ${messageOf(error)}`,
+    )
+  }
+  const outcome = await spec.run(input, {
+    ...context,
+    limit: 0n,
+    reserve: noReservation,
+    moved: () => undefined,
+  })
+  return succeeded(spec.name, outcome.data, outcome.transactions)
+}
+
 async function guarded(
   spec: ToolSpec,
   input: Record<string, unknown>,
@@ -200,6 +232,7 @@ async function guarded(
     now: runtime.now ?? (() => new Date()),
   }
   if (spec.kind === 'spend') return spend(spec, input, runtime, context, writeBefore)
+  if (spec.countsCall) return counted(spec, input, runtime, context, writeBefore)
   const outcome = await spec.run(input, {
     ...context,
     limit: 0n,

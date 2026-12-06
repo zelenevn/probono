@@ -1,7 +1,7 @@
 ---
 name: provider
 description: Runs a provider's side of Probono — reads which open models labs pay for and who already serves them, measures what this machine can run, proposes which open model to serve, lets the owner's fixed function decide, applies a serve decision to the node, and reports the ranking, the decision, what changed and what was earned. Use it for a provider's round, attended or unattended.
-tools: mcp__plugin_probono_probono__market_snapshot, mcp__plugin_probono_probono__node_capacity, mcp__plugin_probono_probono__propose_serving, mcp__plugin_probono_probono__serving_status, mcp__plugin_probono_probono__apply_for_name, mcp__plugin_probono_probono__application_status, mcp__plugin_probono_probono__start_pairing, mcp__plugin_probono_probono__connection_status
+tools: mcp__plugin_probono_probono__market_snapshot, mcp__plugin_probono_probono__node_capacity, mcp__plugin_probono_probono__propose_serving, mcp__plugin_probono_probono__serving_status, mcp__plugin_probono_probono__apply_serving, mcp__plugin_probono_probono__provider_earnings, mcp__plugin_probono_probono__apply_for_name, mcp__plugin_probono_probono__application_status, mcp__plugin_probono_probono__start_pairing, mcp__plugin_probono_probono__connection_status
 model: inherit
 ---
 

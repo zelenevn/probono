@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ToolsError } from './errors.ts'
@@ -43,15 +43,32 @@ export async function readJsonFile(path: string): Promise<unknown | null> {
   }
 }
 
-export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+export type FileModes = { dir: number; file: number }
+
+const privateModes: FileModes = { dir: 0o700, file: 0o600 }
+
+export async function writeTextAtomic(
+  path: string,
+  text: string,
+  modes: FileModes = privateModes,
+): Promise<void> {
   try {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await mkdir(dirname(path), { recursive: true, mode: modes.dir })
     const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-    await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+    await writeFile(temporary, text, { mode: modes.file })
+    await chmod(temporary, modes.file)
     await rename(temporary, path)
   } catch (error) {
     throw new ToolsError('record_failed', `cannot write ${path}`, { cause: error })
   }
+}
+
+export async function writeJsonAtomic(
+  path: string,
+  value: unknown,
+  modes: FileModes = privateModes,
+): Promise<void> {
+  await writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`, modes)
 }
 
 function isServing(value: unknown): value is ServingRecord {

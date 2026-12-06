@@ -2,9 +2,9 @@ import { ToolsError } from './errors.ts'
 import { fetchWithTimeout, type HttpOptions, RequestFailedError } from './http.ts'
 import type { NameStatus } from './names.ts'
 import { amountPattern, isRecord } from './patterns.ts'
-import { priceProbe } from './price-probe.ts'
+import { resolveProvider } from './provider.ts'
 import type { CatalogModel } from './provider-policy.ts'
-import { quoteProvider } from './quote.ts'
+import { postToProvider, quoteFromResponse } from './quote.ts'
 import type { ServingMarket } from './serving-decision.ts'
 import { checkReason } from './treasury-policy.ts'
 
@@ -262,11 +262,23 @@ export async function gatewayQuote(
   maxTokens: number,
   options: HttpOptions = {},
 ): Promise<GatewayQuote> {
-  const quote = await quoteProvider(
-    endpoint,
-    { ...priceProbe(model), maxTokens },
-    { ...options, timeoutMs: options.timeoutMs ?? COMPETITOR_TIMEOUT_MS },
+  const url = resolveProvider(endpoint)
+  const body = JSON.stringify({
+    model,
+    max_tokens: maxTokens,
+    messages: [{ role: 'user', content: 'price' }],
+  })
+  const response = await postToProvider(
+    url,
+    body,
+    {},
+    {
+      ...options,
+      timeoutMs: options.timeoutMs ?? COMPETITOR_TIMEOUT_MS,
+    },
   )
+  await response.body?.cancel()
+  const quote = quoteFromResponse(url, response)
   return { amount: quote.amount, payTo: quote.payTo }
 }
 

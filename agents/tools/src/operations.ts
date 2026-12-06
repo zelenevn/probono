@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { totalmem } from 'node:os'
+import { join } from 'node:path'
 import type { InferenceRequest } from '@probono/shared'
 import { loadPayerAccount, PAYER_ID_ENV } from './account.ts'
 import {
@@ -45,6 +47,8 @@ import {
 } from './platform.ts'
 import { type PostRequestInput, postRequest } from './post-request.ts'
 import { livePrice } from './price-probe.ts'
+import { applyServing, dockerCompose, NODE_DIR_ENV } from './provider-apply.ts'
+import { providerEarnings } from './provider-earnings.ts'
 import {
   DEFAULT_INDEXER_URL,
   gatewayModels,
@@ -417,4 +421,40 @@ export const proposeServingFor = testnetOnly(async (context, hints: ServingHint[
 
 export const servingStatusFor = testnetOnly(async (context) =>
   servingStatus(await providerDepsFrom(context)),
+)
+
+const COMPOSE_FILE = 'compose.yaml'
+
+export const applyServingFor = testnetOnly(async (context, decisionId: string) => {
+  const deps = await providerDepsFrom(context)
+  const nodeDir = configured(context.env, NODE_DIR_ENV)
+  if (!nodeDir) {
+    throw new ToolsError(
+      'config_invalid',
+      `the provider node folder is not configured (${NODE_DIR_ENV})`,
+    )
+  }
+  if (!context.compose && !existsSync(join(nodeDir, COMPOSE_FILE))) {
+    throw new ToolsError(
+      'config_invalid',
+      `${NODE_DIR_ENV} names ${nodeDir}, which holds no ${COMPOSE_FILE}`,
+    )
+  }
+  const providerName = configured(context.env, AGENT_NAME_ENV)
+  return applyServing(decisionId, {
+    ...deps,
+    nodeDir,
+    account: setting(context.env, PAYER_ID_ENV),
+    ...(providerName ? { providerName } : {}),
+    compose: context.compose ?? dockerCompose(nodeDir),
+  })
+})
+
+export const providerEarningsFor = testnetOnly(async (context, sinceHours: number) =>
+  providerEarnings(sinceHours, {
+    account: setting(context.env, PAYER_ID_ENV),
+    dir: providerDirOf(context.env),
+    now: Date.now,
+    mirror: { fetch: context.fetch, mirrorTries: MIRROR_TRIES },
+  }),
 )

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { GrantRequest, TreasuryDecision } from '@probono/shared'
 import {
+  type AppliedServing,
   type GrantLedger,
   type GrantView,
   type ListedRequest,
@@ -11,6 +12,7 @@ import {
   type NodeCapacityReport,
   type PaidCallResult,
   type ProposedServing,
+  type ProviderEarnings,
   type Quote,
   type ServingDecision,
   type ServingStatus,
@@ -273,6 +275,47 @@ export const servingStatus: ServingStatus = {
   },
 }
 
+export const appliedServing: AppliedServing = {
+  decisionId: SERVE_ID,
+  model: 'llama3.2:3b',
+  previousModel: null,
+  changed: true,
+  prices: [{ max_output_tokens: 512, amount: '1900' }],
+  maxInFlight: 1,
+  measuredTokensPerSecond: 32,
+  pricesPath: '/node/state/prices.json',
+  gateway: {
+    url: 'http://127.0.0.1:8093',
+    reachable: true,
+    models: ['llama3.2:3b'],
+    servesModel: true,
+    referencePrice: '1900',
+    payTo: '0.0.100',
+    detail: null,
+  },
+  ownerTodo: [
+    'Ask the registry admin to set the models record of me.providers.probono.eth to llama3.2:3b.',
+  ],
+}
+
+export const earnings: ProviderEarnings = {
+  account: '0.0.100',
+  sinceHours: 24,
+  from: '2026-12-03T12:00:00.000Z',
+  until: '2026-12-04T12:00:00.000Z',
+  revenue: { units: 2_900n, credits: 2, source: 'the Mirror Node (a ledger fact)' },
+  fees: { tinybar: 130_000n, transactions: 3, source: 'the Mirror Node (a ledger fact)' },
+  serving: {
+    model: 'llama3.2:3b',
+    decisionId: SERVE_ID,
+    appliedAt: '2026-12-04T10:00:00.000Z',
+  },
+  served: { hours: '2.000' },
+  cost: { units: 2_000n, costPerHourUsdc: '0.001', source: 'the owner’s costPerHourUsdc' },
+  profit: { units: 900n },
+  expected: { profitUnits: 1_800n, calls: '2.000', decisionId: SERVE_ID },
+}
+
 export function successes(): Backend {
   return {
     priceOf: async () => ({ unitPrice: 10_000n, account: PAY_TO, endpoint: ENDPOINT }),
@@ -442,6 +485,8 @@ export function successes(): Backend {
     nodeCapacity: async () => capacity,
     proposeServing: async () => proposedServing,
     servingStatus: async () => servingStatus,
+    applyServing: async () => appliedServing,
+    providerEarnings: async () => earnings,
   }
 }
 
@@ -533,6 +578,8 @@ export function untouchable(): Backend {
     nodeCapacity: touched,
     proposeServing: touched,
     servingStatus: touched,
+    applyServing: touched,
+    providerEarnings: touched,
   }
 }
 

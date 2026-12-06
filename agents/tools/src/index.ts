@@ -127,6 +127,7 @@ export { type OpenedGrant, type OpenGrantDeps, openGrant } from './open-grant.ts
 export {
   applicationsFor,
   applyFor,
+  applyServingFor,
   checkReceiptFor,
   DEFAULT_PROVIDER_GATEWAY_URL,
   donorStandingFor,
@@ -148,6 +149,7 @@ export {
   proposeServingFor,
   proposeSwapFor,
   providerDepsFrom,
+  providerEarningsFor,
   providerPlanFor,
   servingStatusFor,
   type ToolsContext,
@@ -207,6 +209,15 @@ export {
 } from './post-request.ts'
 export { type LivePrice, livePrice, PRICE_PROBE_MAX_TOKENS, priceProbe } from './price-probe.ts'
 export { resolveProvider } from './provider.ts'
+export {
+  type AppliedServing,
+  applyServing,
+  type ComposeResult,
+  type ComposeRunner,
+  dockerCompose,
+  NODE_DIR_ENV,
+} from './provider-apply.ts'
+export { type EarningsDeps, type ProviderEarnings, providerEarnings } from './provider-earnings.ts'
 export {
   type Competitor,
   DEFAULT_INDEXER_URL,

@@ -122,7 +122,7 @@ While it exists, every tool that moves money or posts a message refuses with `ag
 
 ## New in 0.7.0
 
-- The `provider` role, for someone who earns by serving open models. `market_snapshot` reads which open models labs pay for, at what price and who already serves them; `node_capacity` measures what this machine can run; `propose_serving` takes optional hints and lets the owner's fixed decision function choose to serve, keep or idle, and saves the decision. `serving_status` says what the node serves now and whether its gateway answers.
+- The `provider` role, for someone who earns by serving open models. `market_snapshot` reads which open models labs pay for, at what price and who already serves them; `node_capacity` measures what this machine can run; `propose_serving` takes optional hints and lets the owner's fixed decision function choose to serve, keep or idle, and saves the decision. `serving_status` says what the node serves now and whether its gateway answers. `apply_serving` applies a serve decision to the node made from [`deploy/provider-node`](../../../deploy/provider-node): it pulls the model, measures it, writes the gateway's prices, restarts the gateway and checks it, and puts the previous prices back if that fails. `provider_earnings` reports the USDC credited and the fees paid from the Mirror Node beside the owner's declared cost.
 - `agents/provider.md`, the provider's instruction file: one round from the node and the market to a decision and a report.
 - New settings `provider_policy`, `provider_node_dir`, `ollama_url`, `provider_gateway_url` and `indexer_url`; `role` accepts `provider`.
 

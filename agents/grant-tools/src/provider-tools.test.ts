@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { failing, proposedServing, SERVE_ID, successes, testRuntime } from '../test/fakes.ts'
+import {
+  appliedServing,
+  earnings,
+  failing,
+  proposedServing,
+  SERVE_ID,
+  successes,
+  testRuntime,
+} from '../test/fakes.ts'
 import type { Backend } from './backend.ts'
 import { loadConfig, toolsEnv } from './config.ts'
 import { providerTools } from './provider-tools.ts'
@@ -131,5 +139,126 @@ describe('the provider role settings', () => {
     const config = loadConfig(env)
     expect(config.role).toBe('provider')
     expect(toolsEnv(env, config).PROBONO_PROVIDER_DIR).toBe('/data/provider-agent/provider')
+  })
+})
+
+describe('apply_serving', () => {
+  const args = { decision_id: SERVE_ID }
+
+  it('applies a decision, logged before and after, as one call of the session', async () => {
+    const applyServing = vi.fn(async () => appliedServing)
+    const { runtime, decisions } = provider({ applyServing })
+    const result = await callTool('apply_serving', args, runtime)
+    expect(applyServing).toHaveBeenCalledWith(SERVE_ID)
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        decisionId: SERVE_ID,
+        model: 'llama3.2:3b',
+        changed: true,
+        pricesUsdc: [{ maxOutputTokens: 512, usdc: '0.0019' }],
+        gateway: { reachable: true, referencePriceUsdc: '0.0019', payTo: '0.0.100' },
+      },
+    })
+    if (result.ok) expect(JSON.stringify(result.data.ownerTodo)).toMatch(/models record/)
+    expect(decisions.map((entry) => [entry.tool, entry.stage])).toEqual([
+      ['apply_serving', 'before'],
+      ['apply_serving', 'after'],
+    ])
+    expect(runtime.session.calls).toBe(1)
+  })
+
+  it('is refused while the agent is paused, and nothing is applied', async () => {
+    const applyServing = vi.fn(async () => appliedServing)
+    const { runtime, decisions } = provider({ applyServing }, { paused: true })
+    expect(await callTool('apply_serving', args, runtime)).toMatchObject({
+      ok: false,
+      reason: 'agent_paused',
+    })
+    expect(applyServing).not.toHaveBeenCalled()
+    expect(decisions.map((entry) => entry.reason)).toEqual(['agent_paused'])
+  })
+
+  it('is refused when the session has no calls left', async () => {
+    const applyServing = vi.fn(async () => appliedServing)
+    const { runtime } = provider(
+      { applyServing },
+      { config: { role: 'provider', sessionMaxCalls: 0 } },
+    )
+    expect(await callTool('apply_serving', args, runtime)).toMatchObject({
+      ok: false,
+      reason: 'session_call_ceiling',
+    })
+    expect(applyServing).not.toHaveBeenCalled()
+  })
+
+  it('is refused when the line before it cannot be logged', async () => {
+    const applyServing = vi.fn(async () => appliedServing)
+    const { runtime } = provider(
+      { applyServing },
+      { logFails: (decision: { stage: string }) => decision.stage === 'before' },
+    )
+    expect(await callTool('apply_serving', args, runtime)).toMatchObject({
+      ok: false,
+      reason: 'decision_log_failed',
+    })
+    expect(applyServing).not.toHaveBeenCalled()
+    expect(runtime.session.calls).toBe(0)
+  })
+
+  it.each([
+    'decision_unknown',
+    'decision_superseded',
+    'decision_not_serve',
+    'decision_stale',
+    'policy_changed',
+    'model_unavailable',
+    'decision_changed',
+    'apply_failed',
+  ] as const)('passes %s on with its next step, and the call still counts', async (reason) => {
+    const { runtime } = provider(failing('applyServing', reason))
+    const result = await callTool('apply_serving', args, runtime)
+    expect(result).toMatchObject({ ok: false, reason })
+    if (!result.ok) expect(result.next.length).toBeGreaterThan(20)
+    expect(runtime.session.calls).toBe(1)
+  })
+
+  it('refuses a decision ID that is not one', async () => {
+    const { runtime } = provider()
+    expect(await callTool('apply_serving', { decision_id: 'swap-01' }, runtime)).toMatchObject({
+      ok: false,
+      reason: 'input_invalid',
+    })
+  })
+})
+
+describe('provider_earnings', () => {
+  it('reports the ledger’s revenue and fees beside the owner’s declared cost', async () => {
+    const providerEarnings = vi.fn(async () => earnings)
+    const { runtime } = provider({ providerEarnings })
+    const result = await callTool('provider_earnings', {}, runtime)
+    expect(providerEarnings).toHaveBeenCalledWith(24)
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        sinceHours: 24,
+        revenue: { usdc: '0.0029', credits: 2, kind: 'ledger fact' },
+        fees: { hbar: '0.0013', transactions: 3, kind: 'ledger fact' },
+        cost: { usdc: '0.002', kind: 'owner’s figure' },
+        profitUsdc: '0.0009',
+        expected: { profitUsdc: '0.0018', calls: '2.000' },
+      },
+    })
+    expect(runtime.session.calls).toBe(0)
+  })
+
+  it('takes another window', async () => {
+    const providerEarnings = vi.fn(async () => earnings)
+    const { runtime } = provider({ providerEarnings })
+    await callTool('provider_earnings', { since_hours: 6 }, runtime)
+    expect(providerEarnings).toHaveBeenCalledWith(6)
+    expect(await callTool('provider_earnings', { since_hours: 0 }, runtime)).toMatchObject({
+      reason: 'input_invalid',
+    })
   })
 })

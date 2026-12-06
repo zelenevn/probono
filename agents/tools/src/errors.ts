@@ -73,6 +73,11 @@ export const toolsReasonCodes = [
   'name_rejected',
   'indexer_error',
   'model_server_error',
+  'decision_superseded',
+  'decision_not_serve',
+  'model_unavailable',
+  'decision_changed',
+  'apply_failed',
 ] as const
 
 export type ToolsReasonCode = (typeof toolsReasonCodes)[number]

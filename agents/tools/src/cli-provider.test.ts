@@ -1,6 +1,7 @@
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { config } from '@probono/shared'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   newWorld,
@@ -9,6 +10,8 @@ import {
   worldFetch,
 } from '../test/support/provider-world.ts'
 import { type CliContext, runCli } from './cli.ts'
+import { proposeServingFor } from './operations.ts'
+import type { ComposeRunner } from './provider-apply.ts'
 
 const OWN_ACCOUNT = '0.0.100'
 
@@ -126,5 +129,82 @@ describe('probono provider-plan', () => {
     delete ctx.env.PROBONO_PROVIDER_POLICY
     expect(await runCli(['provider-plan'], ctx)).toBe(1)
     expect(err.join('\n')).toMatch(/config_invalid.*PROBONO_PROVIDER_POLICY/)
+  })
+})
+
+function composeInto(nodeDir: string, payTo = OWN_ACCOUNT): ComposeRunner {
+  return {
+    async up() {
+      const prices = JSON.parse(await readFile(join(nodeDir, 'state', 'prices.json'), 'utf8'))
+      const [model, tiers] = Object.entries(prices.models)[0] as [string, never]
+      world.gateways['gateway.test'] = { models: [model], prices: tiers, payTo }
+      return { code: 0, output: '' }
+    },
+    async stop() {
+      return { code: 0, output: '' }
+    },
+  }
+}
+
+describe('probono provider-apply', () => {
+  it('applies a saved decision and says what changed and what the owner must do', async () => {
+    const nodeDir = join(dir, 'node')
+    const ctx = {
+      ...context(),
+      compose: composeInto(nodeDir),
+    }
+    ctx.env.PROBONO_PROVIDER_NODE_DIR = nodeDir
+    ctx.env.PROBONO_PROVIDER_GATEWAY_URL = 'http://gateway.test'
+    const proposed = await proposeServingFor(ctx)
+    expect(proposed.decision.verdict).toBe('serve')
+    const code = await runCli(['provider-apply', '--decision', proposed.decision.decisionId], ctx)
+    expect(err).toEqual([])
+    expect(code).toBe(0)
+    expect(out).toContain(`applied     ${proposed.decision.decisionId}`)
+    expect(out).toContain('model       llama3.2:3b (was nothing)')
+    expect(out.find((line) => line.startsWith('gateway'))).toMatch(/0\.0019 USDC to 0\.0\.100/)
+    expect(out.find((line) => line.startsWith('owner todo'))).toMatch(/models record/)
+  })
+
+  it('needs --decision', async () => {
+    expect(await runCli(['provider-apply'], context())).toBe(2)
+  })
+
+  it('refuses without a node folder', async () => {
+    const ctx = context()
+    const proposed = await proposeServingFor(ctx)
+    expect(await runCli(['provider-apply', '--decision', proposed.decision.decisionId], ctx)).toBe(
+      1,
+    )
+    expect(err.join('\n')).toMatch(/config_invalid.*PROBONO_PROVIDER_NODE_DIR/)
+  })
+})
+
+describe('probono provider-earnings', () => {
+  it('prints the ledger’s revenue and fees and the owner’s cost', async () => {
+    world.mirror.transactions = {
+      transactions: [
+        {
+          transaction_id: '0.0.7162784-1796420000-000000001',
+          result: 'SUCCESS',
+          charged_tx_fee: 1_000,
+          token_transfers: [{ token_id: config.usdc.tokenId, account: OWN_ACCOUNT, amount: 1_900 }],
+        },
+        {
+          transaction_id: `${OWN_ACCOUNT}-1796420001-000000002`,
+          result: 'SUCCESS',
+          charged_tx_fee: 50_000,
+          token_transfers: [],
+        },
+      ],
+      links: { next: null },
+    }
+    expect(await runCli(['provider-earnings', '--hours', '6'], context())).toBe(0)
+    expect(out.find((line) => line.startsWith('revenue'))).toMatch(
+      /0\.0019 USDC in 1 credit.*ledger/,
+    )
+    expect(out.find((line) => line.startsWith('fees'))).toMatch(/0\.0005 HBAR in 1 transaction/)
+    expect(out.find((line) => line.startsWith('cost'))).toMatch(/0 USDC.*owner/)
+    expect(out.find((line) => line.startsWith('window'))).toMatch(/^window {6}6 h/)
   })
 })

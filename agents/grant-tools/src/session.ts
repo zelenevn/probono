@@ -118,6 +118,22 @@ export class SessionLimits {
     return { ok: true, ticket }
   }
 
+  beginCall(): { ok: true } | { ok: false; reason: SessionRefusal; detail: string } {
+    if (this.#calls >= this.maxCalls) {
+      return {
+        ok: false,
+        reason: 'session_call_ceiling',
+        detail: `this session allows ${this.maxCalls} counted calls and has made ${this.#calls}`,
+      }
+    }
+    this.#calls += 1
+    return { ok: true }
+  }
+
+  cancelCall(): void {
+    this.#calls -= 1
+  }
+
   reserve(ticket: Ticket, amount: bigint): void {
     if (amount <= ticket.hold) return
     const extra = amount - ticket.hold

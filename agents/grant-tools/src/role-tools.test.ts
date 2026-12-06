@@ -433,6 +433,8 @@ describe('roles', () => {
       'node_capacity',
       'propose_serving',
       'serving_status',
+      'apply_serving',
+      'provider_earnings',
       'apply_for_name',
       'application_status',
       'start_pairing',

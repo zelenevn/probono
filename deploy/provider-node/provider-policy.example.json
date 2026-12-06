@@ -1,0 +1,18 @@
+{
+  "costPerHourUsdc": "0.0005",
+  "feePerCallUsdc": "0",
+  "minUnitPriceUsdc": "0.0005",
+  "maxUnitPriceUsdc": "0.01",
+  "defaultUnitPriceUsdc": "0.001",
+  "undercutBps": 500,
+  "minMarginBps": 1000,
+  "lookbackHours": 24,
+  "referenceTierTokens": 512,
+  "maxModelGb": 5,
+  "maxAnswerSeconds": 60,
+  "maxInFlight": 1,
+  "settleSeconds": 4.5,
+  "substitutionWeight": 0.2,
+  "minSwitchGainBps": 2000,
+  "maxDecisionAgeSeconds": 600
+}

@@ -105,8 +105,11 @@ async function gateway(gate: FakeGateway, url: URL, init?: RequestInit) {
   if (url.pathname === '/v1/chat/completions') {
     const body = await bodyOf(init)
     if (!gate.models.includes(String(body.model))) return json({ error: 'model_not_found' }, 404)
-    const limit = Number(body.max_tokens ?? 0)
-    const tier = gate.prices.find((entry) => entry.max_output_tokens >= limit)
+    const limit = typeof body.max_tokens === 'number' ? body.max_tokens : null
+    const tier =
+      limit === null
+        ? gate.prices[gate.prices.length - 1]
+        : gate.prices.find((entry) => entry.max_output_tokens >= limit)
     if (!tier) return json({ error: 'max_tokens_too_large' }, 400)
     return paymentRequired(url.toString(), tier.amount, gate.payTo)
   }
@@ -127,11 +130,11 @@ export function worldFetch(world: ProviderWorld): typeof fetch {
       }
     }
     if (url.host === 'ollama.test') return ollama(world, url.pathname, init)
-    if (url.host === 'mirror.test') {
-      const body = world.mirror[path]
-      if (body === undefined)
-        return json({ _status: { messages: [{ message: 'Not found' }] } }, 404)
-      return json(body)
+    if (url.host === 'mirror.test' || url.host === new URL(config.mirrorNodeUrl).host) {
+      if (url.pathname === '/api/v1/transactions') {
+        return json(world.mirror.transactions ?? { transactions: [], links: { next: null } })
+      }
+      return json({ _status: { messages: [{ message: 'Not found' }] } }, 404)
     }
     const gate = world.gateways[url.host]
     if (gate) return gateway(gate, url, init)

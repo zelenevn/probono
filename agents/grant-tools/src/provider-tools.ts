@@ -1,4 +1,5 @@
 import {
+  formatHbar,
   formatUsdc,
   type MarketSnapshot,
   type NodeCapacityReport,
@@ -188,10 +189,110 @@ const servingStatusTool = defineTool({
   },
 })
 
+const servingDecisionId = z
+  .string()
+  .regex(/^serve-[0-9a-f]{16}$/)
+  .describe('The decision ID propose_serving returned, like serve-0123456789abcdef')
+
+const applyServingTool = defineTool({
+  name: 'apply_serving',
+  title: 'Serve the model a decision chose, at its prices',
+  description: `Apply one serve decision by its ID; the only tool that changes the node. Refused unless the decision is the newest, its verdict is serve, it is younger than the policy allows and the policy file has not changed since. It pulls the model if it is missing (model_unavailable, nothing else touched, if that fails), measures the model’s real speed and runs the decision function again (decision_changed, nothing touched, if the answer is no longer serve for this model), writes the gateway’s price file, keeping the previous one, recreates the gateway’s container and checks that the gateway lists the model and that its 402 for the reference tier asks the decided price for this provider’s account. If the restart or the check fails, the previous prices are put back and the gateway restarted, and apply_failed says whether that worked. Refused while the agent is paused; counts as one call of the session; logged before and after. ${REFUSALS_ARE_RESULTS}`,
+  kind: 'post',
+  countsCall: true,
+  input: z.object({ decision_id: servingDecisionId }),
+  run: async (input, { backend }) => {
+    const applied = await backend.applyServing(input.decision_id)
+    const { gateway } = applied
+    return {
+      data: {
+        decisionId: applied.decisionId,
+        model: applied.model,
+        previousModel: applied.previousModel,
+        changed: applied.changed,
+        pricesUsdc: applied.prices.map((tier) => ({
+          maxOutputTokens: tier.max_output_tokens,
+          usdc: formatUsdc(BigInt(tier.amount)),
+        })),
+        maxInFlight: applied.maxInFlight,
+        measuredTokensPerSecond: applied.measuredTokensPerSecond,
+        gateway: {
+          url: gateway.url,
+          reachable: gateway.reachable,
+          models: gateway.models,
+          referencePriceUsdc:
+            gateway.referencePrice === null ? null : formatUsdc(BigInt(gateway.referencePrice)),
+          payTo: gateway.payTo,
+        },
+        ownerTodo: applied.ownerTodo,
+        marketSees:
+          'The market finds the model under this provider’s name only after the registry admin updates its models record.',
+      },
+    }
+  },
+})
+
+const providerEarningsTool = defineTool({
+  name: 'provider_earnings',
+  title: 'What this provider earned, from the ledger',
+  description: `Report what this provider earned in the last since_hours (default 24): the USDC the Mirror Node shows credited to the provider’s account and how many credits, and the HBAR fees the account paid, which are ledger facts; beside them the owner’s declared cost for the hours the node served under the applied decision, which is the owner’s own figure, the profit (USDC revenue less that cost; HBAR fees not included) and what the applied decision expected for the same hours. Free and read-only. ${REFUSALS_ARE_RESULTS}`,
+  kind: 'read',
+  input: z.object({
+    since_hours: z
+      .number()
+      .int()
+      .min(1)
+      .max(720)
+      .default(24)
+      .describe('The window in hours, 1 to 720; default 24'),
+  }),
+  run: async (input, { backend }) => {
+    const earnings = await backend.providerEarnings(input.since_hours)
+    return {
+      data: {
+        account: earnings.account,
+        sinceHours: earnings.sinceHours,
+        from: earnings.from,
+        until: earnings.until,
+        revenue: {
+          usdc: formatUsdc(earnings.revenue.units),
+          credits: earnings.revenue.credits,
+          kind: 'ledger fact',
+          source: earnings.revenue.source,
+        },
+        fees: {
+          hbar: formatHbar(earnings.fees.tinybar),
+          transactions: earnings.fees.transactions,
+          kind: 'ledger fact',
+          source: earnings.fees.source,
+        },
+        serving: earnings.serving,
+        servedHours: earnings.served.hours,
+        cost: {
+          usdc: formatUsdc(earnings.cost.units),
+          costPerHourUsdc: earnings.cost.costPerHourUsdc,
+          kind: 'owner’s figure',
+          source: earnings.cost.source,
+        },
+        profitUsdc: signedUsdc(earnings.profit.units.toString()),
+        expected: earnings.expected
+          ? {
+              profitUsdc: signedUsdc(earnings.expected.profitUnits.toString()),
+              calls: earnings.expected.calls,
+              decisionId: earnings.expected.decisionId,
+            }
+          : null,
+      },
+    }
+  },
+})
+
 export const providerTools: readonly ToolSpec[] = [
   marketSnapshotTool,
   nodeCapacityTool,
   proposeServingTool,
   servingStatusTool,
+  applyServingTool,
+  providerEarningsTool,
   ...applicationTools,
 ]
