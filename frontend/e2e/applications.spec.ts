@@ -169,3 +169,18 @@ test('the wallet menu disconnects', async ({ page }) => {
     page.getByRole('banner').getByRole('button', { name: 'Connect wallet' }),
   ).toBeEnabled()
 })
+
+test('a donor agent gets one terminal command that saves its limits and installs the plugin', async ({
+  page,
+}) => {
+  await page.goto(`${platform}/agents#start`)
+  await page.getByText('macOS or Linux').click()
+  await page.getByText('Show the command and the files').click()
+  const command = page.locator('pre', { hasText: 'mkdir -p ~/.probono' })
+  await expect(command).toContainText('claude plugin marketplace add zelenevn/probono')
+  await expect(command).toContainText(
+    'claude plugin install probono@probono --config role=donor --config "donor_mandate=$HOME/.probono/mandate.json"',
+  )
+  // No /plugin slash commands and no settings to type: the command passes them.
+  await expect(page.locator('pre', { hasText: '/plugin install' })).toHaveCount(0)
+})

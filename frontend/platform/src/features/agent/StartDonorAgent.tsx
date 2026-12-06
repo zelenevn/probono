@@ -3,8 +3,6 @@ import { platformApiConfigured, usePlatformConfig } from '../../integrations/pla
 import s from '../applications/Status.module.css'
 import { CodeBlock } from './CodeBlock'
 import { MandateFiles } from './MandateFiles'
-import { PluginCommands } from './PluginCommands'
-import { EXAMPLE_DIR, MANDATE_FILE, TREASURY_POLICY_FILE } from './pluginSettings'
 
 const TASK =
   'Fund this round: list the open requests, verify each one, and fund those that pass every check and fit my mandate, swapping HBAR for USDC within my treasury policy if needed. I care most about genomics and rare disease. Report what you gave, swapped and declined, and why.'
@@ -22,33 +20,18 @@ export function StartDonorAgent() {
   return (
     <ol className={s.steps}>
       <li>
-        <h3 className={s.stepName}>Install the Probono plugin in Claude Code</h3>
-        <PluginCommands
-          commands={[`/plugin marketplace add ${marketplace}`, `/plugin install ${name}@${name}`]}
-        />
-      </li>
-      <li>
-        <h3 className={s.stepName}>Set your limits</h3>
+        <h3 className={s.stepName}>Set your limits and install the plugin</h3>
         <p className={s.small}>
-          Pick a budget, then copy one command that saves them on the agent’s machine. By default
-          the agent gives at most 1 USDC in all and 0.10 USDC to one grant.
+          Pick a budget, then copy one command into a terminal: it saves your limits and installs
+          the Probono plugin for Claude Code from our GitHub repository. By default the agent gives
+          at most 1 USDC in all and 0.10 USDC to one grant.
         </p>
-        <MandateFiles />
-      </li>
-      <li>
-        <h3 className={s.stepName}>Enter three settings</h3>
-        <p className={s.small}>
-          The setup command printed them with your full paths: paste those when Claude Code asks,
-          and leave the rest empty. To change them later:{' '}
-          <span className="mono">
-            /plugin configure {name}@{name}
-          </span>
-          .
+        <p className="pb-notice">
+          A donor agent runs in Claude Code in a terminal (the <span className="mono">claude</span>{' '}
+          command). Claude Desktop does not run the commands below: its{' '}
+          <span className="mono">/plugin</span> opens the plugin screen instead.
         </p>
-        <CodeBlock
-          title="Settings, for example"
-          text={`role=donor\ndonor_mandate=${EXAMPLE_DIR}/${MANDATE_FILE}\ntreasury_policy=${EXAMPLE_DIR}/${TREASURY_POLICY_FILE}\n`}
-        />
+        <MandateFiles install={{ marketplace, name }} />
       </li>
       <li>
         <h3 className={s.stepName}>Start the agent and connect your wallet</h3>

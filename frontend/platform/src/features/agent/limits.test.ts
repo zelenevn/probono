@@ -65,4 +65,15 @@ describe('the setup command', () => {
     expect(cmd).toContain('"donor_mandate=$d\\mandate.json"')
     expect(cmd).not.toContain('Set-Content')
   })
+  it('can install the plugin from GitHub with the three settings', () => {
+    const install = { marketplace: 'zelenevn/probono', name: 'probono' }
+    const sh = setupCommand(DEFAULT_DRAFT, 'posix', install)
+    expect(sh).toContain('claude plugin marketplace add zelenevn/probono')
+    expect(sh).toContain(
+      'claude plugin install probono@probono --config role=donor --config "donor_mandate=$HOME/.probono/mandate.json" --config "treasury_policy=$HOME/.probono/treasury-policy.json"',
+    )
+    expect(sh).not.toContain('printf')
+    const ps = setupCommand(DEFAULT_DRAFT, 'powershell', install)
+    expect(ps).toContain('--config "donor_mandate=$d\\mandate.json"')
+  })
 })

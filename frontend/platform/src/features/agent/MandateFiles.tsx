@@ -8,6 +8,7 @@ import l from './Limits.module.css'
 import {
   BUDGET_MAX,
   BUDGET_MIN,
+  type PluginInstall,
   perGrantFor,
   type Shell,
   SLIDER_STEPS,
@@ -67,7 +68,7 @@ const START_DRAFT: FilesDraft = {
  * to spread it. Every value stays editable. The result is one command that writes both files;
  * the JSON is there to read but folded away. Nothing is sent from this page.
  */
-export function MandateFiles() {
+export function MandateFiles({ install }: { install?: PluginInstall } = {}) {
   const [draft, setDraft] = useState<FilesDraft>(START_DRAFT)
   const [spread, setSpread] = useState<Spread | null>(START_SPREAD)
   const [shell, setShell] = useState<Shell>(() =>
@@ -77,7 +78,7 @@ export function MandateFiles() {
   const id = (f: string) => `${uid}-${f}`
   const errors = useMemo(() => validateFiles(draft), [draft])
   const valid = Object.keys(errors).length === 0
-  const command = valid ? setupCommand(draft, shell) : '\n'
+  const command = valid ? setupCommand(draft, shell, install) : '\n'
   const { state: copyState, copy } = useCopy()
 
   const setTotal = (total: string) =>
@@ -305,8 +306,10 @@ export function MandateFiles() {
         Paste it into a terminal on the agent’s machine. It saves{' '}
         <span className="mono">{MANDATE_FILE}</span> and{' '}
         <span className="mono">{TREASURY_POLICY_FILE}</span> in{' '}
-        <span className="mono">~/.probono</span> and prints the three settings for the plugin. Run
-        it again after a change.
+        <span className="mono">~/.probono</span>
+        {install
+          ? ', then installs the Probono plugin from GitHub with these files as its settings. It may say other options are not set: a donor agent needs none of them. Run it again after changing the limits.'
+          : ' and prints the three settings for the plugin. Run it again after a change.'}
       </p>
 
       <details className={a.disclosure}>
