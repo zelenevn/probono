@@ -5,14 +5,15 @@ import { buyerTools } from './buyer-tools.ts'
 import type { Role } from './config.ts'
 import { donorTools } from './donor-tools.ts'
 import { labTools } from './lab-tools.ts'
+import { pairingTools } from './pairing-tools.ts'
 import { callTool, type Runtime, type ToolSpec } from './tools.ts'
 
-export const SERVER_VERSION = '0.5.0'
+export const SERVER_VERSION = '0.6.0'
 
 export const toolsByRole: Record<Role, readonly ToolSpec[]> = {
-  lab: labTools,
-  donor: donorTools,
-  buyer: buyerTools,
+  lab: [...labTools, ...pairingTools],
+  donor: [...donorTools, ...pairingTools],
+  buyer: [...buyerTools, ...pairingTools],
 }
 
 const jobs: Record<Role, string> = {
@@ -23,9 +24,13 @@ const jobs: Record<Role, string> = {
     'You act for a buyer of AI inference on Probono: you can price a question to a stronger model sold by a Probono provider and buy its answer in USDC.',
 }
 
-export function instructionsFor(role: Role): string {
+const NOT_CONNECTED =
+  'This agent was not connected when the tools started: until it has an account, every tool except start_pairing and connection_status refuses with not_connected. Call start_pairing, show the user the link, the code and the fingerprint exactly as returned, and ask them to open the link and connect their wallet only if they asked for this agent and the page shows the same fingerprint. Wait for them, then call connection_status; once it reads connected, the other tools work with the new account at once, with no restart.'
+
+export function instructionsFor(role: Role, connected = true): string {
   return [
     jobs[role],
+    ...(connected ? [] : [NOT_CONNECTED]),
     'Every limit is enforced inside these tools: the plan and budget, the mandate, the per-call cap, the donor’s swap policy, the owner’s session ceilings and the pause switch. A refusal is a normal result with ok false, a reason code and a next step: read it, act on it, and do not try to work around it.',
     'Every result that moved money or posted a message lists its transaction IDs and HashScan links; quote them when you report.',
   ].join('\n')
@@ -54,7 +59,10 @@ export function toolListing(spec: ToolSpec) {
 export function createToolServer(runtime: Runtime): Server {
   const server = new Server(
     { name: 'probono', version: SERVER_VERSION },
-    { capabilities: { tools: {} }, instructions: instructionsFor(runtime.role) },
+    {
+      capabilities: { tools: {} },
+      instructions: instructionsFor(runtime.role, runtime.connected !== false),
+    },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: runtime.tools.map(toolListing),

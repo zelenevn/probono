@@ -265,6 +265,7 @@ services:
       SEPOLIA_RPC_URL: ${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}
       REQUEST_FEED_TOPIC_ID: ${REQUEST_FEED_TOPIC_ID:-0.0.11726411}
       RECEIPT_LOG_TOPIC_ID: ${RECEIPT_TOPIC:-0.0.11730527}
+      PLATFORM_FRONTEND_URL: ${PLATFORM_FRONTEND_URL:-https://probono-lab.app}
     volumes:
       - platform-api-state:/var/lib/platform-api
 

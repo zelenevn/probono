@@ -1,6 +1,6 @@
 {
   "name": "probono",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Agent tools for Probono, the market where donors fund AI compute for research labs: a lab agent opens and spends grants, a donor agent checks and funds them. Every limit is enforced in the tools; keys stay on this machine.",
   "author": {
     "name": "Probono"
@@ -17,15 +17,15 @@
     "account_id": {
       "type": "string",
       "title": "Hedera account",
-      "description": "The lab's or donor's own testnet account, like 0.0.1234567. It pays message fees, and for a donor or buyer it is where USDC comes from.",
-      "required": true
+      "description": "Leave empty to connect the agent by pairing: it makes its own key and a wallet creates its account. Or set the lab's or donor's own testnet account, like 0.0.1234567, by hand. It pays message fees, and for a donor or buyer it is where USDC comes from.",
+      "required": false
     },
     "private_key": {
       "type": "string",
       "title": "Account private key",
-      "description": "DER (starts with 30) or hex. Kept in the system keychain and used only by the local tools server; it is never sent anywhere or shown to the model.",
+      "description": "Leave empty when the agent is connected by pairing. Otherwise DER (starts with 30) or hex. Kept in the system keychain and used only by the local tools server; it is never sent anywhere or shown to the model.",
       "sensitive": true,
-      "required": true
+      "required": false
     },
     "ens_name": {
       "type": "string",
@@ -35,8 +35,7 @@
     "policy_signer_url": {
       "type": "string",
       "title": "Policy signer URL",
-      "description": "The policy signer that opens grants and approves payments from them.",
-      "default": "http://localhost:8081"
+      "description": "The policy signer that opens grants and approves payments from them. Leave empty to use the one pairing saved, or http://localhost:8081 when there is none."
     },
     "policy_signer_token": {
       "type": "string",

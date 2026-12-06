@@ -8,6 +8,7 @@ A small HTTP service for the public platform and for agents: registration for la
 - **The admin token** (`PLATFORM_ADMIN_TOKEN`), which only lets the admin decide applications.
 - **A folder of files** under `PLATFORM_STATE_DIR`, each written atomically (a temporary file, then a rename):
   - `applications.json`: every application with its form, status and times;
+  - `pairings.json`: every pairing of an agent key with the account a wallet made for it; a pairing that never got an account is dropped a day after it expired, one with an account 30 days after the account was set;
   - `nonces.json`: the nonces of signed texts whose application or upload was saved, kept until their texts expire; a nonce counts as used only after the save;
   - `specs/<grantId>.md` and `reports/<grantId>.html`: the uploaded bytes, exactly as sent.
 
@@ -42,9 +43,10 @@ It runs as the `node` user, keeps its state in the volume `/var/lib/platform-api
 | `POLICY_SIGNER_URL` | `http://localhost:8081` | Where the service reaches the signer for `/policy-key` and `/grants/{id}` |
 | `POLICY_SIGNER_PUBLIC_URL` | `POLICY_SIGNER_URL` | The signer's address shown in `/config` |
 | `WEB_RUNNER_URL` | `http://localhost:8088` | The web runner's address shown in `/config` |
+| `PLATFORM_FRONTEND_URL` | `https://probono-lab.app` | The platform's address; a new pairing's `url` is `<address>/connect/<code>` |
 | `REQUEST_FEED_TOPIC_ID`, `RECEIPT_LOG_TOPIC_ID` | the shared topics | The topics shown in `/config`; the request feed is also read for verification and uploads |
 | `PROBONO_NAME_SOURCE`, `SEPOLIA_RPC_URL` | `ens`, the public RPC | How names are read, as in `agents/tools` |
-| `PROBONO_PLUGIN_VERSION` | `0.5.0` | The plugin version shown in `/config` |
+| `PROBONO_PLUGIN_VERSION` | `0.6.0` | The plugin version shown in `/config` |
 | `PROBONO_PLATFORM_API_URL` | `http://localhost:8087` | Read by the admin's command only: the service it talks to |
 
 Values like `0.0.xxxxx` count as unset. Without `PLATFORM_ADMIN_TOKEN` or `PLATFORM_ALLOWED_ORIGINS` the service refuses to start and names the setting. When the signer's policy key cannot be read, the service logs why, once each time that changes, and never logs the key.
@@ -156,6 +158,43 @@ Admin. Every application with its form, newest first; the admin's command lists 
 curl https://probono-platform-api.zlnck.dev/admin/applications -H "authorization: Bearer $PLATFORM_ADMIN_TOKEN"
 {"applications":[{"id":"app-f25fe0510211ab35",…,"signedWith":"wallet"}]}
 ```
+
+### Pairings
+
+Pairing gives an agent an account without a private key leaving the wallet or the agent's machine. The agent makes its own ED25519 key and opens a pairing; the user opens its link on the platform, and the wallet signs one transaction that creates an account whose key is 1 of 2 over the agent's key and the wallet's key, and funds it. The page then posts the account here, and later the application for the agent's name. The agent reads the pairing until it has its account and its name.
+
+The service stores no key and no secret for a pairing. The code is the only thing that lets anyone attach an account to it, and only for 15 minutes. All four routes allow any origin.
+
+A pairing:
+
+```json
+{"code":"7F3K-Q2XM","role":"donor","agentPublicKey":"<64 hex, raw ED25519>","fingerprint":"a1b2-c3d4-e5f6-0718","status":"waiting","accountId":null,"ownerAccount":null,"applicationId":null,"ensName":null,"createdAt":"2026-12-06T10:00:00.000Z","expiresAt":"2026-12-06T10:15:00.000Z"}
+```
+
+- `code`: eight characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, as two groups of four with a hyphen. Every route takes it with or without the hyphen, in either case.
+- `fingerprint`: the first 16 hex characters of the SHA-256 of the raw public key bytes, in four groups of four. The terminal and the page both show it, so the user can compare.
+- `role`: `lab`, `donor`, `provider` or `buyer`.
+- `status`: `waiting`, then `account_created`, then `applied`, then `name_issued`. A pairing still `waiting` 15 minutes after it was made reads `expired`. Once it has an account it no longer expires and can be read for 30 days.
+
+**`POST /pairings`**, from the agent: `{ "role", "agentPublicKey" }`. Answers `201` with the pairing and its `url`. At most 60 new pairings an hour in all, then `429 too_many_pairings`; `400 payload_invalid` for a bad role or key.
+
+```sh
+curl -X POST https://probono-platform-api.zlnck.dev/pairings -H 'content-type: application/json' \
+  -d '{"role":"donor","agentPublicKey":"<64 hex>"}'
+{"code":"7F3K-Q2XM","role":"donor",…,"status":"waiting",…,"url":"https://probono-lab.app/connect/7F3K-Q2XM"}
+```
+
+**`GET /pairings/{code}`**: the pairing, or `404 pairing_unknown`. When the pairing has an application, `status` and `ensName` are read from the application store each time: the pairing reads `name_issued`, with the name, as soon as the application does. While the application is submitted, approved or rejected the pairing reads `applied`; the agent reads `GET /applications/{applicationId}` to learn of a rejection and its reason.
+
+**`POST /pairings/{code}/account`**, from the page: `{ "accountId" }`. The service checks on the Mirror Node, and refuses with `400 account_mismatch` and a detail naming the failed check, unless all of these hold:
+
+- the account exists and is not deleted;
+- its key is a threshold key of exactly two simple keys with threshold 1, and one of the two is `agentPublicKey`;
+- the other key is the key of the account that paid for the account's creation (the payer of the successful `CRYPTOCREATEACCOUNT` at the account's `created_timestamp`). That payer becomes `ownerAccount`.
+
+A Mirror Node lags the network by a few seconds, so when it does not show the account yet the service asks again, up to five times two seconds apart, before refusing. Then the pairing is `account_created`. `409 pairing_state` if the pairing already has another account; `410 pairing_expired` if it expired; `404 pairing_unknown`; `502 mirror_unavailable` when the Mirror Node fails. The first valid account wins; a second call with the same account answers `200` with the pairing unchanged.
+
+**`POST /pairings/{code}/application`**, from the page: `{ "applicationId" }`. Accepted when that application exists, its agent account is the pairing's account and its applicant is the pairing's owner (`400 application_mismatch` otherwise). Then the pairing is `applied`. `409 pairing_state` when the pairing has no account yet or already has its name; `410 pairing_expired`; `404 pairing_unknown`. After a rejection the page may post a new application, which replaces the old one; posting the same application again answers `200` unchanged.
 
 ### `GET /requests/{grantId}/verification`
 

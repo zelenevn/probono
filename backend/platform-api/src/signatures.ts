@@ -22,7 +22,7 @@ function fromBytes(type: 'ED25519' | 'ECDSA', bytes: Uint8Array): PublicKey | nu
   }
 }
 
-function decodeMirrorKey(mirrorKey: unknown): proto.IKey | null {
+export function decodeMirrorKey(mirrorKey: unknown): proto.IKey | null {
   if (!isRecord(mirrorKey) || typeof mirrorKey.key !== 'string') return null
   const hex = mirrorKey.key.toLowerCase()
   if (!hexText.test(hex)) return null
@@ -43,7 +43,7 @@ function decodeMirrorKey(mirrorKey: unknown): proto.IKey | null {
   }
 }
 
-function simpleKey(key: proto.IKey): PublicKey | null | undefined {
+export function simpleKey(key: proto.IKey): PublicKey | null | undefined {
   if (key.ed25519?.length) return fromBytes('ED25519', key.ed25519)
   if (key.ECDSASecp256k1?.length) return fromBytes('ECDSA', key.ECDSASecp256k1)
   return undefined

@@ -1,11 +1,20 @@
 import { parseArgs } from 'node:util'
 import { PAYER_ID_ENV, PAYER_KEY_ENV } from './account.ts'
-import { assertTestnet, type CliContext, formatUsdc, required, UsageError } from './cli-support.ts'
+import {
+  assertTestnet,
+  type CliContext,
+  configured,
+  formatUsdc,
+  required,
+  UsageError,
+} from './cli-support.ts'
+import { applicableConnection, type ConnectionPlace } from './connection.ts'
 import {
   checkAgentAccount,
   createAgentAccount,
   defaultAgentKeysDir,
   loadOwner,
+  OWNER_ID_ENV,
   type OwnerDeps,
   OwnerStepError,
   ownerPublicKeyHex,
@@ -156,4 +165,13 @@ export async function runOwnerCommand(
     }
     throw error
   }
+}
+
+export function withConnectionOwner(
+  env: CliContext['env'],
+  place: ConnectionPlace = {},
+): CliContext['env'] {
+  if (configured(env, OWNER_ID_ENV) !== undefined) return env
+  const connection = applicableConnection(env, place)
+  return connection ? { ...env, [OWNER_ID_ENV]: connection.ownerAccount } : env
 }

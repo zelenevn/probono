@@ -1,6 +1,13 @@
 import { parseArgs } from 'node:util'
 import { loadPayerAccount } from './account.ts'
 import { applyCommands, applyUsage, parseApplyArgs, runApplyCommand } from './cli-apply.ts'
+import {
+  type ConnectContext,
+  connectCommands,
+  connectUsage,
+  parseConnectArgs,
+  runConnectCommand,
+} from './cli-connect.ts'
 import { donorCommands, donorUsage, parseDonorArgs, runDonorCommand } from './cli-donor.ts'
 import { grantUsage, labCommands, parseLabArgs, runLabCommand } from './cli-grants.ts'
 import {
@@ -9,6 +16,7 @@ import {
   ownerUsage,
   parseOwnerArgs,
   runOwnerCommand,
+  withConnectionOwner,
 } from './cli-owner.ts'
 import {
   assertTestnet,
@@ -26,6 +34,7 @@ import {
   treasuryCommands,
   treasuryUsage,
 } from './cli-treasury.ts'
+import { type ConnectionPlace, connectedEnv } from './connection.ts'
 import { paidCall } from './paid-call.ts'
 import { singleKeyPaymentSigner } from './payer.ts'
 import { quoteProvider } from './quote.ts'
@@ -41,6 +50,7 @@ ${donorUsage}
 ${treasuryUsage}
 ${ownerUsage}
 ${applyUsage}
+${connectUsage}
 
 options for --prompt: --seed <int> (default 0), --max-tokens <int> (default 256)`
 
@@ -111,7 +121,7 @@ function isParseError(error: unknown): error is Error {
   return error instanceof Error && 'code' in error && /^ERR_PARSE_ARGS/.test(String(error.code))
 }
 
-type Run = (context: OwnerContext) => Promise<void>
+type Run = (context: OwnerContext & ConnectContext) => Promise<void>
 
 function parse(args: string[]): Run {
   const command = args[0] ?? ''
@@ -131,6 +141,10 @@ function parse(args: string[]): Run {
     const values = parseApplyArgs(args)
     return (context) => runApplyCommand(command, values, context)
   }
+  if (connectCommands.has(command)) {
+    const values = parseConnectArgs(args)
+    return (context) => runConnectCommand(values, context)
+  }
   if (treasuryCommands.has(command)) {
     const values = parseTreasuryArgs(args)
     return (context) => runTreasuryCommand(command, values, context)
@@ -144,7 +158,10 @@ function asUsageError(error: unknown): UsageError {
   return new UsageError(isParseError(error) ? error.message : String(error))
 }
 
-export async function runCli(args: string[], context: OwnerContext): Promise<number> {
+export async function runCli(
+  args: string[],
+  context: OwnerContext & ConnectContext,
+): Promise<number> {
   let run: Run
   try {
     run = parse(args)
@@ -157,4 +174,20 @@ export async function runCli(args: string[], context: OwnerContext): Promise<num
   } catch (error) {
     return reportFailure(error, context, usage)
   }
+}
+
+export async function runConnectedCli(
+  args: string[],
+  context: OwnerContext & ConnectContext,
+  place: ConnectionPlace = {},
+): Promise<number> {
+  if (connectCommands.has(args[0] ?? '')) return runCli(args, context)
+  let env: OwnerContext['env']
+  try {
+    env = connectedEnv(context.env, place)
+    if (ownerCommands.has(args[0] ?? '')) env = withConnectionOwner(env, place)
+  } catch (error) {
+    return reportFailure(error, context, usage)
+  }
+  return runCli(args, { ...context, env })
 }
