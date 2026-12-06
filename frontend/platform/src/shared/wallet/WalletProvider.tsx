@@ -23,7 +23,10 @@ import {
 // with import(), the real one (Reown AppKit + hedera-wallet-connect) only when someone clicks
 // Connect, opens an apply screen, or reloads the page after connecting.
 
-/** Set while a session is open, so a reload knows to restore it (the session itself lives in the library's storage). */
+/**
+ * Set while a session is open, so a reload knows to restore it (the session itself lives in the
+ * library's storage). Without it, the driver ends any session the libraries kept.
+ */
 const SESSION_KEY = 'pb-wallet-session'
 
 export const walletAvailability = (): WalletAvailability =>
@@ -56,7 +59,9 @@ function loadDriver(availability: WalletAvailability): Promise<WalletDriver> {
   driverPromise ??= (
     availability === 'mock'
       ? import('./mockDriver').then((m) => m.createMockDriver())
-      : import('./hederaDriver').then((m) => m.createHederaDriver(env.reownProjectId))
+      : import('./hederaDriver').then((m) =>
+          m.createHederaDriver(env.reownProjectId, { keepSession: storage.has() }),
+        )
   ).catch((error: unknown) => {
     driverPromise = null
     throw error
@@ -127,11 +132,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }, [getDriver, applyAccount])
 
+  // The page shows the wallet as gone at once; the driver ends the session and forgets the
+  // saved wallet in the background, and a Connect meanwhile waits for it.
   const disconnect = useCallback(async () => {
+    applyAccount(null)
     try {
       await driverRef.current?.disconnect()
-    } finally {
-      applyAccount(null)
+    } catch {
+      // The driver already reset its side; nothing for the visitor to do.
     }
   }, [applyAccount])
 

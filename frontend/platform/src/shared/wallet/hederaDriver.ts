@@ -2,6 +2,7 @@ import type { AppKit } from '@reown/appkit'
 import { probono } from '../../integrations/probono'
 import { toMirrorTxId } from '../txid'
 import type { TransactionIntent } from './intents'
+import { forgetSavedWallet } from './savedWallet'
 import { HEDERA_NETWORK, toAccountId, type WalletDriver } from './types'
 
 // Real wallets: Reown AppKit with the native `hedera` adapter from @hashgraph/hedera-wallet-connect,
@@ -15,7 +16,22 @@ import { HEDERA_NETWORK, toAccountId, type WalletDriver } from './types'
 /** How long a modal-less moment (between closing the picker and the session arriving) may last. */
 const CLOSE_GRACE_MS = 1500
 
-export async function createHederaDriver(projectId: string): Promise<WalletDriver> {
+/** How long ending a WalletConnect session may wait for the relay before the page moves on. */
+const END_SESSION_MS = 4000
+
+export type HederaDriverOptions = {
+  /**
+   * The page had a session open (WalletProvider's flag) and a reload should bring it back.
+   * Without it, whatever session the libraries kept is ended before AppKit starts, so Connect
+   * asks which wallet to use.
+   */
+  keepSession: boolean
+}
+
+export async function createHederaDriver(
+  projectId: string,
+  { keepSession }: HederaDriverOptions,
+): Promise<WalletDriver> {
   await import('./polyfills')
   const [
     {
@@ -125,6 +141,25 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
   // optionalNamespaces at runtime, but UniversalProviderOpts does not declare it.
   const providerOpts = { projectId, metadata, optionalNamespaces: createNamespaces([testnet]) }
   const provider = await HederaProvider.init(providerOpts)
+
+  /** Ends the WalletConnect session in the wallet and in the local store, if there is one. */
+  async function endWalletConnectSession() {
+    if (!provider.session) return
+    const timeout = new Promise<void>((resolve) => window.setTimeout(resolve, END_SESSION_MS))
+    try {
+      await Promise.race([provider.disconnect(), timeout])
+    } catch (error) {
+      console.warn('The WalletConnect session did not end cleanly.', error)
+    }
+  }
+
+  // A session the page does not expect (one whose disconnect the relay never confirmed, or
+  // left from before) would come back on Connect instead of the wallet picker.
+  if (!keepSession) {
+    forgetSavedWallet()
+    await endWalletConnectSession()
+  }
+
   const adapter = new HederaAdapter({ projectId, networks: [testnet], namespace: hederaNamespace })
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
 
@@ -155,6 +190,25 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
 
   const currentAccount = () => toAccountId(appKit.getAccount(hederaNamespace)?.address)
 
+  /** A disconnect in progress; Connect waits for it. */
+  let ending: Promise<void> | null = null
+
+  async function endSession() {
+    try {
+      await appKit.disconnect(hederaNamespace)
+    } catch (error) {
+      console.warn('AppKit could not disconnect the wallet.', error)
+    }
+    // The Hedera adapter's disconnect never tells AppKit, which keeps the old account: the next
+    // Connect returned it without opening the picker. End the session, reset the account and
+    // forget the saved wallet here.
+    await endWalletConnectSession()
+    appKit.resetAccount(hederaNamespace)
+    appKit.setConnectedWalletInfo(null, hederaNamespace)
+    appKit.setStatus('disconnected', hederaNamespace)
+    forgetSavedWallet()
+  }
+
   return {
     async restore() {
       // AppKit restores a saved WalletConnect session on its own. Wait until it settles.
@@ -177,6 +231,8 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
     },
 
     async connect() {
+      // Connect right after Disconnect: let the old session end first.
+      await ending
       const existing = currentAccount()
       if (existing) return existing
       return new Promise((resolve) => {
@@ -204,8 +260,11 @@ export async function createHederaDriver(projectId: string): Promise<WalletDrive
       })
     },
 
-    async disconnect() {
-      await appKit.disconnect(hederaNamespace)
+    disconnect() {
+      ending ??= endSession().finally(() => {
+        ending = null
+      })
+      return ending
     },
 
     async signMessage(accountId, text) {
