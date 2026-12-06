@@ -71,7 +71,8 @@
             </div>
             <a class="lp-strong" href="%VITE_PLATFORM_URL%/">See all grants</a>
           </div>
-          <ul class="pb-grants">
+          <!-- Examples until liveGrants.ts swaps in the newest live grants. -->
+          <ul class="pb-grants" data-live-grants aria-live="polite">
             <li data-reveal><article class="pb-grant" data-state="open">
               <p class="pb-grant__meta"><span class="pb-sample">Example</span><span class="pb-chip" data-tone="info"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M6 3.4V6l1.7 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>Open</span><span>Climate</span><span class="pb-grant__when">Raising funds · closes 8 Dec</span></p>
               <h3 class="pb-grant__title"><a href="%VITE_PLATFORM_URL%/">Downscaled rainfall projections for the Sahel</a></h3>
@@ -135,6 +136,7 @@
         </div>
       </footer>
     </div>
+    <script type="module" src="./liveGrants.ts"></script>
     <script>
       // Progressive enhancement: fold the lockup into the planet once the page scrolls past the
       // sentinel. IntersectionObserver reports asynchronously, so nothing here reads layout and
